@@ -120,7 +120,7 @@ def compile_(spec_dict):
 
 def test_compile_breakdown_bar():
     sql, params = compile_(make_spec(display={"type": "bar"}))
-    assert "GROUP BY model_name" in sql
+    assert "GROUP BY __breakdown" in sql
     assert "sum(cost)" in sql
     assert "span_kind = {f0:String}" in sql
     assert params["f0"] == "LLM"
@@ -138,7 +138,7 @@ def test_compile_error_type_breakdown_folds_top_n():
         display={"type": "bar"},
     )
     sql, params = compile_(spec)
-    assert "GROUP BY error_type" in sql
+    assert "GROUP BY __breakdown" in sql
     assert "status = {f0:String}" in sql
     assert params["f0"] == "ERROR"
     assert "'other'" in sql
@@ -295,10 +295,10 @@ def test_max_rows_lowers_the_row_cap_but_never_raises_it():
 def test_breakdown_timeseries_order_by():
     """When breakdown and timeseries are both present, ORDER BY must include both bucket and breakdown."""
     sql, _ = compile_(make_spec(display={"type": "line"}))
-    assert "GROUP BY bucket, model_name" in sql
+    assert "GROUP BY bucket, __breakdown" in sql
     # WITH FILL sits on the bucket sort key; the breakdown sort key follows it.
     assert "ORDER BY bucket WITH FILL" in sql
-    assert "STEP INTERVAL 1 DAY, model_name" in sql
+    assert "STEP INTERVAL 1 DAY, __breakdown" in sql
 
 
 def test_timeseries_fills_empty_buckets_across_window():
@@ -334,7 +334,7 @@ def test_breakdown_column_type_is_pinned_non_nullable():
     """
     sql, _ = compile_(make_spec(display={"type": "line"}))
     assert "ifNull(if(model_name IN" in sql
-    assert "'other'), '') AS model_name" in sql
+    assert "'other'), '') AS __breakdown" in sql
 
 
 def test_empty_filter_value_rejected_by_schema():
@@ -446,7 +446,7 @@ def test_count_measure_with_breakdown():
     spec["metric"] = {"measure": "count", "agg": "count"}
     sql, _ = compile_(spec)
     assert "count(*)" in sql
-    assert "GROUP BY model_name" in sql
+    assert "GROUP BY __breakdown" in sql
 
 
 # --- `in` membership filters ---
@@ -627,7 +627,8 @@ def test_user_and_session_keep_dimension_behavior():
         breakdown="session_id",
     )
     sql, params = compile_(spec)
-    assert "GROUP BY bucket, session_id" in sql
+    assert "GROUP BY bucket, __breakdown" in sql
+    assert "__breakdown AS session_id" in sql
     assert params["f0"] == "u1"
 
 
@@ -957,3 +958,26 @@ def test_additive_timeseries_metric_coalesces_fill_rows_to_zero():
     # Not a timeseries: no fill rows exist, so there is nothing to coalesce.
     sql, _ = compile_(make_spec(metric={"measure": "cost", "agg": "sum"}, display={"type": "bar"}))
     assert "ifNull(sum(cost), 0)" not in sql
+
+
+def test_breakdown_alias_does_not_shadow_filtered_column():
+    """Issue #3759: filtering and breaking down by the same field.
+
+    ClickHouse resolves a bare WHERE name to a SELECT alias first, so aliasing
+    the top-N fold as the breakdown field made the filter test the folded
+    value and dropped the 'other' bucket. The fold must use an internal
+    alias, with the public column name restored only in the outer projection.
+    """
+    sql, params = compile_(
+        make_spec(
+            filters=[{"field": "name", "op": "contains", "value": "tool-call"}],
+            metric={"measure": "count", "agg": "count"},
+            breakdown="name",
+            display={"type": "bar"},
+        )
+    )
+    assert "name ILIKE {f0:String}" in sql
+    assert params["f0"] == "%tool-call%"
+    assert "'other'), '') AS __breakdown" in sql
+    assert "AS name" not in sql.split("FROM (SELECT", 1)[-1].rsplit(") ORDER BY", 1)[0]
+    assert sql.startswith("SELECT __breakdown AS name, value FROM (")
