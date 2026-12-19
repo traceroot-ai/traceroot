@@ -142,6 +142,76 @@ def test_non_strict_scorer_ignores_unknown_keys():
     assert not hasattr(run.scorers[0], "unknown_scorer_field")
 
 
+@pytest.mark.parametrize("bad_value", [float("nan"), float("inf"), float("-inf")])
+def test_pydantic_rejects_non_finite_json_floats(bad_value: float):
+    """Zod's z.number() rejects NaN and +/-Infinity; JsonFloat/JsonNonNegativeFloat must match."""
+    with pytest.raises(ValidationError):
+        RegisterRunRequest.model_validate(
+            {
+                "evaluation_name": "x",
+                "dataset_id": "ds1",
+                "candidate_version": "v1",
+                "scorers": [{"name": "s", "version": "v1", "threshold": bad_value}],
+            }
+        )
+    with pytest.raises(ValidationError):
+        RegisterRunRequest.model_validate(
+            {
+                "evaluation_name": "x",
+                "dataset_id": "ds1",
+                "candidate_version": "v1",
+                "scorers": [
+                    {
+                        "name": "s",
+                        "version": "v1",
+                        "emitted_metrics": [{"name": "m", "threshold": bad_value}],
+                    }
+                ],
+            }
+        )
+    with pytest.raises(ValidationError):
+        UpsertResultRequest.model_validate(
+            {
+                "test_case_id": "tc1",
+                "input": "prompt",
+                "status": "passed",
+                "scores": [{"scorer_name": "s", "scorer_version": "1", "numeric_value": bad_value}],
+            }
+        )
+    with pytest.raises(ValidationError):
+        UpsertResultRequest.model_validate(
+            {
+                "test_case_id": "tc1",
+                "input": "prompt",
+                "status": "passed",
+                "cost": bad_value,
+            }
+        )
+
+
+def test_pydantic_preserves_multi_item_finite_scores_and_thresholds():
+    """Positive control: valid finite numeric scores and thresholds keep order and values."""
+    req = UpsertResultRequest.model_validate(
+        {
+            "test_case_id": "tc1",
+            "input": "prompt",
+            "status": "passed",
+            "cost": 0.0125,
+            "scores": [
+                {"scorer_name": "accuracy", "scorer_version": "1", "numeric_value": 0.95},
+                {"scorer_name": "delta", "scorer_version": "1", "numeric_value": -0.25},
+                {"scorer_name": "zero", "scorer_version": "1", "numeric_value": 0},
+            ],
+        }
+    )
+    assert req.cost == 0.0125
+    assert [(s.scorer_name, s.numeric_value) for s in req.scores] == [
+        ("accuracy", 0.95),
+        ("delta", -0.25),
+        ("zero", 0.0),
+    ]
+
+
 # --- Structural shapes -------------------------------------------------------
 #
 # Mirrors `contract-shape.ts`: both sides reduce a model to the same descriptor, so
