@@ -741,16 +741,31 @@ def get_span_kind(attrs: dict[str, Any], otel_kind: int | str | None) -> str:
     return SpanKind.SPAN
 
 
+def _first_identifier(attrs: dict[str, Any], keys: tuple[str, ...]) -> Any:
+    """First identifier that is set.
+
+    Missing and blank fall through to the next key. ``0`` and ``False`` do not:
+    an ``or`` chain treats them as missing, so an integer user id of 0 is stored
+    on no user, and a later key is read in its place.
+    """
+    for key in keys:
+        value = attrs.get(key)
+        if value is None or value == "":
+            continue
+        return value
+    return None
+
+
 def _extract_user_id(attrs: dict[str, Any]) -> str | None:
     """Extract user_id from span attributes, checking multiple keys."""
     return str_or_none(
-        attrs.get("traceroot.trace.user_id") or attrs.get("user.id") or attrs.get("session.user_id")
+        _first_identifier(attrs, ("traceroot.trace.user_id", "user.id", "session.user_id"))
     )
 
 
 def _extract_session_id(attrs: dict[str, Any]) -> str | None:
     """Extract session_id from span attributes, checking multiple keys."""
-    return str_or_none(attrs.get("traceroot.trace.session_id") or attrs.get("session.id"))
+    return str_or_none(_first_identifier(attrs, ("traceroot.trace.session_id", "session.id")))
 
 
 def _extract_error_type(otel_span: dict, span_is_error: bool) -> str:
