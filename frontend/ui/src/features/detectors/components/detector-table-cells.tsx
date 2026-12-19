@@ -1,5 +1,6 @@
 "use client";
 
+import { CopyButton } from "@/components/ui/copy-button";
 import { cn } from "@/lib/utils";
 
 /**
@@ -51,23 +52,42 @@ export function SummaryText({ summary }: { summary: string }) {
  * `onOpen` undefined means this id has nothing to open (a run with no
  * self-trace): the cell renders as plain text.
  */
-export function IdCell({ id, title, onOpen }: { id: string; title: string; onOpen?: () => void }) {
+export function IdCell({
+  id,
+  title,
+  copyTitle,
+  onOpen,
+}: {
+  id: string;
+  title: string;
+  copyTitle?: string;
+  onOpen?: () => void;
+}) {
   return (
-    <td className={cn(DETECTOR_TD, "max-w-[9rem] truncate text-muted-foreground")}>
-      {onOpen ? (
-        <button
-          type="button"
-          title={title}
-          onClick={onOpen}
-          className="block max-w-full truncate text-left text-muted-foreground transition-colors hover:text-foreground hover:underline"
-        >
-          {id}
-        </button>
-      ) : (
-        <span title={title} className="block max-w-full truncate text-muted-foreground">
-          {id}
-        </span>
-      )}
+    <td className={cn(DETECTOR_TD, "max-w-[9rem] text-muted-foreground")}>
+      <div className="flex min-w-0 items-center gap-1">
+        {onOpen ? (
+          <button
+            type="button"
+            title={title}
+            onClick={onOpen}
+            className="min-w-0 truncate text-left text-muted-foreground transition-colors hover:text-foreground hover:underline"
+          >
+            {id}
+          </button>
+        ) : (
+          <span title={title} className="min-w-0 truncate text-muted-foreground">
+            {id}
+          </span>
+        )}
+        {copyTitle && (
+          <CopyButton
+            value={id}
+            className="h-5 w-5 shrink-0 text-muted-foreground hover:text-foreground"
+            title={copyTitle}
+          />
+        )}
+      </div>
     </td>
   );
 }
