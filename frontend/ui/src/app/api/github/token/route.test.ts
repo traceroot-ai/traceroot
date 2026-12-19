@@ -254,14 +254,15 @@ describe("GET /api/github/token scoping", () => {
     });
   });
 
-  it("rejects a malformed repository name before minting", async () => {
-    verifyInternalSecretMock.mockReturnValue(true);
-    const res = await GET(
-      makeRequest({ workspaceIdHeader: "ws_1", internalSecret: true, repo: "acme/a b" }),
-    );
-    expect(res.status).toBe(400);
-    expect(getInstallationTokenMock).not.toHaveBeenCalled();
-  });
+  it.each(["acme/a b", "acme/foo/bar", "acme/.", "acme/..", "acme/"])(
+    "rejects a malformed repository name (%s) before minting",
+    async (repo) => {
+      verifyInternalSecretMock.mockReturnValue(true);
+      const res = await GET(makeRequest({ workspaceIdHeader: "ws_1", internalSecret: true, repo }));
+      expect(res.status).toBe(400);
+      expect(getInstallationTokenMock).not.toHaveBeenCalled();
+    },
+  );
 
   it("does not scope a token minted for a signed-in member", async () => {
     verifyInternalSecretMock.mockReturnValue(false);

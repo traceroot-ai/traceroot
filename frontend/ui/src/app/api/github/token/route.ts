@@ -90,8 +90,16 @@ async function handleGET(request: NextRequest) {
     if (isInternal) {
       scope = { permissions: { ...AGENT_PERMISSIONS } };
       if (repo) {
-        const repoName = repo.split("/")[1];
-        if (!repoName || !REPO_NAME_RE.test(repoName)) {
+        const parts = repo.split("/");
+        const [owner, repoName] = parts;
+        if (
+          parts.length !== 2 ||
+          !owner ||
+          !repoName ||
+          repoName === "." ||
+          repoName === ".." ||
+          !REPO_NAME_RE.test(repoName)
+        ) {
           return NextResponse.json({ error: "Invalid repo" }, { status: 400 });
         }
         scope.repositories = [repoName];
