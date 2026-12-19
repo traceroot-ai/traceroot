@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   MAX_INTERVAL_HOURS,
   loopScheduleSchema,
+  scheduleToColumns,
   type LoopSchedule,
   type LoopScheduleInput,
 } from "@traceroot/core/loops/pure";
@@ -15,7 +16,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { FieldLabel, SectionBox } from "@/features/dashboards/components/SectionBox";
-import { describeNextRun, hourLabel, weekdayName } from "../loop-display";
+import { describeNextRun, formatInZone, hourLabel, weekdayName } from "../loop-display";
 
 /** What the section edits: every field is kept while the kind changes, so flipping back loses nothing. */
 export interface ScheduleDraft {
@@ -79,6 +80,29 @@ export function scheduleProblem(draft: ScheduleDraft): string | null {
   return checkSchedule(draft).problem;
 }
 
+/** Whether a draft still spells `stored`, so saving it leaves the schedule, and its next run, alone. */
+export function draftKeepsSchedule(draft: ScheduleDraft, stored: LoopSchedule): boolean {
+  const { schedule } = checkSchedule(draft);
+  if (schedule === null) return false;
+  const edited = scheduleToColumns(schedule);
+  const saved = scheduleToColumns(stored);
+  return (
+    edited.scheduleKind === saved.scheduleKind &&
+    edited.intervalHours === saved.intervalHours &&
+    edited.weekday === saved.weekday &&
+    edited.hour === saved.hour &&
+    edited.timezone === saved.timezone
+  );
+}
+
+/** The run the section announces: the one already scheduled, else the first after `at`. */
+function nextRunText(schedule: LoopSchedule, scheduled: Date | null, at: Date | null) {
+  if (scheduled) {
+    return formatInZone(scheduled, schedule.kind === "interval" ? null : schedule.timezone);
+  }
+  return at ? describeNextRun(schedule, at) : null;
+}
+
 const INTERVAL_CHOICES = [1, 2, 3, 4, 6, 8, 12, MAX_INTERVAL_HOURS];
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
 const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7];
@@ -98,13 +122,19 @@ interface ScheduleSectionProps {
   now?: Date;
   /** The loop is paused: the next run comes only once it is resumed. */
   paused?: boolean;
+  /**
+   * The run already scheduled, for an active loop whose draft still matches its
+   * saved schedule: saving leaves it alone, so it is shown as it is rather than
+   * counted from now.
+   */
+  nextRunAt?: string | null;
 }
 
 /**
  * When the loop runs: every N hours, daily or weekly at an hour in a zone,
  * with the next run shown in that zone so the choice is checkable at a glance.
  */
-export function ScheduleSection({ value, onChange, now, paused }: ScheduleSectionProps) {
+export function ScheduleSection({ value, onChange, now, paused, nextRunAt }: ScheduleSectionProps) {
   const set = (patch: Partial<ScheduleDraft>) => onChange({ ...value, ...patch });
   // Radix Select inside a form can report "" while its value changes during
   // hydration; taking it would clear the zone (and crash the list) or zero the hour.
@@ -118,7 +148,8 @@ export function ScheduleSection({ value, onChange, now, paused }: ScheduleSectio
   const [mountedAt, setMountedAt] = useState<Date | null>(null);
   useEffect(() => setMountedAt(new Date()), []);
   const at = now ?? mountedAt;
-  const next = schedule && at ? describeNextRun(schedule, at) : null;
+  const scheduled = nextRunAt ? new Date(nextRunAt) : null;
+  const next = schedule ? nextRunText(schedule, scheduled, at) : null;
 
   const field = (label: string, control: React.ReactNode, width = "w-36") => (
     <div className={width}>
@@ -228,7 +259,7 @@ export function ScheduleSection({ value, onChange, now, paused }: ScheduleSectio
             <>
               {paused ? "Next run once resumed:" : "Next run:"}{" "}
               <span className="text-foreground">{next}</span>
-              {value.kind === "interval" ? " (counted from now)" : ""}
+              {value.kind === "interval" && !scheduled ? " (counted from now)" : ""}
             </>
           )}
         </p>
