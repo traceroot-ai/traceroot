@@ -54,4 +54,41 @@ describe("createDownloadSessionTool", () => {
       expect(executor.writeFile).not.toHaveBeenCalled();
     },
   );
+
+  it("sanitizes traversal sequences in sessionId before writing sandbox files", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ traces: [] }),
+    });
+    // Return one trace so session.json and trace files are both written.
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ traces: [{ trace_id: "../../etc/passwd" }] }),
+    });
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ name: "demo", spans: [] }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const tool = createDownloadSessionTool("proj-1", "user-1", executor);
+    await tool.execute("call-1", { label: "session", sessionId: "../../tmp/evil" });
+
+    const encodedSession = encodeURIComponent("../../tmp/evil");
+    const encodedTrace = encodeURIComponent("../../etc/passwd");
+    const writtenPaths = (executor.writeFile as ReturnType<typeof vi.fn>).mock.calls.map(
+      (call) => call[0] as string,
+    );
+    expect(writtenPaths).toEqual(
+      expect.arrayContaining([
+        `/workspace/sessions/${encodedSession}/session.json`,
+        `/workspace/sessions/${encodedSession}/traces/${encodedTrace}_demo/trace.jsonl`,
+        `/workspace/sessions/${encodedSession}/traces/${encodedTrace}_demo/tree.json`,
+        `/workspace/sessions/${encodedSession}/traces/${encodedTrace}_demo/spans.jsonl`,
+      ]),
+    );
+    for (const filePath of writtenPaths) {
+      expect(filePath.split("/")).not.toContain("..");
+    }
+  });
 });
