@@ -843,11 +843,52 @@ fi
       );
       const rejected = expect(executor.writeFile("file", "x")).rejects.toThrow(/expired/);
       await vi.advanceTimersByTimeAsync(1);
-      await executor.destroy();
+      let destroyed = false;
+      const destroy = executor.destroy().then(() => {
+        destroyed = true;
+      });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(destroyed).toBe(false);
       await vi.advanceTimersByTimeAsync(5_000);
+      await destroy;
       await rejected;
       expect(mockV2.delete).toHaveBeenCalledTimes(1);
     });
+
+    it.each([false, true])(
+      "joins a stopped handle's pending deletion during destroy (replacement: %s)",
+      async (replace) => {
+        vi.useFakeTimers();
+        const executor = new DaytonaV2Executor();
+        await executor.init();
+        let finish!: () => void;
+        mockV2.delete.mockReturnValueOnce(
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+        );
+        mockSandbox.fs.writeText.mockRejectedValueOnce(
+          new SandboxNotRunningError("stopped", { code: "SANDBOX_NOT_RUNNING", statusCode: 409 }),
+        );
+        const write = expect(executor.writeFile("file", "x")).rejects.toThrow(/expired/);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(mockV2.delete).toHaveBeenCalledTimes(1);
+        if (replace) {
+          mockV2.create.mockResolvedValueOnce({ ...mockSandbox, id: "replacement" });
+          await executor.init();
+        }
+        let destroyed = false;
+        const destruction = executor.destroy().then(() => {
+          destroyed = true;
+        });
+        await vi.advanceTimersByTimeAsync(1);
+        expect(destroyed).toBe(false);
+        finish();
+        await Promise.all([write, destruction]);
+        expect(destroyed).toBe(true);
+        expect(mockV2.delete).toHaveBeenCalledTimes(replace ? 2 : 1);
+      },
+    );
 
     it("does not request deletion for a confirmed missing sandbox", async () => {
       const executor = new DaytonaV2Executor();

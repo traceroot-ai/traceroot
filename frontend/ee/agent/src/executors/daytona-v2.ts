@@ -127,6 +127,7 @@ export class DaytonaV2Executor implements Executor {
   private api: ReturnType<typeof v2> | null = null;
   private readonly lifetime = new AbortController();
   private readonly deletions = new WeakMap<Sandbox, Promise<void>>();
+  private readonly pendingDeletions = new Set<Promise<void>>();
 
   constructor(private readonly options: { sessionId?: string } = {}) {}
 
@@ -421,11 +422,16 @@ export class DaytonaV2Executor implements Executor {
     this.lifetime.abort(new Error("Sandbox executor was destroyed"));
     const sandbox = this.sandbox;
     this.sandbox = null;
+    const deletion = sandbox ? this.deleteSandbox(sandbox) : Promise.resolve();
     this.destroying = within(
-      Promise.all([
-        sandbox ? this.deleteSandbox(sandbox) : Promise.resolve(),
-        this.starting?.catch(() => {}),
-      ]),
+      (async () => {
+        await Promise.all([deletion, this.starting?.catch(() => {})]);
+        // A failed call may have discarded its handle before destroy started.
+        // Join those deletions too, before the shared client is closed.
+        while (this.pendingDeletions.size > 0) {
+          await Promise.all([...this.pendingDeletions]);
+        }
+      })(),
       CLEANUP_SECONDS * 2,
     ).then(
       () => {},
@@ -444,8 +450,9 @@ export class DaytonaV2Executor implements Executor {
     console.log(`[DaytonaV2Executor] Deleting sandbox ${sandbox.id}`);
     // Keep the captured API: a late create must never reopen the shared client
     // after agent shutdown has closed it.
+    const api = this.api!;
     const deletion = within(
-      this.api!.delete(sandbox, { timeoutSeconds: CLEANUP_SECONDS }),
+      Promise.resolve().then(() => api.delete(sandbox, { timeoutSeconds: CLEANUP_SECONDS })),
       CLEANUP_SECONDS,
     ).catch(() => {
       console.warn(
@@ -453,6 +460,8 @@ export class DaytonaV2Executor implements Executor {
       );
     });
     this.deletions.set(sandbox, deletion);
+    this.pendingDeletions.add(deletion);
+    void deletion.finally(() => this.pendingDeletions.delete(deletion)).catch(() => {});
     return deletion;
   }
 
