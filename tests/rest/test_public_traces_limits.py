@@ -238,7 +238,7 @@ class TestRequestSizeLimit:
         response = client.post(INGEST_URL, content=b"x" * REQUEST_CAP, headers=PROTOBUF)
         assert response.status_code == 200
         assert _staged_body(s3) == b"x" * REQUEST_CAP
-        task.delay.assert_called_once()
+        task.apply_async.assert_called_once()
 
     def test_body_over_the_cap_is_413(self, ingest):
         client, s3, task = ingest
@@ -246,7 +246,7 @@ class TestRequestSizeLimit:
         assert response.status_code == 413
         assert response.json()["detail"] == f"Request body exceeds {REQUEST_CAP} bytes"
         s3.upload_bytes.assert_not_called()
-        task.delay.assert_not_called()
+        task.apply_async.assert_not_called()
 
     def test_chunked_body_over_the_cap_is_413(self, ingest):
         """A chunked body has no Content-Length; the running count still stops it."""
@@ -297,7 +297,7 @@ class TestUnzippedSizeLimit:
             f"Decompressed request body exceeds {UNZIPPED_CAP} bytes"
         )
         s3.upload_bytes.assert_not_called()
-        task.delay.assert_not_called()
+        task.apply_async.assert_not_called()
 
     def test_invalid_gzip_is_still_400(self, ingest):
         client, s3, _ = ingest

@@ -213,12 +213,12 @@ class TestApiQueuesTheReceiveTime:
         after = datetime.now(UTC)
 
         assert response.status_code == 200
-        received_at = task.delay.call_args.kwargs["received_at"]
+        received_at = task.apply_async.call_args.kwargs["kwargs"]["received_at"]
         parsed = datetime.fromisoformat(received_at)
         assert parsed.utcoffset().total_seconds() == 0
         assert before <= parsed <= after
         # The S3 key is partitioned by the same instant.
-        key = task.delay.call_args.kwargs["s3_key"]
+        key = task.apply_async.call_args.kwargs["kwargs"]["s3_key"]
         assert key.split("/")[3:7] == [
             f"{parsed.year}",
             f"{parsed.month:02d}",
@@ -234,7 +234,7 @@ class TestApiQueuesTheReceiveTime:
             content=b"protobuf",
             headers={"Content-Type": "application/x-protobuf"},
         )
-        received_at = task.delay.call_args.kwargs["received_at"]
+        received_at = task.apply_async.call_args.kwargs["kwargs"]["received_at"]
 
         ingest([_child("payload")], received_at=received_at)
 
