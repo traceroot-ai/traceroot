@@ -67,7 +67,7 @@ function makeRequest({
 
   const params = new URLSearchParams();
   if (workspaceIdQuery) params.set("workspaceId", workspaceIdQuery);
-  if (repo) params.set("repo", repo);
+  if (repo !== null) params.set("repo", repo);
 
   return {
     headers: { get: (k: string) => headers[k] ?? null },
@@ -254,8 +254,8 @@ describe("GET /api/github/token scoping", () => {
     });
   });
 
-  it.each(["acme/a b", "acme/foo/bar", "acme/.", "acme/..", "acme/"])(
-    "rejects a malformed repository name (%s) before minting",
+  it.each(["acme/a b", "acme/foo/bar", "acme/.", "acme/..", "acme/", "/api", "", "unknown/a b"])(
+    "rejects a malformed repository name (%j) before minting",
     async (repo) => {
       verifyInternalSecretMock.mockReturnValue(true);
       const res = await GET(makeRequest({ workspaceIdHeader: "ws_1", internalSecret: true, repo }));
