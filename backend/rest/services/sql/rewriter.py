@@ -53,7 +53,7 @@ import sqlglot.expressions as exp
 from sqlglot.optimizer.scope import Scope, build_scope
 
 from rest.services.sql.errors import SqlValidationError
-from rest.services.sql.schema import PUBLIC_TABLES, TABLE_VIEW_MAP, column_names
+from rest.services.sql.schema import PUBLIC_TABLES, TABLE_VIEW_MAP
 from rest.services.sql.validator import (
     is_blocked_function,
     validate,
@@ -434,7 +434,9 @@ def _extract_time_bounds(
     # Refusing costs a caller one rewrite and says what to write instead. The
     # message names the rule this loop enforces rather than the mistake it would
     # otherwise have to guess at.
-    for node in where.walk():
+    for node in where.walk(
+        prune=lambda node: isinstance(node, (exp.Select, exp.Subquery, exp.Union))
+    ):
         if _is_time_column(node, column, aliases, qualified) and id(node) not in consumed:
             raise SqlValidationError(
                 "Query filters on a time column in a form that cannot be scoped. A filter "
@@ -524,19 +526,50 @@ def _ordered_source_nodes(node: exp.Expression) -> list[exp.Expression]:
     return []
 
 
-def _source_outputs_column(
-    source: exp.Table | Scope, target: str, visited: set[int] | None = None
-) -> bool:
-    """True if *source* exposes a column named *target* (exact, case-sensitive match)."""
+def _source_output_names(source: exp.Table | Scope, visited: set[int]) -> tuple[list[str], bool]:
+    """Return ``(column_names, has_dynamic_columns)`` exposed by *source* in order."""
     if isinstance(source, exp.Table):
         if isinstance(source.this, exp.Identifier) and source.name.lower() in PUBLIC_TABLES:
-            return target in column_names(source.name.lower())
-        return False
+            return [col.name for col in PUBLIC_TABLES[source.name.lower()].columns], False
+        return [], False
 
-    seen = visited if visited is not None else set()
-    if id(source) in seen:
-        return False
-    seen.add(id(source))
+    if id(source) in visited:
+        return [], False
+    visited.add(id(source))
+
+    expr = source.expression
+    while isinstance(expr, exp.Union):
+        expr = expr.this
+    if not isinstance(expr, exp.Select):
+        return [], False
+
+    cols: list[str] = []
+    dynamic = False
+    for proj in expr.expressions:
+        if isinstance(proj, exp.Alias):
+            cols.append(proj.alias)
+        elif isinstance(proj, exp.Columns):
+            dynamic = True
+        elif isinstance(proj, exp.Star):
+            excluded = {col.name for col in (proj.args.get("except") or [])}
+            for src in source.sources.values():
+                src_cols, src_dynamic = _source_output_names(src, visited)
+                cols.extend(name for name in src_cols if name not in excluded)
+                dynamic = dynamic or src_dynamic
+        elif isinstance(proj, exp.Column) and isinstance(proj.this, exp.Star):
+            excluded = {col.name for col in (proj.this.args.get("except") or [])}
+            qualifier = proj.table.lower()
+            candidates = (
+                [source.sources[qualifier]]
+                if qualifier in source.sources
+                else list(source.sources.values())
+            )
+            for src in candidates:
+                src_cols, src_dynamic = _source_output_names(src, visited)
+                cols.extend(name for name in src_cols if name not in excluded)
+                dynamic = dynamic or src_dynamic
+        else:
+            cols.append(proj.alias_or_name)
 
     parent = source.expression.parent
     if isinstance(parent, (exp.CTE, exp.Subquery)):
@@ -544,51 +577,30 @@ def _source_outputs_column(
         if isinstance(alias, exp.TableAlias):
             col_aliases = alias.args.get("columns")
             if col_aliases:
-                return any(col.name == target for col in col_aliases)
+                for idx, col in enumerate(col_aliases):
+                    if idx < len(cols):
+                        cols[idx] = col.name
+                    else:
+                        cols.append(col.name)
 
-    expr = source.expression
-    while isinstance(expr, exp.Union):
-        expr = expr.this
-    if not isinstance(expr, exp.Select):
-        return False
+    return cols, dynamic
 
-    for proj in expr.expressions:
-        if isinstance(proj, exp.Alias):
-            if proj.alias == target:
-                return True
-        elif isinstance(proj, exp.Columns):
-            return True
-        elif isinstance(proj, exp.Star):
-            excluded = {col.name for col in (proj.args.get("except") or [])}
-            if target not in excluded and any(
-                _source_outputs_column(src, target, seen) for src in source.sources.values()
-            ):
-                return True
-        elif isinstance(proj, exp.Column):
-            if isinstance(proj.this, exp.Star):
-                excluded = {col.name for col in (proj.this.args.get("except") or [])}
-                if target in excluded:
-                    continue
-                qualifier = proj.table.lower()
-                candidates = (
-                    [source.sources[qualifier]]
-                    if qualifier in source.sources
-                    else list(source.sources.values())
-                )
-                if any(_source_outputs_column(src, target, seen) for src in candidates):
-                    return True
-            elif proj.name == target:
-                return True
-    return False
+
+def _source_outputs_column(source: exp.Table | Scope, target: str) -> bool:
+    """True if *source* exposes a column named *target* (exact, case-sensitive match)."""
+    cols, dynamic = _source_output_names(source, set())
+    return dynamic or target in cols
 
 
 def _has_bare_time_column(where: exp.Expression | None, column: str) -> bool:
-    """True if *where* references *column* without a table qualifier."""
+    """True if *where* references *column* without a table qualifier in this scope."""
     if where is None:
         return False
     return any(
         isinstance(node, exp.Column) and node.name.lower() == column and not node.table
-        for node in where.walk()
+        for node in where.walk(
+            prune=lambda node: isinstance(node, (exp.Select, exp.Subquery, exp.Union))
+        )
     )
 
 
@@ -598,9 +610,11 @@ def _has_left_shadowing_source(scope: Scope, target_source: exp.Table, column: s
     if not isinstance(select, exp.Expression):
         return False
     from_clause = select.args.get("from")
-    ordered: list[exp.Expression] = (
-        _ordered_source_nodes(from_clause.this) if isinstance(from_clause, exp.From) else []
-    )
+    ordered: list[exp.Expression] = []
+    if isinstance(from_clause, exp.From):
+        ordered.extend(_ordered_source_nodes(from_clause.this))
+        for item in from_clause.expressions:
+            ordered.extend(_ordered_source_nodes(item))
     for join in select.args.get("joins") or []:
         ordered.extend(_ordered_source_nodes(join.this))
 

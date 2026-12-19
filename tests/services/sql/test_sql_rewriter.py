@@ -1786,6 +1786,21 @@ class TestLeftSourceBareTimeColumn:
                 " WHERE span_start_time >= '2026-09-01'",
             ),
             (
+                "derived table partial column alias list",
+                "SELECT p.name FROM"
+                " (SELECT parent_span_id, span_start_time FROM spans)"
+                " AS c(parent_span_id)"
+                " JOIN spans AS p ON p.span_id = c.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
+                "comma-separated from sources",
+                "SELECT p.name FROM (SELECT parent_span_id FROM spans) AS a,"
+                " (SELECT parent_span_id, span_start_time FROM spans) AS c,"
+                " spans AS p"
+                " WHERE p.span_id = c.parent_span_id AND span_start_time >= '2026-09-01'",
+            ),
+            (
                 "derived table first union arm",
                 "SELECT p.name FROM"
                 " (SELECT parent_span_id, span_start_time FROM spans"
@@ -1905,6 +1920,17 @@ class TestLeftSourceBareTimeColumn:
             "SELECT p.name FROM (SELECT parent_span_id, span_start_time FROM spans) AS c"
             " JOIN spans AS p ON p.span_id = c.parent_span_id"
             " WHERE c.span_start_time >= '2026-09-01'",
+            PID,
+        )
+        p_calls = [args for _, alias, args in _view_calls(rendered) if alias == "p"]
+        assert len(p_calls) == 1
+        assert "'1900-01-01 00:00:00.000'" in p_calls[0]["start_time"].sql(dialect="clickhouse")
+
+    def test_bare_time_filter_inside_nested_subquery_does_not_refuse_outer_query(self) -> None:
+        rendered, _ = scope_and_render(
+            "SELECT p.name FROM (SELECT parent_span_id, span_start_time FROM spans) AS c"
+            " JOIN spans AS p ON p.span_id = c.parent_span_id"
+            " WHERE p.span_id IN (SELECT span_id FROM spans WHERE span_start_time >= '2026-09-01')",
             PID,
         )
         p_calls = [args for _, alias, args in _view_calls(rendered) if alias == "p"]
