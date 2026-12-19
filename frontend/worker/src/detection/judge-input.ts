@@ -3,7 +3,8 @@
  * plain text an LLM detector judge reads.
  *
  * Step 1 slims every span: only the columns that describe what happened are
- * kept, metadata values that repeat the span's input or output are dropped
+ * kept, traceroot's bookkeeping metadata keys are left out, metadata values
+ * that repeat the span's input or output are dropped
  * (as are the Vercel AI SDK copies under known keys, unless the column they
  * copy is empty: then the copy stands in for it), and long metadata values
  * keep only their head and tail. A span whose input or output is the same text
@@ -18,7 +19,7 @@
  * the system prompt explains.
  */
 
-import { parseJsonString } from "./jev-state.js";
+import { BOOKKEEPING_METADATA_KEYS, parseJsonString, spanNumbers } from "./jev-state.js";
 import type { JsonValue } from "./typesafe-client.js";
 
 /** Same hard cap the judge input had as raw JSONL. */
@@ -281,7 +282,7 @@ function buildBlock(
           })
         : undefined;
     for (const [key, raw] of Object.entries(metadata)) {
-      if (raw === null || raw === "") continue;
+      if (raw === null || raw === "" || BOOKKEEPING_METADATA_KEYS.has(key)) continue;
       const value = parseDeep(raw);
       const copyOf = SDK_COPY_KEYS.get(key);
       // A copy whose column is empty stands in for it: kept whole, and shortened like it.
@@ -374,10 +375,7 @@ function buildBlocks(
   rows: Record<string, unknown>[],
   counters: { droppedMetadataValues: number },
 ): { blocks: SpanBlock[]; collapsedFields: number } {
-  const indexById = new Map<string, number>();
-  rows.forEach((row, i) => {
-    if (typeof row.span_id === "string") indexById.set(row.span_id, i + 1);
-  });
+  const indexById = spanNumbers(rows);
   const blocks: SpanBlock[] = [];
   const texts: SideTexts[] = [];
   for (let i = 0; i < rows.length; i++) {
