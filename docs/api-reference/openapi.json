@@ -760,8 +760,7 @@
           },
           "channels": {
             "$ref": "#/components/schemas/AlertChannels",
-            "description": "Delivery channels; omitted on create uses Slack only",
-            "title": "Channels"
+            "description": "Delivery channels; omitted on create uses Slack only"
           },
           "filters": {
             "description": "Row predicates the measure is evaluated over",
@@ -7466,8 +7465,7 @@
           },
           "channels": {
             "$ref": "#/components/schemas/AlertChannels",
-            "description": "Replace the alert's delivery channels",
-            "title": "Channels"
+            "description": "Replace the alert's delivery channels"
           },
           "filters": {
             "description": "Row predicates the measure is evaluated over",
@@ -7501,8 +7499,7 @@
             "type": "string"
           },
           "renotify": {
-            "$ref": "#/components/schemas/AlertRenotifyRequest",
-            "title": "Renotify"
+            "$ref": "#/components/schemas/AlertRenotifyRequest"
           },
           "threshold": {
             "title": "Threshold",
@@ -7804,8 +7801,7 @@
             "title": "Provider"
           },
           "schedule": {
-            "$ref": "#/components/schemas/LoopScheduleRequest",
-            "title": "Schedule"
+            "$ref": "#/components/schemas/LoopScheduleRequest"
           },
           "source": {
             "anyOf": [
