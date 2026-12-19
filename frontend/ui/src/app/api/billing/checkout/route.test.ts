@@ -226,6 +226,28 @@ describe("POST /api/billing/checkout — session", () => {
     expect(checkoutCreateMock).not.toHaveBeenCalled();
   });
 
+  it("rejects missing or non-string workspaceId before querying Prisma", async () => {
+    const missing = await POST(makeRequest({ plan: "pro" }));
+    expect(missing.status).toBe(400);
+
+    const blank = await POST(makeRequest({ workspaceId: "   ", plan: "pro" }));
+    expect(blank.status).toBe(400);
+
+    expect(workspaceFindFirstMock).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 on invalid JSON or non-object body", async () => {
+    const badJson = await POST({
+      json: async () => {
+        throw new SyntaxError("bad json");
+      },
+    } as unknown as Parameters<typeof POST>[0]);
+    expect(badJson.status).toBe(400);
+
+    const nullBody = await POST(makeRequest(null));
+    expect(nullBody.status).toBe(400);
+  });
+
   it("returns 500 when Stripe fails", async () => {
     checkoutCreateMock.mockRejectedValue(new Error("boom"));
     const res = await POST(makeRequest({ workspaceId: "ws-1", plan: "pro" }));
