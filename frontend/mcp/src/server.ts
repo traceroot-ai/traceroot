@@ -12,7 +12,13 @@ import {
   type McpTool,
   type ToMcpToolOptions,
 } from "./tool.js";
-import { LIST_TRACES_DEFAULT_LIMIT, dropFields, withholdTraceContent } from "./trace-content.js";
+import {
+  LIST_TRACES_DEFAULT_LIMIT,
+  dropFields,
+  keepFailingSpans,
+  traceNarrowing,
+  withholdTraceContent,
+} from "./trace-content.js";
 import { sdkValidator } from "./validate.js";
 
 const GET_TRACE_NOTE =
@@ -104,6 +110,8 @@ const TOOL_OPTIONS: Readonly<Partial<Record<ExposedTool, ToolShaping>>> = {
   },
   get_trace: {
     transformResult: withholdTraceContent,
+    narrowing: traceNarrowing,
+    keepWhenFitting: keepFailingSpans,
     describe: (description) => description + GET_TRACE_NOTE,
   },
 };
