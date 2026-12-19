@@ -77,6 +77,8 @@ export const NORMALISE = {
   "mcp-compact-list": ["data[].input", "data[].output", "data[].metadata_map"],
   // Likewise for the traces of one session.
   "mcp-compact-session": ["traces[].input", "traces[].output", "traces[].metadata"],
+  // Likewise for list_sessions rows.
+  "mcp-compact-sessions": ["data[].input", "data[].output"],
 } as const;
 
 const window = (w: Window) => ({ start_time: w.start, end_time: w.end });
@@ -111,6 +113,7 @@ export const CASES: ParityCase[] = [
     tool: "list_sessions",
     args: () => ({ limit: 5 }),
     baseline: { http: () => ({ method: "GET", path: "/sessions", query: { limit: "5" } }) },
+    normaliseBaseline: ["mcp-compact-sessions"],
   },
   {
     label: "get_session",
