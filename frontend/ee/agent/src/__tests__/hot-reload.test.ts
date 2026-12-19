@@ -47,6 +47,34 @@ afterEach(() => {
 });
 
 describe("closePreviousListener", () => {
+  it("drains the previous generation's private workers once before closing its listener", async () => {
+    const events: string[] = [];
+    rememberCleanup(async () => {
+      events.push("private workers");
+      events.push("sessions");
+    });
+    rememberListener({
+      close(callback) {
+        events.push("listener");
+        callback?.();
+      },
+    });
+    await closePreviousListener();
+    await closePreviousListener();
+    expect(events).toEqual(["private workers", "sessions", "listener"]);
+  });
+
+  it("continues draining sessions after stopping the consumer rejects", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const destroy = vi.fn(async () => {});
+    rememberLoopConsumer(async () => {
+      throw new Error("consumer failed");
+    });
+    rememberExecutors({ destroyAll: destroy });
+    await closePreviousListener();
+    expect(destroy).toHaveBeenCalledTimes(1);
+  });
+
   it("stops the previous Loop consumer once", async () => {
     const stop = vi.fn().mockResolvedValue(undefined);
     rememberLoopConsumer(stop);

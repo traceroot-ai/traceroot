@@ -54,6 +54,7 @@ import {
   markSessionDeleted,
 } from "./executors/deleted-session-fence.js";
 import { createTools } from "./tools/index.js";
+import { closeCloneWorkers } from "./tools/isolated-clone.js";
 import {
   closePreviousListener,
   registerSignalHandlers,
@@ -301,6 +302,8 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
     workspaceId: ownedSession.workspaceId,
     agentSessionId: sessionId,
     executor,
+    createCloneExecutor: () =>
+      createExecutor({ sessionId: `clone-${randomUUID()}`, ownerId: INSTANCE_ID }),
     window,
   });
 
@@ -425,6 +428,7 @@ let stopLoopConsumer: () => Promise<void> = async () => undefined;
 const cleanupSandboxes = createCleanup(
   {
     consumer: () => stopLoopConsumer(),
+    clones: closeCloneWorkers,
     sessions: () => sessionExecutors.destroyAll(),
   },
   { daytona: closeDaytonaV2Client },
