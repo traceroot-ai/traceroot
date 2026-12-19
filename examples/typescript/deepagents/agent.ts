@@ -28,7 +28,8 @@ import { ChatAnthropic } from '@langchain/anthropic';
 import { HumanMessage } from '@langchain/core/messages';
 
 // ── LLM ──────────────────────────────────────────────────────────────────────
-const llm = new ChatAnthropic({ model: 'claude-sonnet-4-20250514', temperature: 0 });
+// Claude 5.5 rejects non-default temperature overrides (returns 400).
+const llm = new ChatAnthropic({ model: 'claude-sonnet-5-5' });
 
 // ── Search tool ───────────────────────────────────────────────────────────────
 async function runSearch(query: string): Promise<string> {
@@ -95,6 +96,27 @@ const supervisor = createDeepAgent({
 // ── Demo ──────────────────────────────────────────────────────────────────────
 const DEMO_QUERY = 'What are the latest developments in AI agent frameworks in 2025?';
 
+function extractText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((block) => {
+        if (typeof block === 'string') return block;
+        if (
+          typeof block === 'object' &&
+          block !== null &&
+          (block as { type?: unknown }).type === 'text' &&
+          typeof (block as { text?: unknown }).text === 'string'
+        ) {
+          return (block as { text: string }).text;
+        }
+        return '';
+      })
+      .join('');
+  }
+  return String(content ?? '');
+}
+
 async function main() {
   try {
     await usingAttributes(
@@ -113,7 +135,7 @@ async function main() {
 
           const messages = result.messages ?? [];
           const lastMsg = messages[messages.length - 1];
-          const output = lastMsg?.content ?? result;
+          const output = lastMsg ? extractText(lastMsg.content) : JSON.stringify(result);
           console.log('\n[Supervisor output]\n' + output);
 
           if (existsSync('final_report.md')) {

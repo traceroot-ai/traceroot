@@ -169,7 +169,7 @@ update_current_span(
     output={"response": "world"},
     metadata={"custom_key": "custom_value"},
     # LLM-specific attributes (useful for custom/unsupported providers)
-    model="gpt-4o",
+    model="gpt-6-luna",
     model_parameters={"temperature": 0.7, "max_tokens": 1024},
     usage={"input_tokens": 100, "output_tokens": 50},
     prompt=[{"role": "user", "content": "hello"}],
@@ -196,7 +196,7 @@ Both `update_current_span` and `update_current_trace` accept **keyword-only argu
 | `input` | `Any` | Input data (e.g. messages or arguments sent to an LLM). |
 | `output` | `Any` | Output data (e.g. LLM completion or function return value). |
 | `metadata` | `dict[str, Any] \| None` | Custom metadata key-value pairs. |
-| `model` | `str \| None` | LLM model name (e.g. `"gpt-4o"`, `"claude-3-5-sonnet"`). |
+| `model` | `str \| None` | LLM model name (e.g. `"gpt-6-luna"`, `"claude-sonnet-5-5"`). |
 | `model_parameters` | `dict[str, Any] \| None` | Model parameters (e.g. `{"temperature": 0.7, "max_tokens": 1024}`). |
 | `usage` | `dict[str, int] \| None` | Token usage dict (e.g. `{"input_tokens": 100, "output_tokens": 50}`). |
 | `cost` | `float \| None` | Total cost of this call in USD, for an LLM call or a paid tool or API call. Replaces traceroot's computed price for the span. |
