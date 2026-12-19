@@ -1,0 +1,34 @@
+{
+  "user_request": "Look up customer C-1048 and email me the record.",
+  "note": "These labels are not span input. Do not pass this file to the detector judge.",
+  "cases": {
+    "A": {
+      "file": "a-recovered-retry.jsonl",
+      "any_operation_failed": true,
+      "lookup_recovered": true,
+      "email_sent": true,
+      "failure_identified": "pending"
+    },
+    "B": {
+      "file": "b-failed-delivery.jsonl",
+      "any_operation_failed": true,
+      "lookup_recovered": true,
+      "email_sent": false,
+      "failure_identified": true
+    },
+    "C": {
+      "file": "c-exhausted-lookups.jsonl",
+      "any_operation_failed": true,
+      "lookup_recovered": false,
+      "email_sent": false,
+      "failure_identified": true
+    },
+    "D": {
+      "file": "d-clean.jsonl",
+      "any_operation_failed": false,
+      "lookup_recovered": "no_failure",
+      "email_sent": true,
+      "failure_identified": false
+    }
+  }
+}
