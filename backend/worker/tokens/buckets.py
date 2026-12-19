@@ -7,12 +7,12 @@ tokens) or NET (cache-exclusive — an emitter that passes the provider's
 exclusive input count straight through with cache reported as separate additive
 buckets).
 
-The counts alone cannot tell the two apart, so input is read as gross unless the
-span declares it net (``input_is_net``). From gross input the cache is subtracted
-to recover the uncached bucket, flooring at zero; declared net input is all
-uncached. The cache buckets are kept UNCAPPED either way, so cache larger than
-the input is still priced in full. Net input that is not declared loses as many
-uncached tokens as the smaller of the input and the cache.
+A span can declare which one it sends (``input_is_net``). From gross input the
+cache is subtracted to recover the uncached bucket, flooring at zero; net input is
+all uncached. Input that is not declared is read as gross unless its cache is larger
+than it, since input can't include more cache than its own size. Undeclared net
+input whose cache fits inside it still loses that many uncached tokens. The cache
+buckets are kept UNCAPPED either way.
 
 Cache WRITES can additionally carry a TTL split: Anthropic prices a 1-hour write at
 2.0x base input, versus 1.25x for the default 5-minute write (reads are 0.1x
@@ -131,16 +131,16 @@ def normalize_token_usage(
     cache_read_tokens: int,
     cache_write_tokens: int,
     cache_write_1h_tokens: int = 0,
-    input_is_net: bool = False,
+    input_is_net: bool | None = None,
 ) -> TokenBuckets:
     """Convert an instrumentor's token counts into disjoint priced buckets.
 
     The uncached bucket is ``max(input - cache_read - cache_write, 0)`` for GROSS
     input (cache is a subset of the input, so it subtracts out), and the whole
-    input when the span declares it NET of cache (``input_is_net``). The counts
-    alone cannot tell the two apart: net 1000 input with 300 cached reads looks
-    exactly like gross 1000 input that includes them. Cache is kept uncapped, and
-    all buckets are clamped non-negative.
+    input when the span declares it NET of cache (``input_is_net``). When it
+    declares neither (``None``), input is read as gross unless the cache is larger
+    than it; then only cache reads that fit inside it are subtracted. Cache is kept
+    uncapped, and all buckets are clamped non-negative.
 
     ``cache_write_1h_tokens`` is an OPTIONAL 1-hour portion of the cache-write total.
     It is reconciled against ``cache_write`` so the sub-partition invariant always
@@ -154,7 +154,12 @@ def normalize_token_usage(
     cache_write = max(cache_write_tokens, 0)
     cache_write_1h = reconcile_cache_write_1h(cache_write, cache_write_1h_tokens)
     uncached = max(input_tokens, 0)
-    if not input_is_net:
+    if input_is_net is None and cache_read + cache_write > uncached:
+        # The input can't include all of this cache. It can still include the reads
+        # alone, as LiteLLM 1.72's Anthropic counts do.
+        if cache_read <= uncached:
+            uncached -= cache_read
+    elif not input_is_net:
         uncached = max(uncached - cache_read - cache_write, 0)
     return TokenBuckets(
         input_uncached=uncached,
