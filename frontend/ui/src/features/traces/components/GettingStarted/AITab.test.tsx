@@ -117,8 +117,8 @@ describe("AITab copy tracking", () => {
 /**
  * Renders the tab against a stated deployment.
  *
- * `NEXT_PUBLIC_API_URL` is read through `@/env.client`, which parses it once at
- * module load, so the stub has to be followed by a fresh import of the tab.
+ * `NEXT_PUBLIC_API_URL` is read through the runtime config at call time, so the
+ * stub has to be followed by a fresh import of the tab.
  */
 async function renderTabWith(apiUrl: string) {
   vi.stubEnv("NEXT_PUBLIC_API_URL", apiUrl);

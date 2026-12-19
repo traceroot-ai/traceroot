@@ -1,16 +1,24 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import type { CaptureResult } from "posthog-js";
+import { render } from "@testing-library/react";
 
 const init = vi.hoisted(() => vi.fn());
 vi.mock("posthog-js", () => ({ default: { init } }));
-vi.mock("posthog-js/react", () => ({ PostHogProvider: () => null }));
+vi.mock("posthog-js/react", () => ({
+  PostHogProvider: ({ children }: { children: React.ReactNode }) => children,
+}));
 
 describe("the browser analytics client", () => {
   it("is set up to scrub secret query parameters from every event it sends", async () => {
     vi.stubEnv("NEXT_PUBLIC_POSTHOG_KEY", "phc_test");
     vi.stubEnv("NEXT_PUBLIC_POSTHOG_HOST", "https://ph.example");
-    await import("./posthog-provider");
+    const { PHProvider } = await import("./posthog-provider");
+    render(
+      <PHProvider>
+        <div />
+      </PHProvider>,
+    );
 
     expect(init).toHaveBeenCalledOnce();
     const config = init.mock.calls[0][1];

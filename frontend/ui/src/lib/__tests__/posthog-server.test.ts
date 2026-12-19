@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const capture = vi.fn();
 const captureImmediate = vi.fn();
-const clientEnv: Record<string, string | undefined> = {};
+const runtimeConfig: Record<string, string | undefined> = {};
 
 vi.mock("posthog-node", () => ({
   PostHog: class {
@@ -12,18 +12,18 @@ vi.mock("posthog-node", () => ({
   },
 }));
 
-vi.mock("@/env.client", () => ({ clientEnv }));
+vi.mock("@/lib/runtime-config", () => ({ runtimeConfig: () => runtimeConfig }));
 
 describe("captureServerEvent", () => {
   beforeEach(() => {
     vi.resetModules();
     capture.mockReset();
-    clientEnv.NEXT_PUBLIC_POSTHOG_KEY = "phc_test";
-    clientEnv.NEXT_PUBLIC_POSTHOG_HOST = "https://us.i.posthog.com";
+    runtimeConfig.posthogKey = "phc_test";
+    runtimeConfig.posthogHost = "https://us.i.posthog.com";
   });
 
   it("does nothing without a key", async () => {
-    clientEnv.NEXT_PUBLIC_POSTHOG_KEY = undefined;
+    runtimeConfig.posthogKey = undefined;
     const { captureServerEvent } = await import("../posthog-server");
     captureServerEvent("user-1", "project_created");
     expect(capture).not.toHaveBeenCalled();
@@ -75,12 +75,12 @@ describe("captureServerEvent", () => {
 describe("isServerAnalyticsEnabled", () => {
   beforeEach(() => {
     vi.resetModules();
-    clientEnv.NEXT_PUBLIC_POSTHOG_KEY = "phc_test";
-    clientEnv.NEXT_PUBLIC_POSTHOG_HOST = "https://us.i.posthog.com";
+    runtimeConfig.posthogKey = "phc_test";
+    runtimeConfig.posthogHost = "https://us.i.posthog.com";
   });
 
   it("is false without a key", async () => {
-    clientEnv.NEXT_PUBLIC_POSTHOG_KEY = undefined;
+    runtimeConfig.posthogKey = undefined;
     const { isServerAnalyticsEnabled } = await import("../posthog-server");
     expect(isServerAnalyticsEnabled()).toBe(false);
   });
@@ -100,8 +100,8 @@ describe("sendServerPersonProperties", () => {
     captureImmediate.mockReset();
     fetchMock.mockReset().mockResolvedValue(new Response("{}", { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
-    clientEnv.NEXT_PUBLIC_POSTHOG_KEY = "phc_test";
-    clientEnv.NEXT_PUBLIC_POSTHOG_HOST = "https://us.i.posthog.com/";
+    runtimeConfig.posthogKey = "phc_test";
+    runtimeConfig.posthogHost = "https://us.i.posthog.com/";
   });
 
   afterEach(() => {
@@ -109,7 +109,7 @@ describe("sendServerPersonProperties", () => {
   });
 
   it("does nothing without a key", async () => {
-    clientEnv.NEXT_PUBLIC_POSTHOG_KEY = undefined;
+    runtimeConfig.posthogKey = undefined;
     const { sendServerPersonProperties } = await import("../posthog-server");
     await sendServerPersonProperties("user-1", { trace_count: 3 });
     expect(fetchMock).not.toHaveBeenCalled();

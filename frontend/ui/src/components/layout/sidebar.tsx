@@ -26,7 +26,7 @@ import { Logo } from "@/components/Logo";
 import { cn } from "@/lib/utils";
 import { GitHubStarWidget } from "@/components/layout/GitHubStarWidget";
 import { SidebarUpgradeButton } from "@/components/layout/SidebarUpgradeButton";
-import { clientEnv } from "@/env.client";
+import { runtimeConfig } from "@/lib/runtime-config";
 import { exitImpersonation } from "@/features/support/exit";
 import { ImpersonationBanner } from "@/features/support/impersonation-banner";
 import { isStaff } from "@/lib/support/policy";
@@ -228,7 +228,7 @@ export function Sidebar({ collapsed = false }: SidebarProps) {
           <Tooltip key={`gh-${collapsed}`}>
             <TooltipTrigger asChild>
               <a
-                href={clientEnv.NEXT_PUBLIC_GITHUB_REPO_URL}
+                href={runtimeConfig().githubRepoUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className={cn(
