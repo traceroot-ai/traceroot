@@ -8,16 +8,10 @@ description: "Trace CAMEL-AI agent steps, LLM requests, and tool executions in P
 
 ## Install
 
-Use Python 3.11–3.14 and Git to install from source.
-
-<Warning>
-  CAMEL’s updated tracing and configuration APIs are pending upstream release. The published CAMEL-AI package does not yet include these changes. Install the tested source revision below.
-</Warning>
+Use Python 3.11–3.14.
 
 ```bash
-pip install \
-  "camel-ai @ git+https://github.com/J-jxr/camel.git@c246fd16146a08d5ef348344b1bc068ff7717876" \
-  "traceroot==0.5.2"
+pip install traceroot camel-ai
 ```
 
 ## Set up
@@ -145,8 +139,8 @@ Call `traceroot.flush()` after the agent finishes so buffered spans are exported
 
 ## Run the example
 
-<Card title="CAMEL observability example" icon="python" href="https://github.com/J-jxr/camel/tree/c246fd16146a08d5ef348344b1bc068ff7717876/examples/observability">
-  Run the complete Python example from the tested CAMEL source revision.
+<Card title="CAMEL observability example" icon="python" href="https://github.com/camel-ai/camel/tree/master/examples/observability">
+  Explore the traceroot example and setup guide in the CAMEL repository.
 </Card>
 
 ## FAQ
