@@ -8,7 +8,13 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const prismaMock = vi.hoisted(() => ({
-  dataset: { findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
+  dataset: {
+    findFirst: vi.fn(),
+    findMany: vi.fn(),
+    findUnique: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+  },
 }));
 const apiAuth = vi.hoisted(() => ({ requireEvalApiKeyProject: vi.fn() }));
 const prismaErr = vi.hoisted(() => ({ isPrismaKnownError: vi.fn(() => false) }));
@@ -49,6 +55,29 @@ beforeEach(() => {
 });
 
 describe("GET (list)", () => {
+  it("checks the cursor against the same trimmed name filter as the page", async () => {
+    prismaMock.dataset.findFirst.mockResolvedValueOnce(null);
+    const res = await GET(
+      new Request("http://localhost/api/public/datasets?name=+bill_us+&cursor=d2"),
+    );
+    expect(prismaMock.dataset.findFirst).toHaveBeenCalledWith({
+      where: { id: "d2", projectId: "p1", name: { contains: "bill\\_us", mode: "insensitive" } },
+    });
+    expect(res.status).toBe(400);
+    expect(await body(res)).toMatchObject({ error: "Invalid cursor" });
+    expect(prismaMock.dataset.findMany).not.toHaveBeenCalled();
+  });
+
+  it("treats LIKE wildcards and backslashes as literal name characters", async () => {
+    prismaMock.dataset.findMany.mockResolvedValueOnce([]);
+    const name = encodeURIComponent("C:\\QA_32%");
+    await GET(new Request("http://localhost/api/public/datasets?name=" + name));
+    expect(prismaMock.dataset.findMany.mock.calls[0][0].where.name).toEqual({
+      contains: "C:\\\\QA\\_32\\%",
+      mode: "insensitive",
+    });
+  });
+
   it("shows the SDK-facing dataset_id and echoes the key, falling back to the row id", async () => {
     prismaMock.dataset.findMany.mockResolvedValue([
       {
