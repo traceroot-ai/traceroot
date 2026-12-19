@@ -564,9 +564,8 @@ def test_eval_condition_contains_none_value_returns_false():
 def test_enqueue_detector_runs_closes_redis_client_on_error(monkeypatch):
     fake = MagicMock()
     monkeypatch.setattr(dt, "_get_redis", lambda: fake)
-    monkeypatch.setattr(
-        dt, "_get_active_detectors", MagicMock(side_effect=RuntimeError("db down"))
-    )
+    err = MagicMock(side_effect=RuntimeError("db down"))
+    monkeypatch.setattr(dt, "_get_active_detectors", err)
 
     dt.enqueue_detector_runs(PROJECT, {TRACE})
 
