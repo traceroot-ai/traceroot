@@ -27,6 +27,10 @@ from worker.tokens.pricing import cost_breakdown_from_buckets, get_model_price
 # the same old monthly partitions.
 TRACE_SPAN_LOOKBACK_HOURS = 1
 
+# Matches worker.ingest_tasks.PLACEHOLDER_TRACE_VERSION (1970-01-01 UTC).
+# Kept local so the REST reader does not import Celery worker modules.
+_PLACEHOLDER_TRACE_VERSION_NAIVE = datetime(1970, 1, 1)
+
 # Default lookback for a span scan that arrives with no lower time bound (the filtered
 # trace list AND the categorical distinct-values dropdown). Those scan spans, so an
 # unbounded window is a full-project span scan — the OOM-prone class. The dashboard
@@ -1004,7 +1008,8 @@ class TraceReaderService:
         trace_query = f"""
             SELECT
                 trace_id, project_id, name, trace_start_time,
-                user_id, session_id, git_ref, git_repo, input, output, metadata
+                user_id, session_id, git_ref, git_repo, input, output, metadata,
+                ch_update_time
             FROM traces
             WHERE project_id = {{project_id:String}} AND trace_id = {{trace_id:String}}
             {source_predicate}
@@ -1044,8 +1049,14 @@ class TraceReaderService:
             # one still existed.
             source_condition,
         ]
+        ch_update_time = row[11] if len(row) > 11 else None
+        is_placeholder_trace = (
+            ch_update_time is not None
+            and to_utc_naive(ch_update_time) == _PLACEHOLDER_TRACE_VERSION_NAIVE
+        )
+
         spans_params = {"project_id": project_id, "trace_id": trace_id}
-        if trace["trace_start_time"] is not None:
+        if trace["trace_start_time"] is not None and not is_placeholder_trace:
             # Lower-bound the spans scan by the trace start time so ClickHouse
             # can skip old monthly span partitions. The spans table uses
             # PARTITION BY toYYYYMM(span_start_time), and trace_id is not in the
