@@ -92,6 +92,35 @@ describe("DockerExecutor.exec env handling", () => {
   });
 });
 
+describe("DockerExecutor.exec timeout", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  /** The delay exec() set its kill timer to. */
+  async function killDelay(timeout: number | undefined): Promise<unknown> {
+    const executor = await readyExecutor();
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    await executor.exec("echo hi", { timeout });
+    return setTimeoutSpy.mock.calls[0]?.[1];
+  }
+
+  it("uses the given timeout", async () => {
+    expect(await killDelay(5)).toBe(5_000);
+  });
+
+  // 0, negative and non-finite values would otherwise mean "kill now".
+  it.each([undefined, 0, -5, Number.NaN, Number.POSITIVE_INFINITY])(
+    "uses the 30 s default when the timeout is %s",
+    async (timeout) => {
+      expect(await killDelay(timeout)).toBe(30_000);
+    },
+  );
+
+  // Node fires a timer at once when its delay is above 2^31-1 ms.
+  it.each([2_147_484, 1e12])("caps a timeout of %s s at the longest timer", async (timeout) => {
+    expect(await killDelay(timeout)).toBe(2 ** 31 - 1);
+  });
+});
+
 describe("DockerExecutor.cloneRepo", () => {
   it("never puts the token in any docker argv", async () => {
     const executor = await readyExecutor();
