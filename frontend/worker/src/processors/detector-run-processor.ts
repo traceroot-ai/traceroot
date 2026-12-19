@@ -11,6 +11,7 @@ import { buildJudgeInput, type JudgeInput } from "../detection/judge-input.js";
 import { writeDetectorRun, writeDetectorFinding } from "../detection/clickhouse-writer.js";
 import { hash32, hashToUuid } from "../detection/ids.js";
 import { downloadSpansJsonl } from "../detection/spans-download.js";
+import { TRACE_READ_TIMEOUT_MS } from "../detection/trace-timeout.js";
 import { withSelfTrace } from "../detection/self-trace-emitter.js";
 import { boundedJson } from "../detection/traced-complete.js";
 import { enqueueSignalHits } from "../ee/signals/queue.js";
@@ -28,7 +29,10 @@ const INTERNAL_API_SECRET = process.env.INTERNAL_API_SECRET || "";
 async function fetchTimeSinceLastSpanMs(projectId: string, traceId: string): Promise<number> {
   const response = await fetch(
     `${BACKEND_URL}/api/v1/internal/traces/${traceId}/time-since-last-span?project_id=${projectId}`,
-    { headers: { "X-Internal-Secret": INTERNAL_API_SECRET } },
+    {
+      headers: { "X-Internal-Secret": INTERNAL_API_SECRET },
+      signal: AbortSignal.timeout(TRACE_READ_TIMEOUT_MS),
+    },
   );
   if (!response.ok) {
     throw new Error(

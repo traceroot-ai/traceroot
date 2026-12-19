@@ -10,6 +10,7 @@
 import { UnrecoverableError } from "bullmq";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
+import { TRACE_READ_TIMEOUT_MS } from "./trace-timeout.js";
 
 const BACKEND_URL = process.env.BACKEND_INTERNAL_URL || "http://localhost:8000";
 const INTERNAL_API_SECRET = process.env.INTERNAL_API_SECRET || "";
@@ -27,7 +28,10 @@ export async function downloadSpansJsonl(projectId: string, traceId: string): Pr
   const headers = { "X-Internal-Secret": INTERNAL_API_SECRET };
   let status: number;
   try {
-    const response = await fetch(url, { headers });
+    const response = await fetch(url, {
+      headers,
+      signal: AbortSignal.timeout(TRACE_READ_TIMEOUT_MS),
+    });
     if (response.ok) return await response.text();
     status = response.status;
   } catch (err) {
