@@ -146,7 +146,7 @@ const PATTERNS: Array<[RegExp, Replacer]> = [
   // `[` is matched only with the `[`, so a whitespace run has one way to match
   // (two adjacent repeats would try every split of it).
   [
-    /(authorization["']?\s*[:=]\s*(?:\[\s*)?["']?basic\s+)[A-Za-z0-9+/]{4,}={0,2}/gi,
+    /(authorization[\\"']*(?:\s|%20)*(?:[:=]|%3[AaDd])(?:\s|%20)*(?:\[\s*)?[\\"']*basic(?:\s+|%20|\+))[A-Za-z0-9+/]{4,}={0,2}/gi,
     (_m, prefix) => `${prefix}${REDACTED}`,
   ],
   // A TraceRoot API key (`tr-<uuid>`) and a Google API key (`AIza…`), bare.

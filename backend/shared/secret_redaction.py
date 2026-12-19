@@ -360,7 +360,7 @@ _PATTERNS: tuple[_Pattern, ...] = (
     _Pattern(
         "basic_auth",
         re.compile(
-            rf"(?i:({_AUTH_HEADER}basic(?:\s+|%20|\+)))(?:[A-Za-z0-9+]|\\?/){{8,}}+={{0,2}}"
+            rf"(?i:({_AUTH_HEADER_OR_ENCODED}basic(?:\s+|%20|\+)))(?:[A-Za-z0-9+]|\\?/){{8,}}+={{0,2}}"
             r"(?![A-Za-z0-9+/=])"
         ),
         _keep_prefix,
