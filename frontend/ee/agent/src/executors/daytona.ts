@@ -1,18 +1,64 @@
 import { Daytona } from "@daytonaio/sdk";
-import type { Sandbox } from "@daytonaio/sdk";
+import type { Sandbox, SandboxState } from "@daytonaio/sdk";
 import type { Executor, ExecResult, ExecOptions } from "./interface.js";
+
+const API_URL = "https://app.daytona.io/api";
+
+// An ephemeral sandbox is deleted as soon as it stops, so these states mean it
+// is on its way out or already gone.
+const GONE_STATES: ReadonlySet<SandboxState> = new Set<SandboxState>([
+  "stopping",
+  "stopped",
+  "destroying",
+  "destroyed",
+]);
+
+// A lookup this slow must not hold up a turn.
+const LOOKUP_TIMEOUT_MS = 5_000;
+
+/**
+ * Whether Daytona has deleted the sandbox, or is about to. "Not found" is taken
+ * as deleted, though Daytona can also answer that when its own lookup fails. Any
+ * other failure keeps the sandbox, and the tool call reports what is wrong.
+ *
+ * Not the SDK's refreshData(): it can't be cancelled, and it copies whatever
+ * comes back into the sandbox it was called on, so a bad answer loses the id.
+ */
+async function isGone(sandboxId: string): Promise<boolean> {
+  // As the SDK's client does. fetch would refuse a key with a line break in it,
+  // and quote the whole key in the error logged below.
+  const apiKey = (process.env.DAYTONA_API_KEY ?? "").replace(/[^\x20-\x7e]/g, "");
+  try {
+    const res = await fetch(`${API_URL}/sandbox/${encodeURIComponent(sandboxId)}`, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+      signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
+    });
+    if (res.status === 404) return true;
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const { state } = (await res.json()) as { state?: SandboxState };
+    if (state === undefined) throw new Error("the answer has no sandbox state");
+    return GONE_STATES.has(state);
+  } catch (error) {
+    console.warn(`[DaytonaExecutor] Could not look up sandbox ${sandboxId}, keeping it:`, error);
+    return false;
+  }
+}
 
 export class DaytonaExecutor implements Executor {
   private daytona: Daytona | null = null;
   private sandbox: Sandbox | null = null;
   private workDir = "";
+  // The sandbox was dropped as gone and no new one has been created yet. It
+  // outlives the call that dropped it, since that turn may fail before the
+  // model is told.
+  private lost = false;
 
   async init(): Promise<void> {
     console.log("[DaytonaExecutor] Creating sandbox...");
 
     this.daytona = new Daytona({
       apiKey: process.env.DAYTONA_API_KEY,
-      apiUrl: "https://app.daytona.io/api",
+      apiUrl: API_URL,
       target: "us",
     });
 
@@ -28,6 +74,7 @@ export class DaytonaExecutor implements Executor {
       },
       { timeout: 60 },
     );
+    this.lost = false;
 
     // Use /workspace consistently with DockerExecutor regardless of what Daytona reports
     this.workDir = "/workspace";
@@ -81,6 +128,25 @@ export class DaytonaExecutor implements Executor {
 
   isReady(): boolean {
     return this.sandbox !== null;
+  }
+
+  /**
+   * The sandbox auto-stops after `autoStopInterval` idle minutes, and an
+   * ephemeral one is then deleted, so a session that sits idle that long holds a
+   * handle to nothing.
+   */
+  async dropIfGone(): Promise<boolean> {
+    const sandbox = this.sandbox;
+    if (!sandbox) return this.lost;
+    if (!(await isGone(sandbox.id))) return false;
+    // It may have been destroyed or replaced while the lookup was pending.
+    if (this.sandbox !== sandbox) return false;
+    console.log(
+      `[DaytonaExecutor] Sandbox ${sandbox.id} is gone; the next tool call creates a new one`,
+    );
+    this.sandbox = null;
+    this.lost = true;
+    return true;
   }
 
   async destroy(): Promise<void> {

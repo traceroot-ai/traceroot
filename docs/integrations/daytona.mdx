@@ -71,7 +71,7 @@ The agent creates the sandbox in Daytona's `us` target with `DAYTONA_API_KEY` fr
 
 ### The repository clone is gone
 
-A sandbox idle for 15 minutes stops, and Daytona deletes it because it is ephemeral, along with the clone and notes in it. The session keeps pointing at the deleted sandbox, so its later sandbox calls fail. Start a new session to get a new sandbox.
+A sandbox idle for 15 minutes stops, and Daytona deletes it because it is ephemeral, along with the clone and notes in it. Send another message in the same session: the agent creates a new, empty sandbox when it next needs one, and downloads or clones what it needs again.
 
 ## FAQ
 

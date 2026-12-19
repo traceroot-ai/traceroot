@@ -1,7 +1,8 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 
 // Mock the Daytona SDK
 const mockSandbox = {
+  id: "sbx-1",
   process: {
     executeCommand: vi.fn(),
   },
@@ -326,6 +327,185 @@ describe("DaytonaExecutor", () => {
 
       await executor.destroy(); // should not throw
       expect(executor.isReady()).toBe(false);
+    });
+  });
+
+  describe("dropIfGone()", () => {
+    const lookup = vi.fn<typeof fetch>();
+    const answer = (status: number, body: unknown = {}) =>
+      new Response(JSON.stringify(body), { status });
+
+    beforeEach(() => {
+      // Reset, not only cleared: a failing test can leave answers queued.
+      lookup.mockReset().mockImplementation(async () => answer(200, { state: "started" }));
+      vi.stubGlobal("fetch", lookup);
+      vi.stubEnv("DAYTONA_API_KEY", "test-key");
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    });
+
+    it("asks nothing before the sandbox exists", async () => {
+      await expect(executor.dropIfGone()).resolves.toBe(false);
+      expect(lookup).not.toHaveBeenCalled();
+    });
+
+    it("keeps a sandbox that is still running", async () => {
+      await executor.init();
+
+      await expect(executor.dropIfGone()).resolves.toBe(false);
+      expect(lookup).toHaveBeenCalledExactlyOnceWith(
+        "https://app.daytona.io/api/sandbox/sbx-1",
+        expect.objectContaining({ headers: { Authorization: "Bearer test-key" } }),
+      );
+      expect(executor.isReady()).toBe(true);
+    });
+
+    it("keeps a sandbox in an error state, which going idle doesn't cause", async () => {
+      await executor.init();
+      lookup.mockResolvedValueOnce(answer(200, { state: "error" }));
+
+      await expect(executor.dropIfGone()).resolves.toBe(false);
+      expect(executor.isReady()).toBe(true);
+    });
+
+    it("never logs the key, even one with a line break that fetch would refuse", async () => {
+      vi.stubEnv("DAYTONA_API_KEY", "test\nkey\n");
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        await executor.init();
+        // What fetch does with its headers before it sends anything.
+        lookup.mockImplementationOnce(async (_url, init) => {
+          expect(new Headers(init!.headers).get("authorization")).toBe("Bearer testkey");
+          throw new TypeError("fetch failed");
+        });
+
+        await expect(executor.dropIfGone()).resolves.toBe(false);
+        expect(warn).toHaveBeenCalledOnce();
+        expect(warn.mock.calls.flat().map(String).join(" ")).toContain("fetch failed");
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it("forgets a sandbox Daytona no longer has, so the next init creates a new one", async () => {
+      await executor.init();
+      lookup.mockResolvedValueOnce(answer(404));
+
+      await expect(executor.dropIfGone()).resolves.toBe(true);
+      expect(executor.isReady()).toBe(false);
+      await expect(executor.exec("ls")).rejects.toThrow("not initialized");
+
+      await executor.init();
+      expect(mockDaytona.create).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps reporting the loss until a new sandbox is created", async () => {
+      await executor.init();
+      lookup.mockResolvedValueOnce(answer(404));
+      await expect(executor.dropIfGone()).resolves.toBe(true);
+
+      // A turn that dropped it may fail before the model ever hears about it.
+      await expect(executor.dropIfGone()).resolves.toBe(true);
+      expect(lookup).toHaveBeenCalledTimes(1);
+
+      await executor.init();
+      await expect(executor.dropIfGone()).resolves.toBe(false);
+    });
+
+    it.each(["stopping", "stopped", "destroying", "destroyed"])(
+      "forgets a sandbox Daytona reports as %s",
+      async (state) => {
+        await executor.init();
+        lookup.mockResolvedValueOnce(answer(200, { state }));
+
+        await expect(executor.dropIfGone()).resolves.toBe(true);
+        expect(executor.isReady()).toBe(false);
+      },
+    );
+
+    it.each([
+      ["an HTTP 401", () => answer(401)],
+      ["an HTTP 429", () => answer(429)],
+      ["an HTTP 503", () => answer(503)],
+      ["an empty body", () => new Response("")],
+      ["a web page", () => new Response("<html>maintenance</html>")],
+      ["a body that isn't a sandbox", () => answer(200, {})],
+      ["a null body", () => answer(200, null)],
+    ])("keeps the sandbox on %s, and still asks about it next time", async (_, bad) => {
+      await executor.init();
+      lookup.mockResolvedValueOnce(bad());
+      await expect(executor.dropIfGone()).resolves.toBe(false);
+      expect(executor.isReady()).toBe(true);
+
+      lookup.mockResolvedValueOnce(answer(404));
+      await expect(executor.dropIfGone()).resolves.toBe(true);
+      expect(lookup.mock.calls.map(([url]) => url)).toEqual([
+        "https://app.daytona.io/api/sandbox/sbx-1",
+        "https://app.daytona.io/api/sandbox/sbx-1",
+      ]);
+    });
+
+    it("keeps the sandbox when the lookup can't reach Daytona", async () => {
+      await executor.init();
+      lookup.mockRejectedValueOnce(new TypeError("fetch failed"));
+
+      await expect(executor.dropIfGone()).resolves.toBe(false);
+      expect(executor.isReady()).toBe(true);
+    });
+
+    it("cancels a lookup Daytona does not answer within five seconds", async () => {
+      const timer = new AbortController();
+      const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(timer.signal);
+      try {
+        await executor.init();
+        lookup.mockImplementationOnce(
+          (_url, init) =>
+            new Promise((_, reject) => {
+              const signal = init!.signal!;
+              signal.addEventListener("abort", () => reject(signal.reason));
+            }),
+        );
+
+        const dropped = executor.dropIfGone();
+        expect(timeout).toHaveBeenCalledExactlyOnceWith(5_000);
+        expect(lookup.mock.calls[0]![1]!.signal).toBe(timer.signal);
+        timer.abort();
+        await expect(dropped).resolves.toBe(false);
+        expect(executor.isReady()).toBe(true);
+      } finally {
+        timeout.mockRestore();
+      }
+    });
+
+    it("leaves alone a sandbox created while the lookup was pending", async () => {
+      await executor.init();
+      let found!: (response: Response) => void;
+      lookup.mockReturnValueOnce(new Promise((resolve) => (found = resolve)));
+
+      const dropped = executor.dropIfGone();
+      mockDaytona.create.mockResolvedValueOnce({ ...mockSandbox, id: "sbx-2" });
+      await executor.destroy();
+      await executor.init();
+      found(answer(404));
+
+      await expect(dropped).resolves.toBe(false);
+      expect(executor.isReady()).toBe(true);
+    });
+
+    it("reports no loss for a sandbox destroyed while the lookup was pending", async () => {
+      await executor.init();
+      let found!: (response: Response) => void;
+      lookup.mockReturnValueOnce(new Promise((resolve) => (found = resolve)));
+
+      const dropped = executor.dropIfGone();
+      await executor.destroy();
+      found(answer(404));
+
+      await expect(dropped).resolves.toBe(false);
+      await expect(executor.dropIfGone()).resolves.toBe(false);
     });
   });
 });
