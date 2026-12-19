@@ -86,7 +86,7 @@ instrumentPiAgentCore(piAgentCore, {
  * Used as the getApiKey callback for the Agent.
  */
 async function fetchProviderKey(workspaceId: string, provider: string): Promise<string> {
-  const byokKey = await findByokKeyForPiProvider(workspaceId, provider);
+  const byokKey = await findByokKeyForPiProvider(workspaceId, provider, { nativeOnly: true });
   if (byokKey) return byokKey;
 
   const envKey = getEnvApiKey(provider);

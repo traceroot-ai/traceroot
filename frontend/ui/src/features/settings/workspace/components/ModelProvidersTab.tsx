@@ -615,6 +615,7 @@ export function ModelProvidersTab({ workspaceId }: ModelProvidersTabProps) {
                               azure: "e.g. my-gpt4-deployment",
                               "amazon-bedrock": "e.g. anthropic.claude-v2",
                               openrouter: "e.g. openai/gpt-4o",
+                              orcarouter: "e.g. orcarouter/auto",
                             }[adapter] || "Model ID"
                           }
                           className="flex-1"

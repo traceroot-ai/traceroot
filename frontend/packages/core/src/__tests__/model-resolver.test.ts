@@ -430,6 +430,22 @@ describe("findByokKeyForPiProvider", () => {
     expect(key).toBeNull();
   });
 
+  it("skips OrcaRouter credentials in the native fallback lookup", async () => {
+    invalidateProviderConfigCache("ws-orcarouter", "my-orcarouter");
+    (prisma.modelProvider.findMany as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
+      { provider: "my-orcarouter", adapter: "orcarouter" },
+    ]);
+    (prisma.modelProvider.findUnique as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      adapter: "orcarouter",
+      keyCipher: "cipher",
+      enabled: true,
+      baseUrl: null,
+      config: null,
+    });
+    const key = await findByokKeyForPiProvider("ws-orcarouter", "openai", { nativeOnly: true });
+    expect(key).toBeNull();
+  });
+
   it("returns null when no BYOK row's adapter maps to the requested provider", async () => {
     (prisma.modelProvider.findMany as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
       { provider: "my-openai", adapter: "openai" },
