@@ -424,6 +424,8 @@ def get_readonly_clickhouse_client() -> ClickHouseClient:
             "max_result_rows": ch.sql_max_result_rows,
             "max_result_bytes": ch.sql_max_result_bytes,
             "max_memory_usage": ch.sql_max_memory_usage,
+            # TEMPORARY, as in sql_gateway_readonly.sql: customer SQL keeps today's date rules.
+            "compatibility": "26.4",
         }
     )
     return _ro_client

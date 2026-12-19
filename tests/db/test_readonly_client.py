@@ -185,7 +185,8 @@ class TestReadonlyClient:
         # read-only user there is no CONST settings profile, so the caps have to ride
         # on the handle or user SQL runs with no limits at all.
         assert client is sentinel.with_default_settings.return_value
-        caps = sentinel.with_default_settings.call_args.args[0]
+        caps = dict(sentinel.with_default_settings.call_args.args[0])
+        assert caps.pop("compatibility") == "26.4", "customer SQL must keep its date rules"
         assert set(caps) == {
             "max_execution_time",
             "max_result_rows",
