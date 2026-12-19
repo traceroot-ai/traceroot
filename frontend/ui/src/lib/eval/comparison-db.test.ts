@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { parseScorers, toComparisonRun, toComparisonResults } from "./comparison-db";
+import {
+  declarationsForSummary,
+  parseScorers,
+  toComparisonRun,
+  toComparisonResults,
+} from "./comparison-db";
 
 describe("parseScorers", () => {
   it("tolerates the legacy {name, version} shape (no metadata)", () => {
@@ -81,6 +86,57 @@ describe("parseScorers", () => {
       ]),
     ).toEqual([
       { name: "score", version: "v1", valueType: null, direction: null, threshold: null },
+    ]);
+  });
+
+  it("does not let manifest order choose a version when two scorers emit one metric", () => {
+    // The policy agrees, so this is not the direction conflict above. The versions
+    // do not. The run summary counts the declared version, and "v9" sorts above
+    // "v10", so the listed order must not be what chooses the version.
+    const scorers = (first: string, second: string) => [
+      {
+        name: "judge_a",
+        version: first,
+        emitted_metrics: [{ name: "acc", value_type: "numeric", direction: "higher_is_better" }],
+      },
+      {
+        name: "judge_b",
+        version: second,
+        emitted_metrics: [{ name: "acc", value_type: "numeric", direction: "higher_is_better" }],
+      },
+    ];
+    const byVersion = (rows: ReturnType<typeof parseScorers>) =>
+      [...rows].sort((a, b) => a.version.localeCompare(b.version));
+    const forward = parseScorers(scorers("v10", "v9"));
+    const reversed = parseScorers(scorers("v9", "v10"));
+    const both = [
+      {
+        name: "acc",
+        version: "v10",
+        valueType: "numeric" as const,
+        direction: "higher_is_better" as const,
+        threshold: null,
+      },
+      {
+        name: "acc",
+        version: "v9",
+        valueType: "numeric" as const,
+        direction: "higher_is_better" as const,
+        threshold: null,
+      },
+    ];
+    expect(byVersion(forward)).toEqual(byVersion(both));
+    expect(byVersion(reversed)).toEqual(byVersion(both));
+    // The catalog keeps both versions. A summary still must not pick one by list order.
+    expect(declarationsForSummary(forward)).toEqual(declarationsForSummary(reversed));
+    expect(declarationsForSummary(forward)).toEqual([
+      {
+        name: "acc",
+        version: "",
+        valueType: "numeric",
+        direction: "higher_is_better",
+        threshold: null,
+      },
     ]);
   });
 

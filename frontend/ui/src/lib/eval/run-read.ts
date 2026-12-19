@@ -1,6 +1,6 @@
 import { PlanType, prisma, type EvalRunStatus, type ReadRunResponse } from "@traceroot/core";
 import type { ComparisonScorerMeta } from "@/lib/eval/comparison";
-import { parseScorers } from "@/lib/eval/comparison-db";
+import { declarationsForSummary, parseScorers } from "@/lib/eval/comparison-db";
 import type { EvalReadResult } from "@/lib/eval/read-result";
 import { countResultStatuses } from "@/lib/eval/result-status-counts";
 import { runLink } from "@/lib/eval/run-link";
@@ -187,7 +187,7 @@ export async function readRunSummary(input: {
       _avg: { durationMs: true, cost: true },
       _count: { durationMs: true, cost: true },
     }),
-    summarizeScores(run.id, projectId, parseScorers(run.scorers)),
+    summarizeScores(run.id, projectId, declarationsForSummary(parseScorers(run.scorers))),
     prisma.dataset.findFirst({
       where: { id: run.datasetId, projectId },
       select: { clientDatasetId: true, id: true },

@@ -70,28 +70,33 @@ function metaOf(name: string, version: string, o: Record<string, unknown>): Comp
  *    named after the definition) — surface the definition's top-level policy.
  * Two scorers emitting the SAME metric name with a CONFLICTING policy can't be disambiguated from
  * a Score alone, so that metric drops to non-directional (null policy) rather than letting array
- * order silently pick a direction (which would flip improved↔regressed). */
+ * order silently pick a direction (which would flip improved↔regressed). Different versions stay
+ * separate rows: the catalog is one row per (name, version), and collapsing them here would
+ * invent a blank-version row and drop the metadata on the real ones. A summary that needs one
+ * declaration per name uses `declarationsForSummary`. */
 export function parseScorers(json: unknown): ComparisonScorerMeta[] {
   if (!Array.isArray(json)) return [];
-  const byName = new Map<string, ComparisonScorerMeta>();
+  const byKey = new Map<string, ComparisonScorerMeta>();
   const add = (meta: ComparisonScorerMeta) => {
-    const prev = byName.get(meta.name);
+    const key = JSON.stringify([meta.name, meta.version]);
+    const prev = byKey.get(key);
     if (!prev) {
-      byName.set(meta.name, meta);
-    } else if (
-      prev.valueType !== meta.valueType ||
-      prev.direction !== meta.direction ||
-      prev.threshold !== meta.threshold
-    ) {
-      // Conflicting policy for one metric name → ambiguous; compare it non-directionally.
-      byName.set(meta.name, {
-        name: meta.name,
-        version: prev.version,
-        valueType: null,
-        direction: null,
-        threshold: null,
-      });
+      byKey.set(key, meta);
+      return;
     }
+    const samePolicy =
+      prev.valueType === meta.valueType &&
+      prev.direction === meta.direction &&
+      prev.threshold === meta.threshold;
+    if (samePolicy) return;
+    // Same (name, version), disagreeing policy: neither direction is the one.
+    byKey.set(key, {
+      name: meta.name,
+      version: meta.version,
+      valueType: null,
+      direction: null,
+      threshold: null,
+    });
   };
   for (const raw of json) {
     if (!raw || typeof raw !== "object") continue;
@@ -110,7 +115,43 @@ export function parseScorers(json: unknown): ComparisonScorerMeta[] {
       }
     }
   }
-  return [...byName.values()];
+  return [...byKey.values()];
+}
+
+/**
+ * One declaration per metric name, for a summary or a comparison.
+ *
+ * `parseScorers` keeps every (name, version). A summary counts the declared version, and
+ * string order is not a version order, so two versions of one name declare none: the
+ * tie-break then applies the same way whichever scorer was listed first. Disagreeing
+ * policies across those versions stay non-directional, same as a conflict on one version.
+ */
+export function declarationsForSummary(
+  metrics: readonly ComparisonScorerMeta[],
+): ComparisonScorerMeta[] {
+  const byName = new Map<string, ComparisonScorerMeta[]>();
+  for (const metric of metrics) {
+    const group = byName.get(metric.name);
+    if (group) group.push(metric);
+    else byName.set(metric.name, [metric]);
+  }
+  return [...byName.values()].map((group) => {
+    const [first] = group;
+    if (group.length === 1) return first;
+    const samePolicy = group.every(
+      (metric) =>
+        metric.valueType === first.valueType &&
+        metric.direction === first.direction &&
+        metric.threshold === first.threshold,
+    );
+    return {
+      name: first.name,
+      version: "",
+      valueType: samePolicy ? first.valueType : null,
+      direction: samePolicy ? first.direction : null,
+      threshold: samePolicy ? first.threshold : null,
+    };
+  });
 }
 
 export function toComparisonRun(r: DbRun): ComparisonRun {
@@ -122,7 +163,7 @@ export function toComparisonRun(r: DbRun): ComparisonRun {
     candidateVersion: r.candidateVersion,
     status: r.status,
     baselineRunId: r.baselineRunId,
-    scorers: parseScorers(r.scorers),
+    scorers: declarationsForSummary(parseScorers(r.scorers)),
   };
 }
 
