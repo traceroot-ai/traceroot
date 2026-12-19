@@ -34,6 +34,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, WithJsonSchem
 from pydantic.experimental.missing_sentinel import MISSING
 from pydantic.json_schema import SkipJsonSchema
 
+from rest.schemas.common import RejectBooleanFloat
 from rest.schemas.dashboards import WidgetSpec
 from rest.schemas.eval import JsonBool, JsonInt
 from rest.schemas.public import (
@@ -267,7 +268,7 @@ class TraceFeedNumericPredicate(_TraceFeedPredicateBase):
     """Numeric comparison predicate (equality or ordering) on a finite number."""
 
     op: Literal["eq", "gt", "gte", "lt", "lte"]
-    value: float = Field(allow_inf_nan=False)
+    value: RejectBooleanFloat
 
 
 class TraceFeedTextPredicate(_TraceFeedPredicateBase):
@@ -432,10 +433,7 @@ class AlertFilterItemRequest(AlertFilterItem):
     key: str | SkipJsonSchema[None] = Field(
         None, description="The map entry to compare; required for the metadata field"
     )
-    value: Annotated[
-        str | Annotated[float, Field(allow_inf_nan=False)],
-        WithJsonSchema({"type": ["string", "number"]}),
-    ]
+    value: Annotated[str | RejectBooleanFloat, WithJsonSchema({"type": ["string", "number"]})]
 
 
 AlertFilters = Annotated[

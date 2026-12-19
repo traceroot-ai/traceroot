@@ -126,6 +126,15 @@ def test_retention_clamp_is_reported_not_silent():
 
 
 @respx.mock
+def test_boolean_filter_value_is_422_and_nothing_runs():
+    _mock_key_auth()
+    body = {**SPEC, "filters": [{"field": "is_root", "op": "=", "value": True}]}
+    resp, run = _post(body, KEY_HEADER)
+    assert resp.status_code == 422, resp.text
+    run.assert_not_called()
+
+
+@respx.mock
 def test_range_with_bounds_is_422_and_nothing_runs():
     _mock_key_auth()
     body = {
