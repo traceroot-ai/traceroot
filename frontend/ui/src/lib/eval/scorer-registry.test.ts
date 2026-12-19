@@ -99,6 +99,33 @@ describe("aggregateScorers", () => {
     expect(r.scoreCount).toBe(150_000);
   });
 
+  it("keeps both versions of a metric declared in one run, even before both report scores", () => {
+    const v1 = { name: "accuracy", version: "v1", threshold: 0.6 };
+    const v2 = { name: "accuracy", version: "v2", threshold: 0.9 };
+    const scores = [score({ scorerName: "accuracy", scorerVersion: "v1", numericValue: 0.8 })];
+    for (const scorers of [
+      [v1, v2],
+      [v2, v1],
+    ]) {
+      expect(aggregateScorers(scores, [{ scorers }])).toMatchObject([
+        { ...v1, scoreCount: 1 },
+        { ...v2, scoreCount: 0 },
+      ]);
+    }
+  });
+
+  it("resolves conflicting emitted metric policies within each version", () => {
+    const scorers = [
+      { name: "a", version: "v1", emitted_metrics: [{ name: "quality", threshold: 0.6 }] },
+      { name: "b", version: "v1", emitted_metrics: [{ name: "quality", threshold: 0.7 }] },
+      { name: "a", version: "v2", emitted_metrics: [{ name: "quality", threshold: 0.9 }] },
+    ];
+    expect(aggregateScorers([], [{ scorers }])).toMatchObject([
+      { name: "quality", version: "v1", threshold: null },
+      { name: "quality", version: "v2", threshold: 0.9 },
+    ]);
+  });
+
   it("surfaces declared value_type/direction/threshold from the newest manifest", () => {
     const rows = aggregateScorers(
       [score({ scorerName: "acc", scorerVersion: "v3", numericValue: 0.9 })],
