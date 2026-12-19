@@ -508,6 +508,8 @@ describe("AlertForm", () => {
       expect.objectContaining({ filters: [applied] }),
       expect.anything(),
       DEFAULT_BUCKET_SECONDS,
+      expect.anything(),
+      "span_end",
     );
 
     fireEvent.click(saveButton());
@@ -526,6 +528,8 @@ describe("AlertForm", () => {
       expect.objectContaining({ view: "traces", metric: { measure: "user_id", agg: "uniq" } }),
       expect.anything(),
       DEFAULT_BUCKET_SECONDS,
+      expect.anything(),
+      "span_end",
     );
 
     await addEnumFilter("Span kind", "LLM");
@@ -537,6 +541,8 @@ describe("AlertForm", () => {
       null,
       expect.anything(),
       DEFAULT_BUCKET_SECONDS,
+      expect.anything(),
+      "span_end",
     );
     expect(screen.getByText("No preview available for this metric yet.")).toBeTruthy();
     expect(saveButton().hasAttribute("disabled")).toBe(true);

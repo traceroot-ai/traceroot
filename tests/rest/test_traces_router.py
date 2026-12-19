@@ -582,6 +582,29 @@ class TestRetentionGate:
         expected = _now_naive() - timedelta(days=15, hours=1)
         assert abs((kw["start_after"] - expected).total_seconds()) < 2
 
+    def test_end_basis_clamp_and_cutoff_reach_the_reader(self, free_plan_client, mock_trace_reader):
+        """The span_end trace link cannot use its lookback to read before the cutoff."""
+        mock_trace_reader.list_traces.return_value = {
+            "data": [],
+            "meta": {"page": 0, "limit": 50, "total": 0},
+        }
+        old = (_now_naive() - timedelta(days=30)).isoformat()
+        response = free_plan_client.get(
+            "/api/v1/projects/test-project/traces",
+            params={
+                "span_time_basis": "span_end",
+                "start_after": old,
+                "end_before": _now_naive().isoformat(),
+            },
+        )
+        assert response.status_code == 200
+        kw = mock_trace_reader.list_traces.call_args.kwargs
+        expected = _now_naive() - timedelta(days=15, hours=1)
+        assert abs((kw["start_after"] - expected).total_seconds()) < 2
+        assert kw["span_time_basis"] == "span_end"
+        assert kw["retention_cutoff"] is not None
+        assert abs((kw["retention_cutoff"] - expected).total_seconds()) < 2
+
     def test_trace_ids_lookup_still_clamped_on_free_plan(self, free_plan_client, mock_trace_reader):
         """An id-only lookup is not a loophole around retention: a signal's older
         member traces stay out of reach on a finite-retention plan, same as any
@@ -846,3 +869,46 @@ class TestBlockingReadsRunOffTheEventLoop:
 
         assert response.status_code == 422
         mock_trace_reader.list_traces.assert_not_called()
+
+
+class TestEndKeyedDiscoveryRequiresBothBounds:
+    """span_end discovery must fail like the trace list does, not raise a 500 from
+    the service's _end_keyed_params. Runs on both discovery routes and on both
+    plan types (a finite plan's retention clamp must not hide a missing bound)."""
+
+    ROUTES = (
+        "/api/v1/projects/test-project/traces/filter-values/model_name",
+        "/api/v1/projects/test-project/traces/metadata-keys",
+    )
+
+    @pytest.mark.parametrize("route", ROUTES)
+    @pytest.mark.parametrize(
+        "extra",
+        ["", "&start_after=2026-07-01T12:00:00Z", "&end_before=2026-07-01T12:01:00Z"],
+    )
+    def test_missing_either_bound_is_422(self, client, mock_trace_discovery, route, extra):
+        response = client.get(f"{route}?span_time_basis=span_end{extra}")
+        assert response.status_code == 422
+        assert "both start_after and end_before" in response.json()["detail"]
+        mock_trace_discovery.get_distinct_span_values.assert_not_called()
+        mock_trace_discovery.get_distinct_metadata_keys.assert_not_called()
+
+    @pytest.mark.parametrize("route", ROUTES)
+    @pytest.mark.parametrize("plan_client_name", ["client", "free_plan_client"])
+    def test_valid_end_keyed_request_is_200(
+        self, request, mock_trace_discovery, route, plan_client_name
+    ):
+        plan_client = request.getfixturevalue(plan_client_name)
+        mock_trace_discovery.get_distinct_span_values.return_value = []
+        mock_trace_discovery.get_distinct_metadata_keys.return_value = []
+        response = plan_client.get(
+            f"{route}?span_time_basis=span_end"
+            "&start_after=2026-07-01T12:00:00Z&end_before=2026-07-01T12:01:00Z"
+        )
+        assert response.status_code == 200
+
+    @pytest.mark.parametrize("route", ROUTES)
+    def test_default_start_keyed_request_needs_no_bounds(self, client, mock_trace_discovery, route):
+        mock_trace_discovery.get_distinct_span_values.return_value = []
+        mock_trace_discovery.get_distinct_metadata_keys.return_value = []
+        assert client.get(route).status_code == 200

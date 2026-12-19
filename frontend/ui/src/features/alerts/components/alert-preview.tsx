@@ -281,6 +281,10 @@ export function AlertPreview({
     spec,
     range,
     fitsBucket ? bucketMs / 1000 : undefined,
+    {},
+    // The chart must bucket COMPLETED spans exactly as evaluation does; a
+    // dashboard's start-time keyed tile would disagree with the alert's number.
+    "span_end",
   );
 
   const thresholdValue = parseThreshold(threshold);
