@@ -12,6 +12,11 @@ export { pickCanonicalRca } from "./canonical-rca.ts";
 export {
   listSignals,
   getSignal,
+  recentSignalHits,
+  readSignalSource,
+  signalSources,
+  type SourceFields,
+  type SignalSource,
   signalsForTrace,
   signalIdsForTraces,
   signalsForRuns,

@@ -35,6 +35,9 @@ vi.mock("@traceroot/core", async (importOriginal) => {
     listWorkspaceModels,
   };
 });
+const { captureServerEvent } = vi.hoisted(() => ({ captureServerEvent: vi.fn() }));
+vi.mock("@/lib/posthog-server", () => ({ captureServerEvent }));
+import { DETECTOR_SYSTEM_DEFAULT_MODEL_ID } from "@traceroot/core/llm-providers";
 import { createDetector } from "./detectors";
 
 const baseInput = {
@@ -76,6 +79,7 @@ beforeEach(() => {
   root.auditLog.create.mockReset();
   root.auditLog.create.mockResolvedValue({});
   root.detector.findFirst.mockReset();
+  captureServerEvent.mockReset();
   listWorkspaceModels.mockReset();
   listWorkspaceModels.mockResolvedValue({
     systemModels: [
@@ -395,7 +399,7 @@ describe("createDetector", () => {
     const r = await run();
     expect(r).toEqual({ ok: true, created: false, data: createdRow });
     expect(tx.detector.findFirst).toHaveBeenCalledWith({
-      where: { projectId: "p1", name: "Latency spike" },
+      where: { projectId: "p1", name: "Latency spike", owner: "user" },
       select: { id: true, name: true, projectId: true, enabled: true, sampleRate: true },
     });
     expect(tx.detector.create).not.toHaveBeenCalled();
@@ -410,7 +414,7 @@ describe("createDetector", () => {
     const r = await run();
     expect(r).toEqual({ ok: true, created: false, data: createdRow });
     expect(root.detector.findFirst).toHaveBeenCalledWith({
-      where: { projectId: "p1", name: "Latency spike" },
+      where: { projectId: "p1", name: "Latency spike", owner: "user" },
       select: { id: true, name: true, projectId: true, enabled: true, sampleRate: true },
     });
     expect(root.auditLog.create).not.toHaveBeenCalled();
@@ -423,6 +427,40 @@ describe("createDetector", () => {
     root.detector.findFirst.mockResolvedValue(null);
     await expect(run()).rejects.toMatchObject({ code: "P2002" });
     expect(root.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it("answers a name held by a Loop's hidden detector with 409, never that detector", async () => {
+    // The fast path reads user detectors only, so the insert is what meets the
+    // hidden detector's name, and the re-read finds no user detector to return.
+    mockAccess();
+    tx.detector.findFirst.mockResolvedValue(null);
+    tx.detector.create.mockRejectedValue(
+      Object.assign(p2002(), { meta: { target: "uq_detector_project_name" } }),
+    );
+    root.detector.findFirst.mockResolvedValue(null);
+    const r = await run({ name: "loop:d-hidden" });
+    expect(r).toEqual({
+      ok: false,
+      status: 409,
+      error: "A detector with this name already exists",
+    });
+    expect(root.detector.findFirst).toHaveBeenCalledWith({
+      where: { projectId: "p1", name: "loop:d-hidden", owner: "user" },
+      select: { id: true, name: true, projectId: true, enabled: true, sampleRate: true },
+    });
+    expect(tx.detector.create).toHaveBeenCalledTimes(1);
+    expect(root.auditLog.create).not.toHaveBeenCalled();
+    expect(captureServerEvent).not.toHaveBeenCalled();
+  });
+
+  it("creates a user detector whose name starts with loop: when no detector holds it", async () => {
+    mockAccess();
+    tx.detector.findFirst.mockResolvedValue(null);
+    const row = { ...createdRow, name: "loop:my-check" };
+    tx.detector.create.mockResolvedValue(row);
+    const r = await run({ name: "loop:my-check" });
+    expect(r).toEqual({ ok: true, created: true, data: row });
+    expect(tx.detector.create.mock.calls[0][0].data.name).toBe("loop:my-check");
   });
 
   it("propagates non-P2002 transaction failures without a re-read", async () => {
@@ -582,9 +620,26 @@ describe("createDetector", () => {
       detectionModel: "gpt-5.4",
       detectionProvider: "My OpenAI",
       enableRca: false,
+      enableSignals: false,
+      enabled: false,
+      sampleRate: 40,
       provenance: { transport: "agent", agentSessionId: "as1" },
     });
     expect(r).toEqual({ ok: true, created: true, data: createdRow });
+    expect(captureServerEvent).toHaveBeenCalledWith(
+      "u1",
+      "detector_created",
+      expect.objectContaining({
+        template: "other",
+        detection_source: "byok",
+        default_model: false,
+        trigger_count: 1,
+        sample_rate: 40,
+        enabled: false,
+        rca_enabled: false,
+        signals_enabled: false,
+      }),
+    );
     expect(tx.detector.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
@@ -599,5 +654,102 @@ describe("createDetector", () => {
     expect(root.auditLog.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ transport: "agent", agentSessionId: "as1" }),
     });
+  });
+});
+
+describe("createDetector — detector_created", () => {
+  it("is sent once, to the actor, for a detector this call created", async () => {
+    mockAccess();
+    tx.detector.findFirst.mockResolvedValue(null);
+    tx.detector.create.mockResolvedValue(createdRow);
+
+    await run({
+      template: "hallucination",
+      prompt: undefined,
+      provenance: { transport: "agent", agentSessionId: "s1" },
+    });
+
+    expect(captureServerEvent).toHaveBeenCalledTimes(1);
+    expect(captureServerEvent).toHaveBeenCalledWith("u1", "detector_created", {
+      project_id: "p1",
+      workspace_id: "w1",
+      transport: "agent",
+      template: "hallucination",
+      detection_source: "system",
+      default_model: true,
+      prompt_customized: false,
+      trigger_count: 0,
+      sample_rate: DEFAULT_DETECTOR_SAMPLE_RATE,
+      enabled: true,
+      rca_enabled: true,
+      signals_enabled: true,
+    });
+  });
+
+  it("counts the system default picked by id as the default model", async () => {
+    mockAccess();
+    listWorkspaceModels.mockResolvedValue({
+      systemModels: [
+        {
+          provider: "OpenAI",
+          adapter: "openai",
+          source: "system",
+          models: [{ id: DETECTOR_SYSTEM_DEFAULT_MODEL_ID, label: "default" }],
+        },
+      ],
+      byokProviders: [],
+    });
+    tx.detector.findFirst.mockResolvedValue(null);
+    tx.detector.create.mockResolvedValue(createdRow);
+
+    await run({ detectionSource: "system", detectionModel: DETECTOR_SYSTEM_DEFAULT_MODEL_ID });
+
+    expect(captureServerEvent).toHaveBeenCalledWith(
+      "u1",
+      "detector_created",
+      expect.objectContaining({ detection_source: "system", default_model: true }),
+    );
+  });
+
+  it("is not sent when a retry gets the existing detector back", async () => {
+    mockAccess();
+    tx.detector.findFirst.mockResolvedValue(createdRow);
+
+    await run();
+
+    expect(captureServerEvent).not.toHaveBeenCalled();
+  });
+
+  it("is not sent when the insert loses the name race to a concurrent create", async () => {
+    mockAccess();
+    tx.detector.findFirst.mockResolvedValue(null);
+    tx.detector.create.mockRejectedValue(p2002());
+    root.detector.findFirst.mockResolvedValue(createdRow);
+
+    await run();
+
+    expect(captureServerEvent).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a VIEWER", () => mockAccess("VIEWER"), {}],
+    ["a missing project", () => tx.project.findUnique.mockResolvedValue(null), {}],
+    ["an invalid body", () => mockAccess(), { name: "   " }],
+  ])("is not sent for a request refused for %s", async (_, arrange, overrides) => {
+    arrange();
+
+    const r = await run(overrides);
+
+    expect(r.ok).toBe(false);
+    expect(captureServerEvent).not.toHaveBeenCalled();
+  });
+
+  it("is not sent when the transaction fails", async () => {
+    mockAccess();
+    tx.detector.findFirst.mockResolvedValue(null);
+    tx.detector.create.mockRejectedValue(new Error("connection lost"));
+
+    await expect(run()).rejects.toThrow("connection lost");
+    expect(captureServerEvent).not.toHaveBeenCalled();
   });
 });

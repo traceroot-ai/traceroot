@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { ImpersonationError } from "@/lib/api/errors";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Info } from "lucide-react";
@@ -9,6 +9,7 @@ import { AddButton } from "@/components/ui/add-button";
 import { DeleteIconButton } from "@/components/ui/delete-button";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
   DialogContent,
@@ -25,10 +26,35 @@ import {
   deleteAccessKey,
   type AccessKey,
 } from "@/lib/api";
+import type { MintableAccessKeyScope } from "@/types/api";
+import { parseScope, scopeCovers, type ApiKeyScope } from "@/lib/api-key-scope";
 
 interface AccessKeysTabProps {
   projectId: string;
 }
+
+const ACCESS_LEVEL_OPTIONS: {
+  value: MintableAccessKeyScope;
+  label: string;
+  description: string;
+}[] = [
+  {
+    value: "ingest",
+    label: "Ingest",
+    description: "Send telemetry, write labels, datasets and evaluation runs, and read",
+  },
+  {
+    value: "read",
+    label: "Read only",
+    description: "Can read project data but not send telemetry or change anything",
+  },
+];
+
+const SCOPE_BADGE_LABEL: Record<ApiKeyScope, string> = {
+  read: "Read only",
+  ingest: "Ingest",
+  admin: "Admin",
+};
 
 function formatKeyHint(keyHint: string): string {
   if (keyHint.startsWith("tr-")) {
@@ -43,10 +69,16 @@ function formatKeyHint(keyHint: string): string {
 
 export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
   const queryClient = useQueryClient();
+  const formId = useId();
 
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   const [newKeyName, setNewKeyName] = useState("");
-  const [newKeyData, setNewKeyData] = useState<{ key: string; keyHint: string } | null>(null);
+  const [newKeyScope, setNewKeyScope] = useState<MintableAccessKeyScope>("ingest");
+  const [newKeyData, setNewKeyData] = useState<{
+    key: string;
+    keyHint: string;
+    scope: ApiKeyScope;
+  } | null>(null);
   const [editingKey, setEditingKey] = useState<{ id: string; name: string } | null>(null);
   const [keyToDelete, setKeyToDelete] = useState<AccessKey | null>(null);
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
@@ -57,11 +89,17 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
   });
 
   const createMutation = useMutation({
-    mutationFn: (name: string) => createAccessKey(projectId, name || undefined),
+    mutationFn: ({ name, scope }: { name: string; scope: MintableAccessKeyScope }) =>
+      createAccessKey(projectId, name || undefined, scope),
     onSuccess: (response) => {
       queryClient.invalidateQueries({ queryKey: ["access-keys", projectId] });
-      setNewKeyData({ key: response.data.key, keyHint: response.data.key_hint });
+      setNewKeyData({
+        key: response.data.key,
+        keyHint: response.data.key_hint,
+        scope: parseScope(response.data.scope),
+      });
       setNewKeyName("");
+      setNewKeyScope("ingest");
       setShowCreateDialog(false);
     },
   });
@@ -85,7 +123,7 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
   });
 
   const handleCreate = () => {
-    createMutation.mutate(newKeyName);
+    createMutation.mutate({ name: newKeyName, scope: newKeyScope });
   };
 
   const handleCloseNewKey = () => {
@@ -100,11 +138,13 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
 
   const accessKeys = data?.access_keys || [];
 
-  const envBlockContent = newKeyData
-    ? `TRACEROOT_API_KEY = "${newKeyData.key}"`
-    : accessKeys.length > 0
-      ? `TRACEROOT_API_KEY = "${formatKeyHint(accessKeys[0].key_hint)}"`
-      : `TRACEROOT_API_KEY = "tr-..."`;
+  const newestIngestKey = accessKeys.find((key) => key.scope === "ingest" || key.scope === "admin");
+  const envBlockContent =
+    newKeyData && scopeCovers(parseScope(newKeyData.scope), "ingest")
+      ? `TRACEROOT_API_KEY="${newKeyData.key}"`
+      : newestIngestKey
+        ? `TRACEROOT_API_KEY="${formatKeyHint(newestIngestKey.key_hint)}"`
+        : `TRACEROOT_API_KEY="tr-..."`;
 
   if (error instanceof ImpersonationError) {
     return (
@@ -124,6 +164,7 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
         <AddButton
           onClick={() => {
             createMutation.reset();
+            setNewKeyScope("ingest");
             setShowCreateDialog(true);
           }}
         >
@@ -134,7 +175,11 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
       <div className="border">
         <div className="flex h-9 items-center justify-between border-b px-4">
           <span className="text-[13px] font-medium">.env</span>
-          <CopyButton value={envBlockContent} className="h-7 w-7" />
+          <CopyButton
+            aria-label="Copy environment configuration"
+            value={envBlockContent}
+            className="h-7 w-7"
+          />
         </div>
         <div className="bg-muted px-4 py-2.5 font-mono text-[12px]">
           <pre className="whitespace-pre-wrap">{envBlockContent}</pre>
@@ -147,11 +192,16 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
             <p className="mb-2 text-xs font-medium text-success">
               New API key created! Copy it now - you won&apos;t see it again.
             </p>
+            {!scopeCovers(parseScope(newKeyData.scope), "ingest") && (
+              <p className="mb-2 text-xs text-muted-foreground">
+                Read-only key: use it for reading project data; it can&apos;t send telemetry.
+              </p>
+            )}
             <div className="mb-2 flex items-center gap-2">
               <code className="flex-1 border bg-white px-2 py-1.5 font-mono text-xs dark:bg-black">
                 {newKeyData.key}
               </code>
-              <CopyButton value={newKeyData.key} variant="outline" />
+              <CopyButton aria-label="Copy API key" value={newKeyData.key} variant="outline" />
             </div>
             <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={handleCloseNewKey}>
               I&apos;ve copied the key
@@ -164,28 +214,55 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Create API Key</DialogTitle>
-            <DialogDescription>
-              Create a new API key to authenticate with the traceroot SDK.
-            </DialogDescription>
+            <DialogDescription>Create a new API key for this project.</DialogDescription>
           </DialogHeader>
-          <div className="py-4">
-            <label className="mb-2 block text-sm font-medium">Name (optional)</label>
+          <div>
+            <label htmlFor={`${formId}-key-name`} className="mb-2 block text-sm font-medium">
+              Name (optional)
+            </label>
             <Input
               placeholder="e.g., Production, Development"
+              id={`${formId}-key-name`}
               value={newKeyName}
               onChange={(e) => setNewKeyName(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && handleCreate()}
+              onKeyDown={(e) => e.key === "Enter" && !createMutation.isPending && handleCreate()}
             />
           </div>
+          <fieldset className="min-w-0">
+            <legend className="mb-2 block text-sm font-medium">Access</legend>
+            <div className="space-y-2">
+              {ACCESS_LEVEL_OPTIONS.map((option) => (
+                <label
+                  key={option.value}
+                  className="flex cursor-pointer items-start gap-2 border px-3 py-2 has-[:checked]:border-foreground"
+                >
+                  <input
+                    type="radio"
+                    name={`${formId}-key-scope`}
+                    value={option.value}
+                    checked={newKeyScope === option.value}
+                    onChange={() => setNewKeyScope(option.value)}
+                    className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-foreground"
+                  />
+                  <span>
+                    <span className="block text-[13px] font-medium">{option.label}</span>
+                    <span className="block text-[12px] text-muted-foreground">
+                      {option.description}
+                    </span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          {createMutation.error && (
+            <p role="alert" className="text-sm text-destructive">
+              {createMutation.error.message}
+            </p>
+          )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowCreateDialog(false)}>
               Cancel
             </Button>
-            {createMutation.error instanceof ImpersonationError && (
-              <p role="alert" className="text-sm text-destructive">
-                {createMutation.error.message}
-              </p>
-            )}
             <Button onClick={handleCreate} disabled={createMutation.isPending}>
               {createMutation.isPending ? "Creating..." : "Create"}
             </Button>
@@ -199,9 +276,10 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
             <DialogTitle>Edit Note</DialogTitle>
             <DialogDescription>Update the note for this API key.</DialogDescription>
           </DialogHeader>
-          <div className="py-4">
+          <div>
             <Input
               placeholder="e.g., Production, Development"
+              aria-label="Note"
               value={editingKey?.name || ""}
               onChange={(e) =>
                 setEditingKey(editingKey ? { ...editingKey, name: e.target.value } : null)
@@ -209,15 +287,15 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
               onKeyDown={(e) => e.key === "Enter" && handleSaveNote()}
             />
           </div>
+          {updateMutation.error instanceof ImpersonationError && (
+            <p role="alert" className="text-sm text-destructive">
+              {updateMutation.error.message}
+            </p>
+          )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setEditingKey(null)}>
               Cancel
             </Button>
-            {updateMutation.error instanceof ImpersonationError && (
-              <p role="alert" className="text-sm text-destructive">
-                {updateMutation.error.message}
-              </p>
-            )}
             <Button onClick={handleSaveNote} disabled={updateMutation.isPending}>
               {updateMutation.isPending ? "Saving..." : "Save"}
             </Button>
@@ -245,7 +323,7 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
               &quot;.
             </DialogDescription>
           </DialogHeader>
-          <div className="py-2">
+          <div>
             <p className="mb-2 text-sm text-muted-foreground">
               Type{" "}
               <span className="font-mono font-semibold text-foreground">
@@ -260,6 +338,11 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
               className="h-8 text-[13px]"
             />
           </div>
+          {deleteMutation.error instanceof ImpersonationError && (
+            <p role="alert" className="text-sm text-destructive">
+              {deleteMutation.error.message}
+            </p>
+          )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setKeyToDelete(null)}>
               Cancel
@@ -277,11 +360,6 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
             >
               {deleteMutation.isPending ? "Deleting..." : "Delete API Key"}
             </Button>
-            {deleteMutation.error instanceof ImpersonationError && (
-              <p role="alert" className="text-sm text-destructive">
-                {deleteMutation.error.message}
-              </p>
-            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -299,6 +377,7 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
               <tr className="border-b text-left">
                 <th className="px-3 py-2 text-[12px] font-medium text-muted-foreground">Name</th>
                 <th className="px-3 py-2 text-[12px] font-medium text-muted-foreground">Key</th>
+                <th className="px-3 py-2 text-[12px] font-medium text-muted-foreground">Access</th>
                 <th className="px-3 py-2 text-[12px] font-medium text-muted-foreground">Created</th>
                 <th className="px-3 py-2 text-[12px] font-medium text-muted-foreground">
                   Last Used
@@ -325,6 +404,9 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
                       {formatKeyHint(key.key_hint)}
                     </code>
                   </td>
+                  <td className="px-3 py-2">
+                    <Badge>{SCOPE_BADGE_LABEL[key.scope] ?? "Unknown"}</Badge>
+                  </td>
                   <td className="px-3 py-2 text-muted-foreground">
                     {formatRelativeTime(key.create_time)}
                   </td>
@@ -333,6 +415,7 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
                   </td>
                   <td className="px-3 py-2">
                     <DeleteIconButton
+                      aria-label={`Delete API key ${key.name || formatKeyHint(key.key_hint)}`}
                       className="h-6 w-6"
                       onClick={() => {
                         deleteMutation.reset();

@@ -1,6 +1,7 @@
 ---
-title: Python SDK
-description: Installation, initialization, and full API reference for the traceroot Python SDK
+title: "Python SDK for LLM & AI Agent Tracing"
+sidebarTitle: Python SDK
+description: "Install and configure the traceroot Python SDK (pip install traceroot) for OpenTelemetry LLM tracing, custom spans, tool decorators, and cost tracking."
 ---
 
 The traceroot Python SDK provides automatic and manual instrumentation for AI agents and LLM applications using OpenTelemetry.
@@ -98,17 +99,21 @@ traceroot checks whether the required package is installed before instrumenting.
 
 Wrap any function to create an OpenTelemetry span. Supports synchronous functions, asynchronous functions, and generators.
 
+{/* [start:snippet:python-sdk-observe] */}
 ```python
 from traceroot import observe
 
+
 @observe(name="my_function", type="tool")
 def my_function(query: str) -> str:
-    return do_work(query)
+    return f"Processed: {query}"
+
 
 @observe(name="async_agent", type="agent")
 async def async_agent(query: str) -> str:
-    return await process(query)
+    return f"Result: {query}"
 ```
+{/* [end:snippet:python-sdk-observe] */}
 
 ### Parameters
 
@@ -204,7 +209,7 @@ Both `update_current_span` and `update_current_trace` accept **keyword-only argu
 | `user_id` | `str \| None` | User identifier who initiated the trace. |
 | `session_id` | `str \| None` | Session identifier for grouping related traces into a conversation. |
 | `metadata` | `dict[str, Any] \| None` | Trace-level metadata key-value pairs. |
-| `tags` | `list[str] \| None` | Tags to categorize and filter the trace in the UI. |
+| `tags` | `list[str] \| None` | Tags to categorize the trace. There is no tag filter yet; see [Tags](/tracing/tags). |
 
 ## SDK Utilities and Context
 

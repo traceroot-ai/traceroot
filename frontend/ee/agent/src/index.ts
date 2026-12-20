@@ -1,3 +1,4 @@
+import { startLoopConsumer } from "./loop-consumer.js";
 import { randomUUID } from "crypto";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
@@ -12,7 +13,7 @@ import {
   deleteSession,
   updateSessionTitle,
   executionBelongsToProject,
-  type TurnAttribution,
+  projectWorkspaceId,
 } from "./session.js";
 import {
   getOrCreateAgent,
@@ -21,6 +22,11 @@ import {
   invalidateProviderCache,
 } from "./agent.js";
 import { decisionsRoute } from "./decisions-route.js";
+import {
+  assertInternalSecretConfigured,
+  callerIdentity,
+  requireInternalSecret,
+} from "./internal-auth.js";
 import { pendingDecisions, SESSION_DELETED_SKIP_REASON } from "./pending-decisions.js";
 import { claimRun, releaseRun, runAgentStream, waitForRunToSettle } from "./run-stream.js";
 import {
@@ -28,11 +34,14 @@ import {
   turnTraceId,
   ROOT_SPAN_NAME,
   type AgentTraceMeta,
-  type AgentTraceKind,
 } from "./self-trace.js";
+import { messageTurnAttribution, TRACE_KIND } from "./turn-attribution.js";
+import { loopRunRoute } from "./loop-run-route.js";
 import { getSystemPrompt } from "./prompts/system.js";
 import { createExecutor, sandboxProvider } from "./executors/index.js";
 import { reclaimOrphanedSandboxes } from "./executors/docker.js";
+import { closeDaytonaV2Client } from "./executors/daytona-v2.js";
+import { createCleanup } from "./cleanup.js";
 import {
   SandboxRegistry,
   idleTtlMsFromEnv,
@@ -45,17 +54,23 @@ import {
   markSessionDeleted,
 } from "./executors/deleted-session-fence.js";
 import { createTools } from "./tools/index.js";
+import { closeCloneWorkers } from "./tools/isolated-clone.js";
 import {
   closePreviousListener,
   registerSignalHandlers,
   rememberExecutors,
+  rememberCleanup,
   rememberListener,
+  rememberLoopConsumer,
 } from "./hot-reload.js";
 import { parseQueryWindow } from "./tools/query-window.js";
 import type { Agent } from "@earendil-works/pi-agent-core";
 import type { SessionManager } from "./session.js";
 
 const app = new Hono();
+
+// Every route but the health check requires the internal credential.
+app.use("*", requireInternalSecret());
 
 const AGENT_SERVICE_URL = process.env.AGENT_SERVICE_URL || "http://localhost:8100";
 const PORT = parseInt(new URL(AGENT_SERVICE_URL).port || "8100", 10);
@@ -73,13 +88,6 @@ const sessionExecutors = new SandboxRegistry({
     fenceExecutorToSession(createExecutor({ sessionId, ownerId: INSTANCE_ID }), sessionId),
   idleTtlMs: idleTtlMsFromEnv(),
 });
-
-/** The self-trace kind of a turn is its attribution's turn kind (the three this route produces). */
-const TRACE_KIND: Record<"rca_execution" | "rca_followup" | "chat", AgentTraceKind> = {
-  rca_execution: "rca",
-  rca_followup: "followup",
-  chat: "chat",
-};
 
 // When this module was (re-)executed. Reported by /health so a caller can tell
 // whether the running process predates the sources it is being graded against
@@ -110,9 +118,18 @@ app.post("/api/v1/cache/invalidate-provider", async (c) => {
 // Session CRUD routes
 app.post("/api/v1/projects/:projectId/sessions", async (c) => {
   const projectId = c.req.param("projectId");
-  const userId = c.req.header("x-user-id") || undefined;
-  const workspaceId = c.req.header("x-workspace-id") || "";
+  const caller = callerIdentity(c, { allowSystem: true });
+  if (!caller) return c.json({ error: "x-user-id header required" }, 400);
+  const userId = caller.system ? undefined : caller.userId; // undefined → stored as null for system/RCA sessions
+  const claimedWorkspaceId = c.req.header("x-workspace-id") || "";
   const body = await c.req.json<{ title?: string; executionId?: unknown }>();
+
+  // The session's workspace is the project's own.
+  const workspaceId = await projectWorkspaceId(projectId);
+  if (!workspaceId) return c.json({ error: "project not found" }, 404);
+  if (claimedWorkspaceId && claimedWorkspaceId !== workspaceId) {
+    return c.json({ error: "workspace does not match this project" }, 400);
+  }
 
   // Every message in this session reaches its execution through the session's
   // executionId, so an id from another project would attribute this project's
@@ -133,7 +150,7 @@ app.post("/api/v1/projects/:projectId/sessions", async (c) => {
   const session = await createSession({
     projectId,
     workspaceId,
-    userId, // undefined → stored as null for system/RCA sessions
+    userId,
     title: body.title,
     executionId,
   });
@@ -142,7 +159,7 @@ app.post("/api/v1/projects/:projectId/sessions", async (c) => {
 
 app.get("/api/v1/projects/:projectId/sessions", async (c) => {
   const projectId = c.req.param("projectId");
-  const userId = c.req.header("x-user-id") || "";
+  const userId = callerIdentity(c, { allowSystem: false })?.userId;
   if (!userId) {
     return c.json({ error: "x-user-id header required" }, 400);
   }
@@ -151,7 +168,8 @@ app.get("/api/v1/projects/:projectId/sessions", async (c) => {
 });
 
 app.get("/api/v1/projects/:projectId/sessions/:sessionId", async (c) => {
-  const userId = c.req.header("x-user-id") || "";
+  const userId = callerIdentity(c, { allowSystem: false })?.userId;
+  if (!userId) return c.json({ error: "x-user-id header required" }, 400);
   const projectId = c.req.param("projectId");
   const session = await getSession(c.req.param("sessionId"), userId, projectId);
   if (!session) return c.json({ error: "not found" }, 404);
@@ -160,7 +178,8 @@ app.get("/api/v1/projects/:projectId/sessions/:sessionId", async (c) => {
 
 // GET messages for a session (for loading history in UI)
 app.get("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) => {
-  const userId = c.req.header("x-user-id") || "";
+  const userId = callerIdentity(c, { allowSystem: false })?.userId;
+  if (!userId) return c.json({ error: "x-user-id header required" }, 400);
   const projectId = c.req.param("projectId");
   const messages = await getSessionMessages(c.req.param("sessionId"), userId, projectId);
   if (!messages) return c.json({ error: "not found" }, 404);
@@ -169,7 +188,8 @@ app.get("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =>
 
 app.delete("/api/v1/projects/:projectId/sessions/:sessionId", async (c) => {
   const sessionId = c.req.param("sessionId");
-  const userId = c.req.header("x-user-id") || "";
+  const userId = callerIdentity(c, { allowSystem: false })?.userId;
+  if (!userId) return c.json({ error: "x-user-id header required" }, 400);
 
   // Authorize first: deleteSession only removes a session the caller owns
   // in this project. Tearing down the executor and agent before that check
@@ -212,11 +232,16 @@ app.delete("/api/v1/projects/:projectId/sessions/:sessionId", async (c) => {
 // Confirmation decisions for parked confirm-class tool calls
 app.route("/", decisionsRoute);
 
+// One Loop run's agent turn, called by the worker that owns the run
+app.route("/", loopRunRoute);
+
 // Message route — SSE streaming via agent runner
 app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) => {
   const projectId = c.req.param("projectId");
   const sessionId = c.req.param("sessionId");
-  const userId = c.req.header("x-user-id") || "";
+  const caller = callerIdentity(c, { allowSystem: true });
+  if (!caller) return c.json({ error: "x-user-id header required" }, 400);
+  const userId = caller.userId;
   const body = await c.req.json<{
     message: string;
     model?: string;
@@ -277,6 +302,8 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
     workspaceId: ownedSession.workspaceId,
     agentSessionId: sessionId,
     executor,
+    createCloneExecutor: () =>
+      createExecutor({ sessionId: `clone-${randomUUID()}`, ownerId: INSTANCE_ID }),
     window,
   });
 
@@ -296,13 +323,8 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
   // persister writes below) so a turn reads as one attributed unit.
   // A follow-up's author is recorded (the RCA session has no user of its
   // own); a chat turn's author is the session's user, so nothing is repeated.
-  const attribution = (
-    ownedSession.userId === null
-      ? userId
-        ? { turnKind: "rca_followup" as const, initiatorUserId: userId }
-        : { turnKind: "rca_execution" as const }
-      : { turnKind: "chat" as const }
-  ) satisfies TurnAttribution;
+  // A person's turn in a Loop's session is a follow-up, billed as an RCA one is.
+  const attribution = messageTurnAttribution(ownedSession, userId);
 
   let agent: Agent;
   let sessionManager: SessionManager;
@@ -377,13 +399,13 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
     },
   };
 
-  return streamSSE(c, (stream) => {
+  return streamSSE(c, async (stream) => {
     // Held for the whole turn: a tool loop can outlast the idle TTL, and without
     // this the sweeper would tear the sandbox down mid-request.
     const releaseSandbox = sessionExecutors.retain(sessionId);
     // .finally, not a trailing call: an aborted or failed turn must give the
     // sandbox back too, or that session is never swept again.
-    return runAgentStream(stream, {
+    await runAgentStream(stream, {
       agent,
       message: body.message,
       sessionId,
@@ -402,17 +424,26 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
 
 // Graceful shutdown
 let isShuttingDown = false;
+let stopLoopConsumer: () => Promise<void> = async () => undefined;
+const cleanupSandboxes = createCleanup(
+  {
+    consumer: () => stopLoopConsumer(),
+    clones: closeCloneWorkers,
+    sessions: () => sessionExecutors.destroyAll(),
+  },
+  { daytona: closeDaytonaV2Client },
+);
 
 async function shutdown(signal: string): Promise<void> {
   if (isShuttingDown) return;
   isShuttingDown = true;
   console.log(`\n[Agent] Received ${signal}, shutting down...`);
   try {
-    // Destroy all active executors (sandbox containers) concurrently — N
-    // sequential `docker rm -f` calls can outlast compose's stop grace period,
-    // and everything still alive when SIGKILL lands is leaked.
-    await sessionExecutors.destroyAll();
-    await prisma.$disconnect();
+    try {
+      await cleanupSandboxes();
+    } finally {
+      await createCleanup({ database: () => prisma.$disconnect() })();
+    }
     console.log("[Agent] Cleanup complete");
     process.exit(0);
   } catch (error) {
@@ -422,7 +453,8 @@ async function shutdown(signal: string): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  console.log("[Agent] TraceRoot Agent Service starting...");
+  console.log("[Agent] traceroot Agent Service starting...");
+  assertInternalSecretConfigured();
 
   // First, before anything slow: under `vite-node --watch` this module is
   // re-executed in the same process, so the previous execution's listener is
@@ -434,6 +466,7 @@ async function main(): Promise<void> {
     void shutdown(signal);
   });
   rememberExecutors(sessionExecutors);
+  rememberCleanup(cleanupSandboxes);
 
   // Verify DB connection
   try {
@@ -450,6 +483,8 @@ async function main(): Promise<void> {
   rememberListener(
     serve({ fetch: app.fetch, port: PORT }, (info) => {
       console.log(`[Agent] Listening on http://localhost:${info.port}`);
+      stopLoopConsumer = startLoopConsumer();
+      rememberLoopConsumer(stopLoopConsumer);
       // Reclaim sandboxes left behind by an earlier instance, then expire the
       // ones this instance stops using. Between them these replace `make reset`
       // as the only sweeper in the repo. This waits for the port: a duplicate

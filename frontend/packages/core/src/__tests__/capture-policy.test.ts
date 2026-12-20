@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  CREDENTIAL_KEY,
+  REDACTED,
   applyCapturePolicy,
   boundedText,
   redactSecrets,
@@ -95,6 +97,21 @@ describe("redactSecrets", () => {
     expect(redactSecrets("svc://app:hunter2xx@db.internal:5432/app")).toBe(
       "svc://app:[REDACTED]@db.internal:5432/app",
     );
+  });
+
+  it("redacts a connection-URL password holding `@` up to its last `@`", () => {
+    expect(redactSecrets("svc://app:hun@ter2@db.internal/app")).toBe(
+      "svc://app:[REDACTED]@db.internal/app",
+    );
+  });
+
+  it("does not run a connection-URL match across JSON fields", () => {
+    // A port, then an email in a later field: the password class stops at the
+    // closing quote, so nothing between them is mistaken for `user:pass@`.
+    const json = '{"url":"http://host:8080","contact":"a@b.c"}';
+    const out = redactSecrets(json);
+    expect(out).toBe(json);
+    expect(JSON.parse(out)).toEqual({ url: "http://host:8080", contact: "a@b.c" });
   });
 
   it("redacts a PEM private-key block, with or without its footer", () => {
@@ -660,5 +677,185 @@ describe("redactValue", () => {
     expect(redactValue(7)).toBe(7);
     const depth = 2_000;
     expect(redactValue(JSON.parse("[".repeat(depth) + "]".repeat(depth)))).toBe("[REDACTED]");
+  });
+});
+
+describe("CREDENTIAL_KEY", () => {
+  it.each([
+    "proxy-authorization",
+    "apiKey",
+    "x-api-key",
+    "openai.api_key",
+    "client_secret",
+    "refreshToken",
+    "set-cookie",
+    "cookies",
+    "passphrase",
+    "secret_key",
+    "signingKey",
+    "encryption.key",
+    "http.request.header.authorization",
+    "arrayElement(metadata, 'api_key')",
+  ])("%s is a credential", (key) => {
+    expect(CREDENTIAL_KEY.test(key)).toBe(true);
+  });
+
+  it.each([
+    "prompt_tokens",
+    "llm.usage.total_tokens",
+    "llm.token_count.prompt",
+    "token_count",
+    "token_type",
+    "key",
+    "sort_key",
+    "secret_name",
+    "monkey",
+    "author",
+    "session_id",
+    "next_cursor",
+    "next_page_token",
+    "pageToken",
+  ])("%s is not a credential", (key) => {
+    expect(CREDENTIAL_KEY.test(key)).toBe(false);
+  });
+});
+
+describe("paging cursors", () => {
+  const page = {
+    data: [{ id: "cmh3xk2a90001qz8l5d2e7f4g" }],
+    next_cursor: "cmh3xk2a90001qz8l5d2e7f4g",
+    next_page_token: "c2tpcC0xMDA",
+    access_token: "review-dummy-secret",
+  };
+
+  it("keeps a page's cursor readable so the caller can fetch the next page", () => {
+    expect(redactValue(page)).toEqual({ ...page, access_token: "[REDACTED]" });
+    const stored = applyCapturePolicy(
+      { toolName: "list_datasets", args: {}, result: page, keepOutput: true },
+      { spentBytes: 0 },
+    ).result;
+    const text = typeof stored === "string" ? stored : JSON.stringify(stored);
+    expect(text).toContain('"next_cursor":"cmh3xk2a90001qz8l5d2e7f4g"');
+    expect(text).toContain('"next_page_token":"c2tpcC0xMDA"');
+    expect(text).not.toContain("review-dummy-secret");
+  });
+});
+
+describe("redactValue options", () => {
+  it("counts each replaced value and names the keys that lost one", () => {
+    const tally = { redactions: 0 };
+    const out = redactValue(
+      { api_key: "k-1", note: "sk-abcdefghijklmnopqrstuv", password: null, n: 1 },
+      { tally, redactedKeysField: "_redacted" },
+    );
+    expect(out).toEqual({
+      api_key: "[REDACTED]",
+      note: "sk-[REDACTED]",
+      password: null,
+      n: 1,
+      _redacted: ["api_key", "note"],
+    });
+    expect(tally.redactions).toBe(2);
+  });
+
+  it("judges a {key, value} entry by its key and a table cell by its column", () => {
+    expect(
+      redactValue({
+        attributes: [
+          { key: "x-api-key", value: { stringValue: "abc" } },
+          { key: "model", value: "m" },
+        ],
+        columns: [{ name: "trace_id" }, "metadata['api_key']"],
+        rows: [["t1", "plain-secret-value"]],
+      }),
+    ).toEqual({
+      attributes: [
+        { key: "x-api-key", value: "[REDACTED]" },
+        { key: "model", value: "m" },
+      ],
+      columns: [{ name: "trace_id" }, "metadata['api_key']"],
+      rows: [["t1", "[REDACTED]"]],
+    });
+  });
+
+  it("returns the value itself when there is nothing to redact", () => {
+    const value = { a: [1, "two", { b: null }], embedded: '{"x":1}' };
+    expect(redactValue(value)).toBe(value);
+  });
+
+  it("keeps a re-encoded JSON string valid JSON", () => {
+    const out = redactValue('{"password":"hunter2xx","n":1}') as string;
+    expect(JSON.parse(out)).toEqual({ password: "[REDACTED]", n: 1 });
+  });
+});
+
+describe("redactSecrets credential shapes", () => {
+  it.each([
+    ["github_pat_" + "a".repeat(30), "github_pat_[REDACTED]"],
+    ["xoxb-1234567890-abcdef", "xoxb-[REDACTED]"],
+    ["jwt eyJhbGciOiJI.eyJzdWIiOiIx.c2lnbmF0dXJl", "jwt [REDACTED]"],
+    [
+      "https://x.test/a?api-version=1&sig=abc&code=xyz",
+      "https://x.test/a?api-version=1&sig=[REDACTED]&code=[REDACTED]",
+    ],
+    ["https://x.test/hook?token=t0k3n&limit=5", "https://x.test/hook?token=[REDACTED]&limit=5"],
+  ])("redacts %s", (input, expected) => {
+    expect(redactSecrets(input)).toBe(expected);
+  });
+});
+
+describe("keys that need no name next to them", () => {
+  const exampleGoogleKey = `AIza${"a".repeat(35)}`;
+
+  it.each([
+    ["a bare TraceRoot key", "key tr-0b5e2a1c-9d4f-4e1a-8c3b-7f6a5d4e3c2b in the log", "0b5e2a1c"],
+    ["a bare Google key", `using ${exampleGoogleKey} now`, exampleGoogleKey.slice(0, 10)],
+    ["Basic credentials", "Authorization: Basic dXNlcjpwYXNzd29yZA==", "dXNlcjpwYXNzd29yZA"],
+    ["a Python dict", "{'api_key': 'plain-secret-value', 'n': 1}", "plain-secret-value"],
+  ])("redacts %s", (_name, text, secret) => {
+    const out = redactSecrets(text);
+    expect(out).not.toContain(secret);
+    expect(out).toContain(REDACTED);
+  });
+
+  it.each(["Basic instructions for setup", "a tr-trace-id and tr-1234", "AIza short"])(
+    "keeps ordinary text: %s",
+    (text) => {
+      expect(redactSecrets(text)).toBe(text);
+    },
+  );
+});
+
+describe("secret query parameters", () => {
+  it.each([
+    "access-token",
+    "refresh-token",
+    "id-token",
+    "auth-token",
+    "client-secret",
+    "access_token",
+  ])("redacts %s in a URL", (name) => {
+    const out = redactSecrets(`see https://api.example.test/cb?${name}=s3cr3tvalue1&page=2`);
+    expect(out).not.toContain("s3cr3tvalue1");
+    expect(out).toContain("page=2");
+  });
+
+  it("keeps a public client_id", () => {
+    const url = "https://auth.example.test/authorize?client_id=public-app&page=2";
+    expect(redactSecrets(url)).toBe(url);
+  });
+});
+
+describe("redaction time", () => {
+  // A long whitespace run after the `Authorization` separator, with no `Basic`
+  // after it, is read in one pass, not once per point it could be split at.
+  it.each([
+    ["after the separator", `authorization:${" ".repeat(100_000)}x`],
+    ["before a header array", `{"authorization":${" ".repeat(100_000)}["x"]}`],
+    ["in a Python dict", `{'Authorization':${"\t".repeat(100_000)}'x'}`],
+  ])("stays fast on long whitespace %s", (_name, text) => {
+    const started = performance.now();
+    redactSecrets(text);
+    expect(performance.now() - started).toBeLessThan(1_000);
   });
 });
