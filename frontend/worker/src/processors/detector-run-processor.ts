@@ -1,5 +1,4 @@
 import { Worker, DelayedError, type Job } from "bullmq";
-import { createHash } from "crypto";
 import { prisma, PlanType, priceReportedCall, type ReportedCall } from "@traceroot/core";
 import type {
   DetectorFindingResult,
