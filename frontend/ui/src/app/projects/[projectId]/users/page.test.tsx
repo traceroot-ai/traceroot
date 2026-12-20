@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   usersError: null as unknown,
   usersData: undefined as unknown,
   usersPending: false,
+  usersFetching: false,
   clampToTotal: vi.fn(),
 }));
 
@@ -26,6 +27,7 @@ vi.mock("@/features/traces/hooks", () => ({
   useUsers: () => ({
     data: mocks.usersData,
     isPending: mocks.usersPending,
+    isFetching: mocks.usersFetching,
     error: mocks.usersError,
   }),
 }));
@@ -57,6 +59,7 @@ afterEach(() => {
   mocks.usersError = null;
   mocks.usersData = undefined;
   mocks.usersPending = false;
+  mocks.usersFetching = false;
   mocks.clampToTotal.mockReset();
 });
 
@@ -87,6 +90,14 @@ describe("UsersPage", () => {
 
   it("does not clamp while the users are still loading", () => {
     mocks.usersPending = true;
+    render(<UsersPage />);
+    expect(mocks.clampToTotal).not.toHaveBeenCalled();
+  });
+
+  it("does not clamp on cached data while a refetch is in flight", () => {
+    // A revisited page shows its cached response first; its total may be stale.
+    mocks.usersData = { data: [], meta: { total: 30 } };
+    mocks.usersFetching = true;
     render(<UsersPage />);
     expect(mocks.clampToTotal).not.toHaveBeenCalled();
   });

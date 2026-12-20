@@ -6,6 +6,7 @@ import { mockRetention } from "@/test/retention-mock";
 const mocks = vi.hoisted(() => ({
   sessionsData: { data: [], meta: { total: 0 } } as unknown,
   sessionsPending: false,
+  sessionsFetching: false,
   clampToTotal: vi.fn(),
 }));
 
@@ -39,6 +40,7 @@ vi.mock("@/features/traces/hooks", () => ({
   useSessions: () => ({
     data: mocks.sessionsData,
     isPending: mocks.sessionsPending,
+    isFetching: mocks.sessionsFetching,
     error: null,
   }),
 }));
@@ -60,6 +62,7 @@ afterEach(() => {
   cleanup();
   mocks.sessionsData = { data: [], meta: { total: 0 } };
   mocks.sessionsPending = false;
+  mocks.sessionsFetching = false;
   mocks.clampToTotal.mockReset();
 });
 
@@ -84,6 +87,14 @@ describe("SessionsPage", () => {
   it("does not clamp while the sessions are still loading", () => {
     mocks.sessionsData = undefined;
     mocks.sessionsPending = true;
+    render(<SessionsPage />);
+    expect(mocks.clampToTotal).not.toHaveBeenCalled();
+  });
+
+  it("does not clamp on cached data while a refetch is in flight", () => {
+    // A revisited page shows its cached response first; its total may be stale.
+    mocks.sessionsData = { data: [], meta: { total: 30 } };
+    mocks.sessionsFetching = true;
     render(<SessionsPage />);
     expect(mocks.clampToTotal).not.toHaveBeenCalled();
   });

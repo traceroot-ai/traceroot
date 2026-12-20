@@ -74,12 +74,7 @@ export default function UsersPage() {
   const listRef = useRef<HTMLDivElement>(null);
   useScrollToTopOnChange(listRef, JSON.stringify(userQueryOptions));
 
-  const {
-    data,
-    isPending: dataPending,
-    isPlaceholderData,
-    error,
-  } = useUsers(projectId, userQueryOptions);
+  const { data, isPending: dataPending, isFetching, error } = useUsers(projectId, userQueryOptions);
   // Auth-gated React Query reports isLoading: false while disabled (TanStack v5).
   // Use isPending OR'd with auth pending so the loading branch shows during the
   // auth-resolution window instead of falling through to the empty state.
@@ -90,11 +85,12 @@ export default function UsersPage() {
 
   // A deep link or bookmark (`?page_index=`) can point past the end of the list; pull it
   // back to the last page with rows instead of showing an empty "No ... found" page.
-  // Skipped until this query's own data has arrived, so a stale total can't clamp a valid page.
+  // Skipped while a fetch is in flight: a revisited page first shows its cached response,
+  // whose total may be out of date, so clamp only on data the server has just returned.
   useEffect(() => {
-    if (dataPending || isPlaceholderData || !data) return;
+    if (dataPending || isFetching || !data) return;
     clampToTotal(total);
-  }, [clampToTotal, total, data, dataPending, isPlaceholderData]);
+  }, [clampToTotal, total, data, dataPending, isFetching]);
 
   const buildUrl = (path: string, extraParams?: Record<string, string>) =>
     buildUrlWithFilters(path, {
