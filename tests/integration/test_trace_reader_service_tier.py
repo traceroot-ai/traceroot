@@ -59,12 +59,13 @@ def spans(gateway):
     _insert(gateway.admin, "traces", [_trace(PROJECT, TRACE, T0)])
     _insert(gateway.admin, "spans", rows)
 
+    cache = catalog_cache()
     with (
         patch(
             "rest.services.trace_reader.get_clickhouse_client",
             return_value=ClickHouseClient(gateway.admin),
         ),
-        patch("worker.tokens.pricing._load_cache", lambda: catalog_cache()),
+        patch("worker.tokens.pricing._load_cache", lambda: cache),
     ):
         trace = TraceReaderService().get_trace(PROJECT, TRACE)
     return {span["span_id"]: span for span in trace["spans"]}
