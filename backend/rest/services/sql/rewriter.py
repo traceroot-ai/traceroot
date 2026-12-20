@@ -527,7 +527,9 @@ def _ordered_source_nodes(node: exp.Expression) -> list[exp.Expression]:
 
 
 def _source_output_names(
-    source: exp.Table | Scope, visited: frozenset[int] = frozenset()
+    source: exp.Table | Scope,
+    visiting: frozenset[int] = frozenset(),
+    memo: dict[int, tuple[list[str], bool]] | None = None,
 ) -> tuple[list[str], bool]:
     """Return ``(column_names, has_dynamic_columns)`` exposed by *source* in order."""
     if isinstance(source, exp.Table):
@@ -535,9 +537,13 @@ def _source_output_names(
             return [col.name for col in PUBLIC_TABLES[source.name.lower()].columns], False
         return [], False
 
-    if id(source) in visited:
+    cache = memo if memo is not None else {}
+    source_id = id(source)
+    if source_id in cache:
+        return cache[source_id]
+    if source_id in visiting:
         return [], False
-    path = visited | {id(source)}
+    path = visiting | {source_id}
 
     expr = source.expression
     while isinstance(expr, exp.Union):
@@ -555,7 +561,7 @@ def _source_output_names(
         elif isinstance(proj, exp.Star):
             excluded = {col.name for col in (proj.args.get("except") or [])}
             for src in source.sources.values():
-                src_cols, src_dynamic = _source_output_names(src, path)
+                src_cols, src_dynamic = _source_output_names(src, path, cache)
                 cols.extend(name for name in src_cols if name not in excluded)
                 dynamic = dynamic or src_dynamic
         elif isinstance(proj, exp.Column) and isinstance(proj.this, exp.Star):
@@ -568,7 +574,7 @@ def _source_output_names(
                 else list(source.sources.values())
             )
             for src in candidates:
-                src_cols, src_dynamic = _source_output_names(src, path)
+                src_cols, src_dynamic = _source_output_names(src, path, cache)
                 cols.extend(name for name in src_cols if name not in excluded)
                 dynamic = dynamic or src_dynamic
         else:
@@ -586,12 +592,18 @@ def _source_output_names(
                     else:
                         cols.append(col.name)
 
-    return cols, dynamic
+    result = (cols, dynamic)
+    cache[source_id] = result
+    return result
 
 
-def _source_outputs_column(source: exp.Table | Scope, target: str) -> bool:
+def _source_outputs_column(
+    source: exp.Table | Scope,
+    target: str,
+    memo: dict[int, tuple[list[str], bool]] | None = None,
+) -> bool:
     """True if *source* exposes a column named *target* (exact, case-sensitive match)."""
-    cols, dynamic = _source_output_names(source)
+    cols, dynamic = _source_output_names(source, memo=memo)
     return dynamic or target in cols
 
 
@@ -622,11 +634,12 @@ def _has_left_shadowing_source(scope: Scope, target_source: exp.Table, column: s
         ordered.extend(_ordered_source_nodes(join.this))
 
     sources_lower = {k.lower(): v for k, v in scope.sources.items()}
+    memo: dict[int, tuple[list[str], bool]] = {}
     for node in ordered:
         if node is target_source:
             return False
         src = sources_lower.get(node.alias_or_name.lower())
-        if src is not None and _source_outputs_column(src, column):
+        if src is not None and _source_outputs_column(src, column, memo):
             return True
     return False
 

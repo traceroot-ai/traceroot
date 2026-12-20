@@ -1978,3 +1978,21 @@ class TestLeftSourceBareTimeColumn:
         target = root.sources["p"]
         assert isinstance(target, exp.Table)
         assert rewriter_mod._has_left_shadowing_source(root, target, "span_start_time") is True
+
+    def test_chained_self_joined_ctes_are_linear_not_exponential(self) -> None:
+        # 25 chained self-joined CTEs would require >2^25 recursive expansions without memoization.
+        ctes = ["c0 AS (SELECT parent_span_id, span_start_time FROM spans)"]
+        for idx in range(1, 25):
+            prev = f"c{idx - 1}"
+            ctes.append(
+                f"c{idx} AS (SELECT a.* FROM {prev} AS a"
+                f" JOIN {prev} AS b ON a.parent_span_id = b.parent_span_id)"
+            )
+        sql = (
+            f"WITH {', '.join(ctes)}"
+            " SELECT p.name FROM c24 AS c"
+            " JOIN spans AS p ON p.span_id = c.parent_span_id"
+            " WHERE span_start_time >= '2026-09-01'"
+        )
+        with pytest.raises(SqlValidationError, match="p\\.span_start_time"):
+            scope_and_render(sql, PID)
