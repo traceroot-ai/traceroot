@@ -92,6 +92,10 @@ function catalogHasLongContext(modelId: string): boolean {
   );
 }
 
+function catalogHasRow(modelId: string): boolean {
+  return standardModels.some((row) => row.modelName === modelId);
+}
+
 /** Flat zeros so pi-ai's calculateCost still runs and reports total 0. */
 const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
@@ -235,6 +239,13 @@ export function resolvePiModel(
         piAIProvider,
         providerConfig.adapter === "openai" ? byokFallbacks[fallbackModelId] : undefined,
       );
+      // A BYOK model with a catalogue row is priced from that row, not from
+      // pi-ai's registry rates, which can differ. Zero rates report total 0, so
+      // callers price the call from the price file. Hosted models keep their
+      // rates: their recorded cost is what overage billing charges.
+      if (catalogHasRow(fallbackModelId)) {
+        (model as { cost: typeof ZERO_COST }).cost = { ...ZERO_COST };
+      }
       const baseUrl = providerConfig.baseUrl || ADAPTER_DEFAULT_BASE_URL[providerConfig.adapter];
       if (baseUrl) {
         (model as { baseUrl: string }).baseUrl = baseUrl;
