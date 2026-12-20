@@ -106,7 +106,7 @@ describe("resolvePiModel", () => {
     // Deleting cost throws inside pi-ai's calculateCost; zeros report total 0.
     const { calculateCost } = await import("@earendil-works/pi-ai");
     const zeros = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-    for (const id of ["gpt-5.6-sol", "gpt-5.6-terra", "claude-haiku-5-5"]) {
+    for (const id of ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-6-sol", "claude-haiku-5-5"]) {
       const m = resolvePiModel(id, null);
       expect(m.cost, id).toEqual(zeros);
       const usage = {
@@ -122,7 +122,7 @@ describe("resolvePiModel", () => {
   });
 
   it("keeps the short card for hosted models without a long-context tier", () => {
-    for (const id of ["gpt-6-sol", "claude-sonnet-5-5"]) {
+    for (const id of ["claude-opus-5-5", "claude-sonnet-5-5"]) {
       const m = resolvePiModel(id, null);
       expect(m.cost.input + m.cost.output, id).toBeGreaterThan(0);
     }

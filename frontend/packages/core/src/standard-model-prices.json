@@ -319,6 +319,23 @@
     "matchPattern": "(?i)^(openai\\/|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6\\.1-sol)(-[\\d-]+)?$",
     "provider": "openai",
     "regionalPremium": 1.1,
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.000004,
+        "output": 0.000015,
+        "cacheRead": 0.0000002,
+        "cacheWrite": 0.000005,
+        "inputPriority": 0.000008,
+        "outputPriority": 0.00003,
+        "cacheReadPriority": 0.0000004,
+        "cacheWritePriority": 0.00001,
+        "inputFlex": 0.000002,
+        "outputFlex": 0.0000075,
+        "cacheReadFlex": 0.0000001,
+        "cacheWriteFlex": 0.0000025
+      }
+    },
     "prices": {
       "input": 0.000002,
       "output": 0.00001,
@@ -339,6 +356,17 @@
     "modelName": "gpt-6.1-sol-healthcare",
     "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6[.-]1-sol-healthcare)$",
     "provider": "openai",
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.000004,
+        "output": 0.000015,
+        "cacheRead": 0.0000002,
+        "inputPriority": 0.000008,
+        "outputPriority": 0.00003,
+        "cacheReadPriority": 0.0000004
+      }
+    },
     "prices": {
       "input": 0.000002,
       "output": 0.00001,
@@ -355,6 +383,19 @@
     "matchPattern": "(?i)^(openai\\/|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6[.-]2-sol)(-[\\d-]+)?$",
     "provider": "openai",
     "regionalPremium": 1.1,
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.000004,
+        "output": 0.000015,
+        "cacheRead": 0.0000002,
+        "cacheWrite": 0.000005,
+        "inputPriority": 0.000008,
+        "outputPriority": 0.00003,
+        "cacheReadPriority": 0.0000004,
+        "cacheWritePriority": 0.00001
+      }
+    },
     "prices": {
       "input": 0.000002,
       "output": 0.00001,
@@ -371,6 +412,18 @@
     "modelName": "gpt-6.2-sol-healthcare",
     "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6[.-]2-sol-healthcare)$",
     "provider": "openai",
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.000004,
+        "output": 0.000015,
+        "cacheRead": 0.0000002,
+        "cacheWrite": 0.000005,
+        "inputPriority": 0.000008,
+        "outputPriority": 0.00003,
+        "cacheReadPriority": 0.0000004
+      }
+    },
     "prices": {
       "input": 0.000002,
       "output": 0.00001,
@@ -387,6 +440,23 @@
     "matchPattern": "(?i)^(openai\\/|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6-sol)(-[\\d-]+)?$",
     "provider": "openai",
     "regionalPremium": 1.1,
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.000004,
+        "output": 0.000015,
+        "cacheRead": 0.0000004,
+        "cacheWrite": 0.000005,
+        "inputPriority": 0.000008,
+        "outputPriority": 0.00003,
+        "cacheReadPriority": 0.0000008,
+        "cacheWritePriority": 0.00001,
+        "inputFlex": 0.000002,
+        "outputFlex": 0.0000075,
+        "cacheReadFlex": 0.0000002,
+        "cacheWriteFlex": 0.0000025
+      }
+    },
     "prices": {
       "input": 0.000002,
       "output": 0.00001,
@@ -408,6 +478,23 @@
     "matchPattern": "(?i)^(openai\\/|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6-luna)(-[\\d-]+)?$",
     "provider": "openai",
     "regionalPremium": 1.1,
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.0000002,
+        "output": 0.00000075,
+        "cacheRead": 0.00000002,
+        "cacheWrite": 0.00000025,
+        "inputPriority": 0.0000004,
+        "outputPriority": 0.0000015,
+        "cacheReadPriority": 0.00000004,
+        "cacheWritePriority": 0.0000005,
+        "inputFlex": 0.0000001,
+        "outputFlex": 0.000000375,
+        "cacheReadFlex": 0.00000001,
+        "cacheWriteFlex": 0.000000125
+      }
+    },
     "prices": {
       "input": 0.0000001,
       "output": 0.0000005,
@@ -428,6 +515,18 @@
     "modelName": "gpt-6-luna-healthcare",
     "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6-luna-healthcare)$",
     "provider": "openai",
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.0000002,
+        "output": 0.00000075,
+        "cacheRead": 0.00000002,
+        "cacheWrite": 0.00000025,
+        "inputPriority": 0.0000004,
+        "outputPriority": 0.0000015,
+        "cacheReadPriority": 0.00000004
+      }
+    },
     "prices": {
       "input": 0.0000001,
       "output": 0.0000005,
@@ -520,6 +619,23 @@
     "matchPattern": "(?i)^(openai\\/|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6[.-]1-terra)(-[\\d-]+)?$",
     "provider": "openai",
     "regionalPremium": 1.1,
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.000002,
+        "output": 0.0000075,
+        "cacheRead": 0.0000001,
+        "cacheWrite": 0.0000025,
+        "inputPriority": 0.000004,
+        "outputPriority": 0.000015,
+        "cacheReadPriority": 0.0000002,
+        "cacheWritePriority": 0.000005,
+        "inputFlex": 0.000001,
+        "outputFlex": 0.00000375,
+        "cacheReadFlex": 0.00000005,
+        "cacheWriteFlex": 0.00000125
+      }
+    },
     "prices": {
       "input": 0.000001,
       "output": 0.000005,
@@ -540,6 +656,18 @@
     "modelName": "gpt-6.1-terra-healthcare",
     "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6[.-]1-terra-healthcare)$",
     "provider": "openai",
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.000002,
+        "output": 0.0000075,
+        "cacheRead": 0.0000001,
+        "cacheWrite": 0.0000025,
+        "inputPriority": 0.000004,
+        "outputPriority": 0.000015,
+        "cacheReadPriority": 0.0000002
+      }
+    },
     "prices": {
       "input": 0.000001,
       "output": 0.000005,
@@ -607,6 +735,15 @@
     "matchPattern": "(?i)^(openai\\/|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6-cyber)$",
     "provider": "openai",
     "regionalPremium": 1.1,
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.00004,
+        "output": 0.00015,
+        "cacheRead": 0.000004,
+        "cacheWrite": 0.00005
+      }
+    },
     "prices": {
       "input": 0.00002,
       "output": 0.0001,
@@ -620,6 +757,23 @@
     "matchPattern": "(?i)^(openai\\/|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6-astra)(-[\\d-]+)?$",
     "provider": "openai",
     "regionalPremium": 1.1,
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.00002,
+        "output": 0.000075,
+        "cacheRead": 0.000002,
+        "cacheWrite": 0.000025,
+        "inputPriority": 0.00004,
+        "outputPriority": 0.00015,
+        "cacheReadPriority": 0.000004,
+        "cacheWritePriority": 0.00005,
+        "inputFlex": 0.00001,
+        "outputFlex": 0.0000375,
+        "cacheReadFlex": 0.000001,
+        "cacheWriteFlex": 0.0000125
+      }
+    },
     "prices": {
       "input": 0.00001,
       "output": 0.00005,
@@ -640,6 +794,15 @@
     "modelName": "gpt-6-rosalind",
     "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6-rosalind)$",
     "provider": "openai",
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.00002,
+        "output": 0.000075,
+        "cacheRead": 0.000002,
+        "cacheWrite": 0.000025
+      }
+    },
     "prices": {
       "input": 0.00001,
       "output": 0.00005,
@@ -676,6 +839,14 @@
     "modelName": "gpt-6-astra-law",
     "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6-astra-law)$",
     "provider": "openai",
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.00002,
+        "output": 0.000075,
+        "cacheRead": 0.000002
+      }
+    },
     "prices": {
       "input": 0.00001,
       "output": 0.00005,
@@ -688,6 +859,17 @@
     "modelName": "gpt-6-astra-healthcare",
     "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6-astra-healthcare)$",
     "provider": "openai",
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.00002,
+        "output": 0.000075,
+        "cacheRead": 0.000002,
+        "inputPriority": 0.00004,
+        "outputPriority": 0.00015,
+        "cacheReadPriority": 0.000004
+      }
+    },
     "prices": {
       "input": 0.00001,
       "output": 0.00005,
@@ -704,6 +886,19 @@
     "matchPattern": "(?i)^(openai\\/|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6[.-]3-astra)(-[\\d-]+)?$",
     "provider": "openai",
     "regionalPremium": 1.1,
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.000016,
+        "output": 0.00006,
+        "cacheRead": 0.0000008,
+        "cacheWrite": 0.00002,
+        "inputPriority": 0.000032,
+        "outputPriority": 0.00012,
+        "cacheReadPriority": 0.0000016,
+        "cacheWritePriority": 0.00004
+      }
+    },
     "prices": {
       "input": 0.000008,
       "output": 0.00004,
@@ -721,6 +916,19 @@
     "matchPattern": "(?i)^(openai\\/|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6[.-]2-astra)(-[\\d-]+)?$",
     "provider": "openai",
     "regionalPremium": 1.1,
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.000016,
+        "output": 0.00006,
+        "cacheRead": 0.0000008,
+        "cacheWrite": 0.00002,
+        "inputPriority": 0.000032,
+        "outputPriority": 0.00012,
+        "cacheReadPriority": 0.0000016,
+        "cacheWritePriority": 0.00004
+      }
+    },
     "prices": {
       "input": 0.000008,
       "output": 0.00004,
@@ -737,6 +945,15 @@
     "modelName": "gpt-6.2-astra-law",
     "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6[.-]2-astra-law)$",
     "provider": "openai",
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.000016,
+        "output": 0.00006,
+        "cacheRead": 0.0000008,
+        "cacheWrite": 0.00002
+      }
+    },
     "prices": {
       "input": 0.000008,
       "output": 0.00004,
@@ -749,6 +966,18 @@
     "modelName": "gpt-6.2-astra-healthcare",
     "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6[.-]2-astra-healthcare)$",
     "provider": "openai",
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.000016,
+        "output": 0.00006,
+        "cacheRead": 0.0000008,
+        "cacheWrite": 0.00002,
+        "inputPriority": 0.000032,
+        "outputPriority": 0.00012,
+        "cacheReadPriority": 0.0000016
+      }
+    },
     "prices": {
       "input": 0.000008,
       "output": 0.00004,
@@ -764,6 +993,18 @@
     "modelName": "gpt-6.3-astra-healthcare",
     "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6[.-]3-astra-healthcare)$",
     "provider": "openai",
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.000016,
+        "output": 0.00006,
+        "cacheRead": 0.0000008,
+        "cacheWrite": 0.00002,
+        "inputPriority": 0.000032,
+        "outputPriority": 0.00012,
+        "cacheReadPriority": 0.0000016
+      }
+    },
     "prices": {
       "input": 0.000008,
       "output": 0.00004,
@@ -780,6 +1021,17 @@
     "matchPattern": "(?i)^(openai\\/|azure\\/|us\\.openai\\.)?(gpt-5[.-]5)(-[\\d-]+)?$",
     "provider": "openai",
     "regionalPremium": 1.1,
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.00001,
+        "output": 0.000045,
+        "cacheRead": 0.000001,
+        "inputFlex": 0.000005,
+        "outputFlex": 0.0000225,
+        "cacheReadFlex": 0.0000005
+      }
+    },
     "prices": {
       "input": 0.000005,
       "output": 0.00003,
@@ -798,6 +1050,13 @@
     "modelName": "gpt-5.5-pro",
     "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-5\\.5-pro)(-[\\d-]+)?$",
     "provider": "openai",
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.00006,
+        "output": 0.00027
+      }
+    },
     "prices": {
       "input": 0.00003,
       "output": 0.00018,
@@ -825,6 +1084,17 @@
     "matchPattern": "(?i)^(openai\\/|us\\.openai\\.)?(gpt-5[.-]4)(-[\\d-]+)?$",
     "provider": "openai",
     "regionalPremium": 1.1,
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.000005,
+        "output": 0.0000225,
+        "cacheRead": 0.0000005,
+        "inputFlex": 0.0000025,
+        "outputFlex": 0.00001125,
+        "cacheReadFlex": 0.00000025
+      }
+    },
     "prices": {
       "input": 0.0000025,
       "output": 0.000015,
@@ -876,6 +1146,15 @@
     "modelName": "gpt-5.4-pro",
     "matchPattern": "(?i)^(openai\\/)?(gpt-5\\.4-pro)(-[\\d-]+)?$",
     "provider": "openai",
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.00006,
+        "output": 0.00027,
+        "inputFlex": 0.00003,
+        "outputFlex": 0.000135
+      }
+    },
     "prices": {
       "input": 0.00003,
       "output": 0.00018,

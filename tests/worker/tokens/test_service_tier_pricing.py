@@ -41,7 +41,7 @@ def card(tier, input_, output, cache_read=None, cache_write=None):
 
 
 # Every catalog row with Fast or Flex rates, from
-# https://developers.openai.com/api/docs/pricing (read 2026-12-19): input, output,
+# https://developers.openai.com/api/docs/pricing (read 2026-12-20): input, output,
 # cached input and 30-minute cache write. Rows whose Standard prices are the same
 # (gpt-6.3-astra, gpt-6.2-astra and their -healthcare rows; the gpt-6 sol rows) differ
 # here, so a rate moved to a neighbouring row fails.
@@ -78,13 +78,58 @@ EXPECTED = {
     "gpt-4o": card(FAST, 4.25, 17, 2.125),
     "gpt-4o-mini": card(FAST, 0.25, 1, 0.125),
 }
-# The same page's long-context columns, for the rows that have a longContext.
+# The same page's long-context columns (prompts over 272,000 input tokens, the only
+# threshold the page states): Standard, Fast and Flex, for every OpenAI row the page
+# lists long rates for. Every other OpenAI row has no longContext.
+STANDARD = ""
 EXPECTED_LONG = {
-    "gpt-5.6-sol": card(FAST, 20, 90, 2, 25) | card(FLEX, 5, 22.50, 0.50, 6.25),
-    "gpt-5.6-terra": card(FAST, 8, 36, 0.80, 10) | card(FLEX, 2, 9, 0.20, 2.50),
-    "gpt-5.6-luna": card(FAST, 0.80, 3.60, 0.08, 1) | card(FLEX, 0.20, 0.90, 0.02, 0.25),
+    "gpt-6.3-astra": card(STANDARD, 16, 60, 0.80, 20) | card(FAST, 32, 120, 1.60, 40),
+    "gpt-6.2-astra": card(STANDARD, 16, 60, 0.80, 20) | card(FAST, 32, 120, 1.60, 40),
+    "gpt-6.3-astra-healthcare": card(STANDARD, 16, 60, 0.80, 20) | card(FAST, 32, 120, 1.60),
+    "gpt-6.2-astra-healthcare": card(STANDARD, 16, 60, 0.80, 20) | card(FAST, 32, 120, 1.60),
+    "gpt-6-astra": card(STANDARD, 20, 75, 2, 25)
+    | card(FAST, 40, 150, 4, 50)
+    | card(FLEX, 10, 37.50, 1, 12.50),
+    "gpt-6-astra-healthcare": card(STANDARD, 20, 75, 2) | card(FAST, 40, 150, 4),
+    "gpt-6.2-sol": card(STANDARD, 4, 15, 0.20, 5) | card(FAST, 8, 30, 0.40, 10),
+    "gpt-6.2-sol-healthcare": card(STANDARD, 4, 15, 0.20, 5) | card(FAST, 8, 30, 0.40),
+    "gpt-6.1-sol": card(STANDARD, 4, 15, 0.20, 5)
+    | card(FAST, 8, 30, 0.40, 10)
+    | card(FLEX, 2, 7.50, 0.10, 2.50),
+    "gpt-6.1-sol-healthcare": card(STANDARD, 4, 15, 0.20) | card(FAST, 8, 30, 0.40),
+    "gpt-6-sol": card(STANDARD, 4, 15, 0.40, 5)
+    | card(FAST, 8, 30, 0.80, 10)
+    | card(FLEX, 2, 7.50, 0.20, 2.50),
+    "gpt-6.1-terra": card(STANDARD, 2, 7.50, 0.10, 2.50)
+    | card(FAST, 4, 15, 0.20, 5)
+    | card(FLEX, 1, 3.75, 0.05, 1.25),
+    "gpt-6.1-terra-healthcare": card(STANDARD, 2, 7.50, 0.10, 2.50) | card(FAST, 4, 15, 0.20),
+    "gpt-6-luna": card(STANDARD, 0.20, 0.75, 0.02, 0.25)
+    | card(FAST, 0.40, 1.50, 0.04, 0.50)
+    | card(FLEX, 0.10, 0.375, 0.01, 0.125),
+    "gpt-6-luna-healthcare": card(STANDARD, 0.20, 0.75, 0.02, 0.25) | card(FAST, 0.40, 1.50, 0.04),
+    "gpt-5.6-sol": card(STANDARD, 10, 45, 1, 12.50)
+    | card(FAST, 20, 90, 2, 25)
+    | card(FLEX, 5, 22.50, 0.50, 6.25),
+    "gpt-5.6-terra": card(STANDARD, 4, 18, 0.40, 5)
+    | card(FAST, 8, 36, 0.80, 10)
+    | card(FLEX, 2, 9, 0.20, 2.50),
+    "gpt-5.6-luna": card(STANDARD, 0.40, 1.80, 0.04, 0.50)
+    | card(FAST, 0.80, 3.60, 0.08, 1)
+    | card(FLEX, 0.20, 0.90, 0.02, 0.25),
+    # The page lists no long Fast rate for gpt-5.5 or gpt-5.4, nor a long Flex rate
+    # for gpt-5.5-pro.
+    "gpt-5.5": card(STANDARD, 10, 45, 1) | card(FLEX, 5, 22.50, 0.50),
+    "gpt-5.5-pro": card(STANDARD, 60, 270),
+    "gpt-5.4": card(STANDARD, 5, 22.50, 0.50) | card(FLEX, 2.50, 11.25, 0.25),
+    "gpt-5.4-pro": card(STANDARD, 60, 270) | card(FLEX, 30, 135),
+    "gpt-6-cyber": card(STANDARD, 40, 150, 4, 50),
+    "gpt-6-rosalind": card(STANDARD, 20, 75, 2, 25),
+    "gpt-6.2-astra-law": card(STANDARD, 16, 60, 0.80, 20),
+    "gpt-6-astra-law": card(STANDARD, 20, 75, 2),
 }
 ENTRIES = catalog_entries()
+OPENAI_ENTRIES = [entry for entry in ENTRIES if entry["provider"] == "openai"]
 
 
 def _tier_rates(prices: dict) -> dict:
@@ -156,7 +201,20 @@ class TestCatalogTierRates:
         expected = EXPECTED.get(entry["modelName"], {})
         assert _tier_rates(entry["prices"]) == pytest.approx(expected)
         long = (entry.get("longContext") or {}).get("prices", {})
-        assert _tier_rates(long) == pytest.approx(EXPECTED_LONG.get(entry["modelName"], {}))
+        expected_long = EXPECTED_LONG.get(entry["modelName"], {})
+        assert _tier_rates(long) == pytest.approx(_tier_rates(expected_long))
+
+    @pytest.mark.parametrize("entry", OPENAI_ENTRIES, ids=[e["modelName"] for e in OPENAI_ENTRIES])
+    def test_each_openai_long_card_is_the_page(self, entry):
+        # Standard and tier long rates together, at the page's 272,000-token threshold.
+        long = entry.get("longContext")
+        expected = EXPECTED_LONG.get(entry["modelName"])
+        if expected is None:
+            assert long is None
+            return
+        assert long["thresholdTokens"] == 272_000
+        listed = {key: rate for key, rate in long["prices"].items() if rate is not None}
+        assert listed == pytest.approx(expected)
 
     @pytest.mark.parametrize("entry", ENTRIES, ids=[e["modelName"] for e in ENTRIES])
     def test_no_row_has_an_unknown_rate_key(self, entry):
@@ -293,7 +351,14 @@ class TestLongContext:
 
     @pytest.mark.parametrize(
         "model, short_fast, long_fast",
-        [("gpt-5.6-sol", 10, 20), ("gpt-5.6-terra", 4, 8), ("gpt-5.6-luna", 0.40, 0.80)],
+        [
+            ("gpt-5.6-sol", 10, 20),
+            ("gpt-5.6-terra", 4, 8),
+            ("gpt-5.6-luna", 0.40, 0.80),
+            ("gpt-6.2-sol", 4, 8),
+            ("gpt-6-astra", 20, 40),
+            ("gpt-6.3-astra-healthcare", 16, 32),
+        ],
     )
     def test_boundary_on_fast(self, priced, model, short_fast, long_fast):
         assert priced(model, "priority", input_uncached=272_000) == pytest.approx(
@@ -302,6 +367,33 @@ class TestLongContext:
         assert priced(model, "priority", input_uncached=272_001) == pytest.approx(
             0.272001 * long_fast
         )
+
+    @pytest.mark.parametrize(
+        "model, short_flex, long_flex",
+        [("gpt-6.1-terra", 0.50, 1), ("gpt-5.4", 1.25, 2.50), ("gpt-6-luna", 0.05, 0.10)],
+    )
+    def test_boundary_on_flex(self, priced, model, short_flex, long_flex):
+        assert priced(model, "flex", input_uncached=272_000) == pytest.approx(
+            0.272 * short_flex
+        )
+        assert priced(model, "flex", input_uncached=272_001) == pytest.approx(
+            0.272001 * long_flex
+        )
+
+    @pytest.mark.parametrize("model, short, long", [("gpt-6-sol", 2, 4), ("gpt-6-cyber", 20, 40)])
+    def test_boundary_on_standard_for_the_added_cards(self, priced, model, short, long):
+        assert priced(model, input_uncached=272_000) == pytest.approx(0.272 * short)
+        assert priced(model, input_uncached=272_001) == pytest.approx(0.272001 * long)
+
+    def test_the_reviewed_long_prompts(self, priced):
+        # 300K input on gpt-6.2-sol Fast and gpt-6.1-terra Flex were priced at the short
+        # rates ($1.20 and $0.15) before these rows had a long card.
+        assert priced("gpt-6.2-sol", "priority", input_uncached=300_000) == pytest.approx(2.40)
+        assert priced("gpt-6.1-terra", "flex", input_uncached=300_000) == pytest.approx(0.30)
+
+    def test_a_fast_call_with_no_listed_long_fast_rate_uses_the_long_standard_rate(self, priced):
+        # The page lists gpt-5.5 Fast only below 272K; past it, the long Standard rate.
+        assert priced("gpt-5.5", "priority", input_uncached=300_000) == pytest.approx(0.3 * 10)
 
     def test_cache_counts_toward_the_threshold_and_price_on_the_long_tier(self, priced):
         cost = priced(
