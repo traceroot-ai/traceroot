@@ -250,7 +250,7 @@ class TestScopeIsServerSide:
     @pytest.mark.parametrize(
         "path", ["/api/v1/public/sql", f"/api/v1/internal/projects/{CALLER_PROJECT}/sql"]
     )
-    # The router accepts a path with a trailing newline, so the cap must too.
+    # The cap covers a trailing newline whether or not the router accepts one.
     @pytest.mark.parametrize("suffix", ["", "%0A"])
     def test_a_body_past_the_size_cap_never_reaches_the_parser(
         self, stub: StubService, client: TestClient, path: str, suffix: str
