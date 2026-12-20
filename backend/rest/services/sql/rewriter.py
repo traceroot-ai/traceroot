@@ -435,7 +435,7 @@ def _extract_time_bounds(
     # message names the rule this loop enforces rather than the mistake it would
     # otherwise have to guess at.
     for node in where.walk(
-        prune=lambda node: isinstance(node, (exp.Select, exp.Subquery, exp.Union))
+        prune=lambda node: isinstance(node, (exp.Select, exp.Subquery, exp.SetOperation))
     ):
         if _is_time_column(node, column, aliases, qualified) and id(node) not in consumed:
             raise SqlValidationError(
@@ -517,7 +517,7 @@ def _ordered_source_nodes(node: exp.Expression) -> list[exp.Expression]:
     if isinstance(node, exp.Subquery):
         sources: list[exp.Expression] = (
             [node]
-            if isinstance(node.this, (exp.Select, exp.Union))
+            if isinstance(node.this, (exp.Select, exp.SetOperation))
             else _ordered_source_nodes(node.this)
         )
         for join in node.args.get("joins") or []:
@@ -526,59 +526,88 @@ def _ordered_source_nodes(node: exp.Expression) -> list[exp.Expression]:
     return []
 
 
+def _sources_by_lower(
+    sources: dict[str, exp.Table | Scope],
+) -> dict[str, exp.Table | Scope]:
+    """Lowercase *sources* keys while preferring ``Scope`` entries over ``Table`` entries.
+
+    When a CTE is defined as ``WITH MyCte AS (...)`` and referenced as ``FROM MYCTE``,
+    sqlglot stores ``('MyCte', Scope)`` before ``('MYCTE', Table)``.  A plain dict
+    comprehension would overwrite the CTE scope with the unresolved table node.
+    """
+    normalized: dict[str, exp.Table | Scope] = {}
+    for key, src in sources.items():
+        lower = key.lower()
+        existing = normalized.get(lower)
+        if existing is None or (isinstance(src, Scope) and not isinstance(existing, Scope)):
+            normalized[lower] = src
+    return normalized
+
+
 def _source_output_names(
     source: exp.Table | Scope,
     visiting: frozenset[int] = frozenset(),
     memo: dict[int, tuple[list[str], bool]] | None = None,
-) -> tuple[list[str], bool]:
-    """Return ``(column_names, has_dynamic_columns)`` exposed by *source* in order."""
+) -> tuple[list[str], bool, bool]:
+    """Return ``(column_names, has_dynamic_columns, hit_cycle)`` exposed by *source*.
+
+    A result that encountered a cycle guard (``hit_cycle=True``) depends on the
+    active ancestor path and is never written into *memo*.
+    """
     if isinstance(source, exp.Table):
         if isinstance(source.this, exp.Identifier) and source.name.lower() in PUBLIC_TABLES:
-            return [col.name for col in PUBLIC_TABLES[source.name.lower()].columns], False
-        return [], False
+            return [col.name for col in PUBLIC_TABLES[source.name.lower()].columns], False, False
+        return [], False, False
 
     cache = memo if memo is not None else {}
     source_id = id(source)
     if source_id in cache:
-        return cache[source_id]
+        cached_cols, cached_dynamic = cache[source_id]
+        return cached_cols, cached_dynamic, False
     if source_id in visiting:
-        return [], False
+        return [], False, True
     path = visiting | {source_id}
-
-    expr = source.expression
-    while isinstance(expr, exp.Union):
-        expr = expr.this
-    if not isinstance(expr, exp.Select):
-        return [], False
 
     cols: list[str] = []
     dynamic = False
-    for proj in expr.expressions:
-        if isinstance(proj, exp.Alias):
-            cols.append(proj.alias)
-        elif isinstance(proj, exp.Columns):
-            dynamic = True
-        elif isinstance(proj, exp.Star):
-            excluded = {col.name for col in (proj.args.get("except") or [])}
-            for src in source.sources.values():
-                src_cols, src_dynamic = _source_output_names(src, path, cache)
-                cols.extend(name for name in src_cols if name not in excluded)
-                dynamic = dynamic or src_dynamic
-        elif isinstance(proj, exp.Column) and isinstance(proj.this, exp.Star):
-            excluded = {col.name for col in (proj.this.args.get("except") or [])}
-            qualifier = proj.table.lower()
-            sources_lower = {name.lower(): src for name, src in source.sources.items()}
-            candidates = (
-                [sources_lower[qualifier]]
-                if qualifier in sources_lower
-                else list(source.sources.values())
-            )
-            for src in candidates:
-                src_cols, src_dynamic = _source_output_names(src, path, cache)
-                cols.extend(name for name in src_cols if name not in excluded)
-                dynamic = dynamic or src_dynamic
-        else:
-            cols.append(proj.alias_or_name)
+    hit_cycle = False
+    expr = source.expression
+    if isinstance(expr, exp.SetOperation) and source.union_scopes:
+        arm_cols, dynamic, hit_cycle = _source_output_names(source.union_scopes[0], path, cache)
+        cols = list(arm_cols)
+    else:
+        while isinstance(expr, (exp.SetOperation, exp.Subquery)):
+            expr = expr.this
+        if not isinstance(expr, exp.Select):
+            return [], False, False
+        sources_lower = _sources_by_lower(source.sources)
+        for proj in expr.expressions:
+            if isinstance(proj, exp.Alias):
+                cols.append(proj.alias)
+            elif isinstance(proj, exp.Columns):
+                dynamic = True
+            elif isinstance(proj, exp.Star):
+                excluded = {col.name for col in (proj.args.get("except") or [])}
+                for src in source.sources.values():
+                    src_cols, src_dynamic, src_cycle = _source_output_names(src, path, cache)
+                    cols.extend(name for name in src_cols if name not in excluded)
+                    dynamic = dynamic or src_dynamic
+                    hit_cycle = hit_cycle or src_cycle
+            elif isinstance(proj, exp.Column) and isinstance(proj.this, exp.Star):
+                excluded = {col.name for col in (proj.this.args.get("except") or [])}
+                qualifier = proj.table.lower()
+                candidates = (
+                    [sources_lower[qualifier]]
+                    if qualifier in sources_lower
+                    else list(source.sources.values())
+                )
+                for src in candidates:
+                    src_cols, src_dynamic, src_cycle = _source_output_names(src, path, cache)
+                    cols.extend(name for name in src_cols if name not in excluded)
+                    dynamic = dynamic or src_dynamic
+                    hit_cycle = hit_cycle or src_cycle
+            else:
+                cols.append(proj.alias_or_name)
 
     parent = source.expression.parent
     if isinstance(parent, (exp.CTE, exp.Subquery)):
@@ -592,9 +621,9 @@ def _source_output_names(
                     else:
                         cols.append(col.name)
 
-    result = (cols, dynamic)
-    cache[source_id] = result
-    return result
+    if not hit_cycle:
+        cache[source_id] = (cols, dynamic)
+    return cols, dynamic, hit_cycle
 
 
 def _source_outputs_column(
@@ -603,7 +632,7 @@ def _source_outputs_column(
     memo: dict[int, tuple[list[str], bool]] | None = None,
 ) -> bool:
     """True if *source* exposes a column named *target* (exact, case-sensitive match)."""
-    cols, dynamic = _source_output_names(source, memo=memo)
+    cols, dynamic, _ = _source_output_names(source, memo=memo)
     return dynamic or target in cols
 
 
@@ -614,7 +643,7 @@ def _has_bare_time_column(where: exp.Expression | None, column: str) -> bool:
     return any(
         isinstance(node, exp.Column) and node.name.lower() == column and not node.table
         for node in where.walk(
-            prune=lambda node: isinstance(node, (exp.Select, exp.Subquery, exp.Union))
+            prune=lambda node: isinstance(node, (exp.Select, exp.Subquery, exp.SetOperation))
         )
     )
 
@@ -633,7 +662,7 @@ def _has_left_shadowing_source(scope: Scope, target_source: exp.Table, column: s
     for join in select.args.get("joins") or []:
         ordered.extend(_ordered_source_nodes(join.this))
 
-    sources_lower = {k.lower(): v for k, v in scope.sources.items()}
+    sources_lower = _sources_by_lower(scope.sources)
     memo: dict[int, tuple[list[str], bool]] = {}
     for node in ordered:
         if node is target_source:

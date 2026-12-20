@@ -1809,6 +1809,42 @@ class TestLeftSourceBareTimeColumn:
                 " WHERE span_start_time >= '2026-09-01'",
             ),
             (
+                "derived table star union",
+                "SELECT p.name FROM"
+                " (SELECT * FROM spans UNION ALL SELECT * FROM spans) AS c"
+                " JOIN spans AS p ON p.span_id = c.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
+                "parenthesized union arms with star",
+                "SELECT p.name FROM"
+                " ((SELECT * FROM spans) UNION ALL (SELECT * FROM traces)) AS c"
+                " JOIN spans AS p ON p.span_id = c.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
+                "intersect leftmost arm",
+                "SELECT p.name FROM"
+                " (SELECT parent_span_id, span_start_time FROM spans"
+                " INTERSECT SELECT parent_span_id, span_end_time FROM spans) AS c"
+                " JOIN spans AS p ON p.span_id = c.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
+                "except set operation leftmost arm",
+                "SELECT p.name FROM"
+                " (SELECT parent_span_id, span_start_time FROM spans"
+                " EXCEPT SELECT parent_span_id, span_end_time FROM spans) AS c"
+                " JOIN spans AS p ON p.span_id = c.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
+                "mixed case cte definition and reference",
+                "WITH MyCte AS (SELECT parent_span_id, span_start_time FROM spans)"
+                " SELECT p.name FROM MYCTE JOIN spans AS p ON p.span_id = MYCTE.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
                 "bracketed join",
                 "SELECT p.name FROM"
                 " ((SELECT parent_span_id, span_start_time FROM spans) AS c"
@@ -1911,6 +1947,13 @@ class TestLeftSourceBareTimeColumn:
                 " WHERE span_start_time >= '2026-09-01'",
             ),
             (
+                "star union with traces first",
+                "SELECT p.name FROM"
+                " (SELECT * FROM traces UNION ALL SELECT * FROM traces) AS c"
+                " JOIN spans AS p ON p.span_id = c.trace_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
                 "case mismatch on left column",
                 "SELECT p.name FROM"
                 " (SELECT parent_span_id, span_start_time AS SPAN_START_TIME FROM spans) AS c"
@@ -1996,3 +2039,25 @@ class TestLeftSourceBareTimeColumn:
         )
         with pytest.raises(SqlValidationError, match="p\\.span_start_time"):
             scope_and_render(sql, PID)
+
+    def test_cyclic_scope_does_not_pollute_memo(self) -> None:
+        import sqlglot
+        from sqlglot.optimizer.scope import build_scope
+
+        # Build two scopes in a synthetic cycle: A -> B -> A, plus a column in B.
+        tree_a = sqlglot.parse_one("SELECT * FROM b", read="clickhouse")
+        tree_b = sqlglot.parse_one("SELECT a.*, span_start_time FROM a", read="clickhouse")
+        scope_a = build_scope(tree_a)
+        scope_b = build_scope(tree_b)
+        assert scope_a is not None and scope_b is not None
+        scope_a.sources["b"] = scope_b
+        scope_b.sources["a"] = scope_a
+
+        memo: dict[int, tuple[list[str], bool]] = {}
+        # Starting at A visits B while A is in `visiting`, hitting the cycle edge.
+        cols_a, _, cycle_a = rewriter_mod._source_output_names(scope_a, memo=memo)
+        assert cycle_a is True
+        assert "span_start_time" in cols_a
+        # Neither cycle-dependent scope should be cached in `memo`.
+        assert id(scope_a) not in memo
+        assert id(scope_b) not in memo
