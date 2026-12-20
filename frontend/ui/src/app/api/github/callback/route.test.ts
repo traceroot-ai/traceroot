@@ -63,7 +63,7 @@ import { POST } from "./route";
 // consumes: headers.get(), json(), cookies.get()
 function makeRequest(
   origin: string | null,
-  body: object | null = { code: "good-code", installationId: "789" },
+  body: unknown = { code: "good-code", installationId: "789" },
   cookies: Record<string, string> = {},
 ) {
   return {
@@ -143,12 +143,61 @@ describe("POST /api/github/callback (direct install confirmation)", () => {
   });
 
   describe("Request body validation", () => {
+    it("returns 400 (not 500) when request body is malformed JSON", async () => {
+      const req = {
+        method: "POST",
+        headers: {
+          get: (key: string) => (key === "origin" ? "http://localhost:3000" : null),
+        },
+        json: async () => {
+          throw new SyntaxError("Unexpected end of JSON input");
+        },
+        cookies: { get: () => undefined },
+      } as unknown as Parameters<typeof POST>[0];
+      const res = await POST(req);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: "Invalid JSON body" });
+    });
+
+    it("returns 400 (not 500) when request body is null", async () => {
+      const req = makeRequest("http://localhost:3000", null);
+      const res = await POST(req);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: "Invalid JSON body" });
+    });
+
+    it("returns 400 when request body is an array or primitive", async () => {
+      for (const nonObjectBody of [[], "hello", 42, true]) {
+        const req = makeRequest("http://localhost:3000", nonObjectBody);
+        const res = await POST(req);
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual({ error: "Invalid JSON body" });
+      }
+    });
+
     it("returns 400 when code is missing from body", async () => {
       stubFetch();
       const req = makeRequest("http://localhost:3000", { installationId: "789" });
       const res = await POST(req);
       expect(res.status).toBe(400);
       expect(await res.json()).toEqual({ error: "Missing code parameter" });
+    });
+
+    it("returns 400 when code is not a string", async () => {
+      const req = makeRequest("http://localhost:3000", { code: 123, installationId: "789" });
+      const res = await POST(req);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: "Missing code parameter" });
+    });
+
+    it("returns 400 when installationId is neither null/undefined nor a string", async () => {
+      const req = makeRequest("http://localhost:3000", {
+        code: "good-code",
+        installationId: 789,
+      });
+      const res = await POST(req);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: "Invalid installationId parameter" });
     });
   });
 
