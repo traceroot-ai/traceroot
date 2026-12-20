@@ -203,6 +203,16 @@ class TestReadSideBreakdown:
         assert sum(details.values()) == pytest.approx(record["cost"])
         assert details["output_cost"] == pytest.approx(0.02 * 3.60)
 
+    def test_a_summed_span_breakdown_keeps_the_tier_on_the_short_card(self, ingest, cache):
+        # Summed-usage scopes store their spans on the short card even past 272K, so
+        # the reader's long card misses and its short-card retry must keep the tier.
+        attrs = call("gpt-5.6-sol", 300_000, 10_000, **{NEW: "priority"})
+        (record,) = ingest(attrs, scope="traceroot-mastra")
+        assert record["cost"] == pytest.approx(0.3 * 10 + 0.01 * 60)
+        details = read_side(record, cache, metadata(record)[KEY])
+        assert sum(details.values()) == pytest.approx(record["cost"])
+        assert details["input_uncached_cost"] == pytest.approx(0.3 * 10)
+
     def test_without_the_stored_tier_the_breakdown_would_not_add_up(self, ingest, cache):
         # Why the tier is stored: Standard rates cannot explain a Fast span's cost.
         (record,) = ingest(call(**{NEW: "priority"}))

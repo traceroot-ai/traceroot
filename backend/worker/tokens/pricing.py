@@ -36,10 +36,10 @@ _REGIONAL_PROFILE = re.compile(
 _SERVICE_TIERS = {"priority": "priority", "fast": "priority", "flex": "flex"}
 # A tier's rate sits next to the Standard one, named with the tier as a suffix
 # (inputPriority, cacheReadFlex), in a row's prices and in its long-context prices.
-_TIER_SUFFIXES = {"priority": "Priority", "flex": "Flex"}
-_RATE_KEYS = ("input", "output", "cacheRead", "cacheWrite", "cacheWrite1h")
-# Span metadata key for the tier a span's cost was priced at. Only ingest writes it,
-# and the trace reader prices the cost breakdown with the same tier.
+# These are the categories OpenAI lists per tier; the TS sync type lists the same.
+_TIER_RATE_KEYS = ("input", "output", "cacheRead", "cacheWrite")
+# Span metadata key where ingest records the Fast or Flex tier a response reported.
+# The trace reader prices the cost breakdown with it.
 SERVICE_TIER_METADATA_KEY = "traceroot.service_tier"
 
 
@@ -227,10 +227,15 @@ def _prices_for_prompt_length(
 
 
 def _on_tier(rates: dict, tier: str) -> dict:
-    """``rates`` with each category on ``tier``'s rate where the row lists one."""
-    suffix = _TIER_SUFFIXES[tier]
+    """``rates`` with each category on ``tier``'s rate where the row lists one.
+
+    ``cacheWrite1h`` has no tier variant (no OpenAI row has a 1-hour write): a row's
+    own ``cacheWrite1h`` is kept, and without one the 1-hour portion of a write is
+    priced at the chosen ``cacheWrite`` rate, as on Standard.
+    """
+    suffix = tier.capitalize()  # "priority" -> inputPriority, "flex" -> inputFlex
     chosen = dict(rates)
-    for key in _RATE_KEYS:
+    for key in _TIER_RATE_KEYS:
         rate = rates.get(key + suffix)
         if rate is not None:
             chosen[key] = rate

@@ -194,7 +194,7 @@ _KNOWN_ATTRIBUTE_EXACT = frozenset(
     {
         INPUT_IS_NET_ATTRIBUTE,  # -> token/cost pipeline (parse_input_is_net)
         IGNORED_USAGE_METADATA_KEY,  # written only by ingest (resolve_usage)
-        SERVICE_TIER_METADATA_KEY,  # written only by ingest (the priced service tier)
+        SERVICE_TIER_METADATA_KEY,  # written by ingest (the Fast/Flex tier reported)
         "traceroot.llm.model",  # -> model_name column + LLM span-kind detection
         "decision.model_name",  # -> model_name column (OpenInference DECISION spans)
         "embedding.model_name",  # -> model_name column (OpenInference EMBEDDING spans)
@@ -1020,8 +1020,8 @@ def transform_otel_to_clickhouse(
                 service_tier = None
                 if model_name:
                     span_record["model_name"] = model_name
-                    # "priority" (Fast) or "flex", priced at that tier's rates, or None
-                    # for Standard. Kept in the metadata below for the read side.
+                    # "priority" (Fast) or "flex" as the response reports it, or None
+                    # for Standard. Prices the call, and is recorded in the metadata below.
                     service_tier = normalize_service_tier(
                         first_present(span_attrs, _SERVICE_TIER_ATTRIBUTES)
                     )
@@ -1341,7 +1341,7 @@ def transform_otel_to_clickhouse(
                     if ignored_usage
                     else {}
                 )
-                # The read side prices the cost breakdown at the same tier as the cost.
+                # The read side prices the cost breakdown with the reported tier.
                 # Standard spans get no entry, so their metadata is unchanged.
                 if service_tier:
                     ingest_notes[SERVICE_TIER_METADATA_KEY] = service_tier
