@@ -8,6 +8,8 @@
 const BACKEND_URL = process.env.BACKEND_INTERNAL_URL || "http://localhost:8000";
 const INTERNAL_API_SECRET = process.env.INTERNAL_API_SECRET || "";
 
+export const INTERNAL_READ_TIMEOUT_MS = 30_000;
+
 /**
  * Make an authenticated GET request to the internal backend API.
  */
@@ -23,6 +25,7 @@ async function internalGet<T>(path: string, params: Record<string, string>): Pro
       "Content-Type": "application/json",
       "X-Internal-Secret": INTERNAL_API_SECRET,
     },
+    signal: AbortSignal.timeout(INTERNAL_READ_TIMEOUT_MS),
   });
 
   if (!response.ok) {
