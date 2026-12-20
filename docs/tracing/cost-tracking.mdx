@@ -84,7 +84,7 @@ Case and surrounding spaces in the value are ignored. A model with no rates for 
 
 OpenTelemetry's Python OpenAI instrumentation, `opentelemetry-instrumentation-openai-v2`, records the tier. traceroot's Python and TypeScript SDKs don't record it yet, so the OpenAI calls they trace are priced at Standard rates. On spans from your own tracer, set `openai.response.service_tier` to the `service_tier` from OpenAI's response, or [report the cost directly](#report-cost-directly).
 
-When the response reports Fast or Flex, traceroot records that tier in the span's metadata as `traceroot.service_tier` (`priority` or `flex`). It does this for any model, including models priced at Standard rates because they have no rates for the tier. When it shows the span's cost breakdown, traceroot reads this entry to price the breakdown at the same rates as the cost. Metadata a span sends can change only how that span's breakdown is shown, never its stored cost. If the span's own metadata is not a JSON object, the entry is not added, and a span priced at Fast or Flex rates shows no cost breakdown.
+When the response reports Fast or Flex, traceroot records that tier in the span's metadata as `traceroot.service_tier` (`priority` or `flex`), for any model, and prices the span's cost breakdown with it. A `traceroot.service_tier` key in a span's own JSON-object metadata is dropped. Metadata that is not a JSON object, such as free text, a list or a number, is stored as sent without the entry, and the breakdown is priced at whichever of Standard, Fast or Flex rates adds up to the stored cost. Metadata a span sends can change only how its breakdown is shown, never its stored cost.
 
 ## What Gets Tracked
 
