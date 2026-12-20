@@ -80,11 +80,11 @@ OpenAI bills calls served in Fast mode or Flex at their own rates. traceroot rea
 | `flex` | Flex rates |
 | Anything else, such as `default`, `auto`, `scale` or `ultrafast`, or no value | Standard rates |
 
-Case and surrounding spaces in the value are ignored. A model with no rates for the tier is priced at Standard rates, and so is any token category the tier has no rate for, such as a cache write OpenAI doesn't list for Fast mode. The long-context and regional rules above apply on top of the tier's rates.
+Case and surrounding spaces in the value are ignored. A model with no rates for the tier is priced at Standard rates, and so is any token category the tier has no rate for, such as a cache write OpenAI doesn't list for Fast mode. The long-context and regional rules above apply on top of the tier's rates. Azure, Amazon Bedrock and other hosted model IDs that match an OpenAI pricing entry, such as `azure/gpt-5.5` or `us.openai.gpt-5.6-sol`, are also priced at OpenAI's Fast and Flex rates when their spans report a tier, though those hosts bill at their own prices.
 
 OpenTelemetry's Python OpenAI instrumentation, `opentelemetry-instrumentation-openai-v2`, records the tier. traceroot's Python and TypeScript SDKs don't record it yet, so the OpenAI calls they trace are priced at Standard rates. On spans from your own tracer, set `openai.response.service_tier` to the `service_tier` from OpenAI's response, or [report the cost directly](#report-cost-directly).
 
-A span priced at Fast or Flex rates keeps the tier in its metadata as `traceroot.service_tier` (`priority` or `flex`), so its cost breakdown uses the same rates. Only traceroot writes this entry. A `traceroot.service_tier` attribute that the span sends, or that key at the top level of the span's own metadata, is not stored. If the span's own metadata is not a JSON object, the entry is not added and the span shows no cost breakdown.
+When the response reports Fast or Flex, traceroot records that tier in the span's metadata as `traceroot.service_tier` (`priority` or `flex`). It does this for any model, including models priced at Standard rates because they have no rates for the tier. When it shows the span's cost breakdown, traceroot reads this entry to price the breakdown at the same rates as the cost. Metadata a span sends can change only how that span's breakdown is shown, never its stored cost. If the span's own metadata is not a JSON object, the entry is not added, and a span priced at Fast or Flex rates shows no cost breakdown.
 
 ## What Gets Tracked
 
