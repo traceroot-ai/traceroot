@@ -321,7 +321,9 @@ class TestRealRows:
             "gpt-6.1-sol", "priority", input_uncached=k, cache_read=k, cache_write=k, output=k
         )
         assert cost == pytest.approx(0.05 * (4 + 0.20 + 5 + 20))
-        cost = priced("gpt-6.1-sol", "flex", input_uncached=k, cache_read=k, cache_write=k, output=k)
+        cost = priced(
+            "gpt-6.1-sol", "flex", input_uncached=k, cache_read=k, cache_write=k, output=k
+        )
         assert cost == pytest.approx(0.05 * (1 + 0.05 + 1.25 + 5))
 
     def test_a_cache_write_fast_does_not_list_stays_standard(self, priced):
