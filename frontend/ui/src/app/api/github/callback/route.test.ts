@@ -183,8 +183,8 @@ describe("POST /api/github/callback (direct install confirmation)", () => {
       expect(await res.json()).toEqual({ error: "Missing code parameter" });
     });
 
-    it("returns 400 when code is not a string", async () => {
-      const req = makeRequest("http://localhost:3000", { code: 123, installationId: "789" });
+    it.each([123, ""])("returns 400 when code is not a non-empty string", async (code) => {
+      const req = makeRequest("http://localhost:3000", { code, installationId: "789" });
       const res = await POST(req);
       expect(res.status).toBe(400);
       expect(await res.json()).toEqual({ error: "Missing code parameter" });
