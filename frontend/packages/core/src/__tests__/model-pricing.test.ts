@@ -462,6 +462,30 @@ describe("getModelPricing — long rows", () => {
   });
 });
 
+describe("getModelPricing — OpenAI service-tier rows", () => {
+  it("keeps the Standard card: only the Python worker prices by service tier", async () => {
+    const { getModelPricing: lookup } = await loadWithCatalogue([
+      {
+        modelName: "gpt-5.6-sol",
+        matchPattern: "(?i)^gpt-5\\.6-sol$",
+        longContextThreshold: 272_000,
+        prices: [
+          { usageType: "input", price: 0.000005 },
+          { usageType: "output", price: 0.00003 },
+          { usageType: "inputPriority", price: 0.00001 },
+          { usageType: "outputFlex", price: 0.000015 },
+          { usageType: "input_long", price: 0.00001 },
+          { usageType: "inputPriority_long", price: 0.00002 },
+        ],
+      },
+    ]);
+    const pricing = await lookup("gpt-5.6-sol");
+    expect(pricing?.input).toBe(0.000005);
+    expect(pricing?.output).toBe(0.00003);
+    expect(pricing?.long?.prices.input).toBe(0.00001);
+  });
+});
+
 describe("getModelPricing — uncompilable pattern", () => {
   it("reports the catalogue defect instead of failing silently", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});

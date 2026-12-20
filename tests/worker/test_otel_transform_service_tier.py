@@ -1,0 +1,215 @@
+"""Ingest prices an OpenAI span at the service tier its response reports.
+
+The tier comes from openai.response.service_tier, or the older
+gen_ai.openai.response.service_tier. A Fast or Flex span keeps the tier it was priced
+at in its metadata, under traceroot.service_tier, so the read side's cost breakdown
+uses the same rates. Each test runs raw OTLP through the real transform and the real
+catalog, loaded the way production loads it.
+"""
+
+import json
+from unittest.mock import patch
+
+import pytest
+
+from tests.fixtures.otel_payloads import make_attr, make_otel_payload, make_span
+from tests.fixtures.price_catalog import catalog_cache
+from worker.otel_transform import transform_otel_to_clickhouse
+
+M = 1_000_000
+NEW = "openai.response.service_tier"
+OLD = "gen_ai.openai.response.service_tier"
+KEY = "traceroot.service_tier"
+SCOPE = "opentelemetry.instrumentation.openai_v2"
+
+
+@pytest.fixture(scope="module")
+def cache():
+    return catalog_cache()
+
+
+@pytest.fixture
+def ingest(cache):
+    """Transform spans built from attribute dicts; returns their stored records."""
+
+    def run(*attr_sets, scope=SCOPE):
+        spans = [
+            make_span(
+                "ab" * 16,
+                f"{index + 1:016x}",
+                name=f"call-{index}",
+                attributes=[make_attr(key, value) for key, value in attrs.items()],
+            )
+            for index, attrs in enumerate(attr_sets)
+        ]
+        with patch("worker.tokens.pricing._load_cache", lambda: cache):
+            _, records = transform_otel_to_clickhouse(make_otel_payload(spans, scope), "proj")
+        return records
+
+    return run
+
+
+def call(model="gpt-5.4-mini", input_tokens=M, output_tokens=M, **extra):
+    return {
+        "gen_ai.request.model": model,
+        "gen_ai.usage.input_tokens": input_tokens,
+        "gen_ai.usage.output_tokens": output_tokens,
+        **extra,
+    }
+
+
+def metadata(record):
+    return json.loads(record.get("metadata") or "{}")
+
+
+def read_side(record, cache, service_tier):
+    from rest.services.trace_reader import span_cost_details
+
+    with patch("worker.tokens.pricing._load_cache", lambda: cache):
+        return span_cost_details(
+            record["model_name"],
+            record["input_tokens"],
+            record["output_tokens"],
+            record["usage_details"],
+            record["cost"],
+            service_tier,
+        )
+
+
+class TestTierFromTheResponse:
+    @pytest.mark.parametrize(
+        "attrs, cost",
+        [
+            ({}, 0.75 + 4.50),
+            ({NEW: "default"}, 0.75 + 4.50),
+            ({NEW: "priority"}, 1.50 + 9.00),
+            ({NEW: "fast"}, 1.50 + 9.00),
+            ({NEW: "flex"}, 0.375 + 2.25),
+            ({OLD: "priority"}, 1.50 + 9.00),
+            ({OLD: "flex"}, 0.375 + 2.25),
+            ({NEW: " Flex "}, 0.375 + 2.25),
+            ({NEW: "scale"}, 0.75 + 4.50),
+            ({NEW: "ultrafast"}, 0.75 + 4.50),
+            ({NEW: ""}, 0.75 + 4.50),
+            ({NEW: 2}, 0.75 + 4.50),
+        ],
+    )
+    def test_cost(self, ingest, attrs, cost):
+        (record,) = ingest(call(**attrs))
+        assert record["cost"] == pytest.approx(cost)
+
+    def test_the_current_attribute_wins_over_the_older_one(self, ingest):
+        (record,) = ingest(call(**{NEW: "flex", OLD: "priority"}))
+        assert record["cost"] == pytest.approx(0.375 + 2.25)
+
+    def test_an_openinference_span_is_priced_on_its_tier(self, ingest):
+        attrs = {
+            "llm.model_name": "gpt-5.6-terra",
+            "openinference.span.kind": "LLM",
+            "llm.token_count.prompt": 2_000,
+            "llm.token_count.prompt_details.cache_read": 1_000,
+            "llm.token_count.completion": 500,
+            NEW: "priority",
+        }
+        (record,) = ingest(attrs, scope="openinference.instrumentation.openai")
+        assert record["cost"] == pytest.approx((1_000 * 4 + 1_000 * 0.40 + 500 * 24) / M)
+
+    def test_a_fast_call_over_272k_uses_the_long_fast_rates(self, ingest):
+        (record,) = ingest(call("gpt-5.6-sol", 300_000, 10_000, **{NEW: "priority"}))
+        assert record["cost"] == pytest.approx(0.3 * 20 + 0.01 * 90)
+
+    def test_text_estimation_uses_the_tier(self, ingest):
+        def estimated(**extra):
+            (record,) = ingest(
+                {
+                    "llm.model_name": "gpt-5.4-mini",
+                    "openinference.span.kind": "LLM",
+                    "input.value": "What is the capital of France?",
+                    "output.value": "Paris is the capital of France.",
+                    **extra,
+                },
+                scope="openinference.instrumentation.openai",
+            )
+            return record
+
+        standard, fast = estimated(), estimated(**{NEW: "priority"})
+        assert fast["input_tokens"] == standard["input_tokens"] > 0
+        # Fast is exactly twice Standard for gpt-5.4-mini input and output.
+        assert fast["cost"] == pytest.approx(2 * standard["cost"])
+        assert metadata(fast)[KEY] == "priority"
+
+    def test_a_reported_cost_still_wins(self, ingest):
+        (record,) = ingest(call(**{NEW: "priority", "llm.cost.total": 1.23}))
+        assert record["cost"] == pytest.approx(1.23)
+
+
+class TestStoredTier:
+    @pytest.mark.parametrize(
+        "value, stored", [("priority", "priority"), ("fast", "priority"), ("FLEX", "flex")]
+    )
+    def test_fast_and_flex_spans_keep_the_tier(self, ingest, value, stored):
+        (record,) = ingest(call(**{NEW: value}))
+        assert metadata(record)[KEY] == stored
+
+    @pytest.mark.parametrize("attrs", [{}, {NEW: "default"}, {NEW: "scale"}, {OLD: "auto"}])
+    def test_standard_spans_get_no_entry(self, ingest, attrs):
+        (record,) = ingest(call(**attrs))
+        assert KEY not in metadata(record)
+
+    def test_usage_details_holds_only_token_counts(self, ingest):
+        (record,) = ingest(call(**{NEW: "flex"}))
+        assert record["usage_details"] == {
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 0,
+        }
+
+    def test_the_tier_rides_along_with_explicit_metadata(self, ingest):
+        explicit = json.dumps({"team": "search", KEY: "flex"})
+        (record,) = ingest(call(**{NEW: "priority", "traceroot.span.metadata": explicit}))
+        assert metadata(record) == {"team": "search", KEY: "priority"}
+
+    def test_a_copy_the_span_sends_is_never_stored_or_priced(self, ingest):
+        explicit = json.dumps({"team": "search", KEY: "flex"})
+        (in_metadata,) = ingest(call(**{"traceroot.span.metadata": explicit}))
+        assert metadata(in_metadata) == {"team": "search"}
+        assert in_metadata["cost"] == pytest.approx(0.75 + 4.50)
+
+        (as_attribute,) = ingest(call(**{KEY: "flex"}))
+        assert KEY not in metadata(as_attribute)
+        assert as_attribute["cost"] == pytest.approx(0.75 + 4.50)
+
+
+class TestReadSideBreakdown:
+    @pytest.mark.parametrize("tier", ["priority", "flex"])
+    def test_the_breakdown_adds_up_for_fast_and_flex(self, ingest, cache, tier):
+        attrs = call(
+            "gpt-6.1-sol",
+            2_000_000,
+            300_000,
+            **{NEW: tier, "gen_ai.usage.cache_read.input_tokens": 500_000},
+        )
+        (record,) = ingest(attrs)
+        details = read_side(record, cache, metadata(record).get(KEY))
+        assert details
+        assert sum(details.values()) == pytest.approx(record["cost"])
+        rates = {"priority": (4, 0.20), "flex": (1, 0.05)}[tier]
+        assert details["input_uncached_cost"] == pytest.approx(1.5 * rates[0])
+        assert details["cache_read_cost"] == pytest.approx(0.5 * rates[1])
+
+    def test_the_long_fast_breakdown_adds_up(self, ingest, cache):
+        (record,) = ingest(call("gpt-5.6-luna", 400_000, 20_000, **{NEW: "priority"}))
+        details = read_side(record, cache, metadata(record)[KEY])
+        assert sum(details.values()) == pytest.approx(record["cost"])
+        assert details["output_cost"] == pytest.approx(0.02 * 3.60)
+
+    def test_without_the_stored_tier_the_breakdown_would_not_add_up(self, ingest, cache):
+        # Why the tier is stored: Standard rates cannot explain a Fast span's cost.
+        (record,) = ingest(call(**{NEW: "priority"}))
+        assert read_side(record, cache, None) == {}
+
+    def test_standard_spans_are_unchanged(self, ingest, cache):
+        (record,) = ingest(call())
+        details = read_side(record, cache, None)
+        assert details["input_uncached_cost"] == pytest.approx(0.75)
+        assert sum(details.values()) == pytest.approx(record["cost"])

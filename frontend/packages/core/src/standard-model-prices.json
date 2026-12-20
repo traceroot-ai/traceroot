@@ -323,7 +323,15 @@
       "input": 0.000002,
       "output": 0.00001,
       "cacheRead": 0.0000001,
-      "cacheWrite": 0.0000025
+      "cacheWrite": 0.0000025,
+      "inputPriority": 0.000004,
+      "outputPriority": 0.00002,
+      "cacheReadPriority": 0.0000002,
+      "cacheWritePriority": 0.000005,
+      "inputFlex": 0.000001,
+      "outputFlex": 0.000005,
+      "cacheReadFlex": 0.00000005,
+      "cacheWriteFlex": 0.00000125
     }
   },
   {
@@ -335,7 +343,10 @@
       "input": 0.000002,
       "output": 0.00001,
       "cacheRead": 0.0000001,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.000004,
+      "outputPriority": 0.00002,
+      "cacheReadPriority": 0.0000002
     }
   },
   {
@@ -348,7 +359,11 @@
       "input": 0.000002,
       "output": 0.00001,
       "cacheRead": 0.0000001,
-      "cacheWrite": 0.0000025
+      "cacheWrite": 0.0000025,
+      "inputPriority": 0.000004,
+      "outputPriority": 0.00002,
+      "cacheReadPriority": 0.0000002,
+      "cacheWritePriority": 0.000005
     }
   },
   {
@@ -360,7 +375,10 @@
       "input": 0.000002,
       "output": 0.00001,
       "cacheRead": 0.0000001,
-      "cacheWrite": 0.0000025
+      "cacheWrite": 0.0000025,
+      "inputPriority": 0.000004,
+      "outputPriority": 0.00002,
+      "cacheReadPriority": 0.0000002
     }
   },
   {
@@ -373,7 +391,15 @@
       "input": 0.000002,
       "output": 0.00001,
       "cacheRead": 0.0000002,
-      "cacheWrite": 0.0000025
+      "cacheWrite": 0.0000025,
+      "inputPriority": 0.000004,
+      "outputPriority": 0.00002,
+      "cacheReadPriority": 0.0000004,
+      "cacheWritePriority": 0.000005,
+      "inputFlex": 0.000001,
+      "outputFlex": 0.000005,
+      "cacheReadFlex": 0.0000001,
+      "cacheWriteFlex": 0.00000125
     }
   },
   {
@@ -386,7 +412,15 @@
       "input": 0.0000001,
       "output": 0.0000005,
       "cacheRead": 0.00000001,
-      "cacheWrite": 0.000000125
+      "cacheWrite": 0.000000125,
+      "inputPriority": 0.0000002,
+      "outputPriority": 0.000001,
+      "cacheReadPriority": 0.00000002,
+      "cacheWritePriority": 0.00000025,
+      "inputFlex": 0.00000005,
+      "outputFlex": 0.00000025,
+      "cacheReadFlex": 0.000000005,
+      "cacheWriteFlex": 0.0000000625
     }
   },
   {
@@ -398,7 +432,10 @@
       "input": 0.0000001,
       "output": 0.0000005,
       "cacheRead": 0.00000001,
-      "cacheWrite": 0.000000125
+      "cacheWrite": 0.000000125,
+      "inputPriority": 0.0000002,
+      "outputPriority": 0.000001,
+      "cacheReadPriority": 0.00000002
     }
   },
   {
@@ -413,14 +450,30 @@
         "input": 0.00001,
         "output": 0.000045,
         "cacheRead": 0.000001,
-        "cacheWrite": 0.0000125
+        "cacheWrite": 0.0000125,
+        "inputPriority": 0.00002,
+        "outputPriority": 0.00009,
+        "cacheReadPriority": 0.000002,
+        "cacheWritePriority": 0.000025,
+        "inputFlex": 0.000005,
+        "outputFlex": 0.0000225,
+        "cacheReadFlex": 0.0000005,
+        "cacheWriteFlex": 0.00000625
       }
     },
     "prices": {
       "input": 0.000005,
       "output": 0.00003,
       "cacheRead": 0.0000005,
-      "cacheWrite": 0.00000625
+      "cacheWrite": 0.00000625,
+      "inputPriority": 0.00001,
+      "outputPriority": 0.00006,
+      "cacheReadPriority": 0.000001,
+      "cacheWritePriority": 0.0000125,
+      "inputFlex": 0.0000025,
+      "outputFlex": 0.000015,
+      "cacheReadFlex": 0.00000025,
+      "cacheWriteFlex": 0.000003125
     }
   },
   {
@@ -435,14 +488,30 @@
         "input": 0.000004,
         "output": 0.000018,
         "cacheRead": 0.0000004,
-        "cacheWrite": 0.000005
+        "cacheWrite": 0.000005,
+        "inputPriority": 0.000008,
+        "outputPriority": 0.000036,
+        "cacheReadPriority": 0.0000008,
+        "cacheWritePriority": 0.00001,
+        "inputFlex": 0.000002,
+        "outputFlex": 0.000009,
+        "cacheReadFlex": 0.0000002,
+        "cacheWriteFlex": 0.0000025
       }
     },
     "prices": {
       "input": 0.000002,
       "output": 0.000012,
       "cacheRead": 0.0000002,
-      "cacheWrite": 0.0000025
+      "cacheWrite": 0.0000025,
+      "inputPriority": 0.000004,
+      "outputPriority": 0.000024,
+      "cacheReadPriority": 0.0000004,
+      "cacheWritePriority": 0.000005,
+      "inputFlex": 0.000001,
+      "outputFlex": 0.000006,
+      "cacheReadFlex": 0.0000001,
+      "cacheWriteFlex": 0.00000125
     }
   },
   {
@@ -455,7 +524,15 @@
       "input": 0.000001,
       "output": 0.000005,
       "cacheRead": 0.00000005,
-      "cacheWrite": 0.00000125
+      "cacheWrite": 0.00000125,
+      "inputPriority": 0.000002,
+      "outputPriority": 0.00001,
+      "cacheReadPriority": 0.0000001,
+      "cacheWritePriority": 0.0000025,
+      "inputFlex": 0.0000005,
+      "outputFlex": 0.0000025,
+      "cacheReadFlex": 0.000000025,
+      "cacheWriteFlex": 0.000000625
     }
   },
   {
@@ -467,7 +544,10 @@
       "input": 0.000001,
       "output": 0.000005,
       "cacheRead": 0.00000005,
-      "cacheWrite": 0.00000125
+      "cacheWrite": 0.00000125,
+      "inputPriority": 0.000002,
+      "outputPriority": 0.00001,
+      "cacheReadPriority": 0.0000001
     }
   },
   {
@@ -482,14 +562,30 @@
         "input": 0.0000004,
         "output": 0.0000018,
         "cacheRead": 0.00000004,
-        "cacheWrite": 0.0000005
+        "cacheWrite": 0.0000005,
+        "inputPriority": 0.0000008,
+        "outputPriority": 0.0000036,
+        "cacheReadPriority": 0.00000008,
+        "cacheWritePriority": 0.000001,
+        "inputFlex": 0.0000002,
+        "outputFlex": 0.0000009,
+        "cacheReadFlex": 0.00000002,
+        "cacheWriteFlex": 0.00000025
       }
     },
     "prices": {
       "input": 0.0000002,
       "output": 0.0000012,
       "cacheRead": 0.00000002,
-      "cacheWrite": 0.00000025
+      "cacheWrite": 0.00000025,
+      "inputPriority": 0.0000004,
+      "outputPriority": 0.0000024,
+      "cacheReadPriority": 0.00000004,
+      "cacheWritePriority": 0.0000005,
+      "inputFlex": 0.0000001,
+      "outputFlex": 0.0000006,
+      "cacheReadFlex": 0.00000001,
+      "cacheWriteFlex": 0.000000125
     }
   },
   {
@@ -528,7 +624,15 @@
       "input": 0.00001,
       "output": 0.00005,
       "cacheRead": 0.000001,
-      "cacheWrite": 0.0000125
+      "cacheWrite": 0.0000125,
+      "inputPriority": 0.00002,
+      "outputPriority": 0.0001,
+      "cacheReadPriority": 0.000002,
+      "cacheWritePriority": 0.000025,
+      "inputFlex": 0.000005,
+      "outputFlex": 0.000025,
+      "cacheReadFlex": 0.0000005,
+      "cacheWriteFlex": 0.00000625
     }
   },
   {
@@ -588,7 +692,10 @@
       "input": 0.00001,
       "output": 0.00005,
       "cacheRead": 0.000001,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.00002,
+      "outputPriority": 0.0001,
+      "cacheReadPriority": 0.000002
     }
   },
   {
@@ -601,7 +708,11 @@
       "input": 0.000008,
       "output": 0.00004,
       "cacheRead": 0.0000004,
-      "cacheWrite": 0.00001
+      "cacheWrite": 0.00001,
+      "inputPriority": 0.000016,
+      "outputPriority": 0.00008,
+      "cacheReadPriority": 0.0000008,
+      "cacheWritePriority": 0.00002
     }
   },
   {
@@ -614,7 +725,11 @@
       "input": 0.000008,
       "output": 0.00004,
       "cacheRead": 0.0000004,
-      "cacheWrite": 0.00001
+      "cacheWrite": 0.00001,
+      "inputPriority": 0.000016,
+      "outputPriority": 0.00008,
+      "cacheReadPriority": 0.0000008,
+      "cacheWritePriority": 0.00002
     }
   },
   {
@@ -638,7 +753,10 @@
       "input": 0.000008,
       "output": 0.00004,
       "cacheRead": 0.0000004,
-      "cacheWrite": 0.00001
+      "cacheWrite": 0.00001,
+      "inputPriority": 0.000016,
+      "outputPriority": 0.00008,
+      "cacheReadPriority": 0.0000008
     }
   },
   {
@@ -650,7 +768,10 @@
       "input": 0.000008,
       "output": 0.00004,
       "cacheRead": 0.0000004,
-      "cacheWrite": 0.00001
+      "cacheWrite": 0.00001,
+      "inputPriority": 0.000016,
+      "outputPriority": 0.00008,
+      "cacheReadPriority": 0.0000008
     }
   },
   {
@@ -663,7 +784,13 @@
       "input": 0.000005,
       "output": 0.00003,
       "cacheRead": 0.0000005,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.0000125,
+      "outputPriority": 0.000075,
+      "cacheReadPriority": 0.00000125,
+      "inputFlex": 0.0000025,
+      "outputFlex": 0.000015,
+      "cacheReadFlex": 0.00000025
     }
   },
   {
@@ -675,7 +802,9 @@
       "input": 0.00003,
       "output": 0.00018,
       "cacheRead": null,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputFlex": 0.000015,
+      "outputFlex": 0.00009
     }
   },
   {
@@ -700,7 +829,13 @@
       "input": 0.0000025,
       "output": 0.000015,
       "cacheRead": 0.00000025,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.000005,
+      "outputPriority": 0.00003,
+      "cacheReadPriority": 0.0000005,
+      "inputFlex": 0.00000125,
+      "outputFlex": 0.0000075,
+      "cacheReadFlex": 0.00000013
     }
   },
   {
@@ -712,7 +847,13 @@
       "input": 0.00000075,
       "output": 0.0000045,
       "cacheRead": 0.000000075,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.0000015,
+      "outputPriority": 0.000009,
+      "cacheReadPriority": 0.00000015,
+      "inputFlex": 0.000000375,
+      "outputFlex": 0.00000225,
+      "cacheReadFlex": 0.0000000375
     }
   },
   {
@@ -724,7 +865,10 @@
       "input": 0.0000002,
       "output": 0.00000125,
       "cacheRead": 0.00000002,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputFlex": 0.0000001,
+      "outputFlex": 0.000000625,
+      "cacheReadFlex": 0.00000001
     }
   },
   {
@@ -736,7 +880,9 @@
       "input": 0.00003,
       "output": 0.00018,
       "cacheRead": null,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputFlex": 0.000015,
+      "outputFlex": 0.00009
     }
   },
   {
@@ -748,7 +894,13 @@
       "input": 0.00000175,
       "output": 0.000014,
       "cacheRead": 0.000000175,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.0000035,
+      "outputPriority": 0.000028,
+      "cacheReadPriority": 0.00000035,
+      "inputFlex": 0.000000875,
+      "outputFlex": 0.000007,
+      "cacheReadFlex": 0.0000000875
     }
   },
   {
@@ -772,7 +924,13 @@
       "input": 0.00000125,
       "output": 0.00001,
       "cacheRead": 0.000000125,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.0000025,
+      "outputPriority": 0.00002,
+      "cacheReadPriority": 0.00000025,
+      "inputFlex": 0.000000625,
+      "outputFlex": 0.000005,
+      "cacheReadFlex": 0.0000000625
     }
   },
   {
@@ -892,7 +1050,10 @@
       "input": 0.0000025,
       "output": 0.00001,
       "cacheRead": 0.00000125,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.00000425,
+      "outputPriority": 0.000017,
+      "cacheReadPriority": 0.000002125
     }
   },
   {
@@ -916,7 +1077,10 @@
       "input": 0.00000015,
       "output": 0.0000006,
       "cacheRead": 0.000000075,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.00000025,
+      "outputPriority": 0.000001,
+      "cacheReadPriority": 0.000000125
     }
   },
   {
@@ -940,7 +1104,10 @@
       "input": 0.000002,
       "output": 0.000008,
       "cacheRead": 0.0000005,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.0000035,
+      "outputPriority": 0.000014,
+      "cacheReadPriority": 0.000000875
     }
   },
   {
@@ -952,7 +1119,10 @@
       "input": 0.0000004,
       "output": 0.0000016,
       "cacheRead": 0.0000001,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.0000007,
+      "outputPriority": 0.0000028,
+      "cacheReadPriority": 0.000000175
     }
   },
   {
@@ -1343,7 +1513,10 @@
       "input": 0.00000175,
       "output": 0.000014,
       "cacheRead": 0.000000175,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.0000035,
+      "outputPriority": 0.000028,
+      "cacheReadPriority": 0.00000035
     }
   },
   {

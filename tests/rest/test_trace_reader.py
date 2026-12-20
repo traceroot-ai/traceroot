@@ -144,6 +144,50 @@ def test_span_cost_details_only_when_it_sums_to_cost():
         assert span_cost_details("claude", 100, 50, {}, 0.0123) == {}
 
 
+# A row with OpenAI-style service-tier rates (Fast is "priority" in responses).
+TIERED_ROW = {
+    "model_name": "tiered-model",
+    "match_pattern": "(?i)^tiered-model$",
+    "regional_premium": None,
+    "prices": {
+        "input": 0.000002,
+        "output": 0.00001,
+        "cacheRead": 0.0000002,
+        "inputPriority": 0.000004,
+        "outputPriority": 0.00002,
+        "cacheReadPriority": 0.0000004,
+        "inputFlex": 0.000001,
+        "outputFlex": 0.000005,
+    },
+}
+
+
+@pytest.mark.parametrize(
+    "tier, rates",
+    [
+        ("priority", (0.000004, 0.00002, 0.0000004)),
+        # Flex lists no cache-read rate here, so cache reads stay on Standard.
+        ("flex", (0.000001, 0.000005, 0.0000002)),
+    ],
+)
+def test_span_cost_details_prices_at_the_stored_service_tier(tier, rates):
+    from rest.services.trace_reader import span_cost_details
+
+    input_rate, output_rate, read_rate = rates
+    # Gross input 1000 = 700 uncached + 300 cache read; output 200.
+    cost = 700 * input_rate + 300 * read_rate + 200 * output_rate
+    usage = {"cache_read_tokens": 300, "cache_write_tokens": 0}
+    with patch("worker.tokens.pricing._load_cache", lambda: [TIERED_ROW]):
+        details = span_cost_details("tiered-model", 1000, 200, usage, cost, tier)
+        # Without the tier, Standard rates cannot explain the stored cost.
+        assert span_cost_details("tiered-model", 1000, 200, usage, cost) == {}
+
+    assert sum(details.values()) == pytest.approx(cost)
+    assert details["input_uncached_cost"] == pytest.approx(700 * input_rate)
+    assert details["cache_read_cost"] == pytest.approx(300 * read_rate)
+    assert details["output_cost"] == pytest.approx(200 * output_rate)
+
+
 def test_span_path_attribute_names_are_the_sdk_wire_strings():
     """Pin the attribute names: they are a wire contract with both SDKs.
 
@@ -252,6 +296,7 @@ class TestGetTraceSkeleton:
                         12,  # git_source_line
                         "fn",  # git_source_function
                         "",  # error_type
+                        "",  # priced_service_tier
                     )
                 ]
             )
@@ -293,7 +338,7 @@ class TestGetTraceSkeleton:
         # subquery. Adding a column to one SELECT list and not the other is a
         # ClickHouse UNKNOWN_IDENTIFIER at runtime — i.e. every trace open 500s.
         outer_select = spans_sql.split("FROM (")[0]
-        for alias in ("tree_ids_path", "tree_name_path"):
+        for alias in ("tree_ids_path", "tree_name_path", "priced_service_tier"):
             assert f"AS {alias}" in inner_select, f"{alias} not projected by the subquery"
             assert alias in outer_select, f"{alias} not read by the outer SELECT"
         # Uses dedup subquery instead of FINAL for better read performance.
@@ -365,6 +410,7 @@ class TestGetTraceSkeleton:
                         None,
                         None,
                         "TimeoutError",  # error_type
+                        "",  # priced_service_tier
                     )
                 ]
             )
@@ -374,6 +420,62 @@ class TestGetTraceSkeleton:
         assert span["status"] == "ERROR"
         assert span["error_type"] == "TimeoutError"
         assert SpanResponse.model_validate(span).error_type == "TimeoutError"
+
+    @pytest.mark.parametrize("stored_tier, has_breakdown", [("priority", True), ("", False)])
+    def test_cost_details_use_the_service_tier_stored_in_metadata(self, stored_tier, has_breakdown):
+        """The tier ingest priced the span at is read from metadata, by its key."""
+        from worker.tokens.pricing import SERVICE_TIER_METADATA_KEY
+
+        fast_cost = 1000 * 0.000004 + 200 * 0.00002
+        captured = {}
+
+        def side_effect(query, parameters=None):
+            if "FROM traces" in query and "FROM spans" not in query:
+                trace_row = ("abc123", "proj", "t", datetime(2024, 1, 1)) + (None,) * 7
+                return _rows([trace_row])
+            captured["spans_query"] = query
+            return _rows(
+                [
+                    (
+                        "span-1",
+                        "abc123",
+                        None,
+                        "chat",
+                        "LLM",
+                        datetime(2024, 1, 1),
+                        datetime(2024, 1, 1),
+                        "OK",
+                        None,
+                        "tiered-model",  # model_name
+                        fast_cost,  # cost
+                        1000,  # input_tokens
+                        200,  # output_tokens
+                        1200,  # total_tokens
+                        {"cache_read_tokens": 0, "cache_write_tokens": 0},
+                        None,
+                        None,
+                        None,
+                        None,
+                        "",  # error_type
+                        stored_tier,  # priced_service_tier
+                    )
+                ]
+            )
+
+        service, _ = _make_service(side_effect)
+        with patch("worker.tokens.pricing._load_cache", lambda: [TIERED_ROW]):
+            span = service.get_trace("proj", "abc123")["spans"][0]
+
+        assert SERVICE_TIER_METADATA_KEY == "traceroot.service_tier"
+        assert (
+            f"JSONExtractString(ifNull(metadata, ''), '{SERVICE_TIER_METADATA_KEY}')"
+            in captured["spans_query"]
+        )
+        assert bool(span["cost_details"]) is has_breakdown
+        if has_breakdown:
+            assert sum(span["cost_details"].values()) == pytest.approx(fast_cost)
+        # The tier is only used to price the breakdown; the response shape is unchanged.
+        assert "priced_service_tier" not in span
 
     def test_returns_none_when_trace_missing(self):
         def side_effect(query, parameters=None):

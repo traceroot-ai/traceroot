@@ -89,4 +89,39 @@ describe("syncStandardPrices", () => {
     const olderRows = written.filter((row) => row.modelId === "tr-claude-haiku-4-5");
     expect(olderRows.map((row) => row.usageType)).not.toContain("input_long");
   });
+
+  it("writes the OpenAI service-tier rates as their own rows, short and long", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    await syncStandardPrices();
+
+    const calls = upsert.mock.calls.map((call) => call[0] as unknown as UpsertArgs);
+    const sol = calls.find((args) => args.create.modelName === "gpt-5.6-sol");
+    const rates = Object.fromEntries(
+      (sol?.create.prices.create ?? []).map((row) => [row.usageType, row.price]),
+    );
+    // Fast is "priority" in OpenAI's responses: $10 / $60 per 1M short, $20 / $90 long.
+    expect(rates).toMatchObject({
+      input: 0.000005,
+      inputPriority: 0.00001,
+      outputPriority: 0.00006,
+      cacheWriteFlex: 0.000003125,
+      input_long: 0.00001,
+      inputPriority_long: 0.00002,
+      outputPriority_long: 0.00009,
+      cacheReadFlex_long: 0.0000005,
+    });
+
+    // The update path writes the same rows back with createMany.
+    const written = createMany.mock.calls.flatMap((call) => call[0].data);
+    const solRows = written.filter((row) => row.modelId === "tr-gpt-5-6-sol");
+    expect(solRows.map((row) => row.usageType)).toEqual(
+      expect.arrayContaining(["inputPriority", "cacheReadFlex", "outputFlex_long"]),
+    );
+
+    // A row OpenAI lists no tier rates for writes none.
+    const gpt5 = calls.find((args) => args.create.modelName === "gpt-5");
+    const gpt5Types = gpt5?.create.prices.create.map((row) => row.usageType) ?? [];
+    expect(gpt5Types.length).toBeGreaterThan(0);
+    expect(gpt5Types.filter((type) => /(Priority|Flex)(_long)?$/.test(type))).toEqual([]);
+  });
 });

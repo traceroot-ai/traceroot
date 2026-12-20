@@ -47,9 +47,14 @@ from shared.span_attributes import (
     SPAN_PATH,
     SPAN_TREE_ATTRIBUTES,
 )
+from worker.tokens.pricing import SERVICE_TIER_METADATA_KEY, normalize_service_tier
 from worker.tokens.reported_usage import USAGE_FIELDS, ReportedUsage, resolve_usage
 
 logger = logging.getLogger(__name__)
+
+# The tier OpenAI says served the call: the current OpenTelemetry name, then the
+# older one still sent by earlier instrumentation versions.
+_SERVICE_TIER_ATTRIBUTES = ["openai.response.service_tier", "gen_ai.openai.response.service_tier"]
 
 # The stored text fields that credential redaction rewrites (see
 # shared.secret_redaction). Ids, names, model names, user/session ids and the git
@@ -189,6 +194,7 @@ _KNOWN_ATTRIBUTE_EXACT = frozenset(
     {
         INPUT_IS_NET_ATTRIBUTE,  # -> token/cost pipeline (parse_input_is_net)
         IGNORED_USAGE_METADATA_KEY,  # written only by ingest (resolve_usage)
+        SERVICE_TIER_METADATA_KEY,  # written only by ingest (the priced service tier)
         "traceroot.llm.model",  # -> model_name column + LLM span-kind detection
         "decision.model_name",  # -> model_name column (OpenInference DECISION spans)
         "embedding.model_name",  # -> model_name column (OpenInference EMBEDDING spans)
@@ -1011,8 +1017,14 @@ def transform_otel_to_clickhouse(
                 # Adopting them prices every token twice.
                 aggregate_wrapper = _span_aggregates_child_usage(scope_name, span_kind, span_attrs)
                 ignored_usage = None
+                service_tier = None
                 if model_name:
                     span_record["model_name"] = model_name
+                    # "priority" (Fast) or "flex", priced at that tier's rates, or None
+                    # for Standard. Kept in the metadata below for the read side.
+                    service_tier = normalize_service_tier(
+                        first_present(span_attrs, _SERVICE_TIER_ATTRIBUTES)
+                    )
 
                     # Try API-provided token counts first (from instrumentors).
                     # OpenInference: llm.token_count.*  ·  GenAI semconv: gen_ai.usage.*
@@ -1224,6 +1236,7 @@ def transform_otel_to_clickhouse(
                             get_model_price(model_name),
                             buckets,
                             long_context=scope_name not in _SUMMED_USAGE_SCOPES,
+                            service_tier=service_tier,
                         )
                         if cost is not None:
                             span_record["cost"] = cost
@@ -1284,6 +1297,7 @@ def transform_otel_to_clickhouse(
                             model=model_name,
                             input_text=input_text and without_inline_images(input_text),
                             output_text=output_text and without_inline_images(output_text),
+                            service_tier=service_tier,
                         )
                         if usage["input_tokens"] is not None:
                             span_record["input_tokens"] = usage["input_tokens"]
@@ -1322,11 +1336,15 @@ def transform_otel_to_clickhouse(
                     for key in (*SPAN_TREE_ATTRIBUTES, *CAPTURE_MARKER_ATTRIBUTES)
                     if span_attrs.get(key) is not None
                 }
-                usage_note = (
+                ingest_notes = (
                     {IGNORED_USAGE_METADATA_KEY: dataclasses.asdict(ignored_usage)}
                     if ignored_usage
                     else {}
                 )
+                # The read side prices the cost breakdown at the same tier as the cost.
+                # Standard spans get no entry, so their metadata is unchanged.
+                if service_tier:
+                    ingest_notes[SERVICE_TIER_METADATA_KEY] = service_tier
                 explicit_metadata = span_attrs.get("traceroot.span.metadata")
                 if explicit_metadata is not None:
                     parsed_explicit = explicit_metadata
@@ -1337,14 +1355,14 @@ def transform_otel_to_clickhouse(
                         except (TypeError, ValueError, RecursionError):
                             parsed_explicit = None
                     if isinstance(parsed_explicit, dict):
-                        # The note is ingest's own: a copy the span sends is dropped.
+                        # The notes are ingest's own: a copy the span sends is dropped.
                         parsed_explicit = {
                             k: v
                             for k, v in parsed_explicit.items()
-                            if k != IGNORED_USAGE_METADATA_KEY
+                            if k not in (IGNORED_USAGE_METADATA_KEY, SERVICE_TIER_METADATA_KEY)
                         }
                         span_record["metadata"] = json.dumps(
-                            {**parsed_explicit, **span_path_attrs, **usage_note}
+                            {**parsed_explicit, **span_path_attrs, **ingest_notes}
                         )
                     elif isinstance(explicit_metadata, str):
                         # Not a JSON object (free-text or a scalar): store it as
@@ -1362,7 +1380,7 @@ def transform_otel_to_clickhouse(
                         for k, v in span_attrs.items()
                         if not _is_known_attribute(k) and v is not None
                     }
-                    extra_attrs.update(usage_note)
+                    extra_attrs.update(ingest_notes)
                     if extra_attrs:
                         span_record["metadata"] = json.dumps(extra_attrs)
 

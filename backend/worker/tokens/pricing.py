@@ -30,6 +30,30 @@ _REGIONAL_PROFILE = re.compile(
     re.IGNORECASE,
 )
 
+# OpenAI service tiers billed at their own rates. Responses report Fast mode as
+# "priority" (OpenAI also accepts "fast" for it) and Flex as "flex". Any other value,
+# such as "default", "auto", "scale" or "ultrafast", is priced at Standard rates.
+_SERVICE_TIERS = {"priority": "priority", "fast": "priority", "flex": "flex"}
+# A tier's rate sits next to the Standard one, named with the tier as a suffix
+# (inputPriority, cacheReadFlex), in a row's prices and in its long-context prices.
+_TIER_SUFFIXES = {"priority": "Priority", "flex": "Flex"}
+_RATE_KEYS = ("input", "output", "cacheRead", "cacheWrite", "cacheWrite1h")
+# Span metadata key for the tier a span's cost was priced at. Only ingest writes it,
+# and the trace reader prices the cost breakdown with the same tier.
+SERVICE_TIER_METADATA_KEY = "traceroot.service_tier"
+
+
+def normalize_service_tier(value: object) -> str | None:
+    """``"priority"`` for Fast mode, ``"flex"`` for Flex, or None for Standard.
+
+    Case and surrounding whitespace are ignored. Non-strings, empty strings and every
+    other tier name are None, so they price at Standard rates.
+    """
+    if not isinstance(value, str):
+        return None
+    return _SERVICE_TIERS.get(value.strip().lower())
+
+
 # ---------------------------------------------------------------------------
 # In-memory cache (populated on first call)
 # ---------------------------------------------------------------------------
@@ -132,7 +156,8 @@ def get_model_price(model: str) -> dict[str, float] | None:
     """Lookup price for model. Tries exact match, then regex fallback.
 
     Returns dict with keys like ``input``, ``output``, ``cacheRead``, ``cacheWrite``
-    (values in USD per token), or None if not found.
+    (values in USD per token), or None if not found. A row's service-tier rates ride
+    along (``inputPriority``, ``cacheReadFlex``); the cost functions pick them.
     """
     cache = _load_cache()
 
@@ -201,11 +226,41 @@ def _prices_for_prompt_length(
     return chosen
 
 
+def _on_tier(rates: dict, tier: str) -> dict:
+    """``rates`` with each category on ``tier``'s rate where the row lists one."""
+    suffix = _TIER_SUFFIXES[tier]
+    chosen = dict(rates)
+    for key in _RATE_KEYS:
+        rate = rates.get(key + suffix)
+        if rate is not None:
+            chosen[key] = rate
+    return chosen
+
+
+def _prices_for_service_tier(prices: dict, service_tier: object) -> dict:
+    """The card for the service tier that served the call, short and long.
+
+    Fast and Flex use their own rate for each category the row lists one for, on the
+    short card and on the long card. A category without one keeps its Standard rate,
+    and any other tier is Standard. A tier rate of 0 is a real rate, as a long rate
+    of 0 is.
+    """
+    tier = normalize_service_tier(service_tier)
+    if tier is None:
+        return prices
+    chosen = _on_tier(prices, tier)
+    long = prices.get("long")
+    if isinstance(long, dict):
+        chosen["long"] = {**long, "prices": _on_tier(long.get("prices", {}), tier)}
+    return chosen
+
+
 def _bucket_cost_terms(
     prices: dict[str, float] | None,
     buckets: TokenBuckets,
     *,
     long_context: bool = True,
+    service_tier: object = None,
 ) -> dict[str, Decimal] | None:
     """Per-category cost terms as exact Decimals, or None when no prices are known.
 
@@ -230,6 +285,7 @@ def _bucket_cost_terms(
     if not prices:
         return None
 
+    prices = _prices_for_service_tier(prices, service_tier)
     prices = _prices_for_prompt_length(prices, buckets, long_context=long_context)
 
     # Reconcile the 1-hour portion here too — this is the single source of truth for
@@ -258,15 +314,19 @@ def cost_from_buckets(
     buckets: TokenBuckets,
     *,
     long_context: bool = True,
+    service_tier: object = None,
 ) -> float | None:
     """Price DISJOINT token buckets — the single source of truth for total cost.
 
     Returns None when no prices are known, so callers can leave cost unset rather
     than recording $0. Both the inline ingest path (otel_transform.py) and
     calculate_cost() call this, so the cost formula lives in exactly one place.
-    ``long_context=False`` keeps a summed span on the short card.
+    ``long_context=False`` keeps a summed span on the short card. ``service_tier``
+    is the tier OpenAI says served the call (see _prices_for_service_tier).
     """
-    terms = _bucket_cost_terms(prices, buckets, long_context=long_context)
+    terms = _bucket_cost_terms(
+        prices, buckets, long_context=long_context, service_tier=service_tier
+    )
     if terms is None:
         return None
     return float(sum(terms.values()))
@@ -277,14 +337,18 @@ def cost_breakdown_from_buckets(
     buckets: TokenBuckets,
     *,
     long_context: bool = True,
+    service_tier: object = None,
 ) -> dict[str, float] | None:
     """Per-category dollar breakdown behind a span's single `cost`.
 
     Returns a dict keyed input_uncached_cost / cache_read_cost / cache_write_cost /
     output_cost, or None when no prices are known (same contract as
-    cost_from_buckets). Summing the values reproduces cost_from_buckets. Display-only.
+    cost_from_buckets). Summing the values reproduces cost_from_buckets with the same
+    ``long_context`` and ``service_tier``. Display-only.
     """
-    terms = _bucket_cost_terms(prices, buckets, long_context=long_context)
+    terms = _bucket_cost_terms(
+        prices, buckets, long_context=long_context, service_tier=service_tier
+    )
     if terms is None:
         return None
     return {key: float(value) for key, value in terms.items()}
@@ -294,8 +358,11 @@ def calculate_cost(
     model: str,
     input_text: str | None,
     output_text: str | None,
+    service_tier: object = None,
 ) -> dict[str, int | float | None]:
     """Calculate token usage and cost.
+
+    ``service_tier`` is passed to cost_from_buckets.
 
     Returns:
         Dict with input_tokens, output_tokens, total_tokens, cost.
@@ -331,6 +398,7 @@ def calculate_cost(
                 cache_read=0,
                 cache_write=0,
             ),
+            service_tier=service_tier,
         )
 
     return result
