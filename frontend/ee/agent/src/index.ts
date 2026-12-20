@@ -99,13 +99,32 @@ app.get("/health", (c) => {
   return c.json({ status: "ok", service: "traceroot-agent", startedAt: BOOT_TIME });
 });
 
+async function readJsonObject(c: {
+  req: { json: () => Promise<unknown> };
+}): Promise<Record<string, unknown> | null> {
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return null;
+  }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return null;
+  }
+  return body as Record<string, unknown>;
+}
+
 // Cache invalidation — called by Next.js API when a model provider is updated/deleted
 app.post("/api/v1/cache/invalidate-provider", async (c) => {
-  const { workspaceId, providerName } = await c.req.json<{
-    workspaceId: string;
-    providerName: string;
-  }>();
-  if (!workspaceId || !providerName) {
+  const rawBody = await readJsonObject(c);
+  if (!rawBody) return c.json({ error: "invalid JSON body" }, 400);
+  const { workspaceId, providerName } = rawBody;
+  if (
+    typeof workspaceId !== "string" ||
+    !workspaceId ||
+    typeof providerName !== "string" ||
+    !providerName
+  ) {
     return c.json({ error: "workspaceId and providerName required" }, 400);
   }
   invalidateProviderCache(workspaceId, providerName);
@@ -122,7 +141,9 @@ app.post("/api/v1/projects/:projectId/sessions", async (c) => {
   if (!caller) return c.json({ error: "x-user-id header required" }, 400);
   const userId = caller.system ? undefined : caller.userId; // undefined → stored as null for system/RCA sessions
   const claimedWorkspaceId = c.req.header("x-workspace-id") || "";
-  const body = await c.req.json<{ title?: string; executionId?: unknown }>();
+  const rawBody = await readJsonObject(c);
+  if (!rawBody) return c.json({ error: "invalid JSON body" }, 400);
+  const body = rawBody as { title?: string; executionId?: unknown };
 
   // The session's workspace is the project's own.
   const workspaceId = await projectWorkspaceId(projectId);
@@ -242,7 +263,9 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
   const caller = callerIdentity(c, { allowSystem: true });
   if (!caller) return c.json({ error: "x-user-id header required" }, 400);
   const userId = caller.userId;
-  const body = await c.req.json<{
+  const rawBody = await readJsonObject(c);
+  if (!rawBody) return c.json({ error: "invalid JSON body" }, 400);
+  const body = rawBody as {
     message: string;
     model?: string;
     traceId?: string;
@@ -254,7 +277,7 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
     range?: string;
     start_time?: string;
     end_time?: string;
-  }>();
+  };
 
   // The window the page is showing rides with each message and becomes the
   // default for the dashboard reads. Malformed is a 400, never a silent
