@@ -119,7 +119,7 @@ Because Jev is a decision model rather than a conversational LLM, it bypasses th
 | Field | Type | Description |
 |---|---|---|
 | `gate` | `number` | The probability (between `0.0` and `1.0`) that the trace exhibits the problem described by the detector prompt. When `gate >= 0.5`, `identified` is true and a finding is recorded. |
-| `category` | `string \| null` | The most likely failure mode category from the template. Set to `null` if the gate triggered but the label choice was `none` (category unclear). |
+| `category` | `string \| null` | The most likely failure mode category from the template. Set to `null` whenever the label choice is `none` (on clean runs or when the gate triggered but the category is unclear). |
 | `probabilities` | `object` | Key-value mapping of all candidate categories to their individual numeric probabilities (`0.0` to `1.0`). |
 | `confidence` | `number` | The classification confidence score for the selected category. |
 
