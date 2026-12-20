@@ -33,7 +33,7 @@ async function handleGET(_req: NextRequest, { params }: RouteParams) {
       `${BACKEND_URL}/api/v1/internal/traces/${encodeURIComponent(traceId)}/findings?${qs}`,
       {
         headers: { "X-Internal-Secret": INTERNAL_API_SECRET },
-        signal: AbortSignal.timeout(BACKEND_TIMEOUT_MS),
+        signal: AbortSignal.any([_req.signal, AbortSignal.timeout(BACKEND_TIMEOUT_MS)]),
       },
     );
   } catch (err) {
