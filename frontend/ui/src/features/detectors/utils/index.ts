@@ -1,4 +1,37 @@
+import { validateRuleConfig, type RuleConfig } from "@traceroot/core/rule-detector";
 import type { Detector, UpdateDetectorInput } from "../hooks/use-detectors";
+
+/** A rule as the editor shows it: indented JSON. */
+export function formatRuleConfig(config: RuleConfig | null | undefined): string {
+  return config ? JSON.stringify(config, null, 2) : "";
+}
+
+/**
+ * Read the rule editor's text: the parsed rule, or the first problem with it,
+ * in the words the write path would use.
+ */
+export function parseRuleConfigText(
+  text: string,
+): { ok: true; value: RuleConfig } | { ok: false; error: string } {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return { ok: false, error: "Rule must be valid JSON" };
+  }
+  const problem = validateRuleConfig(value);
+  return problem ? { ok: false, error: problem } : { ok: true, value: value as RuleConfig };
+}
+
+/** Whether two rule texts describe the same rule; layout and key spacing do not count. */
+function ruleTextsEqual(a: string, b: string): boolean {
+  if (a === b) return true;
+  try {
+    return JSON.stringify(JSON.parse(a)) === JSON.stringify(JSON.parse(b));
+  } catch {
+    return false;
+  }
+}
 
 /**
  * The detector edit panel's form as plain data, so dirty-checking and merge
@@ -8,6 +41,8 @@ import type { Detector, UpdateDetectorInput } from "../hooks/use-detectors";
 export interface DetectorFormValues {
   name: string;
   prompt: string;
+  /** A rule detector's rule as editable JSON text; "" for an LLM detector. */
+  ruleConfigText: string;
   sampleRate: number;
   enableRca: boolean;
   enableSignals: boolean;
@@ -21,6 +56,7 @@ export function detectorToFormValues(d: Detector): DetectorFormValues {
   return {
     name: d.name,
     prompt: d.prompt,
+    ruleConfigText: formatRuleConfig(d.ruleConfig),
     sampleRate: d.sampleRate,
     enableRca: d.enableRca ?? true,
     enableSignals: d.enableSignals ?? true,
@@ -52,6 +88,12 @@ export function buildDetectorPatch(
   const patch: UpdateDetectorInput = {};
   if (form.name !== loaded.name) patch.name = form.name;
   if (form.prompt !== loaded.prompt) patch.prompt = form.prompt;
+  // Sent only when the rule changed in meaning and parses; the panel blocks
+  // Save while it does not, so an unparsable edit is never silently dropped.
+  if (!ruleTextsEqual(form.ruleConfigText, loaded.ruleConfigText)) {
+    const parsed = parseRuleConfigText(form.ruleConfigText);
+    if (parsed.ok) patch.ruleConfig = parsed.value;
+  }
   if (form.sampleRate !== loaded.sampleRate) {
     patch.sampleRate = form.sampleRate;
     // The sampling rate is the only control on this form that governs whether
@@ -99,6 +141,8 @@ export function mergeDetectorIntoForm(
   return {
     name: form.name === previous.name ? next.name : form.name,
     prompt: form.prompt === previous.prompt ? next.prompt : form.prompt,
+    ruleConfigText:
+      form.ruleConfigText === previous.ruleConfigText ? next.ruleConfigText : form.ruleConfigText,
     sampleRate: form.sampleRate === previous.sampleRate ? next.sampleRate : form.sampleRate,
     enableRca: form.enableRca === previous.enableRca ? next.enableRca : form.enableRca,
     enableSignals:

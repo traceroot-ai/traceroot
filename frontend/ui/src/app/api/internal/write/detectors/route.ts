@@ -27,6 +27,9 @@ const bodySchema = z.object({
   detectionProvider: z.string().nullable().optional(),
   enableRca: z.boolean().optional(),
   enabled: z.boolean().optional(),
+  // The service checks the type and the rule and owns their messages.
+  type: z.string("type must be a string").optional(),
+  ruleConfig: z.unknown().optional(),
   transport: z.enum(["public-api", "agent"]),
   agentSessionId: z.string().min(1).optional(),
 });

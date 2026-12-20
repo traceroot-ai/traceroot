@@ -128,7 +128,8 @@ export function formatDetectorList(data: unknown): string {
 
   const lines = detectors.map((d: any) => {
     const state = d.enabled ? "enabled" : "disabled";
-    return `- ${d.detector_id} | ${d.name || "(unnamed)"} | template: ${d.template || "none"} | ${state} | created ${d.created_at || "unknown"}`;
+    const kind = d.type === "rule" ? " | rule detector" : "";
+    return `- ${d.detector_id} | ${d.name || "(unnamed)"} | template: ${d.template || "none"}${kind} | ${state} | created ${d.created_at || "unknown"}`;
   });
 
   const totalInfo = meta.total ? ` (${meta.total} total, showing ${detectors.length})` : "";
@@ -145,11 +146,14 @@ export function formatDetectorDetail(data: unknown): string {
   const model = d.detection_model || "default";
   const detection = d.detection_provider ? `${model} via ${d.detection_provider}` : model;
   const source = d.detection_source || "unknown";
+  const isRule = d.type === "rule";
 
   const header = [
     `Detector: ${d.detector_id} | ${d.name || "(unnamed)"}`,
     `Template: ${d.template || "none"} | ${state} | sample rate: ${sample} | RCA: ${rca}`,
-    `Detection: ${detection} (${source}) | created ${d.created_at || "unknown"} | updated ${d.updated_at || "unknown"}`,
+    isRule
+      ? `Detection: rule over span fields, no model | created ${d.created_at || "unknown"} | updated ${d.updated_at || "unknown"}`
+      : `Detection: ${detection} (${source}) | created ${d.created_at || "unknown"} | updated ${d.updated_at || "unknown"}`,
   ];
 
   const prompt = d.prompt ? truncate(d.prompt, 1000) : "(none)";
@@ -160,6 +164,13 @@ export function formatDetectorDetail(data: unknown): string {
     d.trigger_conditions != null
       ? truncate(JSON.stringify(d.trigger_conditions), 400)
       : "(none — runs on every sampled trace)";
+
+  if (isRule) {
+    // update_detector replaces the whole rule, so the agent needs all of it to
+    // edit one condition; 20 conditions of short values fit well within this.
+    const rule = d.rule_config != null ? truncate(JSON.stringify(d.rule_config), 4000) : "(none)";
+    return [...header, "", `Rule: ${rule}`, `Trigger conditions: ${trigger}`].join("\n");
+  }
 
   return [
     ...header,

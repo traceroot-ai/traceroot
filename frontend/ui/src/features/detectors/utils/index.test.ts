@@ -3,6 +3,7 @@ import {
   detectorToFormValues,
   buildDetectorPatch,
   mergeDetectorIntoForm,
+  parseRuleConfigText,
   type DetectorFormValues,
 } from "./index";
 import type { Detector } from "../hooks/use-detectors";
@@ -12,7 +13,9 @@ const baseDetector: Detector = {
   projectId: "proj-1",
   name: "Latency spikes",
   template: "custom",
+  type: "llm",
   prompt: "Find slow spans",
+  ruleConfig: null,
   outputSchema: [],
   sampleRate: 50,
   enableRca: true,
@@ -32,6 +35,7 @@ describe("detectorToFormValues", () => {
     expect(baseForm).toEqual({
       name: "Latency spikes",
       prompt: "Find slow spans",
+      ruleConfigText: "",
       sampleRate: 50,
       enableRca: true,
       enableSignals: true,
@@ -171,5 +175,63 @@ describe("mergeDetectorIntoForm", () => {
     expect(merged.detectionModel).toBe("model-b");
     expect(merged.detectionProvider).toBe("provider-a");
     expect(merged.detectionSource).toBe("system");
+  });
+});
+
+describe("rule detector form values", () => {
+  const RULE = {
+    match: "any" as const,
+    conditions: [{ field: "output", op: "is_empty" as const }],
+  };
+  const ruleDetector: Detector = {
+    ...baseDetector,
+    template: "missing_data",
+    type: "rule",
+    prompt: "",
+    ruleConfig: RULE,
+    detectionModel: null,
+    detectionProvider: null,
+    detectionSource: null,
+  };
+  const loaded = detectorToFormValues(ruleDetector);
+
+  it("shows the rule as indented JSON", () => {
+    expect(loaded.ruleConfigText).toBe(JSON.stringify(RULE, null, 2));
+  });
+
+  it("does not send a rule that only changed in layout", () => {
+    const form = { ...loaded, ruleConfigText: JSON.stringify(RULE) };
+    expect(buildDetectorPatch(loaded, form)).toEqual({});
+  });
+
+  it("sends an edited rule parsed", () => {
+    const next = { ...RULE, match: "all" as const };
+    const form = { ...loaded, ruleConfigText: JSON.stringify(next, null, 2) };
+    expect(buildDetectorPatch(loaded, form)).toEqual({ ruleConfig: next });
+  });
+
+  it("sends nothing for a rule that does not parse or validate", () => {
+    expect(buildDetectorPatch(loaded, { ...loaded, ruleConfigText: "{" })).toEqual({});
+    expect(buildDetectorPatch(loaded, { ...loaded, ruleConfigText: '{"conditions": []}' })).toEqual(
+      {},
+    );
+  });
+
+  it("explains why rule text is unusable", () => {
+    expect(parseRuleConfigText("{")).toEqual({ ok: false, error: "Rule must be valid JSON" });
+    expect(parseRuleConfigText('{"conditions": []}')).toEqual({
+      ok: false,
+      error: "ruleConfig.conditions must be a non-empty array",
+    });
+    expect(parseRuleConfigText(JSON.stringify(RULE))).toEqual({ ok: true, value: RULE });
+  });
+
+  it("keeps an in-progress rule edit when the server copy refreshes", () => {
+    const edited = { ...loaded, ruleConfigText: '{"conditions": [' };
+    const next = { ...loaded, name: "Renamed" };
+    expect(mergeDetectorIntoForm(loaded, next, edited)).toMatchObject({
+      name: "Renamed",
+      ruleConfigText: '{"conditions": [',
+    });
   });
 });

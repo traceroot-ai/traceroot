@@ -7,6 +7,7 @@ import { captureDetectorCreated } from "@/lib/detector-created-event";
 import { validateOutputSchema } from "@/features/detectors/output-schema";
 import { DEFAULT_DETECTOR_SAMPLE_RATE } from "@/features/detectors/templates";
 import { validateTriggerConditions } from "@/features/detectors/trigger-fields";
+import { resolveDetectorType } from "@/features/detectors/detector-type";
 import {
   requireAuth,
   requireProjectAccess,
@@ -98,6 +99,8 @@ async function handlePOST(req: NextRequest, { params }: RouteParams) {
     detectionSource,
     enableRca,
     enableSignals,
+    type,
+    ruleConfig,
   } = body as Record<string, unknown>;
 
   // Required fields must be non-empty strings (trim catches whitespace-only).
@@ -107,9 +110,27 @@ async function handlePOST(req: NextRequest, { params }: RouteParams) {
   if (typeof template !== "string" || template.trim().length === 0) {
     return errorResponse("template must be a non-empty string", 400);
   }
-  if (typeof prompt !== "string" || prompt.trim().length === 0) {
+  // The type rules the write service applies: a rule detector takes a
+  // ruleConfig and no model fields, an LLM detector the reverse.
+  const kind = resolveDetectorType({
+    template,
+    type,
+    ruleConfig,
+    outputSchema,
+    detectionModel,
+    detectionProvider,
+    detectionSource,
+  });
+  if (!kind.ok) return errorResponse(kind.error, 400);
+  // A rule detector has no instructions; an LLM detector must have them.
+  if (kind.type === "rule") {
+    if (prompt !== undefined && typeof prompt !== "string") {
+      return errorResponse("prompt must be a string", 400);
+    }
+  } else if (typeof prompt !== "string" || prompt.trim().length === 0) {
     return errorResponse("prompt must be a non-empty string", 400);
   }
+  const resolvedPrompt = typeof prompt === "string" ? prompt : "";
 
   // Validate sampleRate (integer 0-100). Fall back to the default only when
   // omitted — kept light so new detectors don't run an LLM call on every trace.
@@ -158,7 +179,7 @@ async function handlePOST(req: NextRequest, { params }: RouteParams) {
   // The same check the write service makes: a model the workspace cannot run
   // is refused here rather than on the detector's first evaluation. The
   // picker only offers listed models, so this guards a hand-built request.
-  if (resolvedModel || sourceStr === "byok") {
+  if (kind.type === "llm" && (resolvedModel || sourceStr === "byok")) {
     const problem = detectorModelProblem(
       {
         detectionSource: sourceStr,
@@ -200,7 +221,9 @@ async function handlePOST(req: NextRequest, { params }: RouteParams) {
         projectId,
         name,
         template,
-        prompt,
+        type: kind.type,
+        prompt: resolvedPrompt,
+        ...(kind.type === "rule" ? { ruleConfig: kind.ruleConfig as object } : {}),
         outputSchema: (outputSchema as object) ?? [],
         sampleRate: resolvedSampleRate,
         enabled: resolvedEnabled,
@@ -226,7 +249,7 @@ async function handlePOST(req: NextRequest, { params }: RouteParams) {
     projectId,
     workspaceId,
     template,
-    prompt,
+    prompt: resolvedPrompt,
     detectionSource: sourceStr,
     detectionModel: resolvedModel,
     triggerConditions,

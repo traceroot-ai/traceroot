@@ -515,6 +515,7 @@ describe("createDetector", () => {
         summary: {
           name: "Latency spike",
           template: "custom",
+          type: "llm",
           sampleRate: DEFAULT_DETECTOR_SAMPLE_RATE,
           enabled: true,
         },
@@ -537,7 +538,10 @@ describe("createDetector", () => {
     }
 
     it("keeps the pinned message in sync with DETECTOR_TEMPLATES (drift guard)", () => {
-      const standardIds = DETECTOR_TEMPLATES.filter((t) => t.id !== "blank").map((t) => t.id);
+      // Rule templates have no instructions to adopt.
+      const standardIds = DETECTOR_TEMPLATES.filter(
+        (t) => t.id !== "blank" && t.type !== "rule",
+      ).map((t) => t.id);
       expect(promptRequiredMessage).toBe(
         `prompt is required unless template is one of: ${standardIds.join(", ")}`,
       );
@@ -654,6 +658,108 @@ describe("createDetector", () => {
     expect(root.auditLog.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ transport: "agent", agentSessionId: "as1" }),
     });
+  });
+});
+
+describe("createDetector — rule detectors", () => {
+  const RULE = { conditions: [{ field: "output", op: "is_empty" }] };
+
+  beforeEach(() => {
+    mockAccess();
+    tx.detector.findFirst.mockResolvedValue(null);
+    tx.detector.create.mockResolvedValue(createdRow);
+  });
+
+  it("creates the missing_data template as a rule detector with its rule, no prompt and no model", async () => {
+    const result = await run({ template: "missing_data", prompt: undefined });
+    expect(result).toMatchObject({ ok: true, created: true });
+    const data = tx.detector.create.mock.calls[0][0].data;
+    expect(data).toMatchObject({
+      template: "missing_data",
+      type: "rule",
+      prompt: "",
+      ruleConfig: getTemplate("missing_data")!.ruleConfig,
+      outputSchema: [],
+      detectionModel: null,
+      detectionProvider: null,
+      detectionSource: null,
+    });
+    expect(listWorkspaceModels).not.toHaveBeenCalled();
+  });
+
+  it("accepts an empty prompt on a rule detector, as the cookie route does", async () => {
+    const result = await run({ template: "missing_data", prompt: "" });
+    expect(result).toMatchObject({ ok: true, created: true });
+    expect(tx.detector.create.mock.calls[0][0].data).toMatchObject({ type: "rule", prompt: "" });
+  });
+
+  it("still requires a non-empty prompt on an llm detector", async () => {
+    const result = await run({ template: "blank", prompt: "  " });
+    expect(result).toMatchObject({ ok: false, status: 400 });
+    expect((result as { error: string }).error).toContain("prompt must be a non-empty string");
+  });
+
+  it("stores a custom rule on the blank template", async () => {
+    await run({ template: "blank", type: "rule", prompt: undefined, ruleConfig: RULE });
+    expect(tx.detector.create.mock.calls[0][0].data).toMatchObject({
+      template: "blank",
+      type: "rule",
+      ruleConfig: RULE,
+    });
+  });
+
+  it("keeps a caller's rule over the template's", async () => {
+    await run({ template: "missing_data", prompt: undefined, ruleConfig: RULE });
+    expect(tx.detector.create.mock.calls[0][0].data.ruleConfig).toEqual(RULE);
+  });
+
+  it("creates an llm detector, without a rule, when no type is given", async () => {
+    await run();
+    const data = tx.detector.create.mock.calls[0][0].data;
+    expect(data.type).toBe("llm");
+    expect(data).not.toHaveProperty("ruleConfig");
+  });
+
+  it.each([
+    [{ type: "code" }, 'type must be "llm" or "rule"'],
+    [
+      { template: "blank", type: "rule", prompt: undefined },
+      "ruleConfig is required for a rule detector",
+    ],
+    [{ ruleConfig: RULE }, "ruleConfig applies only to a rule detector"],
+    [
+      { template: "missing_data", type: "llm" },
+      'template "missing_data" creates a rule detector; use template "blank" for a custom llm detector',
+    ],
+    [
+      { template: "failure", type: "rule", ruleConfig: RULE },
+      'template "failure" creates an llm detector; use template "blank" for a custom rule detector',
+    ],
+    [
+      {
+        template: "blank",
+        type: "rule",
+        ruleConfig: { conditions: [{ field: "attributes.x", op: "exists" }] },
+      },
+      'ruleConfig.conditions[0]: field "attributes.x" is not a span field',
+    ],
+    [
+      { template: "missing_data", detectionModel: DETECTOR_SYSTEM_DEFAULT_MODEL_ID },
+      "detectionModel does not apply to a rule detector",
+    ],
+    [
+      { template: "missing_data", detectionSource: "byok" },
+      "detectionSource does not apply to a rule detector",
+    ],
+    [
+      { template: "missing_data", outputSchema: [{ name: "x", type: "string" }] },
+      "outputSchema does not apply to a rule detector",
+    ],
+  ])("rejects %j with 400 and creates nothing", async (overrides, message) => {
+    const result = await run(overrides);
+    expect(result).toMatchObject({ ok: false, status: 400 });
+    expect((result as { error: string }).error).toContain(message);
+    expect(tx.detector.create).not.toHaveBeenCalled();
   });
 });
 

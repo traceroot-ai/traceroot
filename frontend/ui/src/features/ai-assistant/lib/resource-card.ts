@@ -39,6 +39,11 @@ import {
   type AlertWindow,
 } from "@traceroot/core";
 import { formatDate, formatRelativeTime } from "@/lib/utils";
+import {
+  describeCondition,
+  validateRuleConfig,
+  type RuleConfig,
+} from "@traceroot/core/rule-detector";
 import { DETECTOR_TEMPLATES } from "@/features/detectors/templates";
 import { triggerFieldDef, triggerOpLabel } from "@/features/detectors/trigger-fields";
 import { findRangePreset, resolveSiteRange } from "@/features/dashboards/range-presets";
@@ -378,6 +383,7 @@ function triggerChip(condition: unknown): string | null {
  */
 function detectorChips(args: Record<string, unknown>): string[] {
   const chips: string[] = [];
+  if (detectorRule(args) !== null) chips.push("rule, no model");
   if (typeof args.sample_rate === "number" && Number.isFinite(args.sample_rate)) {
     chips.push(`sample ${args.sample_rate}%`);
   }
@@ -723,6 +729,9 @@ function templateLabel(template: string): string {
  * a custom prompt always renders whole.
  */
 function detectorPrompt(args: Record<string, unknown>): DetectorPrompt | null {
+  // A rule detector runs its rule, not a prompt: the card shows what it checks.
+  const rule = detectorRule(args);
+  if (rule !== null) return { kind: "custom", text: ruleText(rule) };
   const prompt = str(args.prompt, MAX_PROMPT_CHARS);
   if (prompt !== null) return { kind: "custom", text: prompt };
   const template = str(args.template);
@@ -733,6 +742,27 @@ function detectorPrompt(args: Record<string, unknown>): DetectorPrompt | null {
       ? undefined
       : DETECTOR_TEMPLATES.find((t) => t.id === template && t.prompt !== "");
   return standard === undefined ? null : { kind: "standard", templateLabel: standard.label };
+}
+
+/**
+ * The rule a rule detector call will store: the call's own rule_config, else
+ * the rule template's. Null for an LLM detector, or for a rule that would not
+ * validate (the write refuses it, so the card claims nothing).
+ */
+function detectorRule(args: Record<string, unknown>): RuleConfig | null {
+  const template = DETECTOR_TEMPLATES.find((t) => t.id === str(args.template));
+  const isRule = args.type === "rule" || (args.type === undefined && template?.type === "rule");
+  if (!isRule) return null;
+  const rule = args.rule_config ?? template?.ruleConfig;
+  return validateRuleConfig(rule) === null ? (rule as RuleConfig) : null;
+}
+
+/** A rule in the words the detector's own summaries use, one condition a line. */
+function ruleText(rule: RuleConfig): string {
+  const scope = rule.spanKinds?.length ? ` on ${rule.spanKinds.join(", ")} spans` : "";
+  const quantifier = rule.match === "all" ? "all" : "any";
+  const head = `Flags a span${scope} when ${quantifier} of these hold (no model call):`;
+  return [head, ...rule.conditions.map((c) => `- ${describeCondition(c)}`)].join("\n");
 }
 
 /**

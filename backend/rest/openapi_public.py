@@ -847,7 +847,11 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
             "the matching template id and OMIT prompt to use them. Only supply "
             "prompt when the user provides genuinely custom instructions — a "
             "supplied prompt is stored verbatim and overrides the template "
-            "default."
+            "default. For a deterministic check on span fields with no model "
+            "call (empty input/output, token or cost bounds, a required "
+            "metadata key), create a rule detector: template missing_data "
+            "flags model and tool calls with empty input or output as is; "
+            "for a custom rule pass template blank, type rule and rule_config."
         ),
         "enabled": True,
         "policy": {"approvalClass": "confirm", "minRole": "MEMBER", "tenancy": "project"},

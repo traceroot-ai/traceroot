@@ -1242,3 +1242,181 @@ describe("processTrace — notifications", () => {
     vi.unstubAllEnvs();
   });
 });
+
+describe("processTrace — rule detectors", () => {
+  const RULE_DETECTOR = {
+    id: "r1",
+    name: "Missing data",
+    type: "rule",
+    prompt: "",
+    ruleConfig: {
+      spanKinds: ["LLM"],
+      conditions: [
+        { field: "input", op: "is_empty" },
+        { field: "output", op: "is_empty" },
+      ],
+    },
+    outputSchema: [],
+    detectionModel: null,
+    detectionProvider: null,
+    detectionSource: null,
+    template: "missing_data",
+    enableSignals: true,
+  };
+  const LLM_DETECTOR = {
+    id: "d1",
+    name: "Slow",
+    type: "llm",
+    prompt: "p",
+    ruleConfig: null,
+    outputSchema: [],
+    detectionModel: null,
+    detectionProvider: null,
+    detectionSource: "system",
+    template: "failure",
+    enableSignals: true,
+  };
+  const spans = (...rows: Record<string, unknown>[]) =>
+    rows.map((r) => JSON.stringify(r)).join("\n");
+  const EMPTY_OUTPUT = spans(
+    { span_id: "root", name: "agent", span_kind: "AGENT", input: null, output: null },
+    { span_id: "s1", name: "chat", span_kind: "LLM", input: '"hi"', output: '""' },
+  );
+
+  it("flags a matching trace without calling the model or recording inference", async () => {
+    mockFetches(60_000, EMPTY_OUTPUT);
+    mockPrisma.detector.findMany.mockResolvedValue([RULE_DETECTOR]);
+
+    await processTrace("t1", "p1", ["r1"]);
+
+    expect(mockRunDetection).not.toHaveBeenCalled();
+    expect(mockPrisma.aIMessage.createMany).not.toHaveBeenCalled();
+    expect(mockWriteFinding).toHaveBeenCalledTimes(1);
+    const finding = mockWriteFinding.mock.calls[0][0];
+    expect(finding.summary).toBe(
+      '[Missing data] "chat" (LLM): output is empty (1 of 1 checked spans matched)',
+    );
+    const [entry] = JSON.parse(finding.payload);
+    expect(entry).toMatchObject({
+      detectorId: "r1",
+      data: { matched_span_count: 1, checked_span_count: 1 },
+    });
+    expect(entry.data.matched_spans[0]).toMatchObject({ span_id: "s1", span_kind: "LLM" });
+    expect(mockWriteRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        detectorId: "r1",
+        status: "completed",
+        findingId: finding.findingId,
+        usedInference: false,
+      }),
+    );
+  });
+
+  it("writes a completed run and no finding when no span matches", async () => {
+    mockFetches(
+      60_000,
+      spans({ span_id: "s1", name: "chat", span_kind: "LLM", input: '"hi"', output: '"ok"' }),
+    );
+    mockPrisma.detector.findMany.mockResolvedValue([RULE_DETECTOR]);
+
+    await processTrace("t1", "p1", ["r1"]);
+
+    expect(mockWriteFinding).not.toHaveBeenCalled();
+    expect(mockWriteRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        detectorId: "r1",
+        status: "completed",
+        findingId: null,
+        usedInference: false,
+      }),
+    );
+  });
+
+  it("marks the run failed when the stored rule is invalid", async () => {
+    mockFetches(60_000, EMPTY_OUTPUT);
+    mockPrisma.detector.findMany.mockResolvedValue([
+      { ...RULE_DETECTOR, ruleConfig: { conditions: [] } },
+    ]);
+
+    await processTrace("t1", "p1", ["r1"]);
+
+    expect(mockWriteFinding).not.toHaveBeenCalled();
+    expect(mockWriteRun).toHaveBeenCalledWith(
+      expect.objectContaining({ detectorId: "r1", status: "failed", usedInference: false }),
+    );
+    expect(lastRecordedIo?.error).toBe(
+      "Invalid rule: ruleConfig.conditions must be a non-empty array",
+    );
+  });
+
+  it("fails a detector of unknown type instead of judging it with an empty prompt", async () => {
+    mockFetches(60_000, EMPTY_OUTPUT);
+    mockPrisma.detector.findMany.mockResolvedValue([{ ...LLM_DETECTOR, id: "x1", type: "code" }]);
+
+    await processTrace("t1", "p1", ["x1"]);
+
+    expect(mockRunDetection).not.toHaveBeenCalled();
+    expect(mockWriteFinding).not.toHaveBeenCalled();
+    expect(mockWriteRun).toHaveBeenCalledWith(
+      expect.objectContaining({ detectorId: "x1", status: "failed", usedInference: false }),
+    );
+  });
+
+  it("records the rule and its counts as the self-trace's input and output", async () => {
+    mockFetches(60_000, EMPTY_OUTPUT);
+    mockPrisma.detector.findMany.mockResolvedValue([RULE_DETECTOR]);
+
+    await processTrace("t1", "p1", ["r1"]);
+
+    expect(mockWithSelfTrace).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "detector-run: Missing data",
+        metadata: expect.objectContaining({ detectorType: "rule", scannedTraceId: "t1" }),
+      }),
+      expect.any(Function),
+      expect.any(Object),
+    );
+    expect(JSON.parse(lastRecordedIo!.input!)).toMatchObject({
+      detector: "Missing data",
+      rule: RULE_DETECTOR.ruleConfig,
+    });
+    expect(JSON.parse(lastRecordedIo!.output!)).toMatchObject({
+      identified: true,
+      matchedSpanCount: 1,
+      checkedSpanCount: 1,
+    });
+  });
+
+  it("shares one finding with an LLM detector that also fires, and bills only the LLM scan", async () => {
+    mockFetches(60_000, EMPTY_OUTPUT);
+    mockPrisma.detector.findMany.mockResolvedValue([RULE_DETECTOR, LLM_DETECTOR]);
+    mockRunDetection.mockResolvedValue({
+      identified: true,
+      summary: "slow tool",
+      data: {},
+      inferenceCost: 0.01,
+      inferenceInputTokens: 100,
+      inferenceOutputTokens: 10,
+      inferenceSource: "system",
+      inferenceModel: "m",
+      inferenceProvider: "anthropic",
+    });
+
+    await processTrace("t1", "p1", ["r1", "d1"]);
+
+    expect(mockRunDetection).toHaveBeenCalledTimes(1);
+    expect(mockWriteFinding).toHaveBeenCalledTimes(1);
+    expect(mockWriteFinding.mock.calls[0][0].summary).toMatch(
+      /^\[Missing data\] .*\n\[Slow\] slow tool$/,
+    );
+    const billed = mockPrisma.aIMessage.createMany.mock.calls[0][0].data;
+    expect(billed).toHaveLength(1);
+    expect(billed[0]).toMatchObject({ model: "m", inputTokens: 100 });
+    expect(mockWriteRun).toHaveBeenCalledWith(
+      expect.objectContaining({ detectorId: "r1", usedInference: false }),
+    );
+    expect(mockWriteRun).toHaveBeenCalledWith(
+      expect.objectContaining({ detectorId: "d1", usedInference: true }),
+    );
+  });
+});

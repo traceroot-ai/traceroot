@@ -358,8 +358,9 @@ def test_list_detectors_returns_items_and_total(reader, monkeypatch):
                 "hallucination",
                 True,
                 datetime(2026, 6, 29, 10, 42),
+                "llm",
             ),
-            ("d2", "Failure Watch", "failure", False, datetime(2026, 6, 28, 9, 0)),
+            ("d2", "Missing Data", "missing_data", False, datetime(2026, 6, 28, 9, 0), "rule"),
         ]
 
     monkeypatch.setattr(reader, "_pg_rows", fake_pg)
@@ -370,6 +371,7 @@ def test_list_detectors_returns_items_and_total(reader, monkeypatch):
     assert [i.detector_id for i in items] == ["d1", "d2"]
     assert items[0].name == "My Hallucination Detector"
     assert items[0].template == "hallucination"
+    assert [i.type for i in items] == ["llm", "rule"]
     assert items[0].enabled is True
     assert items[1].enabled is False
 
@@ -460,6 +462,8 @@ def test_get_detector_returns_full_config_with_trigger(reader, monkeypatch):
         "system",
         datetime(2026, 8, 2, 9, 0, 0),
         [{"field": "root_span_finished", "op": "=", "value": True}],
+        "llm",
+        None,
     )
     captured = {}
 
@@ -484,6 +488,8 @@ def test_get_detector_returns_full_config_with_trigger(reader, monkeypatch):
     assert detail.detection_source == "system"
     assert detail.updated_at == datetime(2026, 8, 2, 9, 0, 0)
     assert detail.trigger_conditions == [{"field": "root_span_finished", "op": "=", "value": True}]
+    assert detail.type == "llm"
+    assert detail.rule_config is None
 
 
 def test_get_detector_returns_none_when_missing(reader, monkeypatch):
@@ -507,11 +513,15 @@ def test_get_detector_without_trigger_has_none_conditions(reader, monkeypatch):
         None,
         datetime(2026, 8, 1, 12, 0, 0),
         None,
+        "rule",
+        {"conditions": [{"field": "output", "op": "is_empty"}]},
     )
     monkeypatch.setattr(reader, "_pg_rows", lambda sql, params: [row])
     detail = reader.get_detector("proj-A", "det-2")
     assert detail.trigger_conditions is None
     assert detail.enabled is False
+    assert detail.type == "rule"
+    assert detail.rule_config == {"conditions": [{"field": "output", "op": "is_empty"}]}
     assert detail.detection_model is None
 
 

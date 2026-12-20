@@ -768,8 +768,14 @@ model Detector {
   projectId           String    @map("project_id") @db.VarChar
   name                String    @db.VarChar
   owner               DetectorOwner @default(user)
-  template            String    @db.VarChar // "failure"|"hallucination"|"logic"|"task"|"safety"|"intent"|"blank"
-  prompt              String    @db.Text
+  template            String    @db.VarChar // "failure"|"hallucination"|"logic"|"task"|"safety"|"intent"|"missing_data"|"blank"
+  // How a trace is judged: "llm" sends it to the detection model with the
+  // prompt; "rule" checks its spans against ruleConfig with no model call.
+  // Set at creation and never changed.
+  type                String    @default("llm") @db.VarChar
+  prompt              String    @db.Text // empty for a rule detector
+  // The rule a "rule" detector runs (see @traceroot/core/rule-detector); null for "llm".
+  ruleConfig          Json?     @map("rule_config") @db.JsonB
   outputSchema        Json      @map("output_schema") @db.JsonB
   sampleRate          Int       @default(25) @map("sample_rate") // 0–100
   enabled             Boolean   @default(true)

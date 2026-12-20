@@ -34,10 +34,16 @@ import { serializeFiltersParam } from "@/features/filters/predicate";
 import { useSignalCounts } from "@/ee/features/signals/hooks";
 
 function formatDetectorModel(detector: {
+  type?: string;
   detectionModel: string | null;
   detectionProvider: string | null;
   detectionSource: "system" | "byok" | null;
 }) {
+  // A rule detector makes no model call to detect, so it has no model to show.
+  if (detector.type === "rule") {
+    return "Rule";
+  }
+
   if (detector.detectionModel) {
     return detector.detectionModel;
   }

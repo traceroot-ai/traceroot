@@ -341,3 +341,59 @@ describe("POST .../detectors — detector_created", () => {
     expect(captureServerEvent).not.toHaveBeenCalled();
   });
 });
+
+describe("POST .../detectors — rule detectors", () => {
+  const RULE = { conditions: [{ field: "output", op: "is_empty" }] };
+
+  it("creates the missing_data template as a rule detector without a prompt or a model", async () => {
+    const res = await POST(
+      makeRequest({ name: "Missing data", template: "missing_data" }),
+      makeParams(),
+    );
+    expect(res.status).toBe(201);
+    const data = detectorCreateMock.mock.calls[0][0].data;
+    expect(data).toMatchObject({
+      type: "rule",
+      prompt: "",
+      detectionModel: null,
+      detectionSource: null,
+    });
+    expect(data.ruleConfig.conditions).toHaveLength(2);
+    expect(listWorkspaceModelsMock).not.toHaveBeenCalled();
+  });
+
+  it("stores a custom rule on the blank template", async () => {
+    await POST(
+      makeRequest({ name: "Big calls", template: "blank", type: "rule", ruleConfig: RULE }),
+      makeParams(),
+    );
+    expect(detectorCreateMock.mock.calls[0][0].data).toMatchObject({
+      type: "rule",
+      ruleConfig: RULE,
+    });
+  });
+
+  it.each([
+    [{ template: "blank", type: "rule" }, "ruleConfig is required for a rule detector"],
+    [{ ruleConfig: RULE }, "ruleConfig applies only to a rule detector"],
+    [
+      { template: "missing_data", detectionModel: "claude-haiku-4-5" },
+      "detectionModel does not apply to a rule detector",
+    ],
+    [
+      { template: "blank", type: "rule", ruleConfig: { conditions: [] } },
+      "ruleConfig.conditions must be a non-empty array",
+    ],
+  ])("rejects %j with 400 and creates nothing", async (extra, message) => {
+    const res = await POST(makeRequest(validBody(extra)), makeParams());
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe(message);
+    expect(detectorCreateMock).not.toHaveBeenCalled();
+  });
+
+  it("still requires a prompt for an llm detector", async () => {
+    const res = await POST(makeRequest({ name: "x", template: "blank" }), makeParams());
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe("prompt must be a non-empty string");
+  });
+});
