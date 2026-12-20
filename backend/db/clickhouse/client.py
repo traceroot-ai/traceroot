@@ -386,7 +386,10 @@ def get_readonly_clickhouse_client() -> ClickHouseClient:
       log a loud warning.
 
     Tenant isolation still depends on the application binding the authenticated
-    project_id into the view call; DB grants do not enforce the tenant choice.
+    project_id into the view call; DB grants do not enforce the tenant choice. The
+    views' tenant check (migration ``020_check_tenant_in_public_sql_views.sql``) also
+    limits reads through them, on either path, to the project in the query id; that
+    migration has the threat model and what it does not cover.
     """
     global _ro_client
     if _ro_client is not None:
@@ -424,6 +427,10 @@ def get_readonly_clickhouse_client() -> ClickHouseClient:
             "max_result_rows": ch.sql_max_result_rows,
             "max_result_bytes": ch.sql_max_result_bytes,
             "max_memory_usage": ch.sql_max_memory_usage,
+            # The read-only profile pins this off (CONST). The cache keys on SQL text and
+            # settings, not on the query id, so it would serve one tenant's cached view
+            # answer to another past the views' tenant check (migration 020).
+            "use_query_cache": 0,
         }
     )
     return _ro_client

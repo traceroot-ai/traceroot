@@ -48,6 +48,8 @@ import { loopRunRoute } from "./loop-run-route.js";
 import { getSystemPrompt } from "./prompts/system.js";
 import { createExecutor, sandboxProvider } from "./executors/index.js";
 import { reclaimOrphanedSandboxes } from "./executors/docker.js";
+import { closeDaytonaV2Client } from "./executors/daytona-v2.js";
+import { createCleanup } from "./cleanup.js";
 import {
   SandboxRegistry,
   idleTtlMsFromEnv,
@@ -61,14 +63,13 @@ import {
 } from "./executors/deleted-session-fence.js";
 import { createTools } from "./tools/index.js";
 import { closeCloneWorkers } from "./tools/isolated-clone.js";
-import { createCleanup } from "./cleanup.js";
 import {
   closePreviousListener,
   registerSignalHandlers,
   rememberExecutors,
+  rememberCleanup,
   rememberListener,
   rememberLoopConsumer,
-  rememberCleanup,
 } from "./hot-reload.js";
 import { parseQueryWindow } from "./tools/query-window.js";
 import type { Agent } from "@earendil-works/pi-agent-core";
@@ -444,11 +445,14 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
 // Graceful shutdown
 let isShuttingDown = false;
 let stopLoopConsumer: () => Promise<void> = async () => undefined;
-const cleanupSandboxes = createCleanup({
-  consumer: () => stopLoopConsumer(),
-  clones: closeCloneWorkers,
-  sessions: () => sessionExecutors.destroyAll(),
-});
+const cleanupSandboxes = createCleanup(
+  {
+    consumer: () => stopLoopConsumer(),
+    clones: closeCloneWorkers,
+    sessions: () => sessionExecutors.destroyAll(),
+  },
+  { daytona: closeDaytonaV2Client },
+);
 // Let in-flight turns settle so their usage rows are written before
 // cleanupSandboxes destroys the sandboxes they run in. The Loop consumer stops
 // first so it claims no new turn mid-drain; cleanupSandboxes stopping it again
