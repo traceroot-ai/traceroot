@@ -37,6 +37,7 @@ function destination(
 }
 
 const failed = (reason: string) => ({ connected: false as const, reason });
+const SLACK_OAUTH_TIMEOUT_MS = 15_000;
 
 /** Recovers the metadata the install route signed into `state`, or null when it does not verify. */
 async function verifiedMeta(state: string): Promise<InstallMetadata | null> {
@@ -74,16 +75,28 @@ async function handleGET(request: NextRequest) {
   }
 
   // 2. Exchange the code for a bot token.
+  // Wrapped in try/catch with a timeout so network errors, timeouts, or non-JSON
+  // upstream responses redirect cleanly rather than returning a raw 500 mid-OAuth flow.
   const basic = Buffer.from(`${env.SLACK_CLIENT_ID}:${env.SLACK_CLIENT_SECRET}`).toString("base64");
-  const tokenRes = await fetch("https://slack.com/api/oauth.v2.access", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-      Authorization: `Basic ${basic}`,
-    },
-    body: new URLSearchParams({ code, redirect_uri: env.SLACK_REDIRECT_URI }),
-  });
-  const parsed = SlackOAuthResponseSchema.safeParse(await tokenRes.json());
+  let tokenJson: unknown;
+  try {
+    const tokenRes = await fetch("https://slack.com/api/oauth.v2.access", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Authorization: `Basic ${basic}`,
+      },
+      body: new URLSearchParams({ code, redirect_uri: env.SLACK_REDIRECT_URI }),
+      signal: AbortSignal.timeout(SLACK_OAUTH_TIMEOUT_MS),
+    });
+    if (tokenRes.ok === false) {
+      return NextResponse.redirect(destination(meta, failed("exchange_failed")));
+    }
+    tokenJson = await tokenRes.json();
+  } catch {
+    return NextResponse.redirect(destination(meta, failed("exchange_failed")));
+  }
+  const parsed = SlackOAuthResponseSchema.safeParse(tokenJson);
   if (!parsed.success) {
     return NextResponse.redirect(destination(meta, failed("exchange_failed")));
   }

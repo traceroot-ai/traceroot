@@ -155,6 +155,51 @@ describe("GET /api/slack/oauth/callback", () => {
       );
     });
 
+    it("redirects cleanly (not 500) when oauth.v2.access fetch throws or times out", async () => {
+      startedFrom(CONNECT);
+      fetchMock.mockRejectedValue(new Error("network error"));
+      const to = await callback("code=c&state=s");
+      expect(`${to.pathname}${to.search}`).toBe(
+        "/onboarding/connect?projectId=proj_1&slack=error&reason=exchange_failed",
+      );
+      expect(fetchMock).toHaveBeenCalledWith(
+        "https://slack.com/api/oauth.v2.access",
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      );
+      expect(storeInstallation).not.toHaveBeenCalled();
+    });
+
+    it("redirects cleanly (not 500) when oauth.v2.access returns non-JSON", async () => {
+      startedFrom(CONNECT);
+      fetchMock.mockResolvedValue({
+        ok: true,
+        json: async () => {
+          throw new SyntaxError("Unexpected token < in JSON");
+        },
+      });
+      const to = await callback("code=c&state=s");
+      expect(`${to.pathname}${to.search}`).toBe(
+        "/onboarding/connect?projectId=proj_1&slack=error&reason=exchange_failed",
+      );
+      expect(storeInstallation).not.toHaveBeenCalled();
+    });
+
+    it("redirects cleanly when oauth.v2.access returns a non-2xx HTTP status", async () => {
+      startedFrom(CONNECT);
+      fetchMock.mockResolvedValue({
+        ok: false,
+        status: 502,
+        json: async () => {
+          throw new SyntaxError("Bad Gateway HTML");
+        },
+      });
+      const to = await callback("code=c&state=s");
+      expect(`${to.pathname}${to.search}`).toBe(
+        "/onboarding/connect?projectId=proj_1&slack=error&reason=exchange_failed",
+      );
+      expect(storeInstallation).not.toHaveBeenCalled();
+    });
+
     it("goes back there when storing the installation fails", async () => {
       startedFrom(CONNECT);
       exchangeOk();
