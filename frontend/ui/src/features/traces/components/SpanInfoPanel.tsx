@@ -157,6 +157,11 @@ export function SpanInfoPanel({
   const hasError = isTrace ? false : selection.span.status === SpanStatus.ERROR;
   const statusMessage = !isTrace ? selection.span.status_message : null;
   const errorType = !isTrace ? selection.span.error_type : "";
+  // Where the exception was raised -- NOT the git_source_* call site, which
+  // records where the decorated span was invoked (issue #3909). Present only
+  // when ingest extracted it from the exception event's stacktrace.
+  const exceptionSourceFile = !isTrace ? selection.span.exception_source_file : null;
+  const exceptionSourceLine = !isTrace ? selection.span.exception_source_line : null;
 
   const copyToClipboard = (text: string) => {
     navigator.clipboard.writeText(text);
@@ -364,7 +369,11 @@ export function SpanInfoPanel({
             </div>
             {/* Source location info */}
             {!isTrace &&
-              (errorType || trace.git_repo || trace.git_ref || selection.span.git_source_file) && (
+              (errorType ||
+                trace.git_repo ||
+                trace.git_ref ||
+                exceptionSourceFile ||
+                selection.span.git_source_file) && (
                 <div className="mb-2 flex flex-wrap items-center gap-2">
                   {errorType && (
                     <div className="inline-flex min-w-0 items-center gap-1.5 rounded bg-danger-soft px-2 py-0.5 text-xs">
@@ -386,9 +395,28 @@ export function SpanInfoPanel({
                       <span className="font-mono text-danger">{trace.git_ref.substring(0, 7)}</span>
                     </div>
                   )}
-                  {selection.span.git_source_file && (
-                    <div className="inline-flex min-w-0 items-center gap-1.5 rounded bg-danger-soft px-2 py-0.5 text-xs">
+                  {exceptionSourceFile && (
+                    <div
+                      className="inline-flex min-w-0 items-center gap-1.5 rounded bg-danger-soft px-2 py-0.5 text-xs"
+                      title={`Exception raised at ${exceptionSourceFile}${exceptionSourceLine != null ? `:${exceptionSourceLine}` : ""}`}
+                    >
                       <FileCode className="h-3 w-3 shrink-0 text-danger" />
+                      <span className="shrink-0 text-danger">Raised at:</span>
+                      <span className="min-w-0 break-all font-mono text-danger">
+                        {exceptionSourceFile}
+                        {exceptionSourceLine != null && (
+                          <span className="whitespace-nowrap">:{exceptionSourceLine}</span>
+                        )}
+                      </span>
+                    </div>
+                  )}
+                  {!exceptionSourceFile && selection.span.git_source_file && (
+                    <div
+                      className="inline-flex min-w-0 items-center gap-1.5 rounded bg-danger-soft px-2 py-0.5 text-xs"
+                      title="Where this span was called from, recorded when it was created -- not necessarily where its exception was raised"
+                    >
+                      <FileCode className="h-3 w-3 shrink-0 text-danger" />
+                      <span className="shrink-0 text-danger">Called from:</span>
                       <span className="min-w-0 break-all font-mono text-danger">
                         {selection.span.git_source_file}
                         {selection.span.git_source_line && (

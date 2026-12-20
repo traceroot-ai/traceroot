@@ -99,6 +99,11 @@ _SPANS = PublicTable(
         # Appended, not placed beside status_message: SELECT * expands in this order,
         # and a mid-list insert would shift every later column for positional readers.
         PublicColumn("error_type", "LowCardinality(String)"),
+        # Where the exception was raised, appended for the same reason (issue #3909);
+        # distinct from the git_source_* call site above.
+        PublicColumn("exception_source_file", "Nullable(String)"),
+        PublicColumn("exception_source_line", "Nullable(Int32)"),
+        PublicColumn("exception_source_function", "Nullable(String)"),
     ),
 )
 

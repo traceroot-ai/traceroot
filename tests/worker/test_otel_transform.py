@@ -2759,3 +2759,162 @@ class TestErrorType:
     def test_ok_span_always_carries_the_field(self):
         span = make_span(self.TRACE, self.SPAN)
         assert self._transform(span)["error_type"] == ""
+
+
+# The #3909 reproducer's stacktrace: `fail_step` RAISES on line 7, `handler`
+# CALLS it on line 12. The SDK's git_source_* attributes carry the call site
+# (12); the exception event's stacktrace carries the raise site (7).
+REPRO_STACKTRACE = (
+    "Traceback (most recent call last):\n"
+    '  File "repro.py", line 15, in <module>\n'
+    "    handler()\n"
+    '  File "repro.py", line 12, in handler\n'
+    "    fail_step()\n"
+    '  File "repro.py", line 7, in fail_step\n'
+    '    raise ValueError("payment service timed out")\n'
+    "ValueError: payment service timed out"
+)
+
+
+class TestExceptionSource:
+    """exception_source_* is where the exception was raised, not the call site."""
+
+    TRACE = "aa" * 16
+    SPAN = "bb" * 8
+
+    def _transform(self, span: dict) -> dict:
+        _, spans = transform_otel_to_clickhouse(make_otel_payload([span]), "proj-1")
+        return spans[0]
+
+    def _error_span(self, stacktrace: str | None = REPRO_STACKTRACE) -> dict:
+        span = make_span(self.TRACE, self.SPAN, status_code=2, name="fail_step")
+        # The call-site attributes @observe stamps: handler() line 12.
+        span["attributes"] = [
+            make_attr("traceroot.git.source_file", "repro.py"),
+            make_attr("traceroot.git.source_line", 12),
+            make_attr("traceroot.git.source_function", "handler"),
+        ]
+        span["events"] = [
+            make_exception_event(
+                "ValueError", message="payment service timed out", stacktrace=stacktrace
+            )
+        ]
+        return span
+
+    def test_origin_is_the_raise_line_not_the_call_site(self):
+        s = self._transform(self._error_span())
+        assert s["exception_source_file"] == "repro.py"
+        assert s["exception_source_line"] == 7
+        assert s["exception_source_function"] == "fail_step"
+        # The call site is untouched: git_source_* keeps its own meaning.
+        assert s["git_source_file"] == "repro.py"
+        assert s["git_source_line"] == 12
+        assert s["git_source_function"] == "handler"
+        assert s["error_type"] == "ValueError"
+
+    def test_nested_frames_resolve_to_the_deepest(self):
+        stacktrace = (
+            "Traceback (most recent call last):\n"
+            '  File "app/main.py", line 40, in run\n'
+            "    step()\n"
+            '  File "app/steps.py", line 20, in step\n'
+            "    inner()\n"
+            '  File "app/inner.py", line 3, in inner\n'
+            '    raise RuntimeError("x")\n'
+            "RuntimeError: x"
+        )
+        s = self._transform(self._error_span(stacktrace))
+        assert (s["exception_source_file"], s["exception_source_line"]) == ("app/inner.py", 3)
+        assert s["exception_source_function"] == "inner"
+
+    def test_chained_traceback_uses_the_final_exception(self):
+        # Python prints the handled exception first, then the one that
+        # propagated; the span failed with the latter.
+        stacktrace = (
+            "Traceback (most recent call last):\n"
+            '  File "app/a.py", line 5, in first\n'
+            '    raise KeyError("k")\n'
+            "KeyError: 'k'\n"
+            "\n"
+            "During handling of the above exception, another exception occurred:\n"
+            "\n"
+            "Traceback (most recent call last):\n"
+            '  File "app/b.py", line 9, in second\n'
+            '    raise ValueError("v")\n'
+            "ValueError: v"
+        )
+        s = self._transform(self._error_span(stacktrace))
+        assert (s["exception_source_file"], s["exception_source_line"]) == ("app/b.py", 9)
+
+    def test_js_stacktrace_uses_the_first_frame(self):
+        stacktrace = (
+            "Error: payment service timed out\n"
+            "    at failStep (/app/repro.ts:7:11)\n"
+            "    at handler (/app/repro.ts:12:3)\n"
+            "    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)"
+        )
+        s = self._transform(self._error_span(stacktrace))
+        assert (s["exception_source_file"], s["exception_source_line"]) == ("/app/repro.ts", 7)
+        assert s["exception_source_function"] == "failStep"
+
+    def test_explicit_source_attributes_win_over_the_stacktrace(self):
+        span = self._error_span()
+        span["events"][0]["attributes"] += [
+            make_attr("exception.source_file", "explicit.py"),
+            make_attr("exception.source_line", 99),
+            make_attr("exception.source_function", "explicit_fn"),
+        ]
+        s = self._transform(span)
+        assert (s["exception_source_file"], s["exception_source_line"]) == ("explicit.py", 99)
+        assert s["exception_source_function"] == "explicit_fn"
+
+    def test_ok_span_never_carries_an_origin(self):
+        span = self._error_span()
+        span["status"] = {"code": 0}
+        s = self._transform(span)
+        assert s["status"] == "OK"
+        for field in (
+            "exception_source_file",
+            "exception_source_line",
+            "exception_source_function",
+        ):
+            assert field not in s
+
+    def test_missing_or_unparseable_stacktrace_leaves_no_origin(self):
+        for stacktrace in (None, "", "ValueError: boom (no frames here)"):
+            s = self._transform(self._error_span(stacktrace))
+            assert "exception_source_file" not in s
+            assert "exception_source_line" not in s
+            assert "exception_source_function" not in s
+
+    def test_oversized_stacktrace_line_is_omitted_not_stored(self):
+        # The stacktrace is ingester-controlled text: a line past the Int32
+        # column range must degrade to "no line shown", never reach the
+        # insert (which would reject the whole batch).
+        for line in ("2147483648", "9" * 5000):
+            stacktrace = (
+                "Traceback (most recent call last):\n"
+                f'  File "repro.py", line {line}, in fail_step\n'
+                "ValueError: boom"
+            )
+            s = self._transform(self._error_span(stacktrace))
+            assert s["exception_source_file"] == "repro.py"
+            assert "exception_source_line" not in s
+
+    def test_oversized_js_line_is_omitted_not_stored(self):
+        stacktrace = "Error: boom\n    at failStep (/app/repro.ts:9999999999:11)"
+        s = self._transform(self._error_span(stacktrace))
+        assert s["exception_source_file"] == "/app/repro.ts"
+        assert "exception_source_line" not in s
+
+    def test_last_exception_event_decides_the_origin(self):
+        # Matches error_type: an earlier event's stacktrace does not stand in
+        # for a later event that carries none.
+        span = self._error_span()
+        span["events"] = [
+            make_exception_event("RetryableError", time_nanos=1, stacktrace=REPRO_STACKTRACE),
+            make_exception_event("TimeoutError", time_nanos=2),
+        ]
+        s = self._transform(span)
+        assert s["error_type"] == "TimeoutError"
+        assert "exception_source_file" not in s

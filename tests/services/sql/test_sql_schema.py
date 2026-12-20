@@ -59,6 +59,9 @@ EXPECTED_SPANS_COLUMNS = {
     "git_source_line",
     "git_source_function",
     "error_type",
+    "exception_source_file",
+    "exception_source_line",
+    "exception_source_function",
 }
 
 EXPECTED_TRACES_COLUMNS = {
@@ -151,9 +154,14 @@ def test_column_types_match_clickhouse_contract():
 def test_error_type_is_appended_after_the_existing_spans_columns():
     # SELECT * expands in contract order, so a column added later goes last: placing it
     # mid-list would shift every column after it for a caller reading by position.
-    assert [c.name for c in PUBLIC_TABLES["spans"].columns][-2:] == [
+    # error_type sits directly after git_source_function; the exception_source_*
+    # columns (019) are appended after it for the same reason.
+    assert [c.name for c in PUBLIC_TABLES["spans"].columns][-5:] == [
         "git_source_function",
         "error_type",
+        "exception_source_file",
+        "exception_source_line",
+        "exception_source_function",
     ]
 
 

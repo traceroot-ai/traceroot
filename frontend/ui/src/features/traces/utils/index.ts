@@ -121,6 +121,9 @@ export function enrichSpansWithPending(spans: Span[]): Span[] {
         git_source_file: null,
         git_source_line: null,
         git_source_function: null,
+        exception_source_file: null,
+        exception_source_line: null,
+        exception_source_function: null,
         pending: true,
       });
     }
