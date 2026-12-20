@@ -52,7 +52,7 @@ traceroot captures token usage from instrumented LLM calls. It calculates cost w
 1. **Auto-instrumentation** — traceroot integrations capture token usage from the provider response automatically.
 2. **Fallback estimation** — When token counts aren't in the response, traceroot estimates using tiktoken.
 3. **Model matching** — The reported model ID is matched against traceroot's pricing table, including supported provider-prefixed and hosted aliases.
-4. **Cost calculation** — When a match exists, token counts are multiplied by that entry's prices. A prompt over the entry's long-context threshold uses the long-context rates for the whole request. A Bedrock regional id (`us.`, `eu.`, `apac.`, `jp.`, `au.`, `ca.`, or `in.`) is 10 percent over the global card for Claude 4.5 or later and for the GPT and Grok models traceroot prices by region. An unmatched model still records tokens but has no calculated cost unless you [report one](#report-cost-directly).
+4. **Cost calculation** — When a match exists, token counts are multiplied by that entry's prices. A prompt over the entry's long-context threshold uses the long-context rates for the whole request. A Bedrock regional id (`us.`, `eu.`, `apac.`, `jp.`, `au.`, `ca.`, or `in.`) is 10 percent over the global card for Claude 4.5 or later and for the GPT and Grok models traceroot prices by region. An OpenAI call served in Fast mode or Flex is priced at that tier's rates when the span records the tier, as described in [OpenAI service tiers](#openai-service-tiers). An unmatched model still records tokens but has no calculated cost unless you [report one](#report-cost-directly).
 5. **Reported cost** — If the span carries a cost you reported, it is stored in place of the calculated cost from step 4. Tokens are unchanged.
 
 ## Pricing coverage
@@ -69,6 +69,22 @@ Pricing entries currently cover these model families:
 - TypeSafe AI (JEV)
 
 Coverage is based on model-ID patterns, not merely the provider or integration name. Notable model families without pricing entries include Mistral, Groq-hosted models, Amazon Nova and Titan, and Meta Llama. Routed models, such as models called through OpenRouter or Bedrock, are priced only when the routed model ID matches a pricing entry. If you call these through your own instrumented code, you can [report the cost directly](#report-cost-directly).
+
+## OpenAI service tiers
+
+OpenAI bills calls served in Fast mode or Flex at their own rates. traceroot reads the tier from the `service_tier` value in OpenAI's response, recorded on the span as `openai.response.service_tier`, or as `gen_ai.openai.response.service_tier` by older instrumentation versions:
+
+| Value on the span | Priced at |
+| --- | --- |
+| `priority` or `fast` | Fast mode rates |
+| `flex` | Flex rates |
+| Anything else, such as `default`, `auto`, `scale` or `ultrafast`, or no value | Standard rates |
+
+Case and surrounding spaces in the value are ignored. A model with no rates for the tier is priced at Standard rates, and so is any token category the tier has no rate for, such as a cache write OpenAI doesn't list for Fast mode. The long-context and regional rules above apply on top of the tier's rates.
+
+OpenTelemetry's Python OpenAI instrumentation, `opentelemetry-instrumentation-openai-v2`, records the tier. traceroot's Python and TypeScript SDKs don't record it yet, so the OpenAI calls they trace are priced at Standard rates. On spans from your own tracer, set `openai.response.service_tier` to the `service_tier` from OpenAI's response, or [report the cost directly](#report-cost-directly).
+
+A span priced at Fast or Flex rates keeps the tier in its metadata as `traceroot.service_tier` (`priority` or `flex`), so its cost breakdown uses the same rates. Only traceroot writes this entry. A `traceroot.service_tier` attribute that the span sends, or that key at the top level of the span's own metadata, is not stored. If the span's own metadata is not a JSON object, the entry is not added and the span shows no cost breakdown.
 
 ## What Gets Tracked
 
