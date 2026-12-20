@@ -1,54 +1,73 @@
-"""Shared dependencies for the public, API-key-authenticated API.
+"""Shared authentication dependencies for the public API.
 
-The API-key auth dependency lives here (not inside any one endpoint module) so
-every public route — ingestion plus the read endpoints (whoami, traces) — can
-depend on it without importing from a sibling endpoint. Authentication is
-delegated to the Next.js internal ``validate-api-key`` route, which owns the
-Postgres/Prisma control-plane data.
+Stamped annotations (``KeyStampedAuth``, ``DualStampedAuth``, ``AccountStampedAuth``)
+authenticate the caller, enforce key/OAuth read-only scopes, and stamp rate-limit
+identity onto ``request.state``. Routes needing ``admin`` key scope additionally
+depend on ``require_admin_key_scope``.
 """
 
 import hashlib
 import logging
-from dataclasses import dataclass
-from typing import Annotated
+from typing import Annotated, Literal
 
 import httpx
-from fastapi import Depends, Header, HTTPException, Request, status
+from fastapi import Depends, Header, HTTPException, Query, Request, status
 
 from rest.rate_limit import clear_request_rate_limit_exempt, set_rate_limit_identity
+from rest.routers.public.auth_core import (
+    AuthResult,
+    auth_service_error,
+    decode_jwks_jwt,
+    invalid_token,
+    post_internal_auth,
+    project_auth_result,
+)
+from rest.routers.public.jwks_cache import get_jwks_cache
+from rest.routers.public.key_scope import (
+    ACCEPTED_SCOPES,
+    enforce_key_scope,
+    parse_scope,
+    require_scope,
+)
+from rest.routers.public.oauth_access import (
+    authenticate_oauth_token,
+    is_oauth_token,
+    refuse_oauth_token,
+    require_oauth_read_only,
+)
 from shared.config import settings
 
 logger = logging.getLogger(__name__)
 
+# Must match frontend/ui/src/app/api/cli/token/route.ts.
+_ACCESS_TOKEN_ISSUER = "traceroot"
+_ACCESS_TOKEN_AUDIENCE = "traceroot-api"
 
-@dataclass
-class AuthResult:
-    """Result of API key authentication.
-
-    The billing fields drive ingestion gating. The identity fields
-    (``project_name``/``workspace_name``/``key_name``/``key_hint``) power the
-    ``whoami`` endpoint; they are optional because ``validate-api-key`` may not
-    return them, and ingestion does not need them.
-    """
-
-    project_id: str
-    workspace_id: str
-    billing_plan: str
-    ingestion_blocked: bool
-    project_name: str | None = None
-    workspace_name: str | None = None
-    key_name: str | None = None
-    key_hint: str | None = None
+BearerKind = Literal["api_key", "oauth", "cli_jwt", "session"]
 
 
-async def authenticate_api_key(
-    authorization: Annotated[str | None, Header()] = None,
-) -> AuthResult:
-    """Authenticate the request via the Next.js internal validate-api-key route.
+def _is_api_key_token(token: str) -> bool:
+    """Return whether a bearer token is API-key-shaped (``tr-`` prefix, case-insensitive)."""
+    return token.strip().lower().startswith("tr-")
 
-    Expects ``Authorization: Bearer <api_key>``. The raw key is hashed before it
-    leaves this process; the full token is never forwarded or logged.
-    """
+
+def _is_jwt(token: str) -> bool:
+    """Return whether a bearer token has three non-empty dot-separated JWT segments."""
+    parts = token.split(".")
+    return len(parts) == 3 and all(parts)
+
+
+def _classify_bearer(token: str) -> BearerKind:
+    """Classify a bearer token for routing; API-key check runs first so keys stay hashed."""
+    if _is_api_key_token(token):
+        return "api_key"
+    if not _is_jwt(token):
+        return "session"
+    return "oauth" if is_oauth_token(token) else "cli_jwt"
+
+
+def _bearer_token(authorization: str | None, placeholder: str = "<token>") -> str:
+    """Extract the token from an ``Authorization: Bearer <token>`` header."""
     if not authorization:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -59,10 +78,61 @@ async def authenticate_api_key(
     if len(parts) != 2 or parts[0].lower() != "bearer":
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid Authorization header format. Expected: Bearer <api_key>",
+            detail=f"Invalid Authorization header format. Expected: Bearer {placeholder}",
         )
+    return parts[1]
 
-    api_key = parts[1]
+
+def _nonempty_bearer_token(authorization: str | None) -> str:
+    """Extract a non-blank bearer token, rejecting whitespace-only tokens with 401."""
+    token = _bearer_token(authorization)
+    if not token.strip():
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid Authorization header. Expected: Bearer <token>",
+        )
+    return token
+
+
+async def _verify_access_jwt(token: str) -> str:
+    """Verify a CLI access JWT and confirm its minting session is still live."""
+    claims = await decode_jwks_jwt(
+        token,
+        get_jwks_cache(),
+        issuer=_ACCESS_TOKEN_ISSUER,
+        audience=_ACCESS_TOKEN_AUDIENCE,
+        require=["exp", "sub"],
+    )
+
+    sub = claims.get("sub")
+    if not sub or not isinstance(sub, str):
+        raise invalid_token()
+
+    sid = claims.get("sid")
+    if not isinstance(sid, str) or not sid:
+        raise invalid_token()
+    if not await _check_session_live(sid, sub):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session revoked or expired",
+        )
+    return sub
+
+
+async def authenticate_api_key(
+    authorization: Annotated[str | None, Header()] = None,
+) -> AuthResult:
+    """Authenticate an API key via ``/api/internal/validate-api-key`` (hashed locally)."""
+    api_key = _bearer_token(authorization, "<api_key>")
+    if _classify_bearer(api_key) == "oauth":
+        await refuse_oauth_token(
+            api_key, "This endpoint takes an API key, not an OAuth token", get_jwks_cache()
+        )
+    return await _validate_api_key(api_key)
+
+
+async def _validate_api_key(api_key: str) -> AuthResult:
+    """Validate a raw API key by SHA-256 hash against the control plane."""
     # SHA256 is appropriate for API keys (high-entropy random UUIDs, not user passwords).
     # codeql[py/weak-sensitive-data-hashing]
     key_hash = hashlib.sha256(api_key.encode()).hexdigest()
@@ -71,7 +141,7 @@ async def authenticate_api_key(
         async with httpx.AsyncClient(timeout=10.0) as client:
             response = await client.post(
                 f"{settings.traceroot_ui_url}/api/internal/validate-api-key",
-                json={"keyHash": key_hash},
+                json={"keyHash": key_hash, "acceptsScopes": list(ACCEPTED_SCOPES)},
                 headers={"X-Internal-Secret": settings.internal_api_secret},
             )
     except httpx.RequestError as e:
@@ -94,8 +164,6 @@ async def authenticate_api_key(
             detail="Authentication service error",
         )
 
-    # A 200 with a malformed body (non-JSON, or a non-object) is an auth-service
-    # error, not a client error — surface a controlled 503, never an uncaught 500.
     try:
         data = response.json()
     except ValueError as e:
@@ -118,7 +186,6 @@ async def authenticate_api_key(
             detail=data.get("error", "Invalid API key"),
         )
 
-    # A valid:true response missing required fields is also malformed → 503.
     try:
         project_id = data["projectId"]
         workspace_id = data["workspaceId"]
@@ -131,9 +198,6 @@ async def authenticate_api_key(
             detail="Authentication service error",
         ) from e
 
-    # The subscript above rejects an absent workspaceId, but an empty one would
-    # still key every such tenant into one shared ingest bucket. Reject it too,
-    # so ingest and the dashboard-read path both guarantee a usable workspace.
     if not workspace_id:
         logger.error("Auth service response has an empty workspaceId")
         raise HTTPException(
@@ -141,9 +205,7 @@ async def authenticate_api_key(
             detail="Authentication service error",
         )
 
-    # ingestionBlocked gates billing enforcement, so fail closed on a malformed
-    # value: a non-bool (or the missing case above) must not be read as "not
-    # blocked", which would silently bypass the free-plan ingestion limit.
+    # Fail closed so a non-boolean never silently bypasses billing limits.
     if not isinstance(ingestion_blocked, bool):
         logger.error("Auth service returned a non-boolean ingestionBlocked")
         raise HTTPException(
@@ -152,6 +214,7 @@ async def authenticate_api_key(
         )
 
     return AuthResult(
+        kind="api_key",
         project_id=project_id,
         workspace_id=workspace_id,
         billing_plan=billing_plan,
@@ -160,34 +223,222 @@ async def authenticate_api_key(
         workspace_name=data.get("workspaceName"),
         key_name=data.get("keyName"),
         key_hint=data.get("keyHint"),
+        scope=parse_scope(data.get("scope")),
     )
 
 
-Auth = Annotated[AuthResult, Depends(authenticate_api_key)]
+KeyAuth = Annotated[AuthResult, Depends(authenticate_api_key)]
 
 
-async def authenticate_and_stamp_identity(request: Request, auth: Auth) -> AuthResult:
-    """Authenticate, then stamp the workspace/plan onto the request for limiting.
-
-    A thin wrapper over the API-key auth so the rate limiter can key the bucket
-    by workspace and resolve the plan tier. It runs during dependency resolution
-    — before slowapi evaluates the limit — so ``key_func`` sees the identity on
-    ``request.state``. Shared by every enforced public route (ingest + reads).
-
-    Public API-key calls are never the trusted internal service-to-service caller,
-    so a clean (non-exempt) baseline is established defensively.
-
-    Args:
-        request (Request): Incoming request; its ``state`` is stamped with the
-            resolved rate-limit identity.
-        auth (Auth): API-key auth dependency resolving the workspace and plan.
-
-    Returns:
-        AuthResult: The authenticated result, passed through to the route handler.
-    """
+async def authenticate_and_stamp_identity(request: Request, auth: KeyAuth) -> AuthResult:
+    """Enforce key scope floor and stamp workspace/plan rate-limit identity."""
+    enforce_key_scope(request, auth)
     clear_request_rate_limit_exempt()
     set_rate_limit_identity(request, auth.workspace_id, auth.billing_plan)
     return auth
 
 
-StampedAuth = Annotated[AuthResult, Depends(authenticate_and_stamp_identity)]
+KeyStampedAuth = Annotated[AuthResult, Depends(authenticate_and_stamp_identity)]
+
+
+async def authenticate_user_token(token: str, project_id: str) -> AuthResult:
+    """Authenticate a user session token for ``project_id``."""
+    data = await post_internal_auth(
+        "/api/internal/validate-user-token",
+        {"token": token, "projectId": project_id},
+        log_label="user token",
+        invalid_detail="Invalid token",
+        forbidden_detail=f"No access to project '{project_id}'",
+    )
+    return project_auth_result(data, project_id)
+
+
+async def authenticate_user_jwt(token: str, project_id: str) -> AuthResult:
+    """Authenticate a CLI access JWT for ``project_id``."""
+    user_id = await _verify_access_jwt(token)
+
+    data = await post_internal_auth(
+        "/api/internal/user-project-access",
+        {"userId": user_id, "projectId": project_id},
+        log_label="cli access token",
+        invalid_detail="Invalid token",
+        forbidden_detail=f"No access to project '{project_id}'",
+    )
+    return project_auth_result(data, project_id, user_id=user_id)
+
+
+def _account_result_for_user(user_id: str) -> AuthResult:
+    """Build an account-scoped AuthResult for ``user_id``."""
+    return AuthResult(
+        kind="user",
+        project_id="",
+        workspace_id="",
+        billing_plan="free",
+        ingestion_blocked=True,
+        user_id=user_id,
+    )
+
+
+async def _resolve_user_identity(token: str, kind: Literal["cli_jwt", "session"]) -> str:
+    """Resolve a user credential to its ``user_id`` without a project scope."""
+    if kind == "cli_jwt":
+        return await _verify_access_jwt(token)
+
+    data = await post_internal_auth(
+        "/api/internal/validate-user-token",
+        {"token": token},
+        log_label="user token",
+        invalid_detail="Invalid token",
+    )
+
+    user_id = data.get("userId")
+    if not user_id:
+        logger.error("Auth service response missing userId for account scope")
+        raise auth_service_error()
+    return user_id
+
+
+async def authenticate_public_caller(
+    authorization: Annotated[str | None, Header()] = None,
+    project_id: Annotated[
+        str | None,
+        Query(
+            description=(
+                "Target project for the request. Required when authenticating with a user "
+                "session token (a user credential is only meaningful scoped to a project); "
+                "for an API key it is optional and, if given, must match the key's project."
+            ),
+        ),
+    ] = None,
+) -> AuthResult:
+    """Authenticate an API key, OAuth token, CLI JWT, or user session token."""
+    token = _nonempty_bearer_token(authorization)
+    kind = _classify_bearer(token)
+
+    if kind == "api_key":
+        result = await _validate_api_key(token)
+        if project_id and project_id != result.project_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="project_id does not match the API key's project",
+            )
+        return result
+
+    if kind == "oauth":
+        return await authenticate_oauth_token(token, project_id, get_jwks_cache())
+
+    # Validate user credential before 400 so revoked/invalid tokens still get 401.
+    if not project_id:
+        await _resolve_user_identity(token, kind)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "project_id query parameter is required for user credentials; "
+                "call list_projects to find one."
+            ),
+        )
+    if kind == "cli_jwt":
+        return await authenticate_user_jwt(token, project_id)
+    return await authenticate_user_token(token, project_id)
+
+
+_DualAuth = Annotated[AuthResult, Depends(authenticate_public_caller)]
+
+
+async def authenticate_and_stamp_public_caller(request: Request, auth: _DualAuth) -> AuthResult:
+    """Enforce OAuth/key read-only scopes and stamp rate-limit identity."""
+    if auth.kind == "oauth":
+        require_oauth_read_only(request)
+    enforce_key_scope(request, auth)
+    clear_request_rate_limit_exempt()
+    set_rate_limit_identity(
+        request,
+        auth.workspace_id,
+        auth.billing_plan,
+        None if auth.kind == "api_key" else auth.user_id,
+    )
+    return auth
+
+
+DualStampedAuth = Annotated[AuthResult, Depends(authenticate_and_stamp_public_caller)]
+
+
+async def authenticate_account_caller(
+    authorization: Annotated[str | None, Header()] = None,
+) -> AuthResult:
+    """Authenticate an account-scoped user credential (rejects API keys and OAuth)."""
+    token = _nonempty_bearer_token(authorization)
+    kind = _classify_bearer(token)
+
+    if kind == "api_key":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="this operation requires a user login; API keys are project-scoped",
+        )
+    if kind == "oauth":
+        await refuse_oauth_token(
+            token, "This endpoint takes a user login, not an OAuth token", get_jwks_cache()
+        )
+
+    user_id = await _resolve_user_identity(token, kind)
+    return _account_result_for_user(user_id)
+
+
+_AccountAuth = Annotated[AuthResult, Depends(authenticate_account_caller)]
+
+
+async def authenticate_and_stamp_account_caller(request: Request, auth: _AccountAuth) -> AuthResult:
+    """Stamp a per-user rate-limit identity for account-scoped routes."""
+    clear_request_rate_limit_exempt()
+    set_rate_limit_identity(request, "", auth.billing_plan, auth.user_id)
+    return auth
+
+
+AccountStampedAuth = Annotated[AuthResult, Depends(authenticate_and_stamp_account_caller)]
+
+
+async def _check_session_live(session_id: str, user_id: str) -> bool:
+    """Check whether ``session_id`` is live for ``user_id`` (fail-closed 503)."""
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.post(
+                f"{settings.traceroot_ui_url}/api/internal/validate-session-live",
+                json={"sessionId": session_id, "userId": user_id},
+                headers={"X-Internal-Secret": settings.internal_api_secret},
+            )
+    except httpx.RequestError as e:
+        logger.error(f"Failed to check session liveness: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication service unavailable",
+        ) from e
+
+    if response.status_code != 200:
+        logger.error(f"Unexpected response from auth service: {response.status_code}")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication service error",
+        )
+
+    try:
+        data = response.json()
+    except ValueError as e:
+        logger.error(f"Malformed JSON from auth service: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication service error",
+        ) from e
+
+    live = data.get("live") if isinstance(data, dict) else None
+    if not isinstance(live, bool):
+        logger.error("Auth service returned a session-liveness body without a boolean live")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication service error",
+        )
+    return live
+
+
+async def require_admin_key_scope(auth: KeyAuth) -> None:
+    """Require an ``admin``-scoped API key (reuses FastAPI's cached ``KeyAuth``)."""
+    require_scope(auth, "admin")

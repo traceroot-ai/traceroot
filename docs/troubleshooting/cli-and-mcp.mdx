@@ -1,0 +1,147 @@
+---
+title: "Troubleshoot the CLI and MCP server"
+sidebarTitle: CLI and MCP
+description: Fix CLI sign-in and credential errors, reads from the wrong project, self-hosted hosts, and MCP connections that fail or read the wrong project.
+---
+
+Start with these two commands. `traceroot status` shows who your credential belongs to, where it came from, and the project and host in use. `traceroot doctor` checks credentials, traceroot files, the repository, the environment and installed skills, and exits 1 when a check fails.
+
+```bash
+traceroot status
+traceroot doctor
+```
+
+Command errors use the codes in [Exit codes](/cli/scripting#exit-codes): 2 for usage errors, 3 for authentication, 4 for not found, 5 for network errors, and 1 for internal errors or a failed `doctor` check. `setup` has its own codes from 10 to 16.
+
+## CLI sign-in
+
+### "No credentials found"
+
+```text
+No credentials found. Run `traceroot login` to sign in, or set TRACEROOT_API_KEY, or pass --api-key.
+```
+
+**Cause:** no credential from the [list the CLI checks](/cli/authentication#which-credential-is-used) was found. The CLI reads `./.traceroot/config.json` and `./.env` from the current directory only, unless `TRACEROOT_CONFIG_PATH` names another config file, so a repository's key does not apply in another directory.
+
+**Fix:** run `traceroot login`, or run the command from the directory where you ran `setup`, or pass `--api-key`.
+
+### `login` doesn't open a browser
+
+**Cause:** another credential wins. In a repository that `setup` configured, a key in `./.env` or `./.traceroot/config.json` usually does, and `login` checks and saves that key instead.
+
+**Fix:** to sign in through the browser anyway, run `traceroot login` from a directory with neither file, with `TRACEROOT_API_KEY` unset. The session then applies to that host from any directory. See [What login does](/cli/authentication#what-login-does).
+
+### "session expired or revoked"
+
+```text
+session expired or revoked — run `traceroot login` to sign in again
+```
+
+**Cause:** the saved browser session expired or was revoked.
+
+**Fix:** run `traceroot login`. If you don't approve the sign-in in the browser in time, the CLI reports this instead, and you start again:
+
+```text
+device login expired before approval — run `traceroot login` again
+```
+
+### A command is refused with exit code 3
+
+**Cause:** the credential is not allowed to do this. A project API key can read project data but cannot list workspaces and projects or create, change or delete anything. Through the API, those writes return `403` with `this operation requires a user login; API keys are project-scoped`.
+
+**Fix:** sign in with `traceroot login` for writes and account reads. A write also needs a [role](/getting-started/concepts#roles) that allows it. The [credential table](/cli/authentication#browser-login-and-api-keys) shows what each credential can do.
+
+### `traceroot evals run` exits with code 18
+
+**Cause:** the run was compared with a baseline (`--baseline <run-id>`), and at least one case that passed in the baseline now fails or errors.
+
+**Fix:** read the summary the command prints. It names each case that passed in the baseline and doesn't now. Fix the regression and run the command again. Exit code `0` means nothing newly fails or errors.
+
+## Projects
+
+### "project_id query parameter is required for user credentials"
+
+```text
+project_id query parameter is required for user credentials; call list_projects to find one.
+Hint: run `traceroot projects list`, then pass --project <id> (or set TRACEROOT_PROJECT_ID).
+```
+
+**Cause:** you're signed in through the browser, and a browser login covers every project you can access, so the command needs to know which one. The CLI exits 2.
+
+**Fix:** run `traceroot projects list`, then pass `--project <id>` or set `TRACEROOT_PROJECT_ID`. After a browser-login `setup`, reads work without it in the directory you ran setup from. See [Choose a project](/cli/authentication#choose-a-project).
+
+### "TRACEROOT_API_KEY is set, but a session credential took precedence"
+
+```text
+Note: TRACEROOT_API_KEY is set, but a session credential took precedence over it: a stored login, or TRACEROOT_TOKEN. Pass --api-key to use the key.
+```
+
+**Cause:** a saved browser login, or `TRACEROOT_TOKEN`, outranks `TRACEROOT_API_KEY`. Until you pass the key explicitly, the key and its project don't apply.
+
+**Fix:** pass `--api-key "$TRACEROOT_API_KEY"`, which outranks every other credential. In CI, that is the usual way to use a key.
+
+### Traces or reads go to the wrong project
+
+**Cause:** an API key names its own project, so read commands ignore `--project` and `TRACEROOT_PROJECT_ID` under a key. A key left in `./.env` or `./.traceroot/config.json` from an earlier `setup` points every read, and your application's traces, at that key's project.
+
+**Fix:** run `traceroot status` to see the project in use and where the credential came from. Replace the stale key, or pass the key of the project you want with `--api-key`.
+
+### `setup` stops with exit code 10 or 16
+
+```text
+This workspace has 3 projects, so setup cannot pick one for you.
+```
+
+**Cause:** setup won't choose for you when the workspace has several projects or none (exit 10). Exit 16 means setup would overwrite something unsafely or couldn't verify an existing key, for example a key in your env file that belongs to a different project than the one you selected.
+
+**Fix:** follow the remedy setup prints. For exit 10, pass `--project <id>`. For exit 16 with a key for another project, run setup for that project, or remove `TRACEROOT_API_KEY` from the env file if it is stale. If setup couldn't verify the existing key, follow the remedy it prints. If setup stopped for another reason, see [Setup stopped partway](/tracing/get-started#setup-stopped-partway).
+
+## Self-hosted CLI
+
+### The CLI talks to traceroot Cloud instead of your deployment
+
+**Cause:** the CLI uses `https://app.traceroot.ai` unless a host is set. A self-hosted deployment has two origins: the API, `http://localhost:8000` by default, and the web app where you sign in, `http://localhost:3000` by default.
+
+**Fix:** pass `--host` for the API and `--auth-host` for sign-in, as origins without `/api/v1`. If both share one origin, `--host` alone is enough. To set them once, use `TRACEROOT_HOST_URL` and `TRACEROOT_AUTH_URL`. See [Use another host](/cli/authentication#use-another-host) and [Self-hosted traceroot](/tracing/get-started#self-hosted-traceroot).
+
+## MCP server
+
+### The connection fails in Claude or ChatGPT on the web
+
+**Cause:** Claude's and ChatGPT's web apps reach the MCP server from their own cloud, so the URL must be reachable from the public internet. Claude Desktop does not accept remote servers in its configuration file.
+
+**Fix:** use a public URL, or connect from Claude Code, Cursor or the Gemini CLI, which only need to reach the server from your machine. In Claude Desktop, add the server under **Settings → Connectors**. See [Connect](/mcp/get-started#connect).
+
+### The sign-in never finishes
+
+**Cause:** the sign-in runs in a browser that has to reach a callback on your machine.
+
+**Fix:**
+
+- **Cursor:** check that nothing else uses port 8787. The desktop app receives the sign-in at `http://localhost:8787/callback`.
+- **Gemini CLI:** run `/mcp auth traceroot` on a machine with a browser. It does not work over a plain SSH session or in a container.
+- **Claude Code:** if you added the server with an `Authorization` header, Claude Code doesn't fall back to sign-in. Remove the header to sign in instead.
+- **No browser at all:** send a project API key as a bearer token. See [Use an API key instead](/mcp/get-started#use-an-api-key-instead).
+
+### The assistant reads the wrong project, or sees no data
+
+**Cause:** each MCP connection can read one project, the one you picked when you connected. An API key connection reads the key's project.
+
+**Fix:** open **Account settings → Connected assistants**, choose **Disconnect**, then connect again and pick the project you want. With a key, use the key of that project.
+
+### A self-hosted connection fails with `invalid_client`
+
+**Cause:** Claude, Claude Code and ChatGPT identify themselves by the URL of a small public document, and the `web` container fetches it when they connect. If `web` has no outbound HTTPS, the connection fails with `invalid_client`.
+
+**Fix:** allow outbound HTTPS from the `web` container. Also check the MCP settings on `web`, `mcp` and `rest` in [Self-hosting](/mcp/get-started#self-hosting). With `MCP_RESOURCE_URL` left blank, the server runs key-only and sign-in is off.
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="Authentication and Configuration" icon="key" href="/cli/authentication">
+    Which credential, project and host the CLI uses.
+  </Card>
+  <Card title="MCP server" icon="plug" href="/mcp/get-started">
+    Connect an assistant to your traces.
+  </Card>
+</CardGroup>

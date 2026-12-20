@@ -21,6 +21,17 @@ export const TEST_CONNECTION_TIMEOUT_MS = resolveTimeoutMs(
   process.env.MODEL_PROVIDER_TEST_TIMEOUT_MS,
 );
 
+// A deadline breach is distinct internally, but the API returns the same
+// message as for other connection failures.
+export class TimeoutError extends Error {
+  constructor(message?: string) {
+    super(message);
+    // Without this, `name` inherits "Error" and serialized logs/stack traces read
+    // "Error: Connection timed out ...", indistinguishable from any other failure.
+    this.name = "TimeoutError";
+  }
+}
+
 // Run the full logical provider check under a single deadline. The timer stays
 // armed until `operation` settles, so it bounds not just the initial fetch() but
 // any subsequent response-body reads the operation performs.
@@ -34,10 +45,12 @@ export async function withTimeout<T>(
     return await operation(controller.signal);
   } catch (err) {
     if (controller.signal.aborted) {
-      throw new Error(`Connection timed out after ${timeoutMs}ms`);
+      throw new TimeoutError(`Connection timed out after ${timeoutMs}ms`);
     }
     throw err;
   } finally {
     clearTimeout(timer);
+    // Stop downloading response bodies once the check has its answer.
+    controller.abort();
   }
 }

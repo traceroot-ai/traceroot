@@ -29,15 +29,21 @@ logging.basicConfig(
 
 app = Celery("traceroot")
 
-_use_ssl = settings.redis.url.startswith("rediss://")
-_ssl_config = {"ssl_cert_reqs": ssl.CERT_REQUIRED} if _use_ssl else None
+_broker_ssl = (
+    {"ssl_cert_reqs": ssl.CERT_REQUIRED} if settings.redis.url.startswith("rediss://") else None
+)
+_backend_ssl = (
+    {"ssl_cert_reqs": ssl.CERT_REQUIRED}
+    if settings.redis.result_url.startswith("rediss://")
+    else None
+)
 
 app.conf.update(
     # Broker and backend
     broker_url=settings.redis.url,
     result_backend=settings.redis.result_url,
-    broker_use_ssl=_ssl_config,
-    redis_backend_use_ssl=_ssl_config,
+    broker_use_ssl=_broker_ssl,
+    redis_backend_use_ssl=_backend_ssl,
     # Reliability settings
     task_acks_late=True,  # ACK after task completes (not before)
     task_reject_on_worker_lost=True,  # Requeue if worker dies mid-task
@@ -45,6 +51,8 @@ app.conf.update(
         "visibility_timeout": 3600,  # 1 hour - time before unacked task is requeued
     },
     # Performance
+    # Pinned: Celery otherwise starts one process per host CPU; .env.example gives the sizing.
+    worker_concurrency=settings.worker.concurrency,
     worker_prefetch_multiplier=4,  # Prefetch 4 tasks per worker process
     # Serialization (JSON for debuggability)
     task_serializer="json",
@@ -59,6 +67,28 @@ app.conf.update(
 
 # Auto-discover tasks from worker.ingest_tasks module
 app.autodiscover_tasks(["worker"], related_name="ingest_tasks")
+
+# Periodic reconciliation: fill in eval-result costs that span-ingest could not (a result
+# row that committed after its spans were processed). Requires a `celery beat` process
+# harmless if beat isn't run — the task simply never fires.
+app.conf.beat_schedule = {
+    "backfill-eval-result-costs": {
+        "task": "worker.ingest_tasks.backfill_eval_result_costs",
+        "schedule": 600.0,  # every 10 minutes
+    },
+}
+
+
+@worker_ready.connect
+def record_reporting_start(**kwargs):
+    """Tell the web app when this worker started reporting trace activity, as it starts.
+
+    So the cutoff is recorded before any report arrives (see worker.trace_activity).
+    Does nothing without the internal secret, and never stops the worker.
+    """
+    from worker.trace_activity import record_tracking_start
+
+    record_tracking_start()
 
 
 @worker_ready.connect

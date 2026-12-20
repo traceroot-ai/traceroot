@@ -1,56 +1,185 @@
 {
   "$schema": "https://mintlify.com/docs.json",
-  "name": "TraceRoot",
+  "name": "traceroot",
+  "description": "The open-source platform that continuously improves your ai agents. Trace LLM and tool calls with OpenTelemetry, catch recurring failures as Signals, and verify fixes with evaluations.",
+  "markdown": {
+    "instructions": [
+      "To set up traceroot in a repository, follow the setup prompt in https://traceroot.ai/docs/getting-started/coding-agents.md."
+    ]
+  },
   "theme": "mint",
+  "appearance": {
+    "default": "light",
+    "strict": true
+  },
+  "thumbnails": {
+    "appearance": "light",
+    "background": "/images/og-background.png"
+  },
   "colors": {
-    "primary": "#0f172a",
-    "light": "#FFFFFF",
-    "dark": "#000000"
+    "primary": "#0f766e",
+    "light": "#5ed4cd",
+    "dark": "#0f827d"
   },
   "rounded": "default",
-  "fonts": {
-    "heading": {
-      "family": "Inter"
-    },
-    "body": {
-      "family": "Inter"
-    }
-  },
   "layout": {
     "wide": true
   },
   "favicon": "/logo/favicon.png",
   "logo": {
-    "light": "/logo/light.svg",
-    "dark": "/logo/dark.svg",
+    "light": "/brand/logo-light.svg",
+    "dark": "/brand/logo-light.svg",
     "href": "https://traceroot.ai",
     "size": 36
   },
   "contextual": {
     "options": ["copy", "view", "chatgpt", "claude"]
   },
+  "redirects": [
+    {
+      "source": "/pricing",
+      "destination": "/getting-started/pricing-and-limits"
+    },
+    {
+      "source": "/detectors/get-started",
+      "destination": "/detectors/introduction#how-to-create-a-detector"
+    },
+    {
+      "source": "/detectors/notifications",
+      "destination": "/detectors/introduction#notifications"
+    },
+    {
+      "source": "/detectors/alerts",
+      "destination": "/detectors/introduction#notifications"
+    },
+    {
+      "source": "/alerts/introduction",
+      "destination": "/alerts/overview"
+    },
+    {
+      "source": "/alerts/get-started",
+      "destination": "/alerts/overview#how-to-create-an-alert"
+    },
+    {
+      "source": "/alerts/slack",
+      "destination": "/alerts/overview#slack-notifications"
+    },
+    {
+      "source": "/api",
+      "destination": "/api-reference/authentication"
+    },
+    {
+      "source": "/api/authentication",
+      "destination": "/api-reference/authentication"
+    },
+    {
+      "source": "/api/errors",
+      "destination": "/api-reference/authentication#errors"
+    },
+    {
+      "source": "/api/rate-limits",
+      "destination": "/api-reference/authentication#rate-limits"
+    },
+    {
+      "source": "/api/idempotency",
+      "destination": "/api-reference/authentication#idempotency"
+    },
+    {
+      "source": "/api/export",
+      "destination": "/api-reference/traces/export-trace"
+    },
+    {
+      "source": "/api/webhooks",
+      "destination": "/signals/webhook"
+    },
+    {
+      "source": "/self-hosting",
+      "destination": "/developer/self-hosting"
+    },
+    {
+      "source": "/quickstart",
+      "destination": "/getting-started/quickstart"
+    },
+    {
+      "source": "/getting-started",
+      "destination": "/getting-started/introduction"
+    },
+    {
+      "source": "/tracing",
+      "destination": "/tracing/introduction"
+    },
+    {
+      "source": "/integrations",
+      "destination": "/integrations/overview"
+    },
+    {
+      "source": "/detectors",
+      "destination": "/detectors/introduction"
+    },
+    {
+      "source": "/signals",
+      "destination": "/signals/introduction"
+    },
+    {
+      "source": "/alerts",
+      "destination": "/alerts/overview"
+    },
+    {
+      "source": "/evals",
+      "destination": "/evals/introduction"
+    },
+    {
+      "source": "/cli",
+      "destination": "/cli/get-started"
+    },
+    {
+      "source": "/ai-agent",
+      "destination": "/ai-agent/overview"
+    },
+    {
+      "source": "/dashboards",
+      "destination": "/dashboards/get-started"
+    },
+    {
+      "source": "/developer",
+      "destination": "/developer/self-hosting"
+    },
+    {
+      "source": "/api-reference",
+      "destination": "/api-reference/authentication"
+    }
+  ],
   "search": {
     "ai": true
   },
+  "seo": {
+    "indexing": "navigable",
+    "metatags": {
+      "og:site_name": "traceroot Docs",
+      "twitter:card": "summary_large_image"
+    }
+  },
   "navbar": {
     "links": [
+      {
+        "label": "Blog",
+        "href": "https://traceroot.ai/blog"
+      },
+      {
+        "label": "Pricing",
+        "href": "https://traceroot.ai/pricing"
+      },
       {
         "label": "Examples",
         "href": "https://github.com/traceroot-ai/traceroot/tree/main/examples"
       },
       {
-        "label": "TraceRoot Cloud",
+        "label": "traceroot Cloud",
         "href": "https://app.traceroot.ai"
-      },
-      {
-        "label": "Discord",
-        "icon": "discord",
-        "href": "https://discord.gg/TM2m3CtKuC"
       }
     ],
     "primary": {
       "type": "github",
-      "label": "Github",
       "href": "https://github.com/traceroot-ai/traceroot"
     }
   },
@@ -65,6 +194,10 @@
             "pages": [
               "getting-started/introduction",
               "getting-started/quickstart",
+              "getting-started/coding-agents",
+              "getting-started/concepts",
+              "getting-started/pricing-and-limits",
+              "getting-started/faq",
               "developer/self-hosting"
             ]
           },
@@ -88,6 +221,7 @@
                   "tracing/sessions",
                   "tracing/tags",
                   "tracing/metadata",
+                  "tracing/data-capture",
                   "tracing/cost-tracking",
                   "tracing/git-context",
                   "tracing/timeline",
@@ -97,7 +231,78 @@
             ]
           },
           {
-            "group": "AI Agents",
+            "group": "CLI",
+            "pages": [
+              "cli/get-started",
+              "cli/authentication",
+              "cli/scripting",
+              {
+                "group": "Commands",
+                "expanded": true,
+                "pages": [
+                  "cli/traces",
+                  "cli/detectors-and-findings",
+                  "cli/alerts",
+                  "cli/dashboards-and-widgets",
+                  "cli/workspaces-and-projects",
+                  "cli/sql"
+                ]
+              }
+            ]
+          },
+          {
+            "group": "MCP",
+            "pages": [
+              "mcp/get-started"
+            ]
+          },
+          {
+            "group": "Detectors",
+            "pages": [
+              "detectors/introduction"
+            ]
+          },
+          {
+            "group": "Signals",
+            "pages": [
+              "signals/introduction",
+              "signals/webhook"
+            ]
+          },
+          {
+            "group": "Alerts",
+            "pages": [
+              "alerts/overview",
+              "alerts/rule-reference"
+            ]
+          },
+          {
+            "group": "Evaluations",
+            "pages": [
+              "evals/introduction",
+              "evals/get-started",
+              "evals/datasets",
+              "evals/scorers",
+              "evals/llm-as-a-judge",
+              "evals/running-evals",
+              "evals/reading-results",
+              "evals/cli"
+            ]
+          },
+          {
+            "group": "Cookbooks",
+            "pages": [
+              "cookbooks/debug-langgraph-agent"
+            ]
+          },
+          {
+            "group": "Dashboards",
+            "pages": [
+              "dashboards/get-started"
+            ]
+          },
+          {
+            "group": "traceroot Agent",
             "pages": [
               "ai-agent/overview",
               {
@@ -118,17 +323,12 @@
             ]
           },
           {
-            "group": "Detectors",
+            "group": "Troubleshooting",
             "pages": [
-              "detectors/introduction",
-              "detectors/get-started",
-              "detectors/alerts"
-            ]
-          },
-          {
-            "group": "CLI",
-            "pages": [
-              "cli/get-started"
+              "troubleshooting/tracing",
+              "troubleshooting/cost-and-tokens",
+              "troubleshooting/cli-and-mcp",
+              "troubleshooting/self-hosting"
             ]
           }
         ]
@@ -162,9 +362,10 @@
               "integrations/langchain",
               "integrations/langchain-deepagents",
               "integrations/llamaindex",
-              "integrations/microsoft-agent-framework",
               "integrations/mastra",
+              "integrations/microsoft-agent-framework",
               "integrations/openai-agents-sdk",
+              "integrations/pi",
               "integrations/pydantic-ai",
               "integrations/vercel-ai"
             ]
@@ -176,7 +377,48 @@
               "integrations/gemini",
               "integrations/mistral",
               "integrations/openai",
-              "integrations/openrouter"
+              "integrations/openai-compatible",
+              "integrations/openrouter",
+              "integrations/typesafe"
+            ]
+          },
+          {
+            "group": "Coding Agents",
+            "pages": [
+              "integrations/claude-code",
+              "integrations/codex",
+              "integrations/pi-cli"
+            ]
+          },
+          {
+            "group": "Evaluation Frameworks",
+            "pages": [
+              "integrations/harbor"
+            ]
+          },
+          {
+            "group": "Tools and APIs",
+            "pages": [
+              "integrations/exa",
+              "integrations/notte",
+              "integrations/predictleads",
+              "integrations/tavily",
+              "integrations/tinyfish"
+            ]
+          },
+          {
+            "group": "Sign-in",
+            "pages": [
+              "integrations/agentid"
+            ]
+          },
+          {
+            "group": "Sandboxes",
+            "pages": [
+              "integrations/docker",
+              "integrations/daytona",
+              "integrations/smol-machines",
+              "integrations/boxlite"
             ]
           },
           {
@@ -186,15 +428,75 @@
             ]
           }
         ]
+      },
+      {
+        "tab": "API Reference",
+        "icon": "square-code",
+        "groups": [
+          {
+            "group": "Overview",
+            "pages": [
+              "api-reference/authentication"
+            ]
+          },
+          {
+            "group": "Endpoints",
+            "openapi": "api-reference/openapi.json"
+          }
+        ]
       }
     ]
   },
   "footer": {
     "socials": {
-      "github": "https://github.com/traceroot-ai",
       "x": "https://x.com/TraceRootAI",
+      "github": "https://github.com/traceroot-ai/traceroot",
       "linkedin": "https://www.linkedin.com/company/traceroot-ai",
       "discord": "https://discord.gg/TM2m3CtKuC"
+    },
+    "links": [
+      {
+        "header": "Product",
+        "items": [
+          { "label": "App", "href": "https://app.traceroot.ai/" },
+          { "label": "Docs", "href": "https://traceroot.ai/docs/getting-started/introduction" },
+          { "label": "Integrations", "href": "https://traceroot.ai/docs/integrations/overview" },
+          { "label": "Pricing", "href": "https://traceroot.ai/pricing" },
+          { "label": "Changelog", "href": "https://traceroot.ai/changelog" }
+        ]
+      },
+      {
+        "header": "Company",
+        "items": [
+          { "label": "Blog", "href": "https://traceroot.ai/blog" },
+          { "label": "Service description", "href": "https://traceroot.ai/service" },
+          { "label": "Talk to sales", "href": "https://cal.com/traceroot/30min" }
+        ]
+      },
+      {
+        "header": "Trust",
+        "items": [
+          { "label": "Security", "href": "https://traceroot.ai/security" },
+          { "label": "Trust Center", "href": "https://trust.traceroot.ai" },
+          { "label": "Privacy", "href": "https://traceroot.ai/privacy" },
+          { "label": "Terms", "href": "https://traceroot.ai/terms" }
+        ]
+      },
+      {
+        "header": "Community",
+        "items": [
+          { "label": "GitHub", "href": "https://github.com/traceroot-ai/traceroot" },
+          { "label": "Discord", "href": "https://discord.gg/TM2m3CtKuC" },
+          { "label": "X", "href": "https://x.com/TraceRootAI" },
+          { "label": "LinkedIn", "href": "https://www.linkedin.com/company/traceroot-ai" }
+        ]
+      }
+    ]
+  },
+  "integrations": {
+    "posthog": {
+      "apiKey": "phc_X8eeQUsyMb7bk5sw0msmN8ARBxurlVyQxC0uvHVul7C",
+      "apiHost": "https://us.i.posthog.com"
     }
   }
 }

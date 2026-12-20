@@ -1,3 +1,4 @@
+import { withImpersonationPolicy } from "@/lib/support/route-guard";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma, Role, RoleSchema, getSeatLimit, canAddSeat, PlanType } from "@traceroot/core";
@@ -17,7 +18,7 @@ const createInviteSchema = z.object({
 type RouteParams = { params: Promise<{ workspaceId: string }> };
 
 // GET /api/workspaces/[workspaceId]/invites - List pending invites
-export async function GET(request: NextRequest, { params }: RouteParams) {
+async function handleGET(request: NextRequest, { params }: RouteParams) {
   const { workspaceId } = await params;
 
   const authResult = await requireAuth();
@@ -55,7 +56,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
 }
 
 // POST /api/workspaces/[workspaceId]/invites - Create invite (ADMIN+)
-export async function POST(request: NextRequest, { params }: RouteParams) {
+async function handlePOST(request: NextRequest, { params }: RouteParams) {
   const { workspaceId } = await params;
 
   const authResult = await requireAuth();
@@ -80,88 +81,93 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
   const { email, role } = result.data;
   const normalizedEmail = email.toLowerCase();
 
-  // Check if user is already a member
-  const existingUser = await prisma.user.findUnique({
-    where: { email: normalizedEmail },
-  });
+  const outcome = await prisma.$transaction(async (tx) => {
+    // Serialize seat reservations and acceptance before reading occupancy.
+    await tx.$queryRaw`SELECT id FROM workspaces WHERE id = ${workspaceId} FOR UPDATE`;
 
-  if (existingUser) {
-    const existingMembership = await prisma.workspaceMember.findUnique({
+    const existingUser = await tx.user.findUnique({
+      where: { email: normalizedEmail },
+    });
+
+    if (existingUser) {
+      const existingMembership = await tx.workspaceMember.findUnique({
+        where: {
+          workspaceId_userId: {
+            workspaceId,
+            userId: existingUser.id,
+          },
+        },
+      });
+
+      if (existingMembership) {
+        return { error: errorResponse("User is already a member of this workspace", 409) };
+      }
+    }
+
+    const existingInvite = await tx.invite.findUnique({
       where: {
-        workspaceId_userId: {
+        email_workspaceId: {
+          email: normalizedEmail,
           workspaceId,
-          userId: existingUser.id,
         },
       },
     });
 
-    if (existingMembership) {
-      return errorResponse("User is already a member of this workspace", 409);
+    if (existingInvite) {
+      return { error: errorResponse("An invite has already been sent to this email", 409) };
     }
-  }
 
-  // Check if invite already exists
-  const existingInvite = await prisma.invite.findUnique({
-    where: {
-      email_workspaceId: {
-        email: normalizedEmail,
-        workspaceId,
-      },
-    },
-  });
-
-  if (existingInvite) {
-    return errorResponse("An invite has already been sent to this email", 409);
-  }
-
-  // Check seat limit before creating invite
-  const workspace = await prisma.workspace.findUnique({
-    where: { id: workspaceId },
-    include: {
-      _count: {
-        select: {
-          members: true,
-          invites: true,
+    const workspace = await tx.workspace.findUnique({
+      where: { id: workspaceId },
+      include: {
+        _count: {
+          select: {
+            members: true,
+            invites: true,
+          },
         },
       },
-    },
-  });
+    });
 
-  if (!workspace) {
-    return errorResponse("Workspace not found", 404);
-  }
+    if (!workspace) {
+      return { error: errorResponse("Workspace not found", 404) };
+    }
 
-  const plan = (workspace.billingPlan || PlanType.FREE) as PlanType;
-  const currentSeats = workspace._count.members + workspace._count.invites;
-  const seatLimit = getSeatLimit(plan);
+    const plan = (workspace.billingPlan || PlanType.FREE) as PlanType;
+    const currentSeats = workspace._count.members + workspace._count.invites;
+    const seatLimit = getSeatLimit(plan);
 
-  if (!canAddSeat(plan, currentSeats)) {
-    return errorResponse(
-      `Your ${plan} plan is limited to ${seatLimit} seat${seatLimit === 1 ? "" : "s"}. ` +
-        `Upgrade your plan to invite more members.`,
-      403,
-    );
-  }
+    if (!canAddSeat(plan, currentSeats)) {
+      return {
+        error: errorResponse(
+          `Your ${plan} plan is limited to ${seatLimit} seat${seatLimit === 1 ? "" : "s"}. ` +
+            `Upgrade your plan to invite more members.`,
+          403,
+        ),
+      };
+    }
 
-  const inviteId = crypto.randomUUID();
-
-  const invite = await prisma.invite.create({
-    data: {
-      id: inviteId,
-      email: normalizedEmail,
-      workspaceId,
-      role,
-      invitedByUserId: user.id,
-    },
-    include: {
-      invitedBy: {
-        select: { id: true, email: true, name: true },
+    const invite = await tx.invite.create({
+      data: {
+        id: crypto.randomUUID(),
+        email: normalizedEmail,
+        workspaceId,
+        role,
+        invitedByUserId: user.id,
       },
-      workspace: {
-        select: { name: true },
+      include: {
+        invitedBy: {
+          select: { id: true, email: true, name: true },
+        },
+        workspace: {
+          select: { name: true },
+        },
       },
-    },
+    });
+    return { invite };
   });
+  if (outcome.error) return outcome.error;
+  const { invite } = outcome;
 
   // Send invitation email (don't fail request if email fails)
   try {
@@ -194,3 +200,5 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     { status: 201 },
   );
 }
+export const GET = withImpersonationPolicy(handleGET);
+export const POST = withImpersonationPolicy(handlePOST);

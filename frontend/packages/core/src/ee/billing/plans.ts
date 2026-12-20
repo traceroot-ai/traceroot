@@ -50,6 +50,21 @@ export const DETECTOR_RUN_QUOTAS: Record<PlanType, { included: number; overageLa
   [PlanType.ENTERPRISE]: { included: Infinity, overageLabel: "Unlimited" },
 };
 
+// Loop runs (BYOK + hosted combined). Same rules as detector runs: Free has a
+// hard cap (30, the Free RCA cap), paid plans are unlimited.
+export const LOOP_RUN_QUOTAS: Record<PlanType, { included: number; overageLabel: string }> = {
+  [PlanType.FREE]: { included: 30, overageLabel: "Hard cap (upgrade to continue)" },
+  [PlanType.STARTER]: { included: Infinity, overageLabel: "Unlimited" },
+  [PlanType.PRO]: { included: Infinity, overageLabel: "Unlimited" },
+  [PlanType.ENTERPRISE]: { included: Infinity, overageLabel: "Unlimited" },
+};
+
+// First N Loop runs per billing period have their hosted-LLM cost absorbed on
+// paid plans, as for detectors (DETECTOR_HOSTED_LLM_FREE_THRESHOLD); beyond it
+// the cost is billed on the detector usage meter. Equal to the Free cap so
+// upgrading never removes included runs.
+export const LOOP_HOSTED_LLM_FREE_THRESHOLD = 30;
+
 // First N detector scans per billing period are billed at $0 even on paid
 // plans — we absorb the hosted-LLM cost. This matches Free's 100-scan grant
 // so upgrading from Free to Starter never *removes* a feature the customer
@@ -131,6 +146,19 @@ export function isDetectorRunBlocked(plan: PlanType, scansRun: number): boolean 
   return false;
 }
 
+/**
+ * Check if Loop runs should be blocked for a given plan and usage.
+ * Free plan: hard cap at 30 runs (BYOK + hosted combined).
+ * Paid plans: never blocked.
+ */
+export function isLoopRunBlocked(plan: PlanType, runsUsed: number): boolean {
+  if (!isBillingEnabled()) return false;
+  if (plan === PlanType.FREE) {
+    return runsUsed >= LOOP_RUN_QUOTAS[plan].included;
+  }
+  return false;
+}
+
 // =============================================================================
 // SEAT LIMITS
 // =============================================================================
@@ -140,6 +168,36 @@ export const SEAT_LIMITS: Record<PlanType, number> = {
   [PlanType.PRO]: Infinity, // unlimited
   [PlanType.ENTERPRISE]: Infinity, // unlimited
 };
+
+// =============================================================================
+// DATA RETENTION
+// =============================================================================
+// Query-access window per plan, in days. null = unlimited. Plans never delete
+// data; retention only restricts how far back a query may reach. A project's
+// trace_ttl_days is what deletes old traces (backend/rest/services/trace_ttl.py).
+// This is the single source of truth for the numbers; the backend gate mirrors
+// them in backend/rest/retention.py (Python cannot import this module).
+export const RETENTION_DAYS: Record<PlanType, number | null> = {
+  [PlanType.FREE]: 15,
+  [PlanType.STARTER]: 30,
+  [PlanType.PRO]: 90,
+  [PlanType.ENTERPRISE]: null,
+};
+
+// Most-restrictive fallback for an unknown or missing plan — fail closed.
+export const FAIL_CLOSED_RETENTION_DAYS = 15;
+
+/**
+ * Retention window (days) for a plan, or null if unlimited. Accepts a raw
+ * string (billingPlan often arrives untyped) and fails closed to the most
+ * restrictive window for anything unrecognized. hasOwnProperty guards against
+ * prototype-chain keys (e.g. "constructor") resolving to a bogus window.
+ */
+export function getRetentionDays(plan: string): number | null {
+  return Object.prototype.hasOwnProperty.call(RETENTION_DAYS, plan)
+    ? RETENTION_DAYS[plan as PlanType]
+    : FAIL_CLOSED_RETENTION_DAYS;
+}
 
 // =============================================================================
 // FEATURE ENTITLEMENTS
@@ -175,6 +233,9 @@ function getEntitlementsForPlan(plan: PlanType): Entitlement[] {
 // =============================================================================
 // PLAN DEFINITIONS
 // =============================================================================
+/** A pricing line; one that names Loops says what shows while they are off (null: nothing). */
+export type PlanFeature = string | { text: string; withoutLoops: string | null };
+
 export const PLANS: Record<
   PlanType,
   {
@@ -184,34 +245,33 @@ export const PLANS: Record<
     billingPriceId: string;
     highlighted: boolean;
     badge: string | null;
-    features: string[];
+    features: PlanFeature[];
     support: string;
     entitlements: Entitlement[];
   }
 > = {
   [PlanType.FREE]: {
     name: "Free",
-    description: "Get started with core features",
+    description: "Get started with core features.",
     price: 0,
     billingPriceId: "",
     highlighted: false,
     badge: null,
     features: [
       "2 seats",
-      "50k events/month included",
+      "50k events / month included",
       "15-day retention",
-      "30 chat runs/month",
-      "30 RCA runs/month",
-      "100 detector runs/month",
-      "Slack alerts for detectors",
-      "BYOK or hosted LLM",
+      "100 detector runs / month",
+      { text: "30 loop runs / month", withoutLoops: null },
+      "30 chat + 30 RCA runs / month",
+      "Slack alerts · BYOK or hosted LLM",
     ],
     support: "Discord",
     entitlements: getEntitlementsForPlan(PlanType.FREE),
   },
   [PlanType.STARTER]: {
     name: "Starter",
-    description: "For small teams",
+    description: "For small teams.",
     price: 30,
     billingPriceId: process.env.STRIPE_PRICE_ID_STARTER || "",
     highlighted: false,
@@ -219,38 +279,34 @@ export const PLANS: Record<
     features: [
       "Everything in Free",
       "Unlimited seats",
-      "150k events/month included",
-      "$4 per 50k overage events",
+      "150k events / month, $4 per 50k over",
       "30-day retention",
-      "100 chat runs/month",
-      "$10 per 100 overage chat runs",
-      "100 RCA runs/month",
-      "$10 per 100 overage RCA runs",
-      "Unlimited detector runs",
-      "Hosted LLM: token cost × 1.05 on overage",
+      "100 chat + 100 RCA runs / month, $10 per 100 over each",
+      { text: "Unlimited detector and loop runs", withoutLoops: "Unlimited detector runs" },
+      "Hosted LLM token cost × 1.05 on overage",
     ],
     support: "Discord",
     entitlements: getEntitlementsForPlan(PlanType.STARTER),
   },
   [PlanType.PRO]: {
     name: "Pro",
-    description: "For growing teams",
+    description: "For growing teams.",
     price: 200,
     billingPriceId: process.env.STRIPE_PRICE_ID_PRO || "",
     highlighted: true,
-    badge: "Popular",
+    badge: "popular",
     features: [
       "Everything in Starter",
       "90-day retention",
-      "20k ingest + 1k dashboard requests/min rate limits",
-      "SOC2 compliance",
+      "Higher rate limits",
+      "SOC 2 report & HIPAA BAA",
     ],
     support: "Discord + Slack",
     entitlements: getEntitlementsForPlan(PlanType.PRO),
   },
   [PlanType.ENTERPRISE]: {
     name: "Enterprise",
-    description: "For scaling organizations",
+    description: "For scaling organizations.",
     price: null, // custom pricing
     billingPriceId: "",
     highlighted: false,
@@ -262,6 +318,15 @@ export const PLANS: Record<
 };
 
 export type PlanConfig = (typeof PLANS)[PlanType];
+
+/** A plan's pricing lines, without the Loop ones when LOOPS_ENABLED is off. */
+export function planFeatures(plan: PlanConfig, loopsEnabled: boolean): string[] {
+  return plan.features.flatMap((f) => {
+    if (typeof f === "string") return [f];
+    const text = loopsEnabled ? f.text : f.withoutLoops;
+    return text === null ? [] : [text];
+  });
+}
 
 // =============================================================================
 // PLAN HELPERS

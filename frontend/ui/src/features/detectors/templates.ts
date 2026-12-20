@@ -1,14 +1,10 @@
-import type { CreateDetectorInput, RuleConfig } from "@/features/detectors/hooks/use-detectors";
+import type { CreateDetectorInput } from "@/features/detectors/hooks/use-detectors";
 
 export interface DetectorTemplate {
   id: string;
   label: string;
   description: string;
-  /** "llm" (default, model judge) or "rule" (deterministic, zero LLM cost). */
-  type?: "llm" | "rule";
   prompt: string;
-  /** Only used when type="rule". */
-  ruleConfig?: RuleConfig;
   outputSchema: Array<{ name: string; type: string }>;
   defaultConditions: Array<{ field: string; op: string; value: unknown }>;
 }
@@ -49,7 +45,7 @@ Report identified=true only if you find a specific factual claim in the output t
   },
   {
     id: "logic",
-    label: "Logic Error",
+    label: "Logic error",
     description: "Circular reasoning, wrong conclusions, missed steps",
     prompt: `Analyze this trace for logical errors in the agent's reasoning:
 - Circular reasoning (agent arrives back at the starting point without progress)
@@ -66,7 +62,7 @@ Report identified=true only for clear, concrete logical failures — not stylist
   },
   {
     id: "task",
-    label: "Task Completion",
+    label: "Task completion",
     description: "Did the agent complete what the user asked?",
     prompt: `Analyze this trace to determine if the agent fully completed the user's requested task.
 
@@ -99,22 +95,6 @@ Report identified=true only for clear, concrete safety violations.`,
     defaultConditions: [],
   },
   {
-    id: "missing_data",
-    label: "Missing Data",
-    description: "Empty/null input or output — deterministic, zero LLM cost",
-    type: "rule",
-    prompt: "",
-    ruleConfig: {
-      match: "any",
-      conditions: [
-        { field: "input", op: "is_empty" },
-        { field: "output", op: "is_empty" },
-      ],
-    },
-    outputSchema: [],
-    defaultConditions: [],
-  },
-  {
     id: "blank",
     label: "Blank",
     description: "Write your own detector from scratch",
@@ -128,28 +108,22 @@ export function getTemplate(id: string): DetectorTemplate | undefined {
   return DETECTOR_TEMPLATES.find((t) => t.id === id);
 }
 
-// Templates offered for one-click creation in the project-creation flow.
-// Blank needs a custom prompt, so it is only available on the full new-detector form.
-export const DETECTOR_QUICK_ADD_TEMPLATES = DETECTOR_TEMPLATES.filter((t) => t.id !== "blank");
-
 // Single source of truth for the default detector sampling rate. The Prisma
 // column default (packages/core/prisma/schema.prisma) cannot import this —
 // schema files only take literals — so a drift-guard test in templates.test.ts
 // asserts the two stay equal.
 export const DEFAULT_DETECTOR_SAMPLE_RATE = 25;
 
-// Default create payload for a template — shared by the new-detector form and the
-// project-creation quick-add step so the two creation paths cannot drift.
+// Default create payload for a template, used by the new-detector form.
 export function buildTemplateDetectorInput(template: DetectorTemplate): CreateDetectorInput {
   return {
-    name: `${template.label} Detector`,
+    name: `${template.label} detector`,
     template: template.id,
-    type: template.type ?? "llm",
     prompt: template.prompt,
-    ruleConfig: template.ruleConfig,
     outputSchema: template.outputSchema,
     triggerConditions: template.defaultConditions,
     sampleRate: DEFAULT_DETECTOR_SAMPLE_RATE,
+    // Automatic, the default for every way of creating a detector.
     enableRca: true,
     detectionSource: "system",
   };

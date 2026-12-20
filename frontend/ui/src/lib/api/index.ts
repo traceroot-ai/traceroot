@@ -4,6 +4,7 @@
 
 // Client utilities
 export { fetchNextApi, fetchTraceApi } from "./client";
+export { ApiError } from "./errors";
 
 // Workspace APIs
 export {
@@ -21,7 +22,15 @@ export {
 } from "./workspaces";
 
 // Project APIs
-export { getProjects, getProject, createProject, updateProject, deleteProject } from "./projects";
+export {
+  getProjects,
+  getProject,
+  getProjectNextSteps,
+  createProject,
+  updateProject,
+  deleteProject,
+} from "./projects";
+export type { ProjectNextSteps } from "./projects";
 
 // Member APIs
 export { getMembers, addMember, updateMemberRole, removeMember } from "./members";
@@ -58,7 +67,7 @@ export {
 } from "./model-providers";
 
 // Trace APIs
-export { getTraces, getTrace, getSpanIO } from "./traces";
+export { getTraces, getTrace, getSpanIO, tracesExist } from "./traces";
 
 // Re-export all types from types/api.ts for backward compatibility
 export type {
@@ -82,3 +91,4 @@ export type {
   ApiKey,
   ApiKeyCreatedResponse,
 } from "@/types/api";
+export * from "./signal-webhook";

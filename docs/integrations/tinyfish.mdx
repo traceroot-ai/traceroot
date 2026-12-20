@@ -1,0 +1,176 @@
+---
+title: "Trace TinyFish Browser Sessions & Tool Costs"
+sidebarTitle: TinyFish
+description: "Record each TinyFish remote browser session as a tool span in your traceroot agent traces, with the URL, result, duration, and a per-minute cost estimate."
+---
+
+Record what each [TinyFish](https://tinyfish.ai) remote browser session costs next to your LLM spend. Every session becomes a tool span with its URL, result, duration and dollar cost, and the cost counts toward the trace total. The examples are in Python and TypeScript. traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events in total, or [self-host](/developer/self-hosting) it.
+
+<Note>
+  traceroot does not auto-instrument TinyFish and does not know your rate. You trace the session with `observe` and report its cost yourself, and traceroot stores the cost you report. See [Tool and API calls](/tracing/cost-tracking#tool-and-api-calls) for how reported costs add up.
+</Note>
+
+## Install
+
+<Tabs>
+  <Tab title="Python">
+    ```bash
+    pip install traceroot httpx
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```bash
+    npm install @traceroot-ai/traceroot
+    ```
+  </Tab>
+</Tabs>
+
+Reporting a cost requires `traceroot` 0.5.0 or later, or `@traceroot-ai/traceroot` 0.7.0 or later.
+
+## Set up
+
+Initialize traceroot once at startup. No integration flag is needed: the `observe` wrapper in the next step traces the session.
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    import traceroot
+
+    traceroot.initialize()
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript
+    import { TraceRoot } from '@traceroot-ai/traceroot';
+
+    TraceRoot.initialize();
+    ```
+  </Tab>
+</Tabs>
+
+## Usage
+
+TinyFish bills remote browsers by the minute and returns no price, so you estimate the cost from the session's length. To record it:
+
+1. Wrap the session in a function traced as a tool span (`type="tool"`).
+2. Time the session from creation to close.
+3. Multiply the minutes by your price per minute and report it with `update_current_span(cost=...)` (`updateCurrentSpan` in TypeScript) before the span closes. A `finally` block reports it even when the session fails.
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    import os
+    import time
+
+    import httpx
+    from traceroot import observe, update_current_span
+
+    PRICE_PER_MINUTE = 0.002  # your price per browser minute
+    API = "https://api.browser.tinyfish.ai"
+    HEADERS = {"X-API-Key": os.environ["TINYFISH_API_KEY"]}
+
+    @observe(name="tinyfish_open_page", type="tool")
+    def browse(url: str):
+        start = time.monotonic()
+        response = httpx.post(API, headers=HEADERS, json={"url": url}, timeout=60)
+        response.raise_for_status()
+        session = response.json()
+        try:
+            ...  # drive the browser through session["cdp_url"]
+        finally:
+            minutes = (time.monotonic() - start) / 60
+            update_current_span(cost=minutes * PRICE_PER_MINUTE)
+            httpx.delete(f"{API}/{session['session_id']}", headers=HEADERS)
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript
+    import { observe, updateCurrentSpan } from '@traceroot-ai/traceroot';
+
+    const PRICE_PER_MINUTE = 0.002; // your price per browser minute
+    const API = 'https://api.browser.tinyfish.ai';
+    const headers = { 'X-API-Key': process.env.TINYFISH_API_KEY!, 'Content-Type': 'application/json' };
+
+    async function browse(url: string) {
+      return observe({ name: 'tinyfish_open_page', type: 'tool' }, async (u: string) => {
+        const start = performance.now();
+        const created = await fetch(API, { method: 'POST', headers, body: JSON.stringify({ url: u }) });
+        if (!created.ok) throw new Error(`TinyFish session failed: ${created.status}`);
+        const session = await created.json();
+        try {
+          // drive the browser through session.cdp_url
+        } finally {
+          const minutes = (performance.now() - start) / 60000;
+          updateCurrentSpan({ cost: minutes * PRICE_PER_MINUTE });
+          await fetch(`${API}/${session.session_id}`, { method: 'DELETE', headers });
+        }
+      }, url);
+    }
+    ```
+  </Tab>
+</Tabs>
+
+Call `browse` from your agent like any other function. Its span nests under the span that called it, and its cost adds to that trace's total.
+
+<Frame caption="Browser minutes at the per-minute rate on the tool span">
+  <img src="/images/tool_cost_time_used_v1.png" alt="Span details for a tinyfish_open_page tool span with a cost of 0.000092, the page URL input and the loaded page title output" />
+</Frame>
+
+## Verify
+
+Run your code and confirm the trace arrives:
+1. **In the traceroot UI**: Navigate to **Tracing > Traces** in [traceroot Cloud](https://app.traceroot.ai). You should see a `tinyfish_open_page` span, at the root or under your agent's span. Open it to see its cost; the trace's total cost includes it.
+2. **Via the CLI**: Run `traceroot traces list` to inspect your recent traces from the terminal.
+
+## What gets captured
+
+| Span type | Created for | What it records |
+|---|---|---|
+| Tool | Each call to `browse`, named `tinyfish_open_page` | The URL (`input.value`), what `browse` returns (`output.value`) and the cost you report: session minutes × your price per minute, in USD |
+
+The span also records its start and end time, so its latency shows next to its cost in the trace.
+
+## Limitations
+
+- The cost is an estimate: TinyFish bills from its own usage records, which can run a little longer.
+
+## Troubleshooting
+
+### The span has no cost
+
+Report the cost inside the function that `observe` wraps, while its span is open. Called anywhere else, `update_current_span` finds no span and does nothing (the Python SDK logs this only at debug level), and `updateCurrentSpan` returns without a change. Reporting a cost needs `traceroot` 0.5.0 or later, or `@traceroot-ai/traceroot` 0.7.0 or later.
+
+### Failed sessions have no cost
+
+Report the cost in a `finally` block, as the example does, so a session that raises an error is still priced.
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Does traceroot calculate TinyFish costs by itself?">
+    No. traceroot does not instrument TinyFish, and TinyFish returns no price for a session. The example times each session, multiplies the minutes by the rate you set in `PRICE_PER_MINUTE`, and reports the result on the session's tool span. The cost is an estimate, because TinyFish bills from its own usage records.
+  </Accordion>
+  <Accordion title="How does the TinyFish cost count toward the trace total?">
+    The cost you report is stored on the TinyFish tool span and replaces any price traceroot would compute for that span. The trace's total cost adds it to the cost of every LLM span in the same trace, so a run shows model spend and tool spend together. Report the cost only on the tool's own span: a total on a parent span whose children are also priced is counted twice.
+  </Accordion>
+  <Accordion title="Can I record TinyFish costs on the free plan or self-host traceroot?">
+    Yes. The traceroot Cloud free plan includes 50k events in total for the workspace and 2 seats, and the allowance does not reset each month. Usage is checked hourly, and once the 50k is used ingestion returns HTTP 402 `Free plan limit exceeded`. After that, [upgrade](https://traceroot.ai/pricing) or [self-host](/developer/self-hosting) traceroot and set `TRACEROOT_HOST_URL` to your deployment.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [AI agent monitoring: how to catch failures that never throw an error](https://traceroot.ai/blog/ai-agent-monitoring)
+- [LLM observability pricing in 2026](https://traceroot.ai/blog/llm-observability-pricing)
+- [traceroot pricing](https://traceroot.ai/pricing): plans and included events
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Python SDK Reference" icon="code" href="/tracing/python-sdk">
+    Explore the full Python SDK reference and instrumentation options.
+  </Card>
+  <Card title="Time used" icon="chart-line" href="/tracing/cost-tracking#time-used">
+    Report time used at your price per minute
+  </Card>
+</CardGroup>

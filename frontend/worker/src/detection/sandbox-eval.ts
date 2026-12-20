@@ -1,21 +1,42 @@
-import { complete, getEnvApiKey } from "@earendil-works/pi-ai";
+import { getEnvApiKey } from "@earendil-works/pi-ai/compat";
+// complete() goes through the tracing wrapper: inside a detector self-trace
+// scope the call is recorded as a real LLM span; otherwise pure passthrough.
+import { tracedComplete as complete } from "./traced-complete.js";
 import type { Message, ToolCall, ProviderStreamOptions } from "@earendil-works/pi-ai";
+import type { ReportedCall } from "@traceroot/core";
 import {
+  byokProviderMissingMessage,
   findByokKeyForPiProvider,
   fetchProviderConfig,
   resolvePiModel,
+  isSystemModelId,
   type ProviderModelConfig,
 } from "@traceroot/core/model-resolver";
+import {
+  DETECTOR_SYSTEM_DEFAULT_MODEL_ID,
+  DETECTOR_SYSTEM_FALLBACK_MODEL_ID,
+  isDecisionAdapter,
+  ADAPTER_CONFIG,
+  LLMAdapter,
+  decisionModelAlias,
+} from "@traceroot/core/llm-providers";
+import { fencedTextNotice, fenceUntrustedText } from "./untrusted-text.js";
 import { buildSubmitResultTool, type SubmitResultInput } from "./submit-result-tool.js";
+import { buildJudgeInput, JUDGE_INPUT_FORMAT_NOTE, type JudgeInput } from "./judge-input.js";
+import { runJevDetection, JEV_DEFAULT_MODEL_ID } from "./jev-eval.js";
+import { usageFromError } from "./typesafe-client.js";
+import { decisionsCostFromError, runOpenAIDecisionDetection } from "./openai-decision-eval.js";
+import { decisionsUsageFromError } from "./openai-decisions-client.js";
 
 export interface DetectorConfig {
   id: string;
   name: string;
   prompt: string;
-  outputSchema: Array<{ name: string; type: string }>;
+  outputSchema: ReadonlyArray<unknown>;
   detectionModel?: string | null;
   detectionProvider?: string | null;
   detectionSource?: "system" | "byok" | null;
+  template?: string | null;
 }
 
 export interface EvalResult {
@@ -23,32 +44,39 @@ export interface EvalResult {
   summary: string;
   data: Record<string, unknown>;
   error?: string;
-  /** Sum of `response.usage.cost.total` (USD) across attempts; 0 on early-exit error paths. */
+  /**
+   * Sum of provider-reported costs across attempts. Zero-cost calls are priced
+   * per call in the processor — same shape as UsageAccumulator.
+   */
   inferenceCost: number;
+  /** One entry per complete() attempt that produced tokens. */
+  inferenceCalls: ReportedCall[];
   /** Sum of `response.usage.input` tokens across attempts. */
   inferenceInputTokens: number;
   /** Sum of `response.usage.output` tokens across attempts. */
   inferenceOutputTokens: number;
   /** Source attribution for billing — preserved on error paths so failures still attribute. */
-  inferenceSource: "system" | "byok" | null;
-  /** Model id reported by pi-ai (e.g. "claude-haiku-4-5"); null on early-exit error paths. */
+  inferenceSource: "system" | "byok";
+  /** Model id reported by pi-ai (e.g. "gpt-6-luna"); null on early-exit error paths. */
   inferenceModel: string | null;
   /** Provider key reported by pi-ai (e.g. "anthropic"); null on early-exit error paths. */
   inferenceProvider: string | null;
+  /**
+   * The eval priced the call itself (the Decisions API: output free, cache
+   * split), so the run processor must not re-price a zero cost from the token
+   * counts.
+   */
+  skipCostFallback?: boolean;
 }
 
 const MAX_ATTEMPTS = 2;
 /**
- * Hard character cap on per-trace context sent to the judge.
- * Set at ~19% of claude-haiku-4-5's 200k-token window (~37k tokens at 4 chars/token),
- * leaving generous headroom for the system prompt + tool definitions + response budget.
- * Smart compression (type-aware truncation + path-based dedup + base64
- * stripping) is a future improvement when we see real customer complaints
- * about traces being truncated. For now, rely on this hard cap.
+ * Hard character cap on per-trace context sent to the judge, kept as a last
+ * guard behind buildJudgeInput's own budget of the same size.
+ * ~37k tokens at 4 chars/token: under 20% of a 200k-token window, the smallest
+ * among the system models a detector can run on, leaving generous headroom for the system prompt + tool definitions + response budget.
  */
-const SAFETY_TRUNCATE_CHARS = 150_000;
-/** Default screening model for system source — cheap-and-fast, not the agent default. */
-const SYSTEM_DEFAULT_MODEL = "claude-haiku-4-5";
+export const SAFETY_TRUNCATE_CHARS = 150_000;
 /** Fallback per-attempt timeout when DETECTOR_EVAL_TIMEOUT_MS is unset or invalid. */
 export const DEFAULT_DETECTOR_EVAL_TIMEOUT_MS = 60_000;
 /** Node's setTimeout max delay; larger values clamp to 1ms (an instant abort). */
@@ -84,12 +112,13 @@ const TOOL_CHOICE = "auto";
 
 function errorResult(
   message: string,
-  source: "system" | "byok" | null,
+  source: "system" | "byok",
   inferenceCost = 0,
   inferenceInputTokens = 0,
   inferenceOutputTokens = 0,
   inferenceModel: string | null = null,
   inferenceProvider: string | null = null,
+  inferenceCalls: ReportedCall[] = [],
 ): EvalResult {
   return {
     identified: false,
@@ -97,6 +126,7 @@ function errorResult(
     data: {},
     error: message,
     inferenceCost,
+    inferenceCalls,
     inferenceInputTokens,
     inferenceOutputTokens,
     inferenceSource: source,
@@ -110,9 +140,10 @@ function errorResult(
  *   1. BYOK source → the explicit row's decrypted key (in `providerConfig`)
  *   2. System source → env var (pi-ai owns the provider→env-var mapping)
  *   3. System source fallback → any enabled BYOK row in the workspace whose
- *      adapter maps to the same pi-ai provider (matches agent behavior)
+ *      adapter is that provider itself. OpenAI-compatible adapters (DeepSeek,
+ *      xAI, …) don't count: a system model calls the provider's own endpoint.
  */
-async function resolveDetectorApiKey(
+export async function resolveDetectorApiKey(
   workspaceId: string,
   providerConfig: ProviderModelConfig | null,
   piProvider: string,
@@ -122,7 +153,7 @@ async function resolveDetectorApiKey(
   const envKey = getEnvApiKey(piProvider);
   if (envKey) return envKey;
 
-  return findByokKeyForPiProvider(workspaceId, piProvider);
+  return findByokKeyForPiProvider(workspaceId, piProvider, { nativeOnly: true });
 }
 
 /**
@@ -133,11 +164,17 @@ async function resolveDetectorApiKey(
 export async function runDetectionForTrace(params: {
   traceId: string;
   spansJsonl: string;
+  /** Returns the trace's judge input, shared by its detectors; built here when absent. */
+  getJudgeInput?: () => JudgeInput;
   detector: DetectorConfig;
   workspaceId: string;
 }): Promise<EvalResult> {
   const { traceId, spansJsonl, detector, workspaceId } = params;
-  const source = detector.detectionSource ?? null;
+  // A null source means "never set" — legacy rows, and API clients that
+  // omitted the field. Every UI path writes "system" and reads null back as
+  // "system", so treat it as system here too. Unpinned detectors screen on the
+  // fixed default, or on the fixed fallback when no OpenAI key resolves.
+  const source = detector.detectionSource ?? "system";
 
   // 1. BYOK config
   let providerConfig: ProviderModelConfig | null = null;
@@ -147,26 +184,117 @@ export async function runDetectionForTrace(params: {
     }
     providerConfig = await fetchProviderConfig(workspaceId, detector.detectionProvider);
     if (!providerConfig) {
+      return errorResult(byokProviderMissingMessage(detector.detectionProvider), source);
+    }
+    // A decision alias names one adapter; on any other it would reach that
+    // provider's chat models or Jev under a model id they don't serve.
+    const decisionAlias = decisionModelAlias(detector.detectionModel);
+    if (decisionAlias && providerConfig.adapter !== decisionAlias.adapter) {
       return errorResult(
-        `BYOK provider "${detector.detectionProvider}" not found or disabled in workspace settings`,
+        `Model "${detector.detectionModel}" runs only on ` +
+          `${ADAPTER_CONFIG[decisionAlias.adapter].label} providers`,
         source,
       );
+    }
+    // A decision-model provider (TypeSafe) is judged by Jev, not a chat LLM.
+    if (isDecisionAdapter(providerConfig.adapter)) {
+      try {
+        return await runJevDetection({
+          spansJsonl,
+          detector,
+          providerConfig,
+          timeoutMs: parseDetectorEvalTimeoutMs(process.env.DETECTOR_EVAL_TIMEOUT_MS),
+        });
+      } catch (err) {
+        // TypeSafe bills a 200 whose answers we then reject, and the thrown
+        // error carries those tokens. Attribute them as the LLM path does, so
+        // the billed call still gets a usage row instead of being dropped.
+        const usage = usageFromError(err);
+        const calls: ReportedCall[] = usage
+          ? [
+              {
+                input: usage.inputTokens,
+                output: usage.outputTokens,
+                cacheRead: 0,
+                cacheWrite: 0,
+                cacheWrite1h: 0,
+                cost: 0,
+              },
+            ]
+          : [];
+        return errorResult(
+          err instanceof Error ? err.message : String(err),
+          source,
+          0,
+          usage?.inputTokens ?? 0,
+          usage?.outputTokens ?? 0,
+          usage ? detector.detectionModel || JEV_DEFAULT_MODEL_ID : null,
+          usage ? LLMAdapter.TYPESAFE : null,
+          calls,
+        );
+      }
+    }
+    // An OpenAI decision alias (gpt-6-luna-decisions) is judged by the
+    // Decisions API, not a chat model.
+    if (decisionAlias) {
+      try {
+        return await runOpenAIDecisionDetection({
+          spansJsonl,
+          detector,
+          providerConfig,
+          timeoutMs: parseDetectorEvalTimeoutMs(process.env.DETECTOR_EVAL_TIMEOUT_MS),
+        });
+      } catch (err) {
+        // A refusal or rejected answer is still billed; keep its usage, and
+        // the cost the eval priced it at (the one its span records).
+        const usage = decisionsUsageFromError(err);
+        return {
+          ...errorResult(
+            err instanceof Error ? err.message : String(err),
+            source,
+            usage ? (decisionsCostFromError(err) ?? 0) : 0,
+            usage?.inputTokens ?? 0,
+            usage?.outputTokens ?? 0,
+            usage ? decisionAlias.model : null,
+            usage ? decisionAlias.adapter : null,
+          ),
+          skipCostFallback: true,
+        };
+      }
     }
   }
 
   // 2. Resolve model
   const modelId =
-    detector.detectionModel ?? (source === "system" ? SYSTEM_DEFAULT_MODEL : undefined);
-  const model = resolvePiModel(modelId, providerConfig);
+    detector.detectionModel ?? (source === "system" ? DETECTOR_SYSTEM_DEFAULT_MODEL_ID : undefined);
+
+  // A retired or invented id resolves to an unrelated fallback rather than
+  // failing, which would screen on a model nobody chose while every surface
+  // shows the pinned one. A failed run is visible; a substitution is not.
+  if (!providerConfig && modelId && !isSystemModelId(modelId)) {
+    return errorResult(`Detection model "${modelId}" is not a known system model`, source);
+  }
+
+  let model = resolvePiModel(modelId, providerConfig);
 
   // 3. Resolve API key (BYOK row → env var → workspace BYOK scan)
-  const apiKey = await resolveDetectorApiKey(workspaceId, providerConfig, model.provider);
+  let apiKey = await resolveDetectorApiKey(workspaceId, providerConfig, model.provider);
+  // Only an unpinned detector falls back; a pinned one fails visibly instead
+  // of screening on a model nobody chose.
+  if (!apiKey && source === "system" && !detector.detectionModel) {
+    model = resolvePiModel(DETECTOR_SYSTEM_FALLBACK_MODEL_ID, null);
+    apiKey = await resolveDetectorApiKey(workspaceId, null, model.provider);
+  }
   if (!apiKey) {
     return errorResult(`No API key configured for provider "${model.provider}"`, source);
   }
 
   // 4. Build prompt + tool
   const submitTool = buildSubmitResultTool(detector.outputSchema);
+  const judgeInput =
+    params.getJudgeInput?.() ??
+    buildJudgeInput(traceId, spansJsonl, { budgetChars: SAFETY_TRUNCATE_CHARS });
+  const fencedTrace = fenceUntrustedText(judgeInput.text.slice(0, SAFETY_TRUNCATE_CHARS));
   const systemPrompt = `You are a production monitoring assistant analyzing AI agent traces.
 You are evaluating one trace to determine if it exhibits the problem described below.
 
@@ -175,7 +303,14 @@ RULES:
 - You MUST call the submit_result tool to complete your analysis. Plain text responses are rejected.
 - identified=true means you found the problem. identified=false means the trace is clean.
 - summary must be one sentence. If identified=true, describe what you found. If false, state why it is clean.
-- data fields are only required when identified=true.`;
+- data fields are only required when identified=true.
+- ${fencedTextNotice(fencedTrace.marker)}
+
+${JUDGE_INPUT_FORMAT_NOTE}`;
+
+  console.log(
+    `[sandbox-eval] judge input for trace ${traceId}: ${JSON.stringify(judgeInput.stats)}`,
+  );
 
   const userText = `DETECTOR: ${detector.name}
 
@@ -184,8 +319,8 @@ ${detector.prompt}
 
 TRACE ID: ${traceId}
 
-SPANS (one JSON object per line):
-${spansJsonl.slice(0, SAFETY_TRUNCATE_CHARS)}`;
+TRACE:
+${fencedTrace.block}`;
 
   // 5. Single-shot complete() with retry-once-on-text-response
   const messages: Message[] = [{ role: "user", content: userText, timestamp: Date.now() }];
@@ -195,6 +330,7 @@ ${spansJsonl.slice(0, SAFETY_TRUNCATE_CHARS)}`;
   let inferenceOutputTokens = 0;
   let inferenceModel: string | null = null;
   let inferenceProvider: string | null = null;
+  const inferenceCalls: ReportedCall[] = [];
 
   // Per-attempt cap, read at call time so the deployed value is honored.
   const timeoutMs = parseDetectorEvalTimeoutMs(process.env.DETECTOR_EVAL_TIMEOUT_MS);
@@ -227,9 +363,29 @@ ${spansJsonl.slice(0, SAFETY_TRUNCATE_CHARS)}`;
         break;
       }
 
-      inferenceCost += response.usage?.cost?.total ?? 0;
-      inferenceInputTokens += response.usage?.input ?? 0;
-      inferenceOutputTokens += response.usage?.output ?? 0;
+      const attemptUsage = response.usage;
+      const reported = attemptUsage?.cost?.total ?? 0;
+      const attemptInput = attemptUsage?.input ?? 0;
+      const attemptOutput = attemptUsage?.output ?? 0;
+      const attemptCacheRead = attemptUsage?.cacheRead ?? 0;
+      const attemptCacheWrite = attemptUsage?.cacheWrite ?? 0;
+      const attemptCacheWrite1h = attemptUsage?.cacheWrite1h ?? 0;
+      inferenceInputTokens += attemptInput;
+      inferenceOutputTokens += attemptOutput;
+      if (reported > 0 || attemptInput || attemptOutput || attemptCacheRead || attemptCacheWrite) {
+        // Provider totals only. A zero cost is priced per call in the processor
+        // so two short attempts never become one long prompt, and a later
+        // successful attempt cannot drop an earlier unpriced one.
+        inferenceCalls.push({
+          input: attemptInput,
+          output: attemptOutput,
+          cacheRead: attemptCacheRead,
+          cacheWrite: attemptCacheWrite,
+          cacheWrite1h: attemptCacheWrite1h,
+          cost: reported,
+        });
+        if (reported > 0) inferenceCost += reported;
+      }
       inferenceModel = response.model ?? inferenceModel;
       inferenceProvider = response.provider ?? inferenceProvider;
 
@@ -243,6 +399,7 @@ ${spansJsonl.slice(0, SAFETY_TRUNCATE_CHARS)}`;
           summary: typeof args.summary === "string" ? args.summary : "",
           data: (args.data as Record<string, unknown>) ?? {},
           inferenceCost,
+          inferenceCalls,
           inferenceInputTokens,
           inferenceOutputTokens,
           inferenceSource: source,
@@ -297,5 +454,6 @@ ${spansJsonl.slice(0, SAFETY_TRUNCATE_CHARS)}`;
     inferenceOutputTokens,
     inferenceModel,
     inferenceProvider,
+    inferenceCalls,
   );
 }

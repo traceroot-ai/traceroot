@@ -1,3 +1,6 @@
+import { assertPublicProviderUrl, InvalidProviderUrlError } from "@traceroot/core/provider-url";
+import { agentRequestHeaders } from "@traceroot/core/agent-service";
+import { withImpersonationPolicy } from "@/lib/support/route-guard";
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import {
@@ -13,6 +16,8 @@ import {
   errorResponse,
   successResponse,
 } from "@/lib/auth-helpers";
+import { auditProviderEndpoint } from "../audit";
+import { isPrismaKnownError } from "@/lib/eval/prisma-errors";
 
 const AGENT_SERVICE_URL = process.env.AGENT_SERVICE_URL || "http://localhost:8100";
 
@@ -20,7 +25,7 @@ async function invalidateAgentProviderCache(workspaceId: string, providerName: s
   try {
     await fetch(`${AGENT_SERVICE_URL}/api/v1/cache/invalidate-provider`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...agentRequestHeaders({ system: true }) },
       body: JSON.stringify({ workspaceId, providerName }),
     });
   } catch {
@@ -30,7 +35,7 @@ async function invalidateAgentProviderCache(workspaceId: string, providerName: s
 
 const updateSchema = z.object({
   provider: z.string().min(1).max(100).optional(), // rename label
-  apiKey: z.string().min(1).optional(),
+  apiKey: z.string().trim().min(1, "API key is required").optional(),
   baseUrl: z.string().url().nullable().optional(),
   customModels: z.array(z.string().min(1)).optional(),
   withDefaultModels: z.boolean().optional(),
@@ -48,7 +53,7 @@ type RouteParams = {
 };
 
 // PATCH /api/workspaces/[workspaceId]/model-providers/[providerId]
-export async function PATCH(request: NextRequest, { params }: RouteParams) {
+async function handlePATCH(request: NextRequest, { params }: RouteParams) {
   const { workspaceId, providerId } = await params;
 
   const authResult = await requireAuth();
@@ -94,8 +99,32 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     useDefaultCredentials,
   } = result.data;
 
+  const endpointChanged = baseUrl !== undefined && baseUrl !== existing.baseUrl;
+  if (endpointChanged && baseUrl) {
+    try {
+      assertPublicProviderUrl(baseUrl);
+    } catch (error) {
+      if (error instanceof InvalidProviderUrlError) return errorResponse(error.message, 400);
+      throw error;
+    }
+  }
+
   const data: Record<string, unknown> = {};
-  if (provider !== undefined) data.provider = provider;
+  if (provider !== undefined) {
+    if (provider !== existing.provider) {
+      const duplicate = await prisma.modelProvider.findFirst({
+        where: {
+          workspaceId,
+          provider,
+          id: { not: providerId },
+        },
+      });
+      if (duplicate) {
+        return errorResponse("A provider with this name already exists in this workspace", 409);
+      }
+    }
+    data.provider = provider;
+  }
   if (baseUrl !== undefined) data.baseUrl = baseUrl;
   if (customModels !== undefined) data.customModels = customModels;
   if (withDefaultModels !== undefined) data.withDefaultModels = withDefaultModels;
@@ -126,33 +155,62 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     data.keyPreview = maskKey(apiKey);
   }
 
-  const updated = await prisma.modelProvider.update({
-    where: { id: providerId },
-    data,
-    select: {
-      id: true,
-      adapter: true,
-      provider: true,
-      keyPreview: true,
-      baseUrl: true,
-      customModels: true,
-      withDefaultModels: true,
-      config: true,
-      enabled: true,
-      createdBy: true,
-      createTime: true,
-      updateTime: true,
-    },
-  });
+  if (endpointChanged && data.keyCipher === undefined) {
+    return errorResponse("Re-enter credentials when changing the Base URL.", 400);
+  }
 
-  // Invalidate agent cache so the new key takes effect immediately
-  await invalidateAgentProviderCache(workspaceId, existing.provider);
+  try {
+    const updated = await prisma.modelProvider.update({
+      // A concurrent destination change must not receive a key rotation intended for the old URL.
+      where: {
+        id: providerId,
+        workspaceId,
+        baseUrl: existing.baseUrl,
+        keyCipher: existing.keyCipher,
+      },
+      data,
+      select: {
+        id: true,
+        adapter: true,
+        provider: true,
+        keyPreview: true,
+        baseUrl: true,
+        customModels: true,
+        withDefaultModels: true,
+        config: true,
+        enabled: true,
+        createdBy: true,
+        createTime: true,
+        updateTime: true,
+      },
+    });
 
-  return successResponse(updated);
+    // Invalidate agent cache so the new key takes effect immediately
+    await invalidateAgentProviderCache(workspaceId, existing.provider);
+
+    if (endpointChanged) {
+      await auditProviderEndpoint({
+        actorUserId: authResult.user.id,
+        workspaceId,
+        providerId,
+        previousBaseUrl: existing.baseUrl,
+        baseUrl,
+      });
+    }
+    return successResponse(updated);
+  } catch (error) {
+    if (isPrismaKnownError(error, "P2025")) {
+      return errorResponse("Model provider changed. Reload and try again.", 409);
+    }
+    if (isPrismaKnownError(error, "P2002")) {
+      return errorResponse("A provider with this name already exists in this workspace", 409);
+    }
+    throw error;
+  }
 }
 
 // DELETE /api/workspaces/[workspaceId]/model-providers/[providerId]
-export async function DELETE(request: NextRequest, { params }: RouteParams) {
+async function handleDELETE(request: NextRequest, { params }: RouteParams) {
   const { workspaceId, providerId } = await params;
 
   const authResult = await requireAuth();
@@ -179,3 +237,5 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
 
   return successResponse({ deleted: true });
 }
+export const PATCH = withImpersonationPolicy(handlePATCH);
+export const DELETE = withImpersonationPolicy(handleDELETE);

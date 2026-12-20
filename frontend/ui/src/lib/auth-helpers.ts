@@ -1,8 +1,6 @@
-import { auth } from "@/lib/auth";
-import { headers } from "next/headers";
+import { getRequestSession } from "@/lib/request-session";
 import { NextResponse } from "next/server";
 import { prisma, type Role, hasMinRole } from "@traceroot/core";
-import { env } from "@/env";
 export type { Role } from "@traceroot/core";
 
 export interface AuthenticatedUser {
@@ -22,9 +20,7 @@ export interface WorkspaceMembership {
  * Returns null if not authenticated.
  */
 export async function getCurrentUser(): Promise<AuthenticatedUser | null> {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
+  const session = await getRequestSession();
   if (!session?.user?.id) {
     return null;
   }
@@ -141,13 +137,7 @@ export async function requireProjectAccess(
   return { project, membership: membershipResult.membership };
 }
 
-/**
- * Verify internal API secret for Python backend calls.
- */
-export function verifyInternalSecret(request: Request): boolean {
-  const secret = request.headers.get("X-Internal-Secret");
-  return secret === env.INTERNAL_API_SECRET;
-}
+export { verifyInternalSecret } from "@/lib/internal-secret";
 
 /**
  * Helper to create error responses.

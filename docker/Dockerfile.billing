@@ -1,5 +1,5 @@
 # docker/Dockerfile.billing
-FROM node:20-alpine AS base
+FROM node:24-alpine AS base
 RUN apk add --no-cache openssl && \
     corepack enable && corepack prepare pnpm@10 --activate
 
@@ -7,6 +7,7 @@ FROM base AS deps
 WORKDIR /app
 
 COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./
+COPY frontend/patches ./patches
 COPY frontend/.npmrc ./.npmrc
 COPY frontend/worker/package.json ./worker/package.json
 COPY frontend/packages/core/package.json ./packages/core/package.json
@@ -37,7 +38,7 @@ RUN cd packages/core && npx prisma generate \
 # `.js` with explicit relative-import extensions, so no tsconfig patching is needed.
 RUN cd packages/core && \
     pnpm build && \
-    node -e "const fs=require('fs'); const p=JSON.parse(fs.readFileSync('package.json','utf8')); p.main='./dist/index.js'; p.exports={'.':{types:'./dist/index.d.ts',import:'./dist/index.js'},'./model-resolver':{types:'./dist/model-resolver.d.ts',import:'./dist/model-resolver.js'}}; fs.writeFileSync('package.json',JSON.stringify(p,null,2))"
+    node -e "const fs=require('fs'); const p=JSON.parse(fs.readFileSync('package.json','utf8')); p.main='./dist/index.js'; const src=k=>{const d=p.exports[k]; const f=(typeof d==='string'?d:(d.default||d.import||d.types)).replace(/^\.\/src\//,'').replace(/\.ts$/,''); return f;}; p.exports=Object.fromEntries(Object.keys(p.exports).map(k=>[k,{types:'./dist/'+src(k)+'.d.ts',import:'./dist/'+src(k)+'.js'}])); fs.writeFileSync('package.json',JSON.stringify(p,null,2))"
 # Build slack package (also ESM) — patch package.json to point at dist/ so the
 # worker's import resolves to compiled JS at runtime.
 RUN cd packages/slack && \
@@ -45,10 +46,13 @@ RUN cd packages/slack && \
     node -e "const fs=require('fs'); const p=JSON.parse(fs.readFileSync('package.json','utf8')); p.main='./dist/index.js'; p.exports={'.':{types:'./dist/index.d.ts',import:'./dist/index.js'}}; fs.writeFileSync('package.json',JSON.stringify(p,null,2))"
 RUN cd worker && pnpm build
 
-FROM node:20-alpine AS runner
+FROM node:24-alpine AS runner
 WORKDIR /app
 
-RUN apk add --no-cache openssl && \
+# Runtime images start from a freshly upgraded base and drop npm, which is
+# not used at runtime but ships its own bundled dependencies.
+RUN apk upgrade --no-cache && apk add --no-cache openssl && \
+    rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx && \
     addgroup --system --gid 1001 nodejs && \
     adduser --system --uid 1001 billingjs
 
@@ -56,6 +60,7 @@ RUN apk add --no-cache openssl && \
 COPY --from=builder /app/node_modules ./node_modules
 # Copy compiled core package (including node_modules for CJS resolution)
 COPY --from=builder /app/packages/core/dist ./packages/core/dist
+COPY --from=builder /app/packages/core/email-assets ./packages/core/email-assets
 COPY --from=builder /app/packages/core/package.json ./packages/core/package.json
 COPY --from=builder /app/packages/core/node_modules ./packages/core/node_modules
 # Copy compiled slack package
@@ -70,5 +75,9 @@ COPY --from=builder /app/worker/node_modules ./worker/node_modules
 COPY --from=builder /tmp/prisma-engines/.prisma ./node_modules/.prisma
 
 USER billingjs
+# Verify packaged fonts, artwork and native bindings from the runtime directory.
+RUN node --input-type=module -e 'import {renderHeaderPng} from "./packages/core/dist/lib/email/header-png.js"; \
+  await renderHeaderPng({line1:"1 SIGNAL OPEN",line2:"1 NEW",kind:"signals"}); \
+  await renderHeaderPng({line1:"YOU ARE INVITED",line2:"JOIN 数据 AS A MEMBER"});'
 
 CMD ["node", "worker/dist/index.js"]

@@ -3,16 +3,16 @@ physical token in exactly one bucket, priced once.
 
 The reported input may be GROSS (cache-inclusive — the common case, e.g.
 OpenInference's ``llm.token_count.prompt``, which already contains the cache
-tokens) or NET (cache-exclusive — e.g. the claude-agent-sdk instrumentor, which
-passes Anthropic's exclusive ``input_tokens`` straight through with cache reported
-as separate additive buckets).
+tokens) or NET (cache-exclusive — an emitter that passes the provider's
+exclusive input count straight through with cache reported as separate additive
+buckets).
 
-A single rule handles both: subtract cache from the input to recover the uncached
-bucket, flooring at zero, and keep the cache buckets UNCAPPED. For gross emitters
-the cache is a subset that subtracts cleanly; for net emitters the cache simply
-exceeds the input, so the uncached bucket floors to zero while the additive cache
-is still priced in full. Each physical token is therefore priced exactly once
-without a per-emitter convention branch.
+The counts alone cannot tell the two apart, so input is read as gross unless the
+span declares it net (``input_is_net``). From gross input the cache is subtracted
+to recover the uncached bucket, flooring at zero; declared net input is all
+uncached. The cache buckets are kept UNCAPPED either way, so cache larger than
+the input is still priced in full. Net input that is not declared loses as many
+uncached tokens as the smaller of the input and the cache.
 
 Cache WRITES can additionally carry a TTL split: Anthropic prices a 1-hour write at
 2.0x base input, versus 1.25x for the default 5-minute write (reads are 0.1x
@@ -26,7 +26,7 @@ of the ``cache_write`` total, never as a new disjoint bucket::
 
 Keeping ``cache_write`` as the single total means the gross-input reconstruction
 (uncached + cache_read + cache_write) is unchanged, and any emitter that does not
-report the 1-hour portion (every emitter today) is priced exactly as before.
+report the 1-hour portion is priced exactly as before.
 """
 
 from __future__ import annotations
@@ -67,13 +67,20 @@ _KNOWN_SCOPE_PREFIXES: tuple[str, ...] = (
     "pydantic",  # pydantic-ai / pydantic_ai
     "logfire",
     "traceroot",
+    # npm-scoped traceroot emitters: @traceroot-ai/pi-extension,
+    # @traceroot-ai/claude-agent-sdk, @traceroot-ai/pi-coding-agent. "traceroot"
+    # above does not prefix-match the leading "@".
+    "@traceroot-ai/",
 )
 
 # Scopes recognized by EXACT name — too short to prefix-match safely (a bare
 # "ai" prefix would also swallow unrelated ai*-named scopes).
 _KNOWN_SCOPE_EXACT: frozenset[str] = frozenset(
     {
-        "ai",  # Vercel AI SDK tracer; GROSS input with cache detail under ai.usage.*
+        "ai",  # Vercel AI SDK legacy tracer; GROSS input with cache detail under ai.usage.*
+        # Vercel AI SDK semconv tracer; same GROSS usage source as "ai", emitted
+        # under gen_ai.usage.* instead.
+        "gen_ai",
     }
 )
 
@@ -124,28 +131,33 @@ def normalize_token_usage(
     cache_read_tokens: int,
     cache_write_tokens: int,
     cache_write_1h_tokens: int = 0,
+    input_is_net: bool = False,
 ) -> TokenBuckets:
     """Convert an instrumentor's token counts into disjoint priced buckets.
 
-    The uncached bucket is ``max(input - cache_read - cache_write, 0)``; cache is
-    kept uncapped. This is correct for GROSS emitters (cache is a subset of the
-    input, so it subtracts out) and for NET emitters such as claude-agent-sdk
-    (cache exceeds the input, so the uncached bucket floors to zero while the
-    additive cache is still priced in full). All buckets are clamped non-negative.
+    The uncached bucket is ``max(input - cache_read - cache_write, 0)`` for GROSS
+    input (cache is a subset of the input, so it subtracts out), and the whole
+    input when the span declares it NET of cache (``input_is_net``). The counts
+    alone cannot tell the two apart: net 1000 input with 300 cached reads looks
+    exactly like gross 1000 input that includes them. Cache is kept uncapped, and
+    all buckets are clamped non-negative.
 
     ``cache_write_1h_tokens`` is an OPTIONAL 1-hour portion of the cache-write total.
     It is reconciled against ``cache_write`` so the sub-partition invariant always
     holds even for malformed input: clamped non-negative and capped so
     ``cache_write_1h <= cache_write`` (the remainder is priced at the combined
     cache-write rate). Defaults to ``0``, so an emitter that does not report the
-    1-hour portion (every emitter today) is unaffected.
+    1-hour portion is unaffected.
     """
     _warn_once_if_unknown_scope(scope_name)
     cache_read = max(cache_read_tokens, 0)
     cache_write = max(cache_write_tokens, 0)
     cache_write_1h = reconcile_cache_write_1h(cache_write, cache_write_1h_tokens)
+    uncached = max(input_tokens, 0)
+    if not input_is_net:
+        uncached = max(uncached - cache_read - cache_write, 0)
     return TokenBuckets(
-        input_uncached=max(max(input_tokens, 0) - cache_read - cache_write, 0),
+        input_uncached=uncached,
         output=max(output_tokens, 0),
         cache_read=cache_read,
         cache_write=cache_write,

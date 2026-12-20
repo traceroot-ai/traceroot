@@ -12,6 +12,7 @@ vi.mock("next/server", () => ({
 
 const findUniqueMock = vi.fn();
 const updateMock = vi.fn();
+vi.mock("@/lib/server/cloud", () => ({ isCloud: () => true }));
 vi.mock("@traceroot/core", () => ({
   prisma: {
     accessKey: {
@@ -40,6 +41,7 @@ function accessKeyRow(overrides: Record<string, unknown> = {}) {
     projectId: "proj-123",
     name: "CI key",
     keyHint: "tr-d0a3-57e3",
+    scope: "ingest",
     expireTime: null,
     project: {
       id: "proj-123",
@@ -80,6 +82,7 @@ describe("POST /api/internal/validate-api-key", () => {
       workspaceName: "My Workspace",
       keyName: "CI key",
       keyHint: "tr-d0a3-57e3",
+      scope: "ingest",
       billingPlan: "pro",
       ingestionBlocked: false,
       expiresAt: null,
@@ -96,6 +99,77 @@ describe("POST /api/internal/validate-api-key", () => {
 
     expect(res.status).toBe(200);
     expect(body.keyName).toBeNull();
+  });
+
+  it("reports an admin key's scope as admin", async () => {
+    findUniqueMock.mockResolvedValue(accessKeyRow({ scope: "admin" }));
+
+    const res = await POST(makeRequest({ keyHash: "abc123" }));
+    const body = await res.json();
+
+    expect(body.scope).toBe("admin");
+  });
+
+  it.each([["superuser"], [""], [null]])(
+    "narrows an unrecognised stored scope (%j) to ingest",
+    async (stored) => {
+      findUniqueMock.mockResolvedValue(accessKeyRow({ scope: stored }));
+
+      const res = await POST(makeRequest({ keyHash: "abc123" }));
+      const body = await res.json();
+
+      expect(body.valid).toBe(true);
+      expect(body.scope).toBe("ingest");
+    },
+  );
+
+  describe("read-scope capability handshake", () => {
+    it("reports a read key to a caller that declares it enforces read", async () => {
+      findUniqueMock.mockResolvedValue(accessKeyRow({ scope: "read" }));
+
+      const res = await POST(makeRequest({ keyHash: "abc123", acceptsScopes: ["read"] }));
+      const body = await res.json();
+
+      expect(body).toMatchObject({ valid: true, scope: "read" });
+      expect(updateMock).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ["no marker", {}],
+      ["an empty marker", { acceptsScopes: [] }],
+      ["a marker without read", { acceptsScopes: ["READ", "other"] }],
+    ])("refuses a read key to a caller with %s", async (_label, marker) => {
+      // An older backend would narrow `read` to `ingest`, which can write, so it
+      // is refused the key outright instead.
+      findUniqueMock.mockResolvedValue(accessKeyRow({ scope: "read" }));
+
+      const res = await POST(makeRequest({ keyHash: "abc123", ...marker }));
+      const body = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(body.valid).toBe(false);
+      expect(body.scope).toBeUndefined();
+      expect(updateMock).not.toHaveBeenCalled();
+    });
+
+    it.each([["ingest"], ["admin"]])(
+      "keeps answering a %s key to a caller with no marker",
+      async (stored) => {
+        findUniqueMock.mockResolvedValue(accessKeyRow({ scope: stored }));
+
+        const res = await POST(makeRequest({ keyHash: "abc123" }));
+        const body = await res.json();
+
+        expect(body).toMatchObject({ valid: true, scope: stored });
+      },
+    );
+
+    it("rejects a malformed marker as a bad request", async () => {
+      const res = await POST(makeRequest({ keyHash: "abc123", acceptsScopes: "read" }));
+
+      expect(res.status).toBe(400);
+      expect(findUniqueMock).not.toHaveBeenCalled();
+    });
   });
 
   it("rejects an unauthorized caller before touching the database", async () => {

@@ -1,17 +1,20 @@
+import {
+  assertPublicProviderUrl,
+  InvalidProviderUrlError,
+  providerFetch,
+} from "@traceroot/core/provider-url";
+import { withImpersonationPolicy } from "@/lib/support/route-guard";
 import { NextRequest } from "next/server";
 import { z } from "zod";
-import { Role, LLMAdapter, ADAPTER_DEFAULT_BASE_URL, prisma, decryptKey } from "@traceroot/core";
+import { Role, LLMAdapter, ADAPTER_DEFAULT_BASE_URL } from "@traceroot/core";
 import {
   requireAuth,
   requireWorkspaceMembership,
   errorResponse,
   successResponse,
 } from "@/lib/auth-helpers";
-// Connectivity checks must be bounded: a provider host — or a user-supplied
-// baseUrl — that accepts the socket but never responds would otherwise leave
-// this handler hanging. `withTimeout` keeps the deadline armed across the whole
-// provider check (including the error-body reads below).
 import { withTimeout } from "./timeout";
+import { withWorkspaceRateLimit } from "@/lib/workspace-rate-limit";
 
 const ADAPTER_VALUES = [
   LLMAdapter.OPENAI,
@@ -24,12 +27,12 @@ const ADAPTER_VALUES = [
   LLMAdapter.XAI,
   LLMAdapter.MOONSHOT,
   LLMAdapter.ZAI,
+  LLMAdapter.TYPESAFE,
 ] as const;
 
 const testSchema = z.object({
   adapter: z.enum(ADAPTER_VALUES),
-  apiKey: z.string().optional(),
-  providerId: z.string().optional(), // use stored key from DB
+  apiKey: z.string().trim().optional(),
   baseUrl: z.string().optional(),
   config: z.record(z.string(), z.unknown()).optional(),
   // Bedrock-specific
@@ -41,36 +44,84 @@ const testSchema = z.object({
 
 type RouteParams = { params: Promise<{ workspaceId: string }> };
 
-// Extract a provider's `{ error: { message } }` text from an error response.
-// Runs inside the withTimeout operation, so a stalled body read is still bounded
-// by the deadline: if the abort fired mid-read, rethrow so withTimeout reports a
-// timeout; a merely unparseable/empty body falls back to the HTTP status line.
-async function readErrorMessage(res: Response, signal: AbortSignal): Promise<string | undefined> {
-  try {
-    const body = (await res.json()) as { error?: { message?: unknown } };
-    return body?.error?.message ? String(body.error.message) : undefined;
-  } catch (err) {
-    if (signal.aborted) throw err;
-    return undefined;
+// Add the check path to the pathname so a query or fragment cannot replace it.
+function checkUrl(adapter: LLMAdapter, baseUrl?: string): string {
+  const url = new URL(baseUrl || ADAPTER_DEFAULT_BASE_URL[adapter]);
+  url.hash = "";
+  let path = url.pathname.replace(/\/+$/, "");
+  if (adapter === "azure") {
+    // Match the Azure rewrite used by the model client.
+    const azureHost = [".openai.azure.com", ".cognitiveservices.azure.com", ".ai.azure.com"].some(
+      (suffix) => url.hostname.endsWith(suffix),
+    );
+    if (azureHost && ["", "/openai", "/openai/v1/responses"].includes(path)) {
+      path = "/openai/v1";
+    }
+    url.searchParams.set("api-version", "v1");
+  }
+  url.pathname = path + (adapter === "anthropic" ? "/v1/messages" : "/models");
+  return url.href;
+}
+
+function checkRequest(adapter: LLMAdapter, apiKey: string): RequestInit {
+  switch (adapter) {
+    case "anthropic":
+      return {
+        method: "POST",
+        headers: {
+          "x-api-key": apiKey,
+          "anthropic-version": "2023-06-01",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model: "claude-haiku-4-5",
+          max_tokens: 1,
+          messages: [{ role: "user", content: "hi" }],
+        }),
+      };
+    case "google":
+      return { headers: { "x-goog-api-key": apiKey } };
+    case "azure":
+      return { headers: { "api-key": apiKey } };
+    default:
+      return { headers: { Authorization: `Bearer ${apiKey}` } };
   }
 }
 
-// Bounded connectivity check for a "list models"-style GET endpoint. Both the
-// fetch and the error-body read run under a single deadline.
-async function checkEndpoint(
-  url: string,
-  headers: Record<string, string>,
-): Promise<{ ok: true } | { ok: false; error: string }> {
+const connectionFailed = { success: false, error: "Connection failed" } as const;
+const invalidKey = { success: false, error: "Invalid API key" } as const;
+
+async function checkEndpoint(adapter: LLMAdapter, apiKey: string, baseUrl?: string) {
+  const url = checkUrl(adapter, baseUrl);
   return withTimeout(async (signal) => {
-    const res = await fetch(url, { headers, signal });
-    if (res.ok) return { ok: true as const };
-    const message = await readErrorMessage(res, signal);
-    return { ok: false as const, error: message ?? `HTTP ${res.status}: ${res.statusText}` };
+    const res = await providerFetch(url, {
+      ...checkRequest(adapter, apiKey),
+      redirect: "error",
+      signal,
+    });
+    if (res.ok) return { success: true };
+    // A caller-selected host must not reveal its status or response body.
+    if (baseUrl) return connectionFailed;
+    if (res.status === 401) return invalidKey;
+    if (res.status === 403) return { success: false, error: "API lacks permission" };
+
+    // A valid Anthropic key can still get a model-specific rejection.
+    if (adapter === "anthropic" && res.status === 400) return { success: true };
+
+    // Only these built-in endpoints use a 400 response body to report a bad key.
+    if (res.status === 400 && (adapter === "google" || adapter === "xai")) {
+      const body = await res.json();
+      const message = typeof body?.error === "string" ? body.error : body?.error?.message;
+      if (typeof message === "string" && /api key not valid|incorrect api key/i.test(message)) {
+        return invalidKey;
+      }
+    }
+    return connectionFailed;
   });
 }
 
 // POST /api/workspaces/[workspaceId]/model-providers/test
-export async function POST(request: NextRequest, { params }: RouteParams) {
+async function handlePOST(request: NextRequest, { params }: RouteParams) {
   const { workspaceId } = await params;
 
   const authResult = await requireAuth();
@@ -83,6 +134,10 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
   );
   if (membershipResult.error) return membershipResult.error;
 
+  return withWorkspaceRateLimit(workspaceId, () => testProvider(request));
+}
+
+async function testProvider(request: NextRequest) {
   let body: unknown;
   try {
     body = await request.json();
@@ -98,152 +153,47 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
   const { adapter, baseUrl, awsAccessKeyId, awsSecretAccessKey, useDefaultCredentials } =
     result.data;
 
-  // Resolve API key: use provided key, or fetch from DB via providerId
-  let apiKey = result.data.apiKey;
-  if (!apiKey && result.data.providerId) {
-    const provider = await prisma.modelProvider.findFirst({
-      where: { id: result.data.providerId, workspaceId },
-      select: { keyCipher: true },
-    });
-    if (provider?.keyCipher) {
-      apiKey = decryptKey(provider.keyCipher);
+  // Keep input validation separate from failures discovered during DNS lookup.
+  if (baseUrl) {
+    try {
+      assertPublicProviderUrl(baseUrl);
+    } catch (error) {
+      if (error instanceof InvalidProviderUrlError) return errorResponse(error.message, 400);
+      throw error;
     }
+  }
+
+  if (adapter === "amazon-bedrock") {
+    // Bedrock validates the credential format without a network request.
+    if (useDefaultCredentials) return successResponse({ success: true });
+    if (!awsAccessKeyId || !awsSecretAccessKey) {
+      return successResponse({
+        success: false,
+        error: "AWS Access Key ID and Secret Access Key are required",
+      });
+    }
+    if (!awsAccessKeyId.startsWith("AKIA") && !awsAccessKeyId.startsWith("ASIA")) {
+      return successResponse({ success: false, error: "Invalid AWS Access Key ID format" });
+    }
+    return successResponse({ success: true });
+  }
+
+  // A check must never pair a stored credential with a caller-supplied destination.
+  const apiKey = result.data.apiKey;
+  if (!apiKey) {
+    return successResponse({
+      success: false,
+      error: "Re-enter the API key to test this connection.",
+    });
+  }
+  if (adapter === "azure" && !baseUrl) {
+    return successResponse({ success: false, error: "Base URL is required for Azure OpenAI" });
   }
 
   try {
-    switch (adapter) {
-      case "openai": {
-        const url = baseUrl
-          ? `${baseUrl.replace(/\/$/, "")}/v1/models`
-          : "https://api.openai.com/v1/models";
-        const check = await checkEndpoint(url, { Authorization: `Bearer ${apiKey}` });
-        if (!check.ok) return successResponse({ success: false, error: check.error });
-        break;
-      }
-
-      case "anthropic": {
-        // Anthropic has no list-models endpoint; a minimal message call only
-        // distinguishes an invalid key (401) from a reachable provider.
-        const check = await withTimeout(async (signal) => {
-          const res = await fetch("https://api.anthropic.com/v1/messages", {
-            method: "POST",
-            headers: {
-              "x-api-key": apiKey || "",
-              "anthropic-version": "2023-06-01",
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              model: "claude-haiku-4-5",
-              max_tokens: 1,
-              messages: [{ role: "user", content: "hi" }],
-            }),
-            signal,
-          });
-          if (res.ok || res.status !== 401) return { invalid: false as const };
-          const message = await readErrorMessage(res, signal);
-          return { invalid: true as const, error: message ?? "Invalid API key" };
-        });
-        if (check.invalid) return successResponse({ success: false, error: check.error });
-        break;
-      }
-
-      case "google": {
-        const check = await checkEndpoint(
-          "https://generativelanguage.googleapis.com/v1beta/models",
-          { "x-goog-api-key": apiKey || "" },
-        );
-        if (!check.ok) return successResponse({ success: false, error: check.error });
-        break;
-      }
-
-      case "azure": {
-        if (!baseUrl) {
-          return successResponse({
-            success: false,
-            error: "Base URL is required for Azure OpenAI",
-          });
-        }
-        const apiVersion = "2024-06-01";
-        const check = await checkEndpoint(
-          `${baseUrl.replace(/\/$/, "")}/models?api-version=${apiVersion}`,
-          { "api-key": apiKey || "" },
-        );
-        if (!check.ok) return successResponse({ success: false, error: check.error });
-        break;
-      }
-
-      case "amazon-bedrock": {
-        // For Bedrock, validate credential format. No network request is made,
-        // so this branch intentionally runs outside withTimeout.
-        if (useDefaultCredentials) {
-          // Cannot fully validate server-side without AWS SDK; accept as valid format
-          break;
-        }
-        if (!awsAccessKeyId || !awsSecretAccessKey) {
-          return successResponse({
-            success: false,
-            error: "AWS Access Key ID and Secret Access Key are required",
-          });
-        }
-        if (!awsAccessKeyId.startsWith("AKIA") && !awsAccessKeyId.startsWith("ASIA")) {
-          return successResponse({
-            success: false,
-            error: "Invalid AWS Access Key ID format",
-          });
-        }
-        break;
-      }
-
-      case "deepseek": {
-        const deepseekBase = baseUrl || ADAPTER_DEFAULT_BASE_URL.deepseek;
-        const check = await checkEndpoint(`${deepseekBase.replace(/\/$/, "")}/models`, {
-          Authorization: `Bearer ${apiKey}`,
-        });
-        if (!check.ok) return successResponse({ success: false, error: check.error });
-        break;
-      }
-
-      case "openrouter": {
-        const check = await checkEndpoint("https://openrouter.ai/api/v1/models", {
-          Authorization: `Bearer ${apiKey}`,
-        });
-        if (!check.ok) return successResponse({ success: false, error: check.error });
-        break;
-      }
-
-      case "xai": {
-        const xaiBase = baseUrl || ADAPTER_DEFAULT_BASE_URL.xai;
-        const check = await checkEndpoint(`${xaiBase.replace(/\/$/, "")}/models`, {
-          Authorization: `Bearer ${apiKey}`,
-        });
-        if (!check.ok) return successResponse({ success: false, error: check.error });
-        break;
-      }
-
-      case "moonshot": {
-        const moonshotBase = baseUrl || ADAPTER_DEFAULT_BASE_URL.moonshot;
-        const check = await checkEndpoint(`${moonshotBase.replace(/\/$/, "")}/models`, {
-          Authorization: `Bearer ${apiKey}`,
-        });
-        if (!check.ok) return successResponse({ success: false, error: check.error });
-        break;
-      }
-
-      case "zai": {
-        const zaiBase = baseUrl || ADAPTER_DEFAULT_BASE_URL.zai;
-        const check = await checkEndpoint(`${zaiBase.replace(/\/$/, "")}/models`, {
-          Authorization: `Bearer ${apiKey}`,
-        });
-        if (!check.ok) return successResponse({ success: false, error: check.error });
-        break;
-      }
-    }
-
-    return successResponse({ success: true });
-  } catch (err) {
-    return successResponse({
-      success: false,
-      error: err instanceof Error ? err.message : "Connection failed",
-    });
+    return successResponse(await checkEndpoint(adapter, apiKey, baseUrl));
+  } catch {
+    return successResponse(connectionFailed);
   }
 }
+export const POST = withImpersonationPolicy(handlePOST);
