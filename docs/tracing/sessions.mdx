@@ -1,12 +1,13 @@
 ---
-title: Sessions
-description: Group related traces into sessions for multi-turn conversations and workflows
+title: Multi-Turn AI Agent Session Tracing
+sidebarTitle: Sessions
+description: "Group multi-turn conversations and multi-agent workflow steps into one traceroot session, then see its total latency, tokens and cost across all traces."
 ---
 
 Set a **Session ID** to group traces together — all turns in a conversation, or all steps in a multi-agent workflow.
 
 <Frame caption="Session panel: summary stats, user, then each trace's input and output">
-  <img src="/images/session_v2.png" alt="TraceRoot Session panel with session stats, user, and each trace's input and output" />
+  <img src="/images/session_v2.png" alt="traceroot Session panel with session stats, user, and each trace's input and output" />
 </Frame>
 
 ## Using `using_attributes` / `usingAttributes`
@@ -72,7 +73,7 @@ Call `update_current_trace` / `updateCurrentTrace` from within any observed func
     async function handleRequest(query: string, sessionId: string) {
       return observe({ name: 'handle_request', type: 'agent' }, async () => {
         updateCurrentTrace({ sessionId });
-        return process(query);
+        return handleQuery(query);
       });
     }
     ```

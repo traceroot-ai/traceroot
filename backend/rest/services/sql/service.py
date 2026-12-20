@@ -21,6 +21,20 @@ query. An inner ``LIMIT`` the caller wrote still applies to the inner query, and
 the outer one still decides how many rows leave this process, so the effective
 count is ``min(caller's limit, cap)``. The extra row is the truncation sentinel:
 if it comes back, more rows existed than the caller may have.
+
+**A result with no rows carries no column metadata.** The driver reports neither
+names nor types for one, and an empty answer is the ordinary answer to a
+time-windowed query over a quiet day, so the response would not say what it was
+empty of: a CSV rendering loses its header row, and nothing reading the JSON can
+learn the shape of the answer. The shape is therefore asked of the server, with
+``DESCRIBE`` over the very SQL that just ran, so the names and types returned are
+the ones the query would have come back with had a row matched.
+
+**Every statement carries the tenant in its query id.** Each query, the
+``DESCRIBE`` included, is sent with ``tenant_query_id(project_id)`` for the
+authenticated project. The public views' tenant check (a later migration) reads
+the tenant from this id and returns nothing when it does not match the project
+the SQL names; an id the server generated, or any other shape, reads nothing.
 """
 
 from __future__ import annotations
@@ -28,7 +42,9 @@ from __future__ import annotations
 import logging
 import re
 import time
-from dataclasses import dataclass, field
+import uuid
+from dataclasses import dataclass
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 import sqlglot
@@ -63,7 +79,6 @@ class SqlResult:
     row_count: int
     truncated: bool
     elapsed_ms: int
-    statistics: dict[str, Any] = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------
@@ -108,6 +123,21 @@ _CLIENT_ERRORS: dict[int, str] = {
     6: _BAD_LITERAL,
     38: _BAD_LITERAL,
     41: _BAD_LITERAL,
+    # Mistakes in the caller's own grouping, aggregates and calls, which Layer 1
+    # cannot catch: it parses and allowlists, it does not type or arity-check. The
+    # rewriter adds no aggregate or grouping, and the calls it does add are fixed
+    # and exercised on every query in the integration suite, so a defect there
+    # fails every query rather than hiding behind these. 34 and 35, the too many
+    # and too few variants some functions raise instead of 42, are left out until
+    # measured.
+    215: "Query uses a column that is neither aggregated nor listed in GROUP BY.",
+    # ClickHouse substitutes an alias wherever its name appears, so an alias that
+    # shares a column's name turns a later use of that column into the aggregate:
+    # SELECT sum(cost) AS cost, sum(cost) reads as sum(sum(cost)) and raises 184.
+    184: "Query uses an aggregate function where one is not allowed, such as in WHERE "
+    "or inside another aggregate. An alias with the same name as a column does this "
+    "too, because later uses of that name refer to the aggregate.",
+    42: "Query calls a function with the wrong number of arguments.",
 }
 
 # Deliberately absent, so they surface as server errors and alert:
@@ -246,6 +276,83 @@ def _placeholder_names(query: str) -> set[str]:
     }
 
 
+# ---------------------------------------------------------------------------
+# The tenant the database enforces
+# ---------------------------------------------------------------------------
+
+
+def tenant_query_id(project_id: str) -> str:
+    """The query id that lets a statement read *project_id*'s rows, and no others.
+
+    A fresh lowercase uuid4 every call: ClickHouse refuses a second running
+    query with an id already in use. The tenant is everything before the last
+    37 characters (the ':' and the uuid), so a project id may itself contain
+    ':'. The views' check accepts only this exact shape, so anything else (an
+    id the server generated, one with an upper-case or missing suffix) reads
+    nothing.
+
+    The public views' tenant check parses this format: change both together.
+    """
+    return f"{project_id}:{uuid.uuid4()}"
+
+
+# ---------------------------------------------------------------------------
+# Describing a result the driver did not describe
+# ---------------------------------------------------------------------------
+
+#: ``DESCRIBE`` over a subquery, which is how the server is asked for the shape
+#: of an answer it already gave. It needs no privilege beyond the ``SELECT`` the
+#: query itself needed: verified on 25.2.2 as the read-only account holding only
+#: the two grants in ``bootstrap/sql_gateway_readonly.sql``.
+_DESCRIBE = "DESCRIBE (\n{sql}\n)"
+
+
+def _described_columns(
+    client: ClickHouseClient, sql: str, parameters: dict[str, Any], project_id: str
+) -> list[SqlColumn]:
+    """Ask the server what the columns of *sql* are, for an answer with no rows.
+
+    Runs the identical statement, on the identical client, with the identical
+    parameters, so what comes back is the server's own naming and typing rather
+    than a second opinion about it. That matters in both directions. ClickHouse
+    names an unaliased expression by its canonical form, so ``duration_ms * 2``
+    comes back as ``multiply(duration_ms, 2)``, and it resolves a repeated alias
+    the way the query did, so ``SELECT span_id AS a, a`` is two columns both
+    called ``a``. Reading the statement instead gets each of those wrong, and a
+    wrong name is worse than a missing one because nothing downstream can tell.
+
+    ``DESCRIBE`` reads none of the underlying rows for the shapes measured on
+    25.2.2: no marks selected, no memory charged, a couple of milliseconds
+    against a project of 200k rows. The exception is a scalar subquery in the
+    projection, which the server evaluates while analysing, so that one shape
+    costs what the query itself cost. The account's settings profile caps it as
+    it caps everything else.
+
+    It carries a tenant query id of its own like any other statement. The
+    shape of an answer does not depend on which rows the tenant check admits, but a
+    scalar subquery is evaluated while analysing, and that must read the same
+    rows the query did.
+
+    Returns an empty list if the call fails, which leaves the response exactly
+    as it would have been without this step.
+    """
+    try:
+        described = client.query(
+            _DESCRIBE.format(sql=sql),
+            parameters=parameters or None,
+            query_id=tenant_query_id(project_id),
+        )
+        # DESCRIBE answers one row per column, name first and type second.
+        return [SqlColumn(name=row[0], type=row[1]) for row in described.result_rows]
+    except Exception:
+        # Broad on purpose. This runs after a query has already succeeded, and
+        # failing to describe the answer must never turn it into an error. The
+        # raw text may name the curated views, so it is logged and never
+        # returned.
+        logger.warning("could not describe the columns of an empty result", exc_info=True)
+        return []
+
+
 class SqlQueryService:
     """Runs public SQL for one project and returns rows the caller may see."""
 
@@ -289,18 +396,30 @@ class SqlQueryService:
         *,
         parameters: dict[str, Any] | None = None,
         max_rows: int | None = None,
+        retention_floor: datetime | None = None,
     ) -> SqlResult:
         """Validate, scope, execute and shape one query.
+
+        ``retention_floor`` is the earliest instant the query may read: the plan's
+        retention cutoff, as naive UTC. None means the plan has no cutoff.
 
         Raises ``SqlValidationError`` before touching the database if the query
         violates the read-only contract, and ``SqlExecutionError`` if the
         database refuses or fails it.
         """
+        if not project_id:
+            # Authentication always yields a project, so this is a defect upstream.
+            # Refused here rather than sent: the views would answer nothing for an
+            # empty tenant, and an empty answer would look like a quiet project.
+            logger.error("public sql called without a project")
+            raise SqlExecutionError(_UNEXPECTED, is_client_error=False)
         effective_max = self._effective_max(max_rows)
         caller_params = _scrubbed(parameters)
 
         # Layers 1 to 3. Raises SqlValidationError, which the caller maps to 400.
-        scoped_sql, bind_params = scope_and_render(query, project_id)
+        scoped_sql, bind_params = scope_and_render(
+            query, project_id, retention_floor=retention_floor
+        )
 
         # The scope bind goes on last and wins outright. The scrub above already
         # refuses these names, so the ordering is the second of two independent
@@ -313,8 +432,11 @@ class SqlQueryService:
         started = time.perf_counter()
         try:
             # No settings argument. See the module docstring: readonly = 1
-            # refuses every per-query override, stricter ones included.
-            result = client.query(wrapped, parameters=merged_params)
+            # refuses every per-query override, stricter ones included. The query
+            # id is not a setting; it names the tenant the public views admit.
+            result = client.query(
+                wrapped, parameters=merged_params, query_id=tenant_query_id(project_id)
+            )
         except ClickHouseError as exc:
             message, is_client_error = classify_ch_error(str(exc))
             if _error_code(str(exc)) == _UNKNOWN_QUERY_PARAMETER and _caller_parameter_missing(
@@ -341,6 +463,11 @@ class SqlQueryService:
             SqlColumn(name=name, type=ch_type.name)
             for name, ch_type in zip(result.column_names, result.column_types, strict=False)
         ]
+        if not columns:
+            # Only when the driver said nothing. See the module docstring: a
+            # result with no rows carries no metadata, so the server is asked
+            # for the shape of the statement it has just answered.
+            columns = _described_columns(client, wrapped, merged_params, project_id)
 
         return SqlResult(
             columns=columns,
@@ -348,19 +475,4 @@ class SqlQueryService:
             row_count=len(rows),
             truncated=truncated,
             elapsed_ms=elapsed_ms,
-            statistics=_statistics(result),
         )
-
-
-def _statistics(result: Any) -> dict[str, Any]:
-    """Best-effort read counters, which the driver does not always populate."""
-    summary = getattr(result, "summary", None) or {}
-    stats: dict[str, Any] = {}
-    for key, out in (("read_rows", "rows_read"), ("read_bytes", "bytes_read")):
-        value = summary.get(key)
-        if value is not None:
-            try:
-                stats[out] = int(value)
-            except (TypeError, ValueError):
-                continue
-    return stats

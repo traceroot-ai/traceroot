@@ -1,6 +1,7 @@
 ---
-title: Running Evals
-description: Run a dataset against your system with evaluate()
+title: "Run Offline AI Agent Evals in CI & Locally"
+sidebarTitle: Running Evals
+description: "Run versioned datasets against candidate prompts, models, or git commits with evaluate() locally or in CI, with each case recorded as its own trace."
 ---
 
 `evaluate()` runs your system against a dataset, scores every case, and reports the run. Each case runs as its own trace, so you can open any case and see exactly what your system did.
@@ -26,7 +27,7 @@ Call `evaluate()` with keyword arguments. TypeScript takes the same names in cam
 
 An inline list of cases runs fine, but only a `Dataset` can be reported to the platform — pass `local=True` when running against a list.
 
-Leave `local` and `transport` unset and the run reports to TraceRoot when credentials resolve.
+Leave `local` and `transport` unset and the run reports to traceroot when credentials resolve.
 
 Python has both `evaluate` and `evaluate_async`. In TypeScript, `evaluate` is async — always `await` it.
 
@@ -63,8 +64,8 @@ Python has both `evaluate` and `evaluate_async`. In TypeScript, `evaluate` is as
     const ds = new Dataset("weather", null, { key: "weather" });
     ds.add({ city: "SF" }, { expected: "68°F" });
 
-    async function task(input: { city: string }) {
-      return lookUpWeather(input.city);
+    async function task(input: unknown) {
+      return lookUpWeather((input as { city: string }).city);
     }
 
     function reportsTemp({ output, expected }: ScorerContext) {

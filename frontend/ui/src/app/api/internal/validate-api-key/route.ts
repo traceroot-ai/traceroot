@@ -2,15 +2,16 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma, PlanType } from "@traceroot/core";
 import { verifyInternalSecret } from "@/lib/auth-helpers";
+import { parseScope } from "@/lib/public-auth";
 
 const validateKeySchema = z.object({
   keyHash: z.string().min(1, "Key hash is required"),
+  // Scopes beyond ingest/admin that the caller enforces; required to admit `read` keys.
+  acceptsScopes: z.array(z.string()).optional(),
 });
 
 // POST /api/internal/validate-api-key
-// Internal endpoint for Python backend to validate access keys
 export async function POST(request: NextRequest) {
-  // Verify internal secret
   if (!verifyInternalSecret(request)) {
     return NextResponse.json({ valid: false, error: "Unauthorized" }, { status: 401 });
   }
@@ -30,9 +31,8 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { keyHash } = result.data;
+  const { keyHash, acceptsScopes } = result.data;
 
-  // Look up access key by hash with workspace billing info
   const accessKey = await prisma.accessKey.findUnique({
     where: { secretHash: keyHash },
     include: {
@@ -58,17 +58,24 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ valid: false, error: "Invalid API key" }, { status: 200 });
   }
 
-  // Check if project is deleted
   if (accessKey.project.deleteTime) {
     return NextResponse.json({ valid: false, error: "Project has been deleted" }, { status: 200 });
   }
 
-  // Check if key is expired
   if (accessKey.expireTime && accessKey.expireTime < new Date()) {
     return NextResponse.json({ valid: false, error: "API key has expired" }, { status: 200 });
   }
 
-  // Update lastUseTime
+  const scope = parseScope(accessKey.scope);
+
+  // Refuse `read` keys to backends that haven't declared `read` enforcement.
+  if (scope === "read" && !acceptsScopes?.includes("read")) {
+    return NextResponse.json(
+      { valid: false, error: "This API key's scope is not supported by this API version" },
+      { status: 200 },
+    );
+  }
+
   await prisma.accessKey.update({
     where: { id: accessKey.id },
     data: { lastUseTime: new Date() },
@@ -84,6 +91,7 @@ export async function POST(request: NextRequest) {
     workspaceName: accessKey.project.workspace.name,
     keyName: accessKey.name ?? null,
     keyHint: accessKey.keyHint,
+    scope,
     billingPlan,
     ingestionBlocked: accessKey.project.workspace.ingestionBlocked,
     expiresAt: accessKey.expireTime?.toISOString() ?? null,

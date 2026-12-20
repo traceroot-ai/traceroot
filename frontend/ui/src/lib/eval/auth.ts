@@ -1,39 +1,38 @@
 import { NextResponse } from "next/server";
-import { prisma } from "@traceroot/core";
-import { hashApiKey } from "@/lib/api-keys";
+import { READ_ONLY_KEY_MESSAGE, resolveApiKeyProject, type ApiKeyScope } from "@/lib/public-auth";
 
-/**
- * Resolve the project for an API-key-authenticated request (the SDK reporting
- * surface). Mirrors the trace-ingestion trust model: `Authorization: Bearer
- * tr-…`, hashed and looked up against `AccessKey.secretHash`. Kept in the Next.js
- * app so the reporting path is locally testable without the Python hop.
- */
-export async function requireApiKeyProject(
+/** Authenticate an SDK reporting request (`/api/public/...`) with `{error}` responses. */
+export async function requireEvalApiKeyProject(
   request: Request,
+  options: { require?: ApiKeyScope } = {},
 ): Promise<{ projectId: string; error?: never } | { projectId?: never; error: NextResponse }> {
-  const authz = request.headers.get("authorization") ?? "";
-  const match = authz.match(/^Bearer\s+(.+)$/i);
-  if (!match) {
-    return { error: NextResponse.json({ error: "Missing bearer API key" }, { status: 401 }) };
+  const result = await resolveApiKeyProject(request, options);
+  if (result.ok) {
+    return { projectId: result.auth.projectId };
   }
-  const secretHash = hashApiKey(match[1].trim());
-  const accessKey = await prisma.accessKey.findUnique({
-    where: { secretHash },
-    select: {
-      projectId: true,
-      expireTime: true,
-      project: { select: { deleteTime: true } },
-    },
-  });
-  if (!accessKey || accessKey.project?.deleteTime) {
-    return { error: NextResponse.json({ error: "Invalid API key" }, { status: 401 }) };
+  switch (result.reason) {
+    case "gateway_required":
+      return {
+        error: NextResponse.json(
+          { error: "Use the public API gateway at /api/v1/public." },
+          { status: 403 },
+        ),
+      };
+    case "missing_token":
+      return { error: NextResponse.json({ error: "Missing bearer API key" }, { status: 401 }) };
+    case "expired":
+      return { error: NextResponse.json({ error: "API key expired" }, { status: 401 }) };
+    case "not_found":
+    case "project_deleted":
+      return { error: NextResponse.json({ error: "Invalid API key" }, { status: 401 }) };
+    case "insufficient_scope":
+      return {
+        error: NextResponse.json(
+          { error: "This API key is scoped to telemetry ingestion and cannot perform this write." },
+          { status: 403 },
+        ),
+      };
+    case "read_only":
+      return { error: NextResponse.json({ error: READ_ONLY_KEY_MESSAGE }, { status: 403 }) };
   }
-  if (accessKey.expireTime && accessKey.expireTime.getTime() < Date.now()) {
-    return { error: NextResponse.json({ error: "API key expired" }, { status: 401 }) };
-  }
-  // Best-effort last-use stamp; never blocks the request.
-  void prisma.accessKey
-    .update({ where: { secretHash }, data: { lastUseTime: new Date() } })
-    .catch(() => {});
-  return { projectId: accessKey.projectId };
 }

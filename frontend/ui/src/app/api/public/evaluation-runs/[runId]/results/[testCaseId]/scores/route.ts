@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma, Prisma, ScoreInputSchema } from "@traceroot/core";
-import { requireApiKeyProject } from "@/lib/eval/auth";
+import { requireEvalApiKeyProject } from "@/lib/eval/auth";
+import { writeRunResult } from "@/lib/eval/run-counts";
 
 type RouteParams = { params: Promise<{ runId: string; testCaseId: string }> };
 
@@ -13,7 +14,7 @@ const isUniqueViolation = (e: unknown) =>
 // delayed / human / per-scorer scores that arrive after the result, and accepted
 // even once the run is completed (B2) — it never rewrites the automated results.
 export async function POST(request: Request, { params }: RouteParams) {
-  const auth = await requireApiKeyProject(request);
+  const auth = await requireEvalApiKeyProject(request);
   if (auth.error) return auth.error;
   const { projectId } = auth;
   const { runId, testCaseId } = await params;
@@ -22,7 +23,11 @@ export async function POST(request: Request, { params }: RouteParams) {
     where: { runId, testCaseId, projectId },
     select: { id: true },
   });
-  if (!result) {
+  const run = await prisma.evaluationRun.findFirst({
+    where: { id: runId, projectId },
+    select: { status: true },
+  });
+  if (!result || !run) {
     return NextResponse.json({ error: "Result not found for run and test case" }, { status: 404 });
   }
 
@@ -50,25 +55,37 @@ export async function POST(request: Request, { params }: RouteParams) {
   // One row per scorer per result, enforced by uq_score_result_scorer — the merge
   // is a real upsert on that key, so a retried report updates the row it already
   // wrote instead of inserting a second one that nothing would ever reconcile.
+  // A score written to a finished run changes its counts, so they change with it in the same
+  // transaction: a failed count rolls the score back and this call fails with it.
   const upsertScore = () =>
-    prisma.score.upsert({
-      where: {
-        resultId_scorerName_scorerVersion: {
+    writeRunResult(runId, projectId, testCaseId, run.status, (tx) =>
+      tx.score.upsert({
+        where: {
+          resultId_scorerName_scorerVersion: {
+            resultId: result.id,
+            scorerName: s.scorer_name,
+            scorerVersion: s.scorer_version,
+          },
+        },
+        create: {
           resultId: result.id,
+          projectId,
           scorerName: s.scorer_name,
           scorerVersion: s.scorer_version,
+          ...fields,
         },
-      },
-      create: {
-        resultId: result.id,
-        projectId,
-        scorerName: s.scorer_name,
-        scorerVersion: s.scorer_version,
-        ...fields,
-      },
-      update: fields,
-      select: { id: true },
-    });
+        update: fields,
+        select: { id: true },
+      }),
+    );
+
+  const failedToRecord = (err: unknown) => {
+    console.error(
+      `Failed to record a score of evaluation run ${runId} (project ${projectId})`,
+      err,
+    );
+    return NextResponse.json({ error: "Failed to record score" }, { status: 500 });
+  };
 
   let scoreId: string;
   try {
@@ -76,13 +93,11 @@ export async function POST(request: Request, { params }: RouteParams) {
   } catch (e) {
     // Concurrent reports of the same scorer: the loser retries onto the row the
     // winner just inserted rather than surfacing Prisma internals as a 500.
-    if (!isUniqueViolation(e)) {
-      return NextResponse.json({ error: "Failed to record score" }, { status: 500 });
-    }
+    if (!isUniqueViolation(e)) return failedToRecord(e);
     try {
       scoreId = (await upsertScore()).id;
-    } catch {
-      return NextResponse.json({ error: "Failed to record score" }, { status: 500 });
+    } catch (retryError) {
+      return failedToRecord(retryError);
     }
   }
 

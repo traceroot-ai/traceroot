@@ -1,7 +1,8 @@
+import { agentRequestHeaders } from "@traceroot/core/agent-service";
 import { demoAgentWriteDenied } from "@/lib/demo-agent";
 import { withImpersonationPolicy } from "@/lib/support/route-guard";
 import { NextRequest } from "next/server";
-import { prisma, ModelSource, PlanType, isBillingEnabled } from "@traceroot/core";
+import { prisma, ModelSource, PlanType, Role, isBillingEnabled } from "@traceroot/core";
 import { requireAuth, requireProjectAccess, successResponse } from "@/lib/auth-helpers";
 
 const AGENT_SERVICE_URL = process.env.AGENT_SERVICE_URL || "http://localhost:8100";
@@ -27,7 +28,7 @@ async function handleGET(_request: NextRequest, { params }: RouteParams) {
   const res = await fetch(
     `${AGENT_SERVICE_URL}/api/v1/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}/messages`,
     {
-      headers: { "x-user-id": user.id },
+      headers: agentRequestHeaders({ userId: user.id }),
     },
   );
 
@@ -50,7 +51,7 @@ async function handlePOST(request: NextRequest, { params }: RouteParams) {
 
   const { projectId, sessionId } = await params;
 
-  const accessResult = await requireProjectAccess(user.id, projectId);
+  const accessResult = await requireProjectAccess(user.id, projectId, Role.MEMBER);
   if (accessResult.error) return accessResult.error;
   const denied = demoAgentWriteDenied(
     accessResult.project.workspaceId,
@@ -99,8 +100,10 @@ async function handlePOST(request: NextRequest, { params }: RouteParams) {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "x-user-id": user.id,
-        "x-workspace-id": accessResult.project.workspaceId,
+        ...agentRequestHeaders({
+          userId: user.id,
+          workspaceId: accessResult.project.workspaceId,
+        }),
       },
       body: JSON.stringify({
         message: body.message,

@@ -8,6 +8,9 @@ const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   useAlertList: vi.fn(),
   capacity: undefined as AlertCapacity | undefined,
+  role: "MEMBER",
+  optionsFailed: false,
+  retryOptions: vi.fn(),
   keyword: "",
   deleteMutate: vi.fn(),
   statusMutate: vi.fn(),
@@ -85,6 +88,17 @@ vi.mock("@/features/alerts/hooks/use-alerts", () => ({
   useSetAlertStatus: () => mocks.useSetAlertStatus(),
 }));
 
+vi.mock("@/features/alerts/hooks/use-alert-channel-options", () => ({
+  useAlertChannelOptions: () => ({
+    data: mocks.optionsFailed
+      ? undefined
+      : mocks.role === "VIEWER"
+        ? { readOnly: true }
+        : { workspaceId: "ws-1" },
+    isError: mocks.optionsFailed,
+    refetch: mocks.retryOptions,
+  }),
+}));
 vi.mock("@/features/projects/components", () => ({ ProjectBreadcrumb: () => null }));
 // The page resolves the workspace per row badge. Unresolved here: reason shows, link does not.
 vi.mock("@/features/projects/hooks", () => ({ useProject: () => ({ data: undefined }) }));
@@ -153,6 +167,9 @@ afterEach(() => {
   mocks.push.mockClear();
   mocks.deleteMutate.mockClear();
   mocks.statusMutate.mockClear();
+  mocks.role = "MEMBER";
+  mocks.optionsFailed = false;
+  mocks.retryOptions.mockClear();
   mocks.keyword = "";
   mocks.capacity = undefined;
   mocks.useAlertList.mockReset();
@@ -178,7 +195,17 @@ describe("AlertsPage", () => {
     expect(screen.getByTestId("onboarding").textContent).toBe("proj-1");
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.queryByPlaceholderText("Search...")).toBeNull();
-    expect(screen.queryByRole("button", { name: "New Alert" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "New alert" })).toBeNull();
+  });
+
+  it("lets viewers open the rule without offering writes", () => {
+    mocks.role = "VIEWER";
+    render(<AlertsPage />);
+    expect(screen.getByRole("link", { name: "P95 latency" }).getAttribute("href")).toBe(
+      "/projects/proj-1/alerts/alert-1",
+    );
+    expect(screen.queryByRole("button", { name: "New alert" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Actions for/ })).toBeNull();
   });
 
   it("shows the table and the list chrome once the project has an alert", () => {
@@ -188,8 +215,17 @@ describe("AlertsPage", () => {
     expect(screen.getByText("P95 latency")).toBeTruthy();
     expect(screen.getByPlaceholderText("Search...")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "New Alert" }));
+    fireEvent.click(screen.getByRole("button", { name: "New alert" }));
     expect(mocks.push).toHaveBeenCalledWith("/projects/proj-1/alerts/new");
+  });
+
+  it("keeps the list readable and allows retrying an unavailable permissions check", () => {
+    mocks.optionsFailed = true;
+    render(<AlertsPage />);
+    expect(screen.getByRole("link", { name: "P95 latency" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "New alert" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(mocks.retryOptions).toHaveBeenCalledOnce();
   });
 
   it("shows a no-match message rather than onboarding when a search empties the list", () => {
@@ -312,7 +348,7 @@ describe("AlertsPage", () => {
   });
 
   describe("the per-project cap", () => {
-    const newAlertButton = () => screen.getByRole("button", { name: "New Alert" });
+    const newAlertButton = () => screen.getByRole("button", { name: "New alert" });
     const notice = (used: number, max: number) =>
       `This project has ${used} of ${max} alerts. Delete one to make room — paused alerts still count toward the limit.`;
 

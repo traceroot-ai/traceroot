@@ -8,6 +8,8 @@ import {
   errorResponse,
   successResponse,
 } from "@/lib/auth-helpers";
+import { revokeProjectAccessKey } from "@/lib/revoke-access-key";
+import { parseScope } from "@/lib/api-key-scope";
 
 const updateAccessKeySchema = z.object({
   name: z.string().max(100, "Name too long").nullable(),
@@ -63,6 +65,7 @@ async function handlePATCH(request: NextRequest, { params }: RouteParams) {
     id: accessKey.id,
     key_hint: accessKey.keyHint,
     name: accessKey.name,
+    scope: parseScope(accessKey.scope),
     expire_time: accessKey.expireTime,
     last_use_time: accessKey.lastUseTime,
     create_time: accessKey.createTime,
@@ -77,24 +80,13 @@ async function handleDELETE(request: NextRequest, { params }: RouteParams) {
   if (authResult.error) return authResult.error;
   const { user } = authResult;
 
+  // revokeProjectAccessKey checks ADMIN too; checking here keeps the route's
+  // role floor in its own handler.
   const accessResult = await requireProjectAccess(user.id, projectId, Role.ADMIN);
   if (accessResult.error) return accessResult.error;
 
-  // Check access key exists and belongs to this project
-  const accessKey = await prisma.accessKey.findFirst({
-    where: {
-      id: keyId,
-      projectId,
-    },
-  });
-
-  if (!accessKey) {
-    return errorResponse("Access key not found", 404);
-  }
-
-  await prisma.accessKey.delete({
-    where: { id: keyId },
-  });
+  const revokeResult = await revokeProjectAccessKey(user.id, projectId, keyId);
+  if (revokeResult.error) return revokeResult.error;
 
   return NextResponse.json({ deleted: true }, { status: 200 });
 }
