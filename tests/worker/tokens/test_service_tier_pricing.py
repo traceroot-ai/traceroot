@@ -315,23 +315,31 @@ class TestRealRows:
         assert priced("gpt-5.4-mini", "flex", input_uncached=M, output=M) == pytest.approx(2.625)
 
     def test_cache_reads_and_writes_use_the_tier(self, priced):
+        # 50K tokens in each bucket: a 150K prompt, on the short card.
+        k = 50_000
         cost = priced(
-            "gpt-6.1-sol", "priority", input_uncached=M, cache_read=M, cache_write=M, output=M
+            "gpt-6.1-sol", "priority", input_uncached=k, cache_read=k, cache_write=k, output=k
         )
-        assert cost == pytest.approx(4 + 0.20 + 5 + 20)
-        cost = priced(
-            "gpt-6.1-sol", "flex", input_uncached=M, cache_read=M, cache_write=M, output=M
-        )
-        assert cost == pytest.approx(1 + 0.05 + 1.25 + 5)
+        assert cost == pytest.approx(0.05 * (4 + 0.20 + 5 + 20))
+        cost = priced("gpt-6.1-sol", "flex", input_uncached=k, cache_read=k, cache_write=k, output=k)
+        assert cost == pytest.approx(0.05 * (1 + 0.05 + 1.25 + 5))
 
     def test_a_cache_write_fast_does_not_list_stays_standard(self, priced):
-        # The page lists no Fast write for the healthcare rows: the Standard $10 applies.
-        cost = priced("gpt-6.3-astra-healthcare", "priority", input_uncached=M, cache_write=M)
-        assert cost == pytest.approx(16 + 10)
+        # The page lists no Fast write for the healthcare rows: the Standard $10 applies,
+        # and past 272K the long Standard $20.
+        cost = priced(
+            "gpt-6.3-astra-healthcare", "priority", input_uncached=100_000, cache_write=100_000
+        )
+        assert cost == pytest.approx(0.1 * 16 + 0.1 * 10)
+        cost = priced(
+            "gpt-6.3-astra-healthcare", "priority", input_uncached=300_000, cache_write=100_000
+        )
+        assert cost == pytest.approx(0.3 * 32 + 0.1 * 20)
 
     def test_a_model_without_flex_is_standard_on_flex(self, priced):
         # gpt-6.2-sol does not support Flex; a "flex" span is priced at Standard.
-        assert priced("gpt-6.2-sol", "flex", input_uncached=M, output=M) == pytest.approx(2 + 10)
+        cost = priced("gpt-6.2-sol", "flex", input_uncached=100_000, output=100_000)
+        assert cost == pytest.approx(0.1 * (2 + 10))
 
     def test_provider_prefixed_ids_use_the_row_tier_rates(self, priced):
         assert priced("openai/gpt-5.4-mini", "flex", input_uncached=M) == pytest.approx(0.375)
@@ -373,12 +381,8 @@ class TestLongContext:
         [("gpt-6.1-terra", 0.50, 1), ("gpt-5.4", 1.25, 2.50), ("gpt-6-luna", 0.05, 0.10)],
     )
     def test_boundary_on_flex(self, priced, model, short_flex, long_flex):
-        assert priced(model, "flex", input_uncached=272_000) == pytest.approx(
-            0.272 * short_flex
-        )
-        assert priced(model, "flex", input_uncached=272_001) == pytest.approx(
-            0.272001 * long_flex
-        )
+        assert priced(model, "flex", input_uncached=272_000) == pytest.approx(0.272 * short_flex)
+        assert priced(model, "flex", input_uncached=272_001) == pytest.approx(0.272001 * long_flex)
 
     @pytest.mark.parametrize("model, short, long", [("gpt-6-sol", 2, 4), ("gpt-6-cyber", 20, 40)])
     def test_boundary_on_standard_for_the_added_cards(self, priced, model, short, long):

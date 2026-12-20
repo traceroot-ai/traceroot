@@ -183,19 +183,20 @@ class TestStoredTier:
 class TestReadSideBreakdown:
     @pytest.mark.parametrize("tier", ["priority", "flex"])
     def test_the_breakdown_adds_up_for_fast_and_flex(self, ingest, cache, tier):
+        # A 200K prompt (150K uncached + 50K cache read), on the short card.
         attrs = call(
             "gpt-6.1-sol",
-            2_000_000,
-            300_000,
-            **{NEW: tier, "gen_ai.usage.cache_read.input_tokens": 500_000},
+            200_000,
+            30_000,
+            **{NEW: tier, "gen_ai.usage.cache_read.input_tokens": 50_000},
         )
         (record,) = ingest(attrs)
         details = read_side(record, cache, metadata(record).get(KEY))
         assert details
         assert sum(details.values()) == pytest.approx(record["cost"])
         rates = {"priority": (4, 0.20), "flex": (1, 0.05)}[tier]
-        assert details["input_uncached_cost"] == pytest.approx(1.5 * rates[0])
-        assert details["cache_read_cost"] == pytest.approx(0.5 * rates[1])
+        assert details["input_uncached_cost"] == pytest.approx(0.15 * rates[0])
+        assert details["cache_read_cost"] == pytest.approx(0.05 * rates[1])
 
     def test_the_long_fast_breakdown_adds_up(self, ingest, cache):
         (record,) = ingest(call("gpt-5.6-luna", 400_000, 20_000, **{NEW: "priority"}))
