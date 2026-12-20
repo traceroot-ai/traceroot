@@ -1,6 +1,6 @@
 import { Worker, DelayedError, type Job } from "bullmq";
 import { prisma, PlanType, priceReportedCall, type ReportedCall } from "@traceroot/core";
-import { evaluateRuleConfig } from "@traceroot/core/rule-detector";
+import { evaluateRuleConfig, readRuleTrace, type RuleTrace } from "@traceroot/core/rule-detector";
 import type { DetectorRunJob, DetectorRunResult } from "../queues/detector-run-queue.js";
 import {
   DETECTOR_RUN_QUEUE,
@@ -172,6 +172,8 @@ async function runSingleDetector(params: {
   projectId: string;
   spansJsonl: string;
   getJudgeInput: () => JudgeInput;
+  /** The trace read once for all of its rule detectors; absent, the rule reads spansJsonl. */
+  getRuleTrace?: () => RuleTrace;
   workspaceId: string;
 }): Promise<SingleDetectorOutcome> {
   const { detector, traceId, projectId, spansJsonl, getJudgeInput, workspaceId } = params;
@@ -346,8 +348,9 @@ async function runRuleDetector(params: {
   traceId: string;
   projectId: string;
   spansJsonl: string;
+  getRuleTrace?: () => RuleTrace;
 }): Promise<SingleDetectorOutcome> {
-  const { detector, traceId, projectId, spansJsonl } = params;
+  const { detector, traceId, projectId, spansJsonl, getRuleTrace } = params;
   const runId = deterministicRunId(projectId, traceId, detector.id);
 
   const run = await withSelfTrace(
@@ -362,7 +365,7 @@ async function runRuleDetector(params: {
         scannedTraceId: traceId,
       },
     },
-    async () => evaluateRuleConfig(spansJsonl, detector.ruleConfig),
+    async () => evaluateRuleConfig(getRuleTrace?.() ?? spansJsonl, detector.ruleConfig),
     {
       recordIo: (result) => ({
         input: boundedJson({
@@ -506,6 +509,10 @@ async function evaluateTrace(
   let judgeInput: JudgeInput | undefined;
   const getJudgeInput = () =>
     (judgeInput ??= buildJudgeInput(traceId, spansJsonl, { budgetChars: SAFETY_TRUNCATE_CHARS }));
+  // Rule detectors share one read of the trace: its lines are parsed once and
+  // each span's JSON fields at most once, however many rules check it.
+  let ruleTrace: RuleTrace | undefined;
+  const getRuleTrace = () => (ruleTrace ??= readRuleTrace(spansJsonl));
 
   // Run all detectors in parallel; collect triggered results
   const settled = await Promise.allSettled(
@@ -529,6 +536,7 @@ async function evaluateTrace(
         projectId,
         spansJsonl,
         getJudgeInput,
+        getRuleTrace,
         workspaceId,
       });
     }),

@@ -1,4 +1,5 @@
 import { DETECTOR_SYSTEM_DEFAULT_MODEL_ID } from "@traceroot/core/llm-providers";
+import type { DetectorType } from "@traceroot/core/rule-detector";
 import { getTemplate } from "@/features/detectors/templates";
 import { captureServerEvent } from "@/lib/posthog-server";
 
@@ -7,8 +8,8 @@ export interface CreatedDetector {
   projectId: string;
   workspaceId: string;
   template: string;
-  /** "llm" or "rule"; absent means llm. */
-  type?: string;
+  /** Absent means llm. */
+  type?: DetectorType;
   prompt: string;
   detectionSource: "system" | "byok" | null;
   detectionModel: string | null;

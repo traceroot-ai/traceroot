@@ -412,6 +412,21 @@ export interface RuleEvalResult {
   error?: string;
 }
 
+/**
+ * A trace's spans read once for every rule detector that checks it: the JSONL
+ * lines are parsed here, and each span's input/output/metadata the first time
+ * any rule reads them. The worker builds one per trace and shares it.
+ */
+export interface RuleTrace {
+  spans: SpanRow[];
+  unreadable: number;
+  fields: WeakMap<SpanRow, ParsedFields>;
+}
+
+export function readRuleTrace(spansJsonl: string): RuleTrace {
+  return { ...readSpans(spansJsonl), fields: new WeakMap() };
+}
+
 function readSpans(spansJsonl: string): { spans: SpanRow[]; unreadable: number } {
   const spans: SpanRow[] = [];
   let unreadable = 0;
@@ -442,7 +457,7 @@ function spanLabel(span: RuleMatchedSpan): string {
  * around the API) is reported as an error result rather than evaluated, so a
  * broken detector shows up as failed runs instead of silently never firing.
  */
-export function evaluateRuleConfig(spansJsonl: string, config: unknown): RuleEvalResult {
+export function evaluateRuleConfig(trace: string | RuleTrace, config: unknown): RuleEvalResult {
   const empty = {
     matched_span_count: 0,
     checked_span_count: 0,
@@ -457,14 +472,15 @@ export function evaluateRuleConfig(spansJsonl: string, config: unknown): RuleEva
   const match = rule.match ?? "any";
   const kinds = rule.spanKinds ? new Set(rule.spanKinds.map((k) => k.trim().toUpperCase())) : null;
 
-  const { spans, unreadable } = readSpans(spansJsonl);
+  const { spans, unreadable, fields } = typeof trace === "string" ? readRuleTrace(trace) : trace;
   let checked = 0;
   let matchedCount = 0;
   const matched: RuleMatchedSpan[] = [];
   for (const span of spans) {
     if (kinds && !kinds.has(String(span.span_kind ?? "").toUpperCase())) continue;
     checked++;
-    const parsed: ParsedFields = new Map();
+    const parsed: ParsedFields = fields.get(span) ?? new Map();
+    fields.set(span, parsed);
     const holding = rule.conditions.filter((c) => conditionHolds(span, c, parsed));
     const hit = match === "all" ? holding.length === rule.conditions.length : holding.length > 0;
     if (!hit) continue;

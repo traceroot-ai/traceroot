@@ -3,6 +3,7 @@ import {
   MAX_REPORTED_SPANS,
   MAX_RULE_CONDITIONS,
   evaluateRuleConfig,
+  readRuleTrace,
   validateRuleConfig,
 } from "../lib/rule-detector";
 
@@ -232,6 +233,23 @@ describe("evaluateRuleConfig: review fixes", () => {
     // one parse for the JSONL line, one for metadata
     expect(parse).toHaveBeenCalledTimes(2);
     parse.mockRestore();
+  });
+
+  it("reads a shared trace once for every rule that checks it", () => {
+    const trace = readRuleTrace(
+      jsonl(span({ span_id: "a", output: '""' }), span({ span_id: "b", output: '"ok"' })),
+    );
+    const parse = vi.spyOn(JSON, "parse");
+    const first = evaluateRuleConfig(trace, MISSING_DATA);
+    const second = evaluateRuleConfig(trace, {
+      conditions: [{ field: "output", op: "contains", value: "ok" }],
+    });
+    // Two spans, each with input and output read: four field parses in all,
+    // none for the lines (already read) and none repeated by the second rule.
+    expect(parse).toHaveBeenCalledTimes(4);
+    parse.mockRestore();
+    expect(first.data.matched_span_count).toBe(1);
+    expect(second.data.matched_span_count).toBe(1);
   });
 
   it("bounds a long value in the rendered condition", () => {
