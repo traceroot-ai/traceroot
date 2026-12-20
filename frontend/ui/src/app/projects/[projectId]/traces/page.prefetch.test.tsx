@@ -37,6 +37,7 @@ vi.mock("@/lib/hooks/use-list-page-state", () => ({
     page: 3,
     limit: 50,
     goToPage: vi.fn(),
+    clampToTotal: vi.fn(),
     updateLimit: vi.fn(),
     updateDateFilter: vi.fn(),
     updateCustomRange: vi.fn(),
