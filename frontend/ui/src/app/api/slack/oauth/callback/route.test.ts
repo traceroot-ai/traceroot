@@ -173,9 +173,7 @@ describe("GET /api/slack/oauth/callback", () => {
       startedFrom(CONNECT);
       fetchMock.mockResolvedValue({
         ok: true,
-        json: async () => {
-          throw new SyntaxError("Unexpected token < in JSON");
-        },
+        json: async () => ({ ok: true, access_token: "xoxb-tok", token_type: "bot", bot_user_id: "U1", team: { id: "T1", name: "Acme" } }),
       });
       const to = await callback("code=c&state=s");
       expect(`${to.pathname}${to.search}`).toBe(
