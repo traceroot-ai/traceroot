@@ -3,6 +3,8 @@
 // contact calls never throw: they log one `[resend]` line (never the key) and return {ok:false}.
 // Product mail needs a topic (opt-out) and a reply-to, and always carries the postal footer (legal).
 
+import type { EmailHeader } from "../email-header.ts";
+import { prepareEmailHeader } from "./prepare-header.ts";
 import { normalizeEmail, unsubscribeSecrets } from "./unsubscribe.ts";
 
 const RESEND_API_URL = "https://api.resend.com";
@@ -92,9 +94,10 @@ export interface OutboundEmail {
   subject: string;
   text: string;
   html?: string;
+  header?: EmailHeader;
   kind: EmailKind;
   replyTo?: string;
-  /** Resend returns the original id for a repeat within 24h, so a retry cannot double-deliver. */
+  /** Resend replays the original response for an identical request within 24 hours. */
   idempotencyKey?: string;
   tags?: Record<string, string>;
   headers?: Record<string, string>;
@@ -102,14 +105,27 @@ export interface OutboundEmail {
 
 const POSTAL_ADDRESS = "989 Market St, San Francisco, CA 94103";
 
+/**
+ * Where a product email's own layout wants the postal address: put this in the
+ * HTML, inside an element styled to match the email, and the address replaces
+ * it. Without it, the address goes in its own paragraph at the end.
+ */
+export const PRODUCT_FOOTER_SLOT = "<!--traceroot:postal-address-->";
+
 /** Product mail carries the postal address in both bodies, so the legal footer cannot be forgotten by a caller. */
 function withProductFooter(email: Pick<OutboundEmail, "text" | "html">): {
   text: string;
   html?: string;
 } {
-  const text = `${email.text.trimEnd()}\n\nTraceRoot, Inc. · ${POSTAL_ADDRESS}`;
+  const text = `${email.text.trimEnd()}\n\ntraceroot, Inc. · ${POSTAL_ADDRESS}`;
   if (!email.html) return { text };
-  const footer = `<p style="font-size:12px;color:#777">TraceRoot, Inc. · ${POSTAL_ADDRESS}</p>`;
+  if (email.html.includes(PRODUCT_FOOTER_SLOT)) {
+    return {
+      text,
+      html: email.html.replace(PRODUCT_FOOTER_SLOT, `traceroot, Inc. · ${POSTAL_ADDRESS}`),
+    };
+  }
+  const footer = `<p style="font-size:12px;color:#5F646B">traceroot, Inc. · ${POSTAL_ADDRESS}</p>`;
   const close = email.html.lastIndexOf("</body>");
   const html =
     close === -1
@@ -151,7 +167,17 @@ export async function sendEmail(
     subject: email.subject,
     text,
   };
-  if (html) body.html = html;
+  if (html) {
+    const prepared = await prepareEmailHeader({ html, header: email.header }, email.idempotencyKey);
+    body.html = prepared.html;
+    if (prepared.attachments) {
+      body.attachments = prepared.attachments.map(({ filename, content, cid }) => ({
+        filename,
+        content: content.toString("base64"),
+        content_id: cid,
+      }));
+    }
+  }
   if (replyTo) body.reply_to = replyTo;
   if (email.headers && Object.keys(email.headers).length > 0) body.headers = email.headers;
   if (email.tags && Object.keys(email.tags).length > 0) {
@@ -218,18 +244,23 @@ export async function ensureContact(
   return { ok: true };
 }
 
-/** PATCH /contacts/{email}/topics; the body is a root-level array. */
+/**
+ * PATCH /contacts/{email}/topics; the body is a root-level array. A failure is
+ * `rejected` when nothing was applied for certain: the provider answered with an
+ * error, or nothing was sent. Without `rejected` (a network error or no answer)
+ * the write may or may not have been applied.
+ */
 export async function setTopicSubscription(
   email: string,
   subscription: TopicSubscription,
   options: ResendOptions = {},
-): Promise<{ ok: boolean }> {
+): Promise<{ ok: boolean; rejected?: boolean }> {
   const config = resendConfig(options.env);
   if (!config.apiKey || !config.productTopicId) {
     console.warn(
       "[resend] topic update skipped: RESEND_API_KEY and RESEND_PRODUCT_TOPIC_ID are both required",
     );
-    return { ok: false };
+    return { ok: false, rejected: true };
   }
 
   const result = await request(
@@ -240,7 +271,7 @@ export async function setTopicSubscription(
   );
   if (!result.ok) {
     warn(`topic ${subscription}`, result);
-    return { ok: false };
+    return result.status === null ? { ok: false } : { ok: false, rejected: true };
   }
   return { ok: true };
 }

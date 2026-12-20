@@ -1,8 +1,15 @@
 /**
  * Email service for sending workspace invitations
  */
+import { prepareEmailHeader } from "@traceroot/core/smtp";
 import nodemailer from "nodemailer";
-import { EMAIL_COLORS as C, escapeHtml, renderEmailCard } from "@traceroot/core";
+import {
+  type EmailHeader,
+  EMAIL_COLORS as C,
+  emailHeaderLines,
+  escapeHtml,
+  renderEmailCard,
+} from "@traceroot/core";
 import { env } from "@/env";
 
 interface SendInviteEmailParams {
@@ -50,11 +57,16 @@ export async function sendInviteEmail(params: SendInviteEmailParams): Promise<vo
   const acceptLink = `${baseUrl}/invites/${inviteId}`;
   const roleName = role.charAt(0) + role.slice(1).toLowerCase();
 
+  const header = emailHeaderLines.invite(workspaceName, roleName);
+  const html = buildHtmlEmail(
+    { inviterName, inviterEmail, workspaceName, acceptLink, roleName },
+    header,
+  );
   await transporter.sendMail({
     from: `traceroot <${mailFrom}>`,
     to,
     subject: `${inviterName} invited you to join "${workspaceName}" on traceroot`,
-    html: buildHtmlEmail({ inviterName, inviterEmail, workspaceName, acceptLink, roleName }),
+    ...(await prepareEmailHeader({ html, header })),
     text: buildTextEmail({ inviterName, inviterEmail, workspaceName, acceptLink, roleName }),
   });
 
@@ -69,7 +81,7 @@ interface EmailContentParams {
   roleName: string;
 }
 
-function buildHtmlEmail(params: EmailContentParams): string {
+function buildHtmlEmail(params: EmailContentParams, header: EmailHeader): string {
   const { inviterName, inviterEmail, workspaceName, acceptLink, roleName } = params;
 
   // Escape user-provided data to prevent XSS
@@ -79,6 +91,8 @@ function buildHtmlEmail(params: EmailContentParams): string {
   const safeRoleName = escapeHtml(roleName);
 
   return renderEmailCard({
+    // The header escapes its own lines, after fitting them.
+    header,
     title: `Join ${safeWorkspaceName} on traceroot`,
     bodyHtml: `
       <!-- Body -->

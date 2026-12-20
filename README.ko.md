@@ -11,6 +11,7 @@ traceroot: 여러분의 AI 에이전트를 지속적으로 개선하는 오픈 �
 
   [![Y Combinator][y-combinator-image]][y-combinator-url]
   [![License][license-image]][license-url]
+  [![built with traceroot](docs/images/badges/built-with-traceroot.svg)](#배지)
   [![X (Twitter)][twitter-image]][twitter-url]
   [![Discord][discord-image]][discord-url]
   [![Documentation][docs-image]][docs-url]
@@ -37,7 +38,7 @@ traceroot: 여러분의 AI 에이전트를 지속적으로 개선하는 오픈 �
 
 오픈소스 Braintrust 대안. 에이전트의 프로덕션 문제에서 패턴을 찾아내고, 코딩 에이전트와 함께 검증된 수정을 배포하세요.
 
-https://github.com/user-attachments/assets/2ecf21ce-93b3-41cb-8749-e02b77467357
+https://github.com/user-attachments/assets/e61e1906-ff03-4440-83b4-fe73928a54aa
 
 ## 핵심 기능
 
@@ -48,7 +49,7 @@ https://github.com/user-attachments/assets/2ecf21ce-93b3-41cb-8749-e02b77467357
 | 단계 | 설명 |
 | ---- | ----------- |
 | **[추적](https://traceroot.ai/docs/tracing/get-started)** | 각 모델 호출, 도구 호출, 응답과 함께 입력, 출력, 지연 시간, 비용을 확인하세요. |
-| **[탐지](https://traceroot.ai/docs/detectors/get-started)** | 기대하는 동작을 정의하고, 기준에 미치지 못하는 프로덕션 실행을 자동으로 표시하세요. |
+| **[탐지](https://traceroot.ai/docs/detectors/introduction)** | 기대하는 동작을 정의하고, 기준에 미치지 못하는 프로덕션 실행을 자동으로 표시하세요. |
 | **[신호](https://traceroot.ai/docs/signals/introduction)** | 평가 모델의 출력을 클러스터링해 신호를 만듭니다. 백그라운드 코딩 에이전트가 샌드박스에서 트레이스와 연결된 GitHub 코드를 조사해 수정안을 제안합니다. |
 | **[검증](https://traceroot.ai/docs/evals/get-started)** | 데이터셋으로 평가를 실행하고 버전을 비교해 개선 효과를 측정하고 회귀를 발견하세요. |
 
@@ -84,6 +85,8 @@ Claude Code, Codex, Cursor, OpenCode, Pi, Antigravity 등과 함께 사용할 �
 - 셀프 호스팅인가요? `--host`(API 오리진)와 `--auth-host`(웹 앱 오리진)로 setup이 인스턴스를 가리키게 하세요.
 
 각 단계와 셀프 호스팅, 문제 해결은 [설정 가이드](https://traceroot.ai/docs/tracing/get-started)를 참고하세요.
+
+트레이스가 수집되기 시작하면 코딩 에이전트가 [MCP server](https://traceroot.ai/docs/mcp/get-started) 또는 [CLI](https://traceroot.ai/docs/cli/get-started)로 트레이스를 읽을 수 있습니다.
 
 ### SDK로 직접 설정하기
 
@@ -159,6 +162,8 @@ make prod-lite
 
 [localhost:3000](http://localhost:3000)을 여세요. 설정과 배포에 관한 자세한 내용은 [셀프 호스팅 가이드](https://traceroot.ai/docs/developer/self-hosting)를 참고하세요.
 
+프로덕션 환경에서는 [Helm 차트](https://github.com/traceroot-ai/traceroot-k8s)로 Kubernetes에 배포하거나, AWS에서는 인프라를 프로비저닝하고 차트까지 설치해 주는 [Terraform 모듈](https://github.com/traceroot-ai/traceroot-terraform-aws)을 사용하세요.
+
 ## 통합
 
 ### 네이티브 SDK
@@ -187,6 +192,7 @@ make prod-lite
 | [Microsoft Agent Framework](https://traceroot.ai/docs/integrations/microsoft-agent-framework) | Python | Agent Framework의 내장 OpenTelemetry를 통해 agent 실행, 모델 호출, 툴 실행에 대한 instrumentation을 자동으로 수집합니다. |
 | [Mastra](https://traceroot.ai/docs/integrations/mastra) | JS/TS | traceroot OTLP exporter를 통한 자동 instrumentation을 지원합니다. |
 | [OpenAI Agents SDK](https://traceroot.ai/docs/integrations/openai-agents-sdk) | Python, JS/TS | 에이전트 실행, 툴 실행, handoff transition에 대한 instrumentation을 자동으로 수집합니다. |
+| [pi SDK](https://traceroot.ai/docs/integrations/pi) | JS/TS | 임베디드 pi coding-agent 세션의 에이전트 실행, LLM 호출, 툴 실행, 토큰 사용량에 대한 instrumentation을 자동으로 수집합니다. |
 | [Pydantic AI](https://traceroot.ai/docs/integrations/pydantic-ai) | Python | pydantic-ai의 네이티브 OpenTelemetry 지원을 통해 에이전트 실행, LLM 호출, 툴 호출에 대한 instrumentation을 자동으로 수집합니다. |
 | [Vercel AI SDK](https://traceroot.ai/docs/integrations/vercel-ai) | JS/TS | 네이티브 OpenTelemetry tracing을 지원합니다. 별도의 `instrumentModules` 설정이 필요하지 않습니다. AI SDK 7은 `@ai-sdk/otel`이 필요하고, AI SDK 6(레거시)은 `experimental_telemetry`를 사용합니다. |
 
@@ -223,6 +229,26 @@ make prod-lite
 **기여하기** 🤝: 코드, 문서, 통합, 실행 가능한 예제로 기여할 수 있습니다. [기여 가이드](CONTRIBUTING.md)와 [담당자가 없고 승인이 필요하지 않은 초보자용 이슈](https://github.com/traceroot-ai/traceroot/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22%20-label%3A%22needs%20approval%22%20no%3Aassignee)부터 살펴보세요.
 
 **Support** 💬: 지원이 필요하다면 [Discord 채널](https://discord.gg/TM2m3CtKuC)에서 가장 빠르게 응답받을 수 있습니다. `founders@traceroot.ai`로 이메일을 보내주셔도 됩니다.
+
+<a id="readme-배지"></a>
+
+## 배지
+
+프로젝트 README에 배지를 추가하려면 아래 Markdown 또는 HTML을 복사하세요.
+
+[![built with traceroot](docs/images/badges/built-with-traceroot.svg)](https://traceroot.ai/)
+
+**Markdown**
+
+```markdown
+[![built with traceroot](https://raw.githubusercontent.com/traceroot-ai/traceroot/main/docs/images/badges/built-with-traceroot.svg)](https://traceroot.ai/)
+```
+
+**HTML**
+
+```html
+<a href="https://traceroot.ai/"><img src="https://raw.githubusercontent.com/traceroot-ai/traceroot/main/docs/images/badges/built-with-traceroot.svg" alt="built with traceroot"></a>
+```
 
 ## License
 

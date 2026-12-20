@@ -205,6 +205,26 @@ describe("flushDigest", () => {
     expect(sendDigestAlertEmail).not.toHaveBeenCalled();
   });
 
+  it("does not treat a webhook-only project as having channels (the webhook is for the signal digest)", async () => {
+    projectFindFirst.mockResolvedValue({
+      name: "Acme Corp",
+      alertConfig: {
+        emailAddresses: [],
+        slackChannelId: null,
+        webhookEnabled: true,
+        webhookUrl: "https://hooks.example.com/in",
+        webhookSecretEncrypted: "enc",
+      },
+      workspace: { id: "ws1", slackIntegration: null },
+    });
+
+    await run();
+
+    expect(readDetectorWindowSummary).not.toHaveBeenCalled();
+    expect(sendDigestAlertSlack).not.toHaveBeenCalled();
+    expect(sendDigestAlertEmail).not.toHaveBeenCalled();
+  });
+
   it("passes the generated summary to both channels and writes an AIMessage", async () => {
     readDetectorWindowSummary.mockResolvedValue({
       d1: {

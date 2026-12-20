@@ -118,9 +118,10 @@ function measureLabel(aggregation: string, measure: string): string {
   return `\`${aggregation === measure ? measure : `${aggregation}(${measure})`}\``;
 }
 
-function describeOutcome(params: AlertBlockParams): string {
+export function describeAlertOutcome(params: AlertBlockParams, plainText = false): string {
   const { severity, value, threshold, thresholdOperator, measure, aggregation, window } = params;
-  const label = measureLabel(aggregation, measure);
+  const code = measureLabel(aggregation, measure);
+  const label = plainText ? code.slice(1, -1) : code;
   const thresholdText = formatMeasureValue(measure, aggregation, threshold);
 
   if (severity === "NO_DATA") {
@@ -142,7 +143,7 @@ export function buildAlertBlocks(params: AlertBlockParams): AlertSlackMessage {
   const filters = params.filters ?? [];
 
   const title = `[${severity}] ${name}`;
-  const outcome = describeOutcome(params);
+  const outcome = describeAlertOutcome(params);
   // The rule's conditions ride in the prose: two rules on the same measure that
   // differ only by filter must not read identically, and the link cannot carry
   // every filter the evaluator ran.
