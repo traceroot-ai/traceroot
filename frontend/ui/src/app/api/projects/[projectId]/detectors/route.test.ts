@@ -283,6 +283,7 @@ describe("POST .../detectors — detector_created", () => {
       workspace_id: "ws-1",
       transport: "ui",
       template: "failure",
+      detector_type: "llm",
       detection_source: "system",
       default_model: true,
       prompt_customized: true,
@@ -292,6 +293,21 @@ describe("POST .../detectors — detector_created", () => {
       rca_enabled: true,
       signals_enabled: true,
     });
+  });
+
+  it("reports a rule detector as a rule, with no model source and no prompt", async () => {
+    await POST(makeRequest({ name: "Missing data", template: "missing_data" }), makeParams());
+    expect(captureServerEvent).toHaveBeenCalledWith(
+      "user-1",
+      "detector_created",
+      expect.objectContaining({
+        template: "missing_data",
+        detector_type: "rule",
+        detection_source: "none",
+        default_model: false,
+        prompt_customized: false,
+      }),
+    );
   });
 
   it("reports a BYOK detector and sends any other template as other", async () => {
@@ -358,7 +374,14 @@ describe("POST .../detectors — rule detectors", () => {
       detectionModel: null,
       detectionSource: null,
     });
-    expect(data.ruleConfig.conditions).toHaveLength(2);
+    expect(data.ruleConfig).toEqual({
+      match: "any",
+      spanKinds: ["LLM", "TOOL"],
+      conditions: [
+        { field: "input", op: "is_empty" },
+        { field: "output", op: "is_empty" },
+      ],
+    });
     expect(listWorkspaceModelsMock).not.toHaveBeenCalled();
   });
 

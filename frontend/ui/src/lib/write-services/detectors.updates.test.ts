@@ -479,6 +479,12 @@ describe("updateDetector — rule detectors", () => {
     });
   });
 
+  it("accepts ruleConfig: null on an llm detector, so a read-then-PATCH round trip works", async () => {
+    mockAccess();
+    const r = await runUpdate({ ruleConfig: null, name: "Renamed" });
+    expect(r).toMatchObject({ ok: true });
+  });
+
   it("ignores a type in the patch: the type is fixed at creation", async () => {
     mockAccess();
     const r = await runUpdate({ type: "rule", name: "Renamed" });

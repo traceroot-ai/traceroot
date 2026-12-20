@@ -353,6 +353,32 @@ describe("resourceCardModel", () => {
     });
   });
 
+  it("shows the new rule on an update that sends rule_config alone", () => {
+    const detector = step({
+      toolName: "update_detector",
+      args: {
+        detector_id: "d1",
+        rule_config: { conditions: [{ field: "input", op: "is_empty" }] },
+      },
+      details: created("detector", "d1"),
+    });
+    const body = resourceCardModel(detector)?.body as { prompt: unknown } | undefined;
+    expect(body?.prompt).toEqual({
+      kind: "custom",
+      text: "Flags a span when any of these hold (no model call):\n- input is empty",
+    });
+  });
+
+  it("claims no rule for a rule payload the write would refuse", () => {
+    const detector = step({
+      toolName: "create_detector",
+      args: { name: "Mixed", template: "missing_data", detection_model: "gpt-4o-mini" },
+      details: created("detector", "d1"),
+    });
+    const body = resourceCardModel(detector)?.body as { chips: string[] } | undefined;
+    expect(body?.chips).not.toContain("rule, no model");
+  });
+
   it("chips the detection model and never the enabled flag", () => {
     const detector = step({
       toolName: "create_detector",

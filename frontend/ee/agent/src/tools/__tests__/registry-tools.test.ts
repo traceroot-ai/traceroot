@@ -1254,6 +1254,20 @@ describe("formatters", () => {
     expect(text).not.toContain("Output schema:");
   });
 
+  it("formatDetectorDetail says when a very large rule is cut", () => {
+    const rule = {
+      conditions: [{ field: "status_message", op: "in", value: Array(50).fill("z".repeat(1000)) }],
+    };
+    const text = formatDetectorDetail({
+      detector_id: "d",
+      name: "Big",
+      type: "rule",
+      rule_config: rule,
+    });
+    expect(text).toContain("Rule truncated");
+    expect(text).toContain("Do not update this rule from this copy");
+  });
+
   it("formatDetectorList marks rule detectors", () => {
     const text = formatDetectorList({
       data: [

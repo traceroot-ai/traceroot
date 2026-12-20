@@ -314,6 +314,7 @@ export async function createDetector(input: {
           projectId: input.projectId,
           workspaceId: project.workspaceId,
           template,
+          type: kind.type,
           prompt,
           detectionSource: detectionSource ?? null,
           detectionModel: parsed.data.detectionModel || null,

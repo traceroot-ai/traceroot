@@ -751,15 +751,27 @@ function detectorPrompt(args: Record<string, unknown>): DetectorPrompt | null {
  */
 function detectorRule(args: Record<string, unknown>): RuleConfig | null {
   const template = DETECTOR_TEMPLATES.find((t) => t.id === str(args.template));
-  const isRule = args.type === "rule" || (args.type === undefined && template?.type === "rule");
+  // An update sends rule_config alone (no type, no template): that is a rule too.
+  const isRule =
+    args.type === "rule" ||
+    (args.type === undefined &&
+      ((args.rule_config !== undefined && args.rule_config !== null) || template?.type === "rule"));
   if (!isRule) return null;
+  // The write refuses model-side fields on a rule detector; claim nothing then.
+  const modelSide = ["detection_model", "detection_provider", "detection_source"].some((k) => {
+    const v = args[k];
+    return v !== undefined && v !== null && v !== "";
+  });
+  const schema = args.output_schema;
+  if (modelSide || (Array.isArray(schema) && schema.length > 0)) return null;
   const rule = args.rule_config ?? template?.ruleConfig;
   return validateRuleConfig(rule) === null ? (rule as RuleConfig) : null;
 }
 
 /** A rule in the words the detector's own summaries use, one condition a line. */
 function ruleText(rule: RuleConfig): string {
-  const scope = rule.spanKinds?.length ? ` on ${rule.spanKinds.join(", ")} spans` : "";
+  const kinds = (rule.spanKinds ?? []).map((k) => str(k) ?? "");
+  const scope = kinds.length ? ` on ${kinds.join(", ")} spans` : "";
   const quantifier = rule.match === "all" ? "all" : "any";
   const head = `Flags a span${scope} when ${quantifier} of these hold (no model call):`;
   return [head, ...rule.conditions.map((c) => `- ${describeCondition(c)}`)].join("\n");

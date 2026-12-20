@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   MAX_REPORTED_SPANS,
   MAX_RULE_CONDITIONS,
@@ -191,6 +191,57 @@ describe("evaluateRuleConfig: values stored as JSON text", () => {
     expect(
       holds({ output }, { field: "output", op: "not_contains", value: '"answer": "Your' }),
     ).toBe(false);
+  });
+});
+
+describe("evaluateRuleConfig: review fixes", () => {
+  const holds = (row: Record<string, unknown>, rule: Record<string, unknown>) =>
+    evaluateRuleConfig(jsonl(span(row)), rule).identified;
+
+  it("finds text inside objects in a list", () => {
+    const input = JSON.stringify({ messages: [{ role: "user", content: "hello there" }] });
+    expect(
+      holds(
+        { input },
+        { conditions: [{ field: "input.messages", op: "contains", value: "hello" }] },
+      ),
+    ).toBe(true);
+  });
+
+  it("trims span kinds before matching", () => {
+    const rule = {
+      spanKinds: [" llm "],
+      conditions: [{ field: "output", op: "is_empty" }],
+    };
+    expect(holds({ span_kind: "LLM", output: '""' }, rule)).toBe(true);
+  });
+
+  it("refuses an overlong span kind", () => {
+    expect(
+      validateRuleConfig({ spanKinds: ["x".repeat(65)], conditions: MISSING_DATA.conditions }),
+    ).toMatch(/at most 64 characters/);
+  });
+
+  it("parses each JSON field once per span, however many conditions read it", () => {
+    const parse = vi.spyOn(JSON, "parse");
+    const conditions = Array.from({ length: 10 }, (_, i) => ({
+      field: `metadata.k${i}`,
+      op: "exists",
+    }));
+    evaluateRuleConfig(jsonl(span({ metadata: '{"k0": 1}' })), { conditions });
+    // one parse for the JSONL line, one for metadata
+    expect(parse).toHaveBeenCalledTimes(2);
+    parse.mockRestore();
+  });
+
+  it("bounds a long value in the rendered condition", () => {
+    const long = "y".repeat(900);
+    const result = evaluateRuleConfig(jsonl(span({ status_message: long })), {
+      conditions: [{ field: "status_message", op: "equals", value: long }],
+    });
+    const [rendered] = result.data.matched_spans[0].matched_conditions;
+    expect(rendered.length).toBeLessThan(160);
+    expect(rendered.endsWith("…")).toBe(true);
   });
 });
 

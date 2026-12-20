@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, cleanup, screen, fireEvent } from "@testing-library/react";
 import { DETECTOR_SYSTEM_DEFAULT_MODEL_ID } from "@traceroot/core/llm-providers";
 import type { Detector } from "../hooks/use-detectors";
+import type { RuleConfig } from "@traceroot/core/rule-detector";
 
 const mocks = vi.hoisted(() => ({
   detector: undefined as Detector | undefined,
@@ -124,6 +125,33 @@ describe("DetectorPanel", () => {
     expect(screen.getByDisplayValue("Latency spikes")).toBeDefined();
     expect(promptBox().value).toBe("Find slow spans");
     expect(rcaMode().value).toBe("automatic");
+  });
+
+  it("edits a rule detector's rule instead of a model and prompt", () => {
+    const rule: RuleConfig = { conditions: [{ field: "output", op: "is_empty" }] };
+    mocks.detector = {
+      ...baseDetector,
+      type: "rule",
+      template: "missing_data",
+      prompt: "",
+      detectionModel: null,
+      ruleConfig: rule,
+    };
+    renderPanel();
+    const ruleBox = screen.getByLabelText("Rule") as HTMLTextAreaElement;
+    expect(JSON.parse(ruleBox.value)).toEqual(rule);
+    // ModelSelector is not mounted for a rule detector.
+    expect(mocks.selectorProps).toBeNull();
+
+    fireEvent.change(ruleBox, { target: { value: "{ not json" } });
+    expect(screen.getByRole("alert").textContent).toContain("Rule must be valid JSON");
+    expect(saveButton().disabled).toBe(true);
+
+    const next = { conditions: [{ field: "input", op: "is_empty" }] };
+    fireEvent.change(ruleBox, { target: { value: JSON.stringify(next) } });
+    expect(saveButton().disabled).toBe(false);
+    fireEvent.click(saveButton());
+    expect(mocks.mutate.mock.calls[0][0]).toEqual({ ruleConfig: next });
   });
 
   it("adopts a remote toggle change while preserving an in-progress prompt edit", () => {

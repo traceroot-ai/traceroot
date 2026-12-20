@@ -249,6 +249,7 @@ async function handlePOST(req: NextRequest, { params }: RouteParams) {
     projectId,
     workspaceId,
     template,
+    type: kind.type,
     prompt: resolvedPrompt,
     detectionSource: sourceStr,
     detectionModel: resolvedModel,

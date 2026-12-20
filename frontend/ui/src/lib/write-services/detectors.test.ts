@@ -781,6 +781,7 @@ describe("createDetector — detector_created", () => {
       workspace_id: "w1",
       transport: "agent",
       template: "hallucination",
+      detector_type: "llm",
       detection_source: "system",
       default_model: true,
       prompt_customized: false,

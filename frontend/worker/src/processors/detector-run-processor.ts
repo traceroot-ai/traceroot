@@ -406,14 +406,16 @@ async function runRuleDetector(params: {
   const result = run.value;
   if (result.error) {
     console.error(
-      `[Detector] Rule detector ${detector.name} (${detector.id}) on trace ${traceId}: ${result.error}`,
+      `[Detector] Rule detector ${detector.id} on trace ${traceId}: ${JSON.stringify(result.error)}`,
     );
     return failedOrDone("failed");
   }
   if (!result.identified) return failedOrDone("completed");
 
+  // The summary carries span names from ingested data: JSON-encode it so a
+  // name with a newline cannot forge a log line.
   console.log(
-    `[Detector] Rule detector ${detector.name} triggered on trace ${traceId}: ${result.summary.slice(0, 80)}`,
+    `[Detector] Rule detector ${detector.id} triggered on trace ${traceId}: ${JSON.stringify(result.summary.slice(0, 80))}`,
   );
   return {
     triggered: {

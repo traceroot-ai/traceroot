@@ -137,6 +137,9 @@ export function formatDetectorList(data: unknown): string {
   return `Found ${detectors.length} detectors${totalInfo}:\n${lines.join("\n")}`;
 }
 
+/** The longest rule JSON shown to the model in one detector detail. */
+const MAX_RULE_CHARS = 20_000;
+
 /** Render one detector's full configuration for the model. */
 export function formatDetectorDetail(data: unknown): string {
   const d = (data ?? {}) as any;
@@ -167,9 +170,23 @@ export function formatDetectorDetail(data: unknown): string {
 
   if (isRule) {
     // update_detector replaces the whole rule, so the agent needs all of it to
-    // edit one condition; 20 conditions of short values fit well within this.
-    const rule = d.rule_config != null ? truncate(JSON.stringify(d.rule_config), 4000) : "(none)";
-    return [...header, "", `Rule: ${rule}`, `Trigger conditions: ${trigger}`].join("\n");
+    // edit one condition. A valid rule can still be ~1 MB (20 conditions of
+    // 50 long list values), so a cap stays; when it bites the model is told the
+    // rule is partial, so it never writes the cut copy back as the whole rule.
+    const json = d.rule_config != null ? JSON.stringify(d.rule_config) : null;
+    const lines = [
+      ...header,
+      "",
+      `Rule: ${json === null ? "(none)" : truncate(json, MAX_RULE_CHARS)}`,
+    ];
+    if (json !== null && json.length > MAX_RULE_CHARS) {
+      lines.push(
+        `(Rule truncated: it is ${json.length} characters and only the first ${MAX_RULE_CHARS} are shown. ` +
+          "Do not update this rule from this copy; ask the user to edit it in the detector page.)",
+      );
+    }
+    lines.push(`Trigger conditions: ${trigger}`);
+    return lines.join("\n");
   }
 
   return [

@@ -87,6 +87,9 @@ export const MAX_RULE_LIST_VALUES = 50;
 export const MAX_RULE_SPAN_KINDS = 20;
 const MAX_PATH_DEPTH = 8;
 const MAX_STRING_VALUE_LENGTH = 1000;
+const MAX_SPAN_KIND_LENGTH = 64;
+/** A condition's value as shown in summaries and run data; the rule keeps it whole. */
+const MAX_RENDERED_VALUE_LENGTH = 120;
 
 /**
  * Path segments that would reach the prototype chain rather than the data. A
@@ -200,9 +203,12 @@ export function validateRuleConfig(value: unknown): string | null {
       !Array.isArray(spanKinds) ||
       spanKinds.length === 0 ||
       spanKinds.length > MAX_RULE_SPAN_KINDS ||
-      !spanKinds.every((k) => typeof k === "string" && k.trim().length > 0)
+      !spanKinds.every(
+        (k) =>
+          typeof k === "string" && k.trim().length > 0 && k.trim().length <= MAX_SPAN_KIND_LENGTH,
+      )
     ) {
-      return `ruleConfig.spanKinds must be a list of 1 to ${MAX_RULE_SPAN_KINDS} span kinds`;
+      return `ruleConfig.spanKinds must be a list of 1 to ${MAX_RULE_SPAN_KINDS} span kinds of at most ${MAX_SPAN_KIND_LENGTH} characters`;
     }
   }
   return null;
@@ -224,13 +230,20 @@ function parseJsonText(value: unknown): unknown {
   }
 }
 
+/**
+ * input/output/metadata parsed once per span, however many conditions read
+ * them: a rule may have 20 conditions over a large payload.
+ */
+type ParsedFields = Map<string, unknown>;
+
 /** The value a field names on a span; undefined when the path does not exist. */
-function resolveField(span: SpanRow, field: string): unknown {
+function resolveField(span: SpanRow, field: string, parsed: ParsedFields): unknown {
   const [root, ...rest] = field.split(".");
   if (!Object.hasOwn(span, root)) return undefined;
   const raw = span[root];
   if (!JSON_FIELDS.has(root)) return raw;
-  let current = parseJsonText(raw);
+  if (!parsed.has(root)) parsed.set(root, parseJsonText(raw));
+  let current = parsed.get(root);
   for (const segment of rest) {
     if (Array.isArray(current) && /^\d+$/.test(segment)) {
       current = current[Number(segment)];
@@ -278,10 +291,14 @@ function scalarEquals(actual: unknown, expected: unknown): boolean {
 
 function containsValue(actual: unknown, needle: string): boolean {
   if (typeof actual === "string") return actual.includes(needle);
+  // Items are searched like the value itself, so text inside a message
+  // object in a list (input.messages) is found.
   if (Array.isArray(actual)) {
-    return actual.some(
-      (item) => item === needle || (typeof item === "string" && item.includes(needle)),
-    );
+    return actual.some((item) => {
+      if (typeof item === "string") return item.includes(needle);
+      if (item !== null && typeof item === "object") return JSON.stringify(item).includes(needle);
+      return String(item).includes(needle);
+    });
   }
   if (isPlainObject(actual)) return JSON.stringify(actual).includes(needle);
   if (typeof actual === "number" || typeof actual === "boolean") {
@@ -304,8 +321,8 @@ function fieldContains(span: SpanRow, field: string, actual: unknown, needle: st
   return false;
 }
 
-function conditionHolds(span: SpanRow, cond: RuleCondition): boolean {
-  const actual = resolveField(span, cond.field);
+function conditionHolds(span: SpanRow, cond: RuleCondition, parsed: ParsedFields): boolean {
+  const actual = resolveField(span, cond.field, parsed);
   switch (cond.op) {
     case "is_empty":
       return isEmptyValue(actual);
@@ -362,9 +379,14 @@ export function describeCondition(cond: RuleCondition): string {
     greater_than: ">",
     less_than: "<",
   };
-  return VALUELESS_OPS.has(cond.op)
-    ? `${cond.field} ${label[cond.op]}`
-    : `${cond.field} ${label[cond.op]} ${JSON.stringify(cond.value)}`;
+  if (VALUELESS_OPS.has(cond.op)) return `${cond.field} ${label[cond.op]}`;
+  // Bounded: this text is repeated per matched span in the summary and run data.
+  const value = JSON.stringify(cond.value);
+  const shown =
+    value.length > MAX_RENDERED_VALUE_LENGTH
+      ? `${value.slice(0, MAX_RENDERED_VALUE_LENGTH)}…`
+      : value;
+  return `${cond.field} ${label[cond.op]} ${shown}`;
 }
 
 /** Matched spans listed on a finding; the count covers the rest. */
@@ -433,7 +455,7 @@ export function evaluateRuleConfig(spansJsonl: string, config: unknown): RuleEva
   }
   const rule = config as RuleConfig;
   const match = rule.match ?? "any";
-  const kinds = rule.spanKinds ? new Set(rule.spanKinds.map((k) => k.toUpperCase())) : null;
+  const kinds = rule.spanKinds ? new Set(rule.spanKinds.map((k) => k.trim().toUpperCase())) : null;
 
   const { spans, unreadable } = readSpans(spansJsonl);
   let checked = 0;
@@ -442,7 +464,8 @@ export function evaluateRuleConfig(spansJsonl: string, config: unknown): RuleEva
   for (const span of spans) {
     if (kinds && !kinds.has(String(span.span_kind ?? "").toUpperCase())) continue;
     checked++;
-    const holding = rule.conditions.filter((c) => conditionHolds(span, c));
+    const parsed: ParsedFields = new Map();
+    const holding = rule.conditions.filter((c) => conditionHolds(span, c, parsed));
     const hit = match === "all" ? holding.length === rule.conditions.length : holding.length > 0;
     if (!hit) continue;
     matchedCount++;

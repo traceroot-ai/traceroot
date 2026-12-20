@@ -102,7 +102,8 @@ export function detectorPatchTypeProblem(
   },
 ): string | null {
   if (storedType !== "rule") {
-    return patch.ruleConfig === undefined ? null : "ruleConfig applies only to a rule detector";
+    // null reads as unset, as on create, so a read-then-PATCH round trip works.
+    return isSet(patch.ruleConfig) ? "ruleConfig applies only to a rule detector" : null;
   }
   if (patch.ruleConfig !== undefined) {
     const problem = validateRuleConfig(patch.ruleConfig);
