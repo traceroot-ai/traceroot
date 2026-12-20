@@ -1,6 +1,7 @@
 ---
-title: Read-only SQL
-description: Query your project's spans and traces from the CLI or public API
+title: Query AI Agent Traces with Read-Only SQL (CLI/API)
+sidebarTitle: Read-only SQL
+description: "Run read-only ClickHouse SQL over your project's traces and spans, including latency, token cost and error status, from the traceroot CLI or REST API."
 ---
 
 traceroot's SQL gateway runs analytical queries against your project's trace data. It is read-only and project-scoped: the project is resolved during authentication, and SQL text and parameters cannot override it.
@@ -186,4 +187,4 @@ traceroot Cloud also applies a per-project SQL request rate:
 | Pro | 120 |
 | Enterprise | 120 |
 
-SQL rate limiting is disabled on self-hosted deployments where billing is disabled.
+On self-hosted deployments, turning off billing disables the per-minute SQL request limit. The concurrent query limits still apply.

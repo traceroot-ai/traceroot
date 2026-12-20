@@ -1,6 +1,7 @@
 ---
-title: Cost Tracking
-description: Automatic token counting and cost calculation for LLM calls
+title: "LLM Token & Cost Tracking (Python & TypeScript)"
+sidebarTitle: Cost Tracking
+description: "Track LLM token usage, cache tokens and USD cost in Python and TypeScript, priced for OpenAI, Anthropic and Gemini models or reported by you."
 ---
 
 traceroot captures token usage from instrumented LLM calls. It calculates cost when the reported model ID matches an entry in traceroot's pricing table, regardless of which integration emitted the span, or uses the cost you [report directly](#report-cost-directly).
@@ -22,6 +23,7 @@ traceroot captures token usage from instrumented LLM calls. It calculates cost w
         model="gpt-4o",
         messages=[{"role": "user", "content": "Hello"}],
     )
+    traceroot.flush()
     ```
     {/* [end:snippet:tracing-cost-tracking-python] */}
   </Tab>
@@ -39,6 +41,7 @@ traceroot captures token usage from instrumented LLM calls. It calculates cost w
       model: 'gpt-4o',
       messages: [{ role: 'user', content: 'Hello' }],
     });
+    await TraceRoot.shutdown();
     ```
     {/* [end:snippet:tracing-cost-tracking-typescript] */}
   </Tab>
@@ -49,7 +52,7 @@ traceroot captures token usage from instrumented LLM calls. It calculates cost w
 1. **Auto-instrumentation** — traceroot integrations capture token usage from the provider response automatically.
 2. **Fallback estimation** — When token counts aren't in the response, traceroot estimates using tiktoken.
 3. **Model matching** — The reported model ID is matched against traceroot's pricing table, including supported provider-prefixed and hosted aliases.
-4. **Cost calculation** — When a match exists, token counts are multiplied by that entry's prices. An unmatched model still records tokens but has no calculated cost unless you [report one](#report-cost-directly).
+4. **Cost calculation** — When a match exists, token counts are multiplied by that entry's prices. A prompt over the entry's long-context threshold uses the long-context rates for the whole request. A Bedrock regional id (`us.`, `eu.`, `apac.`, `jp.`, `au.`, `ca.`, or `in.`) is 10 percent over the global card for Claude 4.5 or later and for the GPT and Grok models traceroot prices by region. An unmatched model still records tokens but has no calculated cost unless you [report one](#report-cost-directly).
 5. **Reported cost** — If the span carries a cost you reported, it is stored in place of the calculated cost from step 4. Tokens are unchanged.
 
 ## Pricing coverage
@@ -295,3 +298,8 @@ Some providers bill in credits, and a credit's dollar price depends on your plan
 #### Time used
 
 Some tools bill by time, such as a remote browser billed per minute or per hour. Time the session and multiply by your rate, and report it in a `finally` block so a failed session is still billed. This is an estimate: the provider bills from its own usage records, which can run a little longer. [TinyFish](/integrations/tinyfish) and [Notte](/integrations/notte) browser sessions both work this way.
+
+## Related guides
+
+- [traceroot pricing](https://traceroot.ai/pricing)
+- [LLM observability pricing in 2026](https://traceroot.ai/blog/llm-observability-pricing)

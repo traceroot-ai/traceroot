@@ -19,7 +19,7 @@ import respx
 from fastapi.testclient import TestClient
 
 from rest.main import app
-from rest.routers.public import deps
+from rest.routers.public import deps, key_scope
 from rest.routers.public.deps import AuthResult, authenticate_api_key
 from shared.config import settings
 
@@ -361,7 +361,7 @@ def test_the_refusal_names_the_scope_and_is_the_detail_shape(ingest_client):
         "/api/v1/public/api-keys", headers={"Authorization": "Bearer tr-caller"}
     )
 
-    assert response.json() == {"detail": deps.INSUFFICIENT_SCOPE_DETAIL}
+    assert response.json() == {"detail": key_scope.INSUFFICIENT_SCOPE_DETAIL}
 
 
 @respx.mock

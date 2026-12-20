@@ -4554,6 +4554,87 @@
         "title": "PublicFindingListResponse",
         "type": "object"
       },
+      "PublicLabel": {
+        "description": "One label assignment. ``span_id`` is null for a trace label.",
+        "properties": {
+          "create_time": {
+            "format": "date-time",
+            "title": "Create Time",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "source": {
+            "description": "`human` for a label a project member applied in TraceRoot, `sdk` for one sent with a project API key.",
+            "enum": [
+              "human",
+              "sdk"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "span_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Span Id"
+          },
+          "trace_id": {
+            "title": "Trace Id",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "trace_id",
+          "span_id",
+          "value",
+          "source",
+          "create_time"
+        ],
+        "title": "PublicLabel",
+        "type": "object"
+      },
+      "PublicLabelListResponse": {
+        "description": "A keyset page of label assignments ordered by ``(create_time, id)``.",
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/PublicLabel"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "data",
+          "next_cursor"
+        ],
+        "title": "PublicLabelListResponse",
+        "type": "object"
+      },
       "PublicLoopListResponse": {
         "description": "Paginated list of the project's Loops (oldest first).",
         "properties": {
@@ -8523,6 +8604,7 @@
           },
           "key_scope": {
             "enum": [
+              "read",
               "ingest",
               "admin"
             ],
@@ -13299,6 +13381,208 @@
       }
     },
     "/api/v1/public/labels": {
+      "get": {
+        "description": "List the project's label assignments, oldest applied first.\n\nKeep reading until `next_cursor` is null. Pages may contain fewer than `limit`\nitems while `next_cursor` is set when traces are skipped (evaluations, out of\nretention, or deleted). Labels from the last 30 seconds are held back; poll with\nan overlapping `created_after` and dedupe on `id`.\nRemoved labels do not appear in the feed.",
+        "operationId": "list_labels",
+        "parameters": [
+          {
+            "description": "Only labels on these traces (repeatable, at most 100).",
+            "in": "query",
+            "name": "trace_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "maxLength": 128,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "maxItems": 100,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only labels on these traces (repeatable, at most 100).",
+              "title": "Trace Id"
+            }
+          },
+          {
+            "description": "Only labels applied at or after this time (ISO 8601, inclusive; UTC when no offset is given).",
+            "in": "query",
+            "name": "created_after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only labels applied at or after this time (ISO 8601, inclusive; UTC when no offset is given).",
+              "title": "Created After"
+            }
+          },
+          {
+            "description": "Only labels applied before this time (ISO 8601, exclusive; UTC when no offset is given).",
+            "in": "query",
+            "name": "created_before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only labels applied before this time (ISO 8601, exclusive; UTC when no offset is given).",
+              "title": "Created Before"
+            }
+          },
+          {
+            "description": "Only labels with exactly this name.",
+            "in": "query",
+            "name": "value",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "minLength": 1,
+                  "pattern": "^\\S(?:.*\\S)?$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only labels with exactly this name.",
+              "title": "Value"
+            }
+          },
+          {
+            "description": "Most labels to return in one page.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "Most labels to return in one page.",
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The next_cursor of the previous page. Send the same filters with it.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The next_cursor of the previous page. Send the same filters with it.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicLabelListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication failed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication service unavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List label assignments",
+        "tags": [
+          "Labels"
+        ],
+        "x-mint": {
+          "content": "Keep reading until `next_cursor` is null; a page can be short or empty before then. Labels from the last 30 seconds wait for a later read. To follow new labels, poll with `created_after` a little before the newest `create_time` you have and dedupe on `id`. Removed labels do not appear.",
+          "metadata": {
+            "description": "Read the label assignments in a traceroot project as a feed ordered by when each label was applied, with filters for trace, label name and time."
+          }
+        },
+        "x-tool": {
+          "description": "List the project's label assignments (id, trace_id, span_id or null for a whole-trace label, label value, source human or sdk, create_time), oldest applied first. Filter by trace_id (repeatable, up to 100), value (exact label name) and created_after / created_before (when the label was applied, not when the trace ran). Pass next_cursor back as cursor with the same filters and keep going until it is null; a page can be short or empty before the end. Labels on evaluation traces, on traces outside retention and on deleted traces are left out. Labels from the last 30 seconds appear on a later read.",
+          "enabled": true,
+          "name": "list_labels"
+        }
+      },
       "post": {
         "description": "Apply a project label to a production trace or one of its spans.\n\nUse a project API key and the same idempotency key on retry. Retrying the\nsame trace, span, author and value returns the original assignment ID.",
         "operationId": "write_label",
@@ -14845,7 +15129,8 @@
         "x-mint": {
           "content": "Use a user credential. Each project includes its owning workspace.",
           "metadata": {
-            "description": "List the traceroot projects the signed-in user can access across all workspaces, to find the project id that project-scoped requests need."
+            "description": "List the traceroot projects the signed-in user can access across all workspaces, to find the project id that project-scoped requests need.",
+            "noindex": true
           }
         },
         "x-tool": {
@@ -14951,7 +15236,8 @@
         "x-mint": {
           "content": "Use a user credential with the `MEMBER` role or higher in the workspace.",
           "metadata": {
-            "description": "Create a project in a traceroot workspace you can write to. The call is idempotent on the project name within the workspace."
+            "description": "Create a project in a traceroot workspace you can write to. The call is idempotent on the project name within the workspace.",
+            "noindex": true
           }
         },
         "x-tool": {
@@ -15081,7 +15367,8 @@
         "x-mint": {
           "content": "Use a user credential with the `ADMIN` role in the workspace.",
           "metadata": {
-            "description": "Delete a traceroot project. It disappears from lists and reads and its access keys stop working, while its data stays for the retention window."
+            "description": "Delete a traceroot project. It disappears from lists and reads and its access keys stop working, while its data stays for the retention window.",
+            "noindex": true
           }
         },
         "x-tool": {
@@ -15213,7 +15500,8 @@
         "x-mint": {
           "content": "Use a user credential with the `ADMIN` role in the workspace.",
           "metadata": {
-            "description": "Edit a traceroot project's name or trace retention period. Setting the retention to null returns it to the default for your plan."
+            "description": "Edit a traceroot project's name or trace retention period. Setting the retention to null returns it to the default for your plan.",
+            "noindex": true
           }
         },
         "x-tool": {
@@ -16220,7 +16508,7 @@
     },
     "/api/v1/public/trace-deletions": {
       "post": {
-        "description": "Request the deletion of one user's trace data in this project. Needs an `admin` API key.\n\nThe request covers only the user's traces stored when it is made, including any that are\nrewritten later, with their spans, detector runs and findings, signal assignments, RCAs,\nsignal hits and labels. It also deletes the agent traces of the detectors and RCAs that\nran on those traces, and of the follow-up turns in those RCAs' chat sessions. The turns\nthemselves stay, with their text blanked.\n\nNothing is deleted until the traces have had nothing written to them for 6 hours and no\ndetector or RCA work on them is pending. Usage that was already counted stays counted by\nthe hour: a period that starts and ends on the hour, after the last write to these traces,\nreads the same as before, and any other period can read lower afterwards. Two rare cases\ncan read higher: data sent for these traces after deletion starts, and a trace id that\nanother project in the workspace also stores.\n\nThe request leaves this data in place:\n\n- Raw ingest batches. By default, batches under `events/ingest/` expire after 7 days and\n  failed ones under `events/failed/` after 30. Batches that older versions stored under\n  `events/otel/` are kept.\n- Attachments.\n- `spans_old`.\n- Signal titles, criteria and anchor text taken from the user's hits.\n- Dataset test cases copied from the user's traces.\n- Chat sessions, Loop runs and memories, and their agent traces.\n- The digest's agent trace.\n- SDK label receipts.\n\nIf a request for the same user is already open, the response is that request. Traces\nsent after a request is made are not covered by it. Once it is done, make a new request\nfor them.\n\nOnly a hash of the user id is kept, and it is cleared once the request is done.\n\nThe response is `202 Accepted`. Poll `GET /api/v1/public/trace-deletions/{id}` for progress.",
+        "description": "Request the deletion of one user's trace data in this project. Needs an `admin` API key.\n\nThe request covers only the user's traces stored when it is made, including any that are\nrewritten later, with their spans, detector runs and findings, signal assignments, RCAs,\nsignal hits and labels. It also deletes the agent traces of the detectors and RCAs that\nran on those traces, and of the follow-up turns in those RCAs' chat sessions. The turns\nthemselves stay, with their text blanked.\n\nNothing is deleted until the traces have had nothing written to them for 6 hours and no\ndetector or RCA work on them is pending. Usage that was already counted stays counted by\nthe hour: a period that starts and ends on the hour, after the last write to these traces,\nreads the same as before, and any other period can read lower afterwards. Two rare cases\ncan read higher: data sent for these traces after deletion starts, and a trace id that\nanother project in the workspace also stores.\n\nThe request leaves this data in place:\n\n- Raw ingest batches. By default, batches under `events/ingest/` expire after 7 days and\n  failed ones under `events/failed/` after 30. Batches that older versions stored under\n  `events/otel/` are kept.\n- Attachments.\n- `spans_old`.\n- `usage_log`, which keeps each span's project, source, trace id and span id for about\n  62 days (it expires a whole UTC day at a time), with no user id or content, so that usage\n  already counted stays counted.\n- Signal titles, criteria and anchor text taken from the user's hits.\n- Dataset test cases copied from the user's traces.\n- Chat sessions, Loop runs and memories, and their agent traces.\n- The digest's agent trace.\n- SDK label receipts.\n\nIf a request for the same user is already open, the response is that request. Traces\nsent after a request is made are not covered by it. Once it is done, make a new request\nfor them.\n\nOnly a hash of the user id is kept, and it is cleared once the request is done.\n\nThe response is `202 Accepted`. Poll `GET /api/v1/public/trace-deletions/{id}` for progress.",
         "operationId": "request_trace_deletion",
         "requestBody": {
           "content": {
@@ -17662,7 +17950,8 @@
         ],
         "x-mint": {
           "metadata": {
-            "description": "Check which traceroot project and workspace an API key belongs to. Useful for confirming that a credential is valid and correctly scoped."
+            "description": "Check which traceroot project and workspace an API key belongs to. Useful for confirming that a credential is valid and correctly scoped.",
+            "noindex": true
           }
         },
         "x-tool": {
@@ -18480,7 +18769,8 @@
         "x-mint": {
           "content": "Use a user credential. This request does not take a project ID.",
           "metadata": {
-            "description": "List the traceroot workspaces the signed-in user belongs to. Use it with the project list to find the project a later request should target."
+            "description": "List the traceroot workspaces the signed-in user belongs to. Use it with the project list to find the project a later request should target.",
+            "noindex": true
           }
         },
         "x-tool": {
@@ -18595,7 +18885,8 @@
         ],
         "x-mint": {
           "metadata": {
-            "description": "Create a traceroot workspace that you administer. Creating one with a name you already administer returns the existing workspace."
+            "description": "Create a traceroot workspace that you administer. Creating one with a name you already administer returns the existing workspace.",
+            "noindex": true
           }
         },
         "x-tool": {
@@ -18743,7 +19034,8 @@
         "x-mint": {
           "content": "Use a user credential with the `ADMIN` role in the workspace.\n\nSend the workspace's current name to confirm deletion. You cannot delete your only workspace.",
           "metadata": {
-            "description": "Permanently delete a traceroot workspace and everything in it, including projects, access keys, memberships, and invites. Requires the ADMIN role."
+            "description": "Permanently delete a traceroot workspace and everything in it, including projects, access keys, memberships, and invites. Requires the ADMIN role.",
+            "noindex": true
           }
         },
         "x-tool": {
@@ -18875,7 +19167,8 @@
         "x-mint": {
           "content": "Use a user credential with the `ADMIN` role in the workspace.\n\nA name that matches another workspace you administer returns 409. A workspace outside your memberships returns 403.",
           "metadata": {
-            "description": "Rename a traceroot workspace that you administer. Requires the ADMIN role, and the new name cannot match another workspace you administer."
+            "description": "Rename a traceroot workspace that you administer. Requires the ADMIN role, and the new name cannot match another workspace you administer.",
+            "noindex": true
           }
         },
         "x-tool": {

@@ -44,7 +44,7 @@ const DENIED_WORKSPACE_TABS: WorkspaceSettingsTab[] = [
   "integrations",
   "billing",
 ];
-const DENIED_PROJECT_TABS: ProjectSettingsTab[] = ["accessKeys", "detectors"];
+const DENIED_PROJECT_TABS: ProjectSettingsTab[] = ["accessKeys", "detectors", "notifications"];
 
 afterEach(() => {
   cleanup();
@@ -90,7 +90,10 @@ describe("settings access", () => {
       for (const tab of ["general", ...DENIED_PROJECT_TABS] as ProjectSettingsTab[]) {
         expect(projectSettingsAccess(tab, ws)).toMatchObject({
           mode:
-            tab === "detectors" && (!("role" in ws) || ws.role !== "ADMIN") ? "read-only" : "full",
+            (tab === "detectors" || tab === "notifications") &&
+            (!("role" in ws) || ws.role !== "ADMIN")
+              ? "read-only"
+              : "full",
         });
       }
     }
@@ -217,6 +220,13 @@ describe("detector settings access", () => {
     renderProjectPage("detectors");
     expect(screen.getByRole("button", { name: "Save" }).matches(":disabled")).toBe(false);
     expect(screen.queryByText(/only workspace admins/i)).toBeNull();
+  });
+
+  it("makes notification settings read-only for a member", () => {
+    expect(projectSettingsAccess("notifications", { is_demo: false, role: "MEMBER" })).toEqual({
+      mode: "read-only",
+      message: "Only workspace admins can change these settings.",
+    });
   });
 
   it("waits for membership before displaying detector settings", () => {

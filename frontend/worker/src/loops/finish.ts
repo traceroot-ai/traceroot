@@ -29,7 +29,7 @@ export interface LoopRunFinish {
   metadata?: Record<string, unknown>;
 }
 
-interface FinishTarget {
+export interface FinishTarget {
   id: string;
   loopId: string;
   trigger: string;
@@ -43,6 +43,9 @@ interface FinishTarget {
   metadata?: Prisma.JsonValue | null;
 }
 
+/** Checked first in the finish's transaction; false leaves the run as it is. */
+export type FinishGuard = (tx: Prisma.TransactionClient) => Promise<boolean>;
+
 /**
  * Finish a run once: the update only lands while the run is still this try's
  * (it has `fromStatus` and was not reclaimed since), so a reclaim and a late
@@ -52,6 +55,7 @@ export async function finishLoopRun(
   run: FinishTarget,
   finish: LoopRunFinish,
   now: Date = new Date(),
+  guard?: FinishGuard,
 ): Promise<boolean> {
   const metadata =
     finish.metadata === undefined
@@ -61,6 +65,7 @@ export async function finishLoopRun(
           ...finish.metadata,
         } as Prisma.InputJsonObject);
   return prisma.$transaction(async (tx) => {
+    if (guard && !(await guard(tx))) return false;
     const written = await tx.loopRun.updateMany({
       where: { id: run.id, status: run.fromStatus, attempts: run.attempts },
       data: {

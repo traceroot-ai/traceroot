@@ -65,7 +65,7 @@ def test_whoami_publishes_the_key_scope_field():
     model = schema["components"]["schemas"]["WhoamiResponse"]
     scope = model["properties"]["key_scope"]
     assert scope["type"] == "string"
-    assert scope["enum"] == ["ingest", "admin"]
+    assert scope["enum"] == ["read", "ingest", "admin"]
     assert "key_scope" in model["required"]
     # Alongside the identity fields it belongs with, not in place of them.
     for field in ("key_name", "key_hint"):
@@ -529,7 +529,7 @@ EXPECTED_OPERATION_IDS = {
     "/api/v1/public/sessions": {"get": "list_sessions"},
     "/api/v1/public/sessions/{session_id}": {"get": "get_session"},
     "/api/v1/public/traces": {"get": "list_traces", "post": "ingest_traces"},
-    "/api/v1/public/labels": {"post": "write_label"},
+    "/api/v1/public/labels": {"get": "list_labels", "post": "write_label"},
     "/api/v1/public/trace-deletions": {"post": "request_trace_deletion"},
     "/api/v1/public/trace-deletions/{deletion_id}": {"get": "get_trace_deletion"},
     "/api/v1/public/traces/filter-values/{field}": {"get": "list_trace_filter_values"},
@@ -611,6 +611,7 @@ def test_x_tool_enabled_set_and_shape():
         "export_trace",
         "list_sessions",
         "get_session",
+        "list_labels",
         "list_detectors",
         "get_detector",
         "list_findings",
@@ -1466,6 +1467,32 @@ def test_reference_pages_have_short_summaries_and_keep_usage_notes():
     delete_note = operations["delete_workspace"]["x-mint"]["content"]
     assert "current name" in delete_note
     assert "only workspace" in delete_note
+
+
+def test_only_account_administration_pages_are_noindexed():
+    """Account, workspace, project and identity pages carry `noindex`; every page
+    about a project's data stays indexable."""
+    docs = build_docs_schema(_schema())
+    noindexed = {
+        op["operationId"]
+        for op in _public_operations(docs)
+        if "noindex" in op["x-mint"]["metadata"]
+    }
+    assert noindexed == {
+        "whoami",
+        "list_workspaces",
+        "create_workspace",
+        "update_workspace",
+        "delete_workspace",
+        "list_projects",
+        "create_project",
+        "update_project",
+        "delete_project",
+    }
+    for op in _public_operations(docs):
+        if op["operationId"] in noindexed:
+            assert op["x-mint"]["metadata"]["noindex"] is True
+    assert not any("noindex" in json.dumps(op) for op in _public_operations(_schema()))
 
 
 def test_docs_copy_labels_the_sdk_driven_operations():
