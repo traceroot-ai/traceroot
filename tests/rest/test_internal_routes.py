@@ -18,6 +18,10 @@ INTERNAL_PREFIX = "/api/v1/internal/"
 EXPECTED_ROUTES = {
     ("GET", "/api/v1/internal/usage/total"),
     ("GET", "/api/v1/internal/usage/details"),
+    # The usage log (append-only): new traces and spans per window, for billing,
+    # and how many of them came back after the 24 h lookback.
+    ("GET", "/api/v1/internal/usage/log"),
+    ("GET", "/api/v1/internal/usage/log/repeats"),
     ("POST", "/api/v1/internal/detector-runs"),
     ("POST", "/api/v1/internal/detector-findings"),
     ("GET", "/api/v1/internal/detector-runs"),
@@ -29,6 +33,8 @@ EXPECTED_ROUTES = {
     ("GET", "/api/v1/internal/trace-counts"),
     ("POST", "/api/v1/internal/traces"),
     ("POST", "/api/v1/internal/traces/agent"),
+    ("GET", "/api/v1/internal/label-target"),
+    ("POST", "/api/v1/internal/rate-limit"),
     # Alerts (#1889): the worker asks REST to evaluate a rule's measure over a window.
     ("POST", "/api/v1/internal/alert-evaluate"),
     # Dashboard mirror for the agent (be0f0f29): read-only listing and detail,
@@ -51,6 +57,9 @@ EXPECTED_ROUTES = {
     ("GET", "/api/v1/internal/projects/{project_id}/datasets/{dataset_id}"),
     ("GET", "/api/v1/internal/projects/{project_id}/datasets/{dataset_id}/versions"),
     ("GET", "/api/v1/internal/projects/{project_id}/dataset-versions/{version_id}"),
+    # SQL mirror for the Loop agent, mounted from routers/project_sql.py.
+    ("POST", "/api/v1/internal/projects/{project_id}/sql"),
+    ("GET", "/api/v1/internal/projects/{project_id}/sql/schema"),
     # Signal assignment (ee/signals): the worker reads waiting hits and writes
     # the ClickHouse copy of assignments, and checks a trace's hits are settled
     # before its RCA.
@@ -60,6 +69,10 @@ EXPECTED_ROUTES = {
     ("POST", "/api/v1/internal/signals/unsettled-runs"),
     # When a project first received a trace, for the web app's first-trace time.
     ("GET", "/api/v1/internal/projects/{project_id}/first-trace"),
+    # The detector service's daily sweep of trace data past each project's TTL.
+    ("POST", "/api/v1/internal/trace-ttl/sweep"),
+    # The detector service's five-minute tick that moves trace deletion requests forward.
+    ("POST", "/api/v1/internal/trace-deletions/tick"),
 }
 
 

@@ -5,6 +5,8 @@ export interface ExecResult {
   stdout: string;
   stderr: string;
   code: number;
+  /** The provider removed the beginning of this command's output. */
+  truncatedHead?: boolean;
 }
 
 /**
@@ -26,8 +28,7 @@ export interface ExecOptions {
  * Mom's base interface: exec() + getWorkspacePath()
  * Our extensions: init(), destroy(), writeFile(), readFile(), isReady()
  * Reason: host-side tools (list_traces, download_traces) run on the host
- * and need to write files into the sandbox via writeFile(), while the
- * sandbox itself has no network access.
+ * and need to write files into the sandbox via writeFile().
  */
 export interface Executor {
   /** Initialize the sandbox/container. Called lazily on first tool use. */

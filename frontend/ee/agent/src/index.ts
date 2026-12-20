@@ -1,3 +1,4 @@
+import { startLoopConsumer } from "./loop-consumer.js";
 import { randomUUID } from "crypto";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
@@ -13,7 +14,6 @@ import {
   updateSessionTitle,
   executionBelongsToProject,
   projectWorkspaceId,
-  type TurnAttribution,
 } from "./session.js";
 import {
   getOrCreateAgent,
@@ -34,11 +34,14 @@ import {
   turnTraceId,
   ROOT_SPAN_NAME,
   type AgentTraceMeta,
-  type AgentTraceKind,
 } from "./self-trace.js";
+import { messageTurnAttribution, TRACE_KIND } from "./turn-attribution.js";
+import { loopRunRoute } from "./loop-run-route.js";
 import { getSystemPrompt } from "./prompts/system.js";
 import { createExecutor, sandboxProvider } from "./executors/index.js";
 import { reclaimOrphanedSandboxes } from "./executors/docker.js";
+import { closeDaytonaV2Client } from "./executors/daytona-v2.js";
+import { createCleanup } from "./cleanup.js";
 import {
   SandboxRegistry,
   idleTtlMsFromEnv,
@@ -51,11 +54,14 @@ import {
   markSessionDeleted,
 } from "./executors/deleted-session-fence.js";
 import { createTools } from "./tools/index.js";
+import { closeCloneWorkers } from "./tools/isolated-clone.js";
 import {
   closePreviousListener,
   registerSignalHandlers,
   rememberExecutors,
+  rememberCleanup,
   rememberListener,
+  rememberLoopConsumer,
 } from "./hot-reload.js";
 import { parseQueryWindow } from "./tools/query-window.js";
 import type { Agent } from "@earendil-works/pi-agent-core";
@@ -82,13 +88,6 @@ const sessionExecutors = new SandboxRegistry({
     fenceExecutorToSession(createExecutor({ sessionId, ownerId: INSTANCE_ID }), sessionId),
   idleTtlMs: idleTtlMsFromEnv(),
 });
-
-/** The self-trace kind of a turn is its attribution's turn kind (the three this route produces). */
-const TRACE_KIND: Record<"rca_execution" | "rca_followup" | "chat", AgentTraceKind> = {
-  rca_execution: "rca",
-  rca_followup: "followup",
-  chat: "chat",
-};
 
 // When this module was (re-)executed. Reported by /health so a caller can tell
 // whether the running process predates the sources it is being graded against
@@ -233,6 +232,9 @@ app.delete("/api/v1/projects/:projectId/sessions/:sessionId", async (c) => {
 // Confirmation decisions for parked confirm-class tool calls
 app.route("/", decisionsRoute);
 
+// One Loop run's agent turn, called by the worker that owns the run
+app.route("/", loopRunRoute);
+
 // Message route — SSE streaming via agent runner
 app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) => {
   const projectId = c.req.param("projectId");
@@ -300,6 +302,8 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
     workspaceId: ownedSession.workspaceId,
     agentSessionId: sessionId,
     executor,
+    createCloneExecutor: () =>
+      createExecutor({ sessionId: `clone-${randomUUID()}`, ownerId: INSTANCE_ID }),
     window,
   });
 
@@ -319,13 +323,8 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
   // persister writes below) so a turn reads as one attributed unit.
   // A follow-up's author is recorded (the RCA session has no user of its
   // own); a chat turn's author is the session's user, so nothing is repeated.
-  const attribution = (
-    ownedSession.userId === null
-      ? userId
-        ? { turnKind: "rca_followup" as const, initiatorUserId: userId }
-        : { turnKind: "rca_execution" as const }
-      : { turnKind: "chat" as const }
-  ) satisfies TurnAttribution;
+  // A person's turn in a Loop's session is a follow-up, billed as an RCA one is.
+  const attribution = messageTurnAttribution(ownedSession, userId);
 
   let agent: Agent;
   let sessionManager: SessionManager;
@@ -400,13 +399,13 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
     },
   };
 
-  return streamSSE(c, (stream) => {
+  return streamSSE(c, async (stream) => {
     // Held for the whole turn: a tool loop can outlast the idle TTL, and without
     // this the sweeper would tear the sandbox down mid-request.
     const releaseSandbox = sessionExecutors.retain(sessionId);
     // .finally, not a trailing call: an aborted or failed turn must give the
     // sandbox back too, or that session is never swept again.
-    return runAgentStream(stream, {
+    await runAgentStream(stream, {
       agent,
       message: body.message,
       sessionId,
@@ -425,17 +424,26 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
 
 // Graceful shutdown
 let isShuttingDown = false;
+let stopLoopConsumer: () => Promise<void> = async () => undefined;
+const cleanupSandboxes = createCleanup(
+  {
+    consumer: () => stopLoopConsumer(),
+    clones: closeCloneWorkers,
+    sessions: () => sessionExecutors.destroyAll(),
+  },
+  { daytona: closeDaytonaV2Client },
+);
 
 async function shutdown(signal: string): Promise<void> {
   if (isShuttingDown) return;
   isShuttingDown = true;
   console.log(`\n[Agent] Received ${signal}, shutting down...`);
   try {
-    // Destroy all active executors (sandbox containers) concurrently — N
-    // sequential `docker rm -f` calls can outlast compose's stop grace period,
-    // and everything still alive when SIGKILL lands is leaked.
-    await sessionExecutors.destroyAll();
-    await prisma.$disconnect();
+    try {
+      await cleanupSandboxes();
+    } finally {
+      await createCleanup({ database: () => prisma.$disconnect() })();
+    }
     console.log("[Agent] Cleanup complete");
     process.exit(0);
   } catch (error) {
@@ -458,6 +466,7 @@ async function main(): Promise<void> {
     void shutdown(signal);
   });
   rememberExecutors(sessionExecutors);
+  rememberCleanup(cleanupSandboxes);
 
   // Verify DB connection
   try {
@@ -474,6 +483,8 @@ async function main(): Promise<void> {
   rememberListener(
     serve({ fetch: app.fetch, port: PORT }, (info) => {
       console.log(`[Agent] Listening on http://localhost:${info.port}`);
+      stopLoopConsumer = startLoopConsumer();
+      rememberLoopConsumer(stopLoopConsumer);
       // Reclaim sandboxes left behind by an earlier instance, then expire the
       // ones this instance stops using. Between them these replace `make reset`
       // as the only sweeper in the repo. This waits for the port: a duplicate

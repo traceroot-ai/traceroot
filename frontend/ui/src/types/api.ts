@@ -4,6 +4,7 @@
 
 import type { Role, SpanKind, SpanStatus } from "@traceroot/core";
 import type { FilterValue } from "@/features/filters/registry";
+import type { ApiKeyScope, MINTABLE_API_KEY_SCOPES } from "@/lib/api-key-scope";
 
 export type { Role };
 
@@ -18,6 +19,7 @@ export interface UsageStats {
   ai?: AIUsageData;
   rca?: RcaUsageData;
   detector?: DetectorUsageData;
+  loop?: LoopUsageData;
 }
 
 // Workspace types
@@ -32,6 +34,7 @@ export interface Workspace {
   project_count?: number;
   create_time: string;
   update_time?: string;
+  last_ingested_at?: string | null;
   // Effective read window, including when billing details are hidden. Null means unlimited.
   retention_days?: number | null;
   // Billing fields
@@ -40,6 +43,8 @@ export interface Workspace {
   billingSubscriptionId?: string | null;
   billingStatus?: string | null;
   currentUsage?: UsageStats | null;
+  /** True when the Free plan has used up its Loop runs. */
+  loopBlocked?: boolean;
 }
 
 export interface WorkspaceWithProjects extends Workspace {
@@ -61,6 +66,7 @@ export interface Project {
   delete_time?: string | null;
   create_time: string;
   update_time?: string;
+  last_ingested_at?: string | null;
 }
 
 // Member types
@@ -87,11 +93,14 @@ export interface Invite {
 }
 
 // Access key types
+export type MintableAccessKeyScope = (typeof MINTABLE_API_KEY_SCOPES)[number];
+
 export interface AccessKey {
   id: string;
   project_id?: string;
   key_hint: string;
   name: string | null;
+  scope: ApiKeyScope;
   expire_time: string | null;
   last_use_time: string | null;
   create_time: string;
@@ -349,6 +358,18 @@ export interface DetectorUsageData {
   systemInputTokens: number;
   systemOutputTokens: number;
   byModel: AIUsageByModel[];
+  lastReportedUnits?: number;
+  lastReportedPeriodStart?: string | null;
+}
+
+// Loop run usage (nested in UsageStats.loop). Same shape and rules as detector scans:
+// runsUsed counts runs in which the agent replied (BYOK + system); the Free plan caps it.
+export interface LoopUsageData {
+  runsUsed: number;
+  systemTokenCost: number;
+  systemInputTokens: number;
+  systemOutputTokens: number;
+  byModel?: AIUsageByModel[];
   lastReportedUnits?: number;
   lastReportedPeriodStart?: string | null;
 }

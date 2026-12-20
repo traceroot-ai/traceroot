@@ -4,19 +4,22 @@ A completed run's message, top to bottom: the header; "needs", one bullet per ki
 finding no open PR fixes; with flagged rates, "prices_caption", the "prices" table with
 one row per model and, when the table is cut, "prices_more"; a divider; "progress", on
 what open PRs fix; "pr_warnings", naming open PRs that would add problems or could not
-be checked; and "footer", which links the full report.
+be checked; "reviewed", naming the rates kept on purpose and the PRs that say why; and
+"footer", which links the full report.
 
 The job that posts the message may add one context block, block_id "provider_pages",
 with short notes from the providers' pricing pages. It goes directly after the table and
 its "prices_more" line, the last block whose block_id starts with "prices", or, with no
 table, directly before the divider, which every completed run's message has.
 
-The full report is the only link: Slack previews every link, so pricing pages and PRs
-are plain text, and every mrkdwn text is verbatim, so Slack links no bare domain either.
-Text from a catalog or an open PR is inline code or table text, never read as mrkdwn.
+The links are the full report and each PR the message names, and the message asks Slack
+not to preview them. Pricing pages are only in the full report, and every mrkdwn text is
+verbatim, so Slack links no bare domain. Text from a catalog or an open PR is inline code
+or table text, never read as mrkdwn.
 """
 
 import json
+import re
 from typing import Any
 from urllib.request import Request, urlopen
 
@@ -32,15 +35,16 @@ from .text import (
     _example,
     _in,
     _join,
+    _long_values,
     _open,
     _plural,
-    _pr_text,
     _problem_text,
     _tracked,
     footer,
     sections,
     summary,
 )
+from .tracking import GITHUB_REPO
 
 # Slack Block Kit text limits.
 HEADER_LIMIT = 150
@@ -50,10 +54,15 @@ CONTEXT_LIMIT = 2000
 MAX_TABLE_MODELS = 15
 # Providers named in the bullet on models not priced; the rest are counted.
 TOP_PROVIDERS = 3
-# Models named in the line on models open PRs price.
+# Models named in the line on models open PRs price, and per rate in the reviewed line;
+# also the most rates the reviewed line names.
 MAX_NAMED_MODELS = 5
+# PRs linked in one list; the rest are counted, and the full report links them all.
+MAX_LINKED_PRS = 5
 # Characters of a failure's reason in the message; the notification text has all of it.
 FAILURE_REASON_LIMIT = 1000
+# The link GitHub gives an open PR, with the PR's number last.
+PR_URL = re.compile(r"https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9_][A-Za-z0-9_.-]*/pull/(\d+)")
 
 
 def _code(text: str) -> str:
@@ -62,6 +71,32 @@ def _code(text: str) -> str:
     can't pose as the message's own; a backtick in it, which would end the code, becomes
     a look-alike."""
     return f"`{_escape(text).replace('`', BACKTICK)}`"
+
+
+def _pr_urls(report: dict) -> dict[int, str]:
+    """The link GitHub gave for each open PR the run checked."""
+    return {pr["number"]: pr["url"] for pr in report.get("pull_requests", []) if pr.get("url")}
+
+
+def _pr_link(number: int, urls: dict[int, str]) -> str:
+    """A PR as a Slack link labelled "#12": GitHub's link for it when that is a PR link
+    with the same number, otherwise one built from the number on GITHUB_REPO, as for the
+    merged PR a reviewed rate names. No text from GitHub can end the link early or point
+    it at a PR with another number."""
+    url = urls.get(number)
+    found = PR_URL.fullmatch(url) if isinstance(url, str) else None
+    if not found or found[1] != str(number):
+        url = f"https://github.com/{GITHUB_REPO}/pull/{number}"
+    return f"<{url}|#{number}>"
+
+
+def _pr_links(numbers: list[int], urls: dict[int, str]) -> str:
+    """PRs as Slack links, e.g. "#12, #34 and #56": the first MAX_LINKED_PRS of them,
+    then how many more, so a long list can't outgrow its block."""
+    links = [_pr_link(number, urls) for number in numbers[:MAX_LINKED_PRS]]
+    if len(numbers) > MAX_LINKED_PRS:
+        links.append(f"{len(numbers) - MAX_LINKED_PRS} more")
+    return _join(links)
 
 
 def _rate(per_token: float | None) -> str:
@@ -220,11 +255,14 @@ def _needs_line(section: Section, items: list[dict]) -> str:
             return f"• *{phrase}:* {_sources(items)} IDs of {models} we price{example}"
         case "wrong" | "problems":
             return f"• *{phrase}*, e.g. {_problem_text(items[0], _code)}"
+        case "long_rates":
+            part, ours, theirs = _long_values(items[0], _rate)
+            return f"• *{phrase}*, e.g. {_code(items[0]['model'])} {part} {ours} → {theirs}"
         case _:  # missing
             return f"• *{phrase}:* {_by_provider(items)}"
 
 
-def _rate_progress(flagged: list[dict]) -> list[str]:
+def _rate_progress(flagged: list[dict], urls: dict[int, str]) -> list[str]:
     """Flagged rates open PRs fix, one line per set of PRs."""
     lines = []
     by_prs: dict[tuple[int, ...], list[dict]] = {}
@@ -238,43 +276,71 @@ def _rate_progress(flagged: list[dict]) -> list[str]:
             what = f"{FIELD_LABELS[item['field']]} {ours} → ${_catalog_amount(item, _rate)}"
         else:
             what = _join(list(dict.fromkeys(FIELD_LABELS[i["field"]] for i in items)))
-        lines.append(f"• {models} {what}: {_pr_text(list(prs))}")
+        lines.append(f"• {models} {what}: {_pr_links(list(prs), urls)}")
     return lines
 
 
-def _progress_lines(found: list[Section]) -> list[str]:
+def _progress_lines(found: list[Section], urls: dict[int, str]) -> list[str]:
     """Findings open PRs fix: rates by PR, a count of each other kind, then the models
     they price, in one line."""
     lines, unpriced = [], []
     for section in found:
         items = [item for item in section.items if item.get("tracked_by")]
         if section.key == "prices":
-            lines += _rate_progress(items)
+            lines += _rate_progress(items, urls)
         elif section.key in ("missing", "variants"):
             unpriced += items
         elif section.word and items:
             numbers = sorted({number for item in items for number in item["tracked_by"]})
-            lines.append(f"• {section.phrase(items)}: {_pr_text(numbers)}")
+            lines.append(f"• {section.phrase(items)}: {_pr_links(numbers, urls)}")
     if unpriced:
-        names = [f"{_code(i['model'])} ({_pr_text(i['tracked_by'])})" for i in unpriced]
+        names = [f"{_code(i['model'])} ({_pr_links(i['tracked_by'], urls)})" for i in unpriced]
         if len(names) > MAX_NAMED_MODELS:
             names = [*names[:MAX_NAMED_MODELS], f"{len(names) - MAX_NAMED_MODELS} more"]
         lines.append(f"• {_join(names)} not priced")
     return lines
 
 
-def _pr_warning(report: dict, more_in: str | None) -> str:
-    """Open PRs that would add problems, or couldn't be checked, by number alone; the
-    full report says what."""
+def _pr_warning(report: dict, urls: dict[int, str], more_in: str | None) -> str:
+    """Open PRs that would add problems, or couldn't be checked, as links; the full
+    report says what."""
     prs = report.get("pull_requests", [])
-    adds = [f"#{pr['number']}" for pr in prs if pr.get("adds") and not pr.get("error")]
-    errors = [f"#{pr['number']}" for pr in prs if pr.get("error")]
-    parts = [f"{_join(adds)} would also add problems"] if adds else []
-    parts += [f"{_join(errors)} could not be checked"] if errors else []
+    adds = [pr["number"] for pr in prs if pr.get("adds") and not pr.get("error")]
+    errors = [pr["number"] for pr in prs if pr.get("error")]
+    parts = [f"{_pr_links(adds, urls)} would also add problems"] if adds else []
+    parts += [f"{_pr_links(errors, urls)} could not be checked"] if errors else []
     if not parts:
         return ""
     see = f" See {more_in}." if more_in else ""
     return f":warning: {'. '.join(parts)}.{see}"
+
+
+def _reviewed_line(reviewed: list[dict], urls: dict[int, str], more_in: str | None) -> str:
+    """The rates a maintainer kept on purpose, by rate and PR, e.g. "Kept on purpose:
+    `gemini-live` and `gemini-live-thinking` output · #2686". The PR says why. Whole rates
+    are named while they fit one context block, up to MAX_NAMED_MODELS of them, and the
+    rest are counted."""
+    by_rate: dict[tuple[str, int | None], dict[str, None]] = {}
+    for item in reviewed:
+        by_rate.setdefault((item["field"], item["pr"]), {})[item["model"]] = None
+    hidden = sum(len(models) for models in by_rate.values())
+    room = CONTEXT_LIMIT - len(f"; {_plural(hidden, 'other rate')}{_in(more_in)}")
+    text = "Kept on purpose:"
+    for count, ((field, pr), models) in enumerate(by_rate.items()):
+        names = [_code(model) for model in list(models)[:MAX_NAMED_MODELS]]
+        if len(models) > MAX_NAMED_MODELS:
+            names.append(f"{len(models) - MAX_NAMED_MODELS} more")
+        rate = f"{_join(names)} {FIELD_LABELS[field]}"
+        rate += f" · {_pr_link(pr, urls)}" if pr else ""
+        if count == MAX_NAMED_MODELS or len(text) + 2 + len(rate) > room:
+            break
+        text += f"{'; ' if count else ' '}{rate}"
+        hidden -= len(models)
+    if not hidden:
+        return text
+    if text.endswith(":"):
+        return f"{text} {_plural(hidden, 'rate')}{_in(more_in)}"
+    return f"{text}; {_plural(hidden, 'other rate')}{_in(more_in)}"
 
 
 def build_payload(report: dict, report_url: str | None = None, more_in: str | None = None) -> dict:
@@ -296,21 +362,22 @@ def build_payload(report: dict, report_url: str | None = None, more_in: str | No
     if flagged:
         blocks += _price_blocks(flagged, more_in)
     blocks.append({"type": "divider"})
-    progress = _progress_lines(found) if _tracked(report) else []
+    urls = _pr_urls(report)
+    progress = _progress_lines(found, urls) if _tracked(report) else []
     if progress:
         text = _fit(":large_yellow_circle: *In open PRs*", progress, SECTION_LIMIT, more_in)
         blocks.append(_section("progress", text))
-    warning = _pr_warning(report, more_in) if _tracked(report) else ""
+    warning = _pr_warning(report, urls, more_in) if _tracked(report) else ""
     if warning:
         blocks.append(_context("pr_warnings", warning))
     if report["reviewed"]:
-        count = _plural(len(report["reviewed"]), "rate")
-        blocks.append(_context("reviewed", f"Reviewed and left as they are: {count}"))
+        blocks.append(_context("reviewed", _reviewed_line(report["reviewed"], urls, more_in)))
     checked = _escape(footer(report))
     blocks.append(
         _context("footer", f"<{report_url}|Full report> · {checked}" if report_url else checked)
     )
-    return {"text": f"Model pricing audit, {report['date']}{scope}: {status}", "blocks": blocks}
+    text = f"Model pricing audit, {report['date']}{scope}: {status}"
+    return {"text": text, "blocks": blocks, "unfurl_links": False, "unfurl_media": False}
 
 
 def failure_payload(date: str, reason: str, report_url: str | None = None) -> dict:
@@ -326,7 +393,7 @@ def failure_payload(date: str, reason: str, report_url: str | None = None) -> di
         last = f"The <{report_url}|full report> still shows the last completed run."
         blocks.append(_context("footer", last))
     text = f"Model pricing audit FAILED, {date}: {_escape(reason)}. Not an all-clear."
-    return {"text": text, "blocks": blocks}
+    return {"text": text, "blocks": blocks, "unfurl_links": False, "unfurl_media": False}
 
 
 def post_to_slack(webhook: str, payload: dict) -> None:

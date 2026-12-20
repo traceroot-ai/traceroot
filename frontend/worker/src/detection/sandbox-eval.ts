@@ -3,7 +3,9 @@ import { getEnvApiKey } from "@earendil-works/pi-ai/compat";
 // scope the call is recorded as a real LLM span; otherwise pure passthrough.
 import { tracedComplete as complete } from "./traced-complete.js";
 import type { Message, ToolCall, ProviderStreamOptions } from "@earendil-works/pi-ai";
+import type { ReportedCall } from "@traceroot/core";
 import {
+  byokProviderMissingMessage,
   findByokKeyForPiProvider,
   fetchProviderConfig,
   resolvePiModel,
@@ -14,12 +16,17 @@ import {
   DETECTOR_SYSTEM_DEFAULT_MODEL_ID,
   DETECTOR_SYSTEM_FALLBACK_MODEL_ID,
   isDecisionAdapter,
+  ADAPTER_CONFIG,
   LLMAdapter,
+  decisionModelAlias,
 } from "@traceroot/core/llm-providers";
+import { fencedTextNotice, fenceUntrustedText } from "./untrusted-text.js";
 import { buildSubmitResultTool, type SubmitResultInput } from "./submit-result-tool.js";
 import { buildJudgeInput, JUDGE_INPUT_FORMAT_NOTE, type JudgeInput } from "./judge-input.js";
 import { runJevDetection, JEV_DEFAULT_MODEL_ID } from "./jev-eval.js";
 import { usageFromError } from "./typesafe-client.js";
+import { decisionsCostFromError, runOpenAIDecisionDetection } from "./openai-decision-eval.js";
+import { decisionsUsageFromError } from "./openai-decisions-client.js";
 
 export interface DetectorConfig {
   id: string;
@@ -37,8 +44,13 @@ export interface EvalResult {
   summary: string;
   data: Record<string, unknown>;
   error?: string;
-  /** Sum of `response.usage.cost.total` (USD) across attempts; 0 on early-exit error paths. */
+  /**
+   * Sum of provider-reported costs across attempts. Zero-cost calls are priced
+   * per call in the processor — same shape as UsageAccumulator.
+   */
   inferenceCost: number;
+  /** One entry per complete() attempt that produced tokens. */
+  inferenceCalls: ReportedCall[];
   /** Sum of `response.usage.input` tokens across attempts. */
   inferenceInputTokens: number;
   /** Sum of `response.usage.output` tokens across attempts. */
@@ -49,6 +61,12 @@ export interface EvalResult {
   inferenceModel: string | null;
   /** Provider key reported by pi-ai (e.g. "anthropic"); null on early-exit error paths. */
   inferenceProvider: string | null;
+  /**
+   * The eval priced the call itself (the Decisions API: output free, cache
+   * split), so the run processor must not re-price a zero cost from the token
+   * counts.
+   */
+  skipCostFallback?: boolean;
 }
 
 const MAX_ATTEMPTS = 2;
@@ -100,6 +118,7 @@ function errorResult(
   inferenceOutputTokens = 0,
   inferenceModel: string | null = null,
   inferenceProvider: string | null = null,
+  inferenceCalls: ReportedCall[] = [],
 ): EvalResult {
   return {
     identified: false,
@@ -107,6 +126,7 @@ function errorResult(
     data: {},
     error: message,
     inferenceCost,
+    inferenceCalls,
     inferenceInputTokens,
     inferenceOutputTokens,
     inferenceSource: source,
@@ -164,8 +184,15 @@ export async function runDetectionForTrace(params: {
     }
     providerConfig = await fetchProviderConfig(workspaceId, detector.detectionProvider);
     if (!providerConfig) {
+      return errorResult(byokProviderMissingMessage(detector.detectionProvider), source);
+    }
+    // A decision alias names one adapter; on any other it would reach that
+    // provider's chat models or Jev under a model id they don't serve.
+    const decisionAlias = decisionModelAlias(detector.detectionModel);
+    if (decisionAlias && providerConfig.adapter !== decisionAlias.adapter) {
       return errorResult(
-        `BYOK provider "${detector.detectionProvider}" not found or disabled in workspace settings`,
+        `Model "${detector.detectionModel}" runs only on ` +
+          `${ADAPTER_CONFIG[decisionAlias.adapter].label} providers`,
         source,
       );
     }
@@ -183,6 +210,18 @@ export async function runDetectionForTrace(params: {
         // error carries those tokens. Attribute them as the LLM path does, so
         // the billed call still gets a usage row instead of being dropped.
         const usage = usageFromError(err);
+        const calls: ReportedCall[] = usage
+          ? [
+              {
+                input: usage.inputTokens,
+                output: usage.outputTokens,
+                cacheRead: 0,
+                cacheWrite: 0,
+                cacheWrite1h: 0,
+                cost: 0,
+              },
+            ]
+          : [];
         return errorResult(
           err instanceof Error ? err.message : String(err),
           source,
@@ -191,7 +230,36 @@ export async function runDetectionForTrace(params: {
           usage?.outputTokens ?? 0,
           usage ? detector.detectionModel || JEV_DEFAULT_MODEL_ID : null,
           usage ? LLMAdapter.TYPESAFE : null,
+          calls,
         );
+      }
+    }
+    // An OpenAI decision alias (gpt-6-luna-decisions) is judged by the
+    // Decisions API, not a chat model.
+    if (decisionAlias) {
+      try {
+        return await runOpenAIDecisionDetection({
+          spansJsonl,
+          detector,
+          providerConfig,
+          timeoutMs: parseDetectorEvalTimeoutMs(process.env.DETECTOR_EVAL_TIMEOUT_MS),
+        });
+      } catch (err) {
+        // A refusal or rejected answer is still billed; keep its usage, and
+        // the cost the eval priced it at (the one its span records).
+        const usage = decisionsUsageFromError(err);
+        return {
+          ...errorResult(
+            err instanceof Error ? err.message : String(err),
+            source,
+            usage ? (decisionsCostFromError(err) ?? 0) : 0,
+            usage?.inputTokens ?? 0,
+            usage?.outputTokens ?? 0,
+            usage ? decisionAlias.model : null,
+            usage ? decisionAlias.adapter : null,
+          ),
+          skipCostFallback: true,
+        };
       }
     }
   }
@@ -223,6 +291,10 @@ export async function runDetectionForTrace(params: {
 
   // 4. Build prompt + tool
   const submitTool = buildSubmitResultTool(detector.outputSchema);
+  const judgeInput =
+    params.getJudgeInput?.() ??
+    buildJudgeInput(traceId, spansJsonl, { budgetChars: SAFETY_TRUNCATE_CHARS });
+  const fencedTrace = fenceUntrustedText(judgeInput.text.slice(0, SAFETY_TRUNCATE_CHARS));
   const systemPrompt = `You are a production monitoring assistant analyzing AI agent traces.
 You are evaluating one trace to determine if it exhibits the problem described below.
 
@@ -232,12 +304,10 @@ RULES:
 - identified=true means you found the problem. identified=false means the trace is clean.
 - summary must be one sentence. If identified=true, describe what you found. If false, state why it is clean.
 - data fields are only required when identified=true.
+- ${fencedTextNotice(fencedTrace.marker)}
 
 ${JUDGE_INPUT_FORMAT_NOTE}`;
 
-  const judgeInput =
-    params.getJudgeInput?.() ??
-    buildJudgeInput(traceId, spansJsonl, { budgetChars: SAFETY_TRUNCATE_CHARS });
   console.log(
     `[sandbox-eval] judge input for trace ${traceId}: ${JSON.stringify(judgeInput.stats)}`,
   );
@@ -250,7 +320,7 @@ ${detector.prompt}
 TRACE ID: ${traceId}
 
 TRACE:
-${judgeInput.text.slice(0, SAFETY_TRUNCATE_CHARS)}`;
+${fencedTrace.block}`;
 
   // 5. Single-shot complete() with retry-once-on-text-response
   const messages: Message[] = [{ role: "user", content: userText, timestamp: Date.now() }];
@@ -260,6 +330,7 @@ ${judgeInput.text.slice(0, SAFETY_TRUNCATE_CHARS)}`;
   let inferenceOutputTokens = 0;
   let inferenceModel: string | null = null;
   let inferenceProvider: string | null = null;
+  const inferenceCalls: ReportedCall[] = [];
 
   // Per-attempt cap, read at call time so the deployed value is honored.
   const timeoutMs = parseDetectorEvalTimeoutMs(process.env.DETECTOR_EVAL_TIMEOUT_MS);
@@ -292,9 +363,29 @@ ${judgeInput.text.slice(0, SAFETY_TRUNCATE_CHARS)}`;
         break;
       }
 
-      inferenceCost += response.usage?.cost?.total ?? 0;
-      inferenceInputTokens += response.usage?.input ?? 0;
-      inferenceOutputTokens += response.usage?.output ?? 0;
+      const attemptUsage = response.usage;
+      const reported = attemptUsage?.cost?.total ?? 0;
+      const attemptInput = attemptUsage?.input ?? 0;
+      const attemptOutput = attemptUsage?.output ?? 0;
+      const attemptCacheRead = attemptUsage?.cacheRead ?? 0;
+      const attemptCacheWrite = attemptUsage?.cacheWrite ?? 0;
+      const attemptCacheWrite1h = attemptUsage?.cacheWrite1h ?? 0;
+      inferenceInputTokens += attemptInput;
+      inferenceOutputTokens += attemptOutput;
+      if (reported > 0 || attemptInput || attemptOutput || attemptCacheRead || attemptCacheWrite) {
+        // Provider totals only. A zero cost is priced per call in the processor
+        // so two short attempts never become one long prompt, and a later
+        // successful attempt cannot drop an earlier unpriced one.
+        inferenceCalls.push({
+          input: attemptInput,
+          output: attemptOutput,
+          cacheRead: attemptCacheRead,
+          cacheWrite: attemptCacheWrite,
+          cacheWrite1h: attemptCacheWrite1h,
+          cost: reported,
+        });
+        if (reported > 0) inferenceCost += reported;
+      }
       inferenceModel = response.model ?? inferenceModel;
       inferenceProvider = response.provider ?? inferenceProvider;
 
@@ -308,6 +399,7 @@ ${judgeInput.text.slice(0, SAFETY_TRUNCATE_CHARS)}`;
           summary: typeof args.summary === "string" ? args.summary : "",
           data: (args.data as Record<string, unknown>) ?? {},
           inferenceCost,
+          inferenceCalls,
           inferenceInputTokens,
           inferenceOutputTokens,
           inferenceSource: source,
@@ -362,5 +454,6 @@ ${judgeInput.text.slice(0, SAFETY_TRUNCATE_CHARS)}`;
     inferenceOutputTokens,
     inferenceModel,
     inferenceProvider,
+    inferenceCalls,
   );
 }

@@ -7,6 +7,7 @@ This server handles:
 
 import math
 import os
+import re
 from typing import Any
 
 from dotenv import load_dotenv
@@ -33,6 +34,7 @@ from rest.routers.live import router as live_router
 from rest.routers.project_alerts import router as project_alerts_router
 from rest.routers.project_dashboards import router as project_dashboards_router
 from rest.routers.project_evaluations import router as project_evaluations_router
+from rest.routers.project_sql import router as project_sql_router
 from rest.routers.project_widgets import router as project_widgets_router
 from rest.routers.public.account_read import router as public_account_read_router
 from rest.routers.public.account_write import router as public_account_write_router
@@ -42,6 +44,10 @@ from rest.routers.public.api_keys import router as public_api_keys_router
 from rest.routers.public.dashboards_read import router as public_dashboards_read_router
 from rest.routers.public.detectors_read import router as public_detectors_read_router
 from rest.routers.public.eval import router as public_eval_router
+from rest.routers.public.labels import router as public_labels_router
+from rest.routers.public.labels_read import router as public_labels_read_router
+from rest.routers.public.loops_read import router as public_loops_read_router
+from rest.routers.public.loops_write import router as public_loops_write_router
 from rest.routers.public.project_write import router as public_project_write_router
 from rest.routers.public.projects import router as public_projects_router
 from rest.routers.public.sessions_read import router as public_sessions_read_router
@@ -49,6 +55,7 @@ from rest.routers.public.signals_read import router as public_signals_read_route
 from rest.routers.public.signals_write import router as public_signals_write_router
 from rest.routers.public.sql import SqlBodyLimitMiddleware
 from rest.routers.public.sql import router as public_sql_router
+from rest.routers.public.trace_deletions import router as public_trace_deletions_router
 from rest.routers.public.traces import router as public_traces_router
 from rest.routers.public.traces_read import router as public_traces_read_router
 from rest.routers.public.whoami import router as public_whoami_router
@@ -71,9 +78,12 @@ app = FastAPI(
 # CORS wraps it and its headers apply to every response, including gzipped
 # ones.
 app.add_middleware(GZipMiddleware, minimum_size=1024)
-# One route reads a caller-authored query, and its field limits only apply once
-# the body has been read and parsed. This bounds the body itself.
-app.add_middleware(SqlBodyLimitMiddleware, path=f"{PUBLIC_PREFIX}sql")
+# The public SQL route and its internal mirror read a caller-authored query, and its
+# field limits only apply once the body has been read and parsed. This bounds the body itself.
+app.add_middleware(
+    SqlBodyLimitMiddleware,
+    path=re.compile(rf"^(?:{PUBLIC_PREFIX}sql|/api/v1/internal/projects/[^/]+/sql)$"),
+)
 
 # Rate limiting. Enforcement + X-RateLimit-* headers are handled by the
 # per-route @limiter decorators (see rest.rate_limit); SlowAPIMiddleware is
@@ -156,11 +166,14 @@ app.include_router(live_router, prefix="/api/v1")
 
 # Public API for SDK ingestion (API key auth)
 app.include_router(public_traces_router, prefix="/api/v1")
+app.include_router(public_labels_router, prefix="/api/v1")
+app.include_router(public_labels_read_router, prefix="/api/v1")
 
 # Public read API for API-key clients (e.g. the CLI)
 app.include_router(public_whoami_router, prefix="/api/v1")
 app.include_router(public_api_keys_router, prefix="/api/v1")
 app.include_router(public_traces_read_router, prefix="/api/v1")
+app.include_router(public_trace_deletions_router, prefix="/api/v1")
 app.include_router(public_sessions_read_router, prefix="/api/v1")
 app.include_router(public_sql_router, prefix="/api/v1")
 app.include_router(public_detectors_read_router, prefix="/api/v1")
@@ -169,6 +182,7 @@ app.include_router(public_widgets_query_router, prefix="/api/v1")
 app.include_router(public_widgets_read_router, prefix="/api/v1")
 app.include_router(public_alerts_read_router, prefix="/api/v1")
 app.include_router(public_signals_read_router, prefix="/api/v1")
+app.include_router(public_loops_read_router, prefix="/api/v1")
 
 # Public offline-eval API (dataset authoring + run reporting). Thin authenticated
 # proxy to the Next.js control-plane routes so the SDK stays single-host.
@@ -179,22 +193,24 @@ app.include_router(public_account_read_router, prefix="/api/v1")
 
 # Public write API for user credentials: thin proxies to the Next.js internal
 # write routes (workspace/project account-scope, detector/dashboard/widget/
-# alert/signal project-scope in the body)
+# alert/signal/loop project-scope in the body)
 app.include_router(public_account_write_router, prefix="/api/v1")
 app.include_router(public_project_write_router, prefix="/api/v1")
 app.include_router(public_alerts_write_router, prefix="/api/v1")
 app.include_router(public_signals_write_router, prefix="/api/v1")
+app.include_router(public_loops_write_router, prefix="/api/v1")
 # The setup wizard's first-key write: the one project write that has to run on a
 # user credential, because no project key exists yet to authenticate with.
 app.include_router(public_projects_router, prefix="/api/v1")
 
 # Internal API for worker/service communication (protected by secret).
-# project_dashboards, project_widgets, project_alerts and project_evaluations are the
-# agent's read mirrors — they live on the /api/v1/internal prefix the ingress
+# project_dashboards, project_widgets, project_alerts, project_evaluations and project_sql
+# are the agent's read mirrors — they live on the /api/v1/internal prefix the ingress
 # fixed-404s, never the ALB-routed /api/v1/projects surface.
 app.include_router(internal_router, prefix="/api/v1")
 app.include_router(project_dashboards_router, prefix="/api/v1")
 app.include_router(project_widgets_router, prefix="/api/v1")
+app.include_router(project_sql_router, prefix="/api/v1")
 app.include_router(project_alerts_router, prefix="/api/v1")
 app.include_router(project_evaluations_router, prefix="/api/v1")
 
