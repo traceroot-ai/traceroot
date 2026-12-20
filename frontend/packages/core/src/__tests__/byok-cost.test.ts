@@ -73,15 +73,18 @@ const byok = (adapter: string): ProviderModelConfig => ({
   config: null,
 });
 
-/** What an agent or detector run records for one call: pi-ai's total when positive, else the price file. */
-async function recordedCost(model: Model<Api>, counts: Counts): Promise<number> {
+/** One call as an agent or detector run records it: pi-ai's streamed total, kept when positive, else the price file. */
+async function priceCall(
+  model: Model<Api>,
+  counts: Counts,
+): Promise<{ streamed: number; recorded: number }> {
   const usage = {
     ...counts,
     totalTokens: 0,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
   };
-  const reported = calculateCost(model, usage).total;
-  return priceReportedCall(model.id, { ...counts, cost: reported });
+  const streamed = calculateCost(model, usage).total;
+  return { streamed, recorded: await priceReportedCall(model.id, { ...counts, cost: streamed }) };
 }
 
 function catalogueCost(modelName: string, counts: Counts): number {
@@ -105,10 +108,12 @@ describe("BYOK run cost", () => {
       cacheWrite: 2.5,
     });
     const model = resolvePiModel("claude-sonnet-4-6", byok("anthropic"));
-    expect(await recordedCost(model, CALL)).toBeCloseTo(
-      catalogueCost("claude-sonnet-4-6", CALL),
-      12,
-    );
+    const { streamed, recorded } = await priceCall(model, CALL);
+    const expected = catalogueCost("claude-sonnet-4-6", CALL);
+    // The streamed total is already the row's cost: the live estimate in the
+    // chat matches, and the stored cost does not depend on the price table.
+    expect(streamed).toBeCloseTo(expected, 12);
+    expect(recorded).toBeCloseTo(expected, 12);
   });
 
   it("leaves hosted models on pi-ai's rates", () => {
@@ -117,11 +122,17 @@ describe("BYOK run cost", () => {
     expect(resolvePiModel("claude-sonnet-4-6", null).cost).toEqual(drifted);
   });
 
-  it("zeros pi-ai's rates for every listed BYOK model with a catalogue row", () => {
+  it("streams and records every listed BYOK model with a catalogue row at the price-file cost", async () => {
     for (const [adapter, models] of Object.entries(ADAPTER_MODELS)) {
       for (const { id } of models ?? []) {
         if (isDecisionModelId(id) || !catalogue.some((r) => r.modelName === id)) continue;
-        expect(resolvePiModel(id, byok(adapter)).cost, `${adapter}/${id}`).toEqual(ZEROS);
+        const { streamed, recorded } = await priceCall(resolvePiModel(id, byok(adapter)), CALL);
+        const priceFile = await priceReportedCall(id, { ...CALL, cost: 0 });
+        expect(recorded, `${adapter}/${id}`).toBeCloseTo(priceFile, 12);
+        // A long-context row streams 0 and is priced per call from the price file.
+        if (!row(id).longContext) {
+          expect(streamed, `${adapter}/${id}`).toBeCloseTo(priceFile, 12);
+        }
       }
     }
   });
@@ -138,7 +149,7 @@ describe("BYOK run cost", () => {
     const model = resolvePiModel(id, byok("anthropic"));
     expect(model.cost).toEqual(registry!.cost);
     const { input, output, cacheRead, cacheWrite } = registry!.cost;
-    expect(await recordedCost(model, CALL)).toBeCloseTo(
+    expect((await priceCall(model, CALL)).recorded).toBeCloseTo(
       (CALL.input * input +
         CALL.output * output +
         CALL.cacheRead * cacheRead +
@@ -153,7 +164,7 @@ describe("BYOK run cost", () => {
     expect(model.cost).toEqual(ZEROS);
     const long = row("gpt-5.6-sol").longContext!.prices;
     const counts = { input: 300_000, output: 1_000, cacheRead: 0, cacheWrite: 0 };
-    expect(await recordedCost(model, counts)).toBeCloseTo(
+    expect((await priceCall(model, counts)).recorded).toBeCloseTo(
       counts.input * long.input! + counts.output * long.output!,
       12,
     );

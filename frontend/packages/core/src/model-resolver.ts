@@ -92,12 +92,31 @@ function catalogHasLongContext(modelId: string): boolean {
   );
 }
 
-function catalogHasRow(modelId: string): boolean {
-  return standardModels.some((row) => row.modelName === modelId);
-}
-
 /** Flat zeros so pi-ai's calculateCost still runs and reports total 0. */
 const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+
+/**
+ * The exact catalogue row's flat rates in dollars per million tokens, as pi-ai
+ * expects (the row is per token). Zeros for a row with a long-context tier, so
+ * the price file prices each call. Undefined when no row has this name.
+ */
+function catalogRowCost(modelId: string): typeof ZERO_COST | undefined {
+  const row = (
+    standardModels as Array<{
+      modelName: string;
+      longContext?: unknown;
+      prices: Record<string, number | null | undefined>;
+    }>
+  ).find((entry) => entry.modelName === modelId);
+  if (!row) return undefined;
+  if (row.longContext != null) return { ...ZERO_COST };
+  return {
+    input: (row.prices.input ?? 0) * 1_000_000,
+    output: (row.prices.output ?? 0) * 1_000_000,
+    cacheRead: (row.prices.cacheRead ?? 0) * 1_000_000,
+    cacheWrite: (row.prices.cacheWrite ?? 0) * 1_000_000,
+  };
+}
 
 /**
  * Build a pi-ai Model object with the correct `api` protocol while preserving
@@ -239,12 +258,12 @@ export function resolvePiModel(
         piAIProvider,
         providerConfig.adapter === "openai" ? byokFallbacks[fallbackModelId] : undefined,
       );
-      // A BYOK model with a catalogue row is priced from that row, not from
-      // pi-ai's registry rates, which can differ. Zero rates report total 0, so
-      // callers price the call from the price file. Hosted models keep their
-      // rates: their recorded cost is what overage billing charges.
-      if (catalogHasRow(fallbackModelId)) {
-        (model as { cost: typeof ZERO_COST }).cost = { ...ZERO_COST };
+      // A BYOK model with a catalogue row carries that row's rates, not pi-ai's
+      // registry rates, which can differ. Hosted models keep their rates: their
+      // recorded cost is what overage billing charges.
+      const rowCost = catalogRowCost(fallbackModelId);
+      if (rowCost) {
+        (model as { cost: typeof ZERO_COST }).cost = rowCost;
       }
       const baseUrl = providerConfig.baseUrl || ADAPTER_DEFAULT_BASE_URL[providerConfig.adapter];
       if (baseUrl) {
