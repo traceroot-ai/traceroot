@@ -213,13 +213,68 @@ class TestReadSideBreakdown:
         assert sum(details.values()) == pytest.approx(record["cost"])
         assert details["input_uncached_cost"] == pytest.approx(0.3 * 10)
 
-    def test_without_the_stored_tier_the_breakdown_would_not_add_up(self, ingest, cache):
-        # Why the tier is stored: Standard rates cannot explain a Fast span's cost.
+    def test_a_stored_tier_is_not_second_guessed(self, ingest, cache):
+        # With a tier recorded, only that tier is tried: a Fast cost read as Flex shows
+        # no breakdown rather than one priced on another tier.
         (record,) = ingest(call(**{NEW: "priority"}))
-        assert read_side(record, cache, None) == {}
+        assert read_side(record, cache, "flex") == {}
 
     def test_standard_spans_are_unchanged(self, ingest, cache):
         (record,) = ingest(call())
         details = read_side(record, cache, None)
         assert details["input_uncached_cost"] == pytest.approx(0.75)
         assert sum(details.values()) == pytest.approx(record["cost"])
+
+
+def tier_the_reader_sees(record):
+    """What ClickHouse's JSONExtractString(metadata, 'traceroot.service_tier') returns
+    for the stored metadata: the value of a top-level string key, else ''."""
+    try:
+        parsed = json.loads(record.get("metadata") or "")
+    except ValueError:
+        return ""
+    value = parsed.get(KEY) if isinstance(parsed, dict) else None
+    return value if isinstance(value, str) else ""
+
+
+class TestMetadataThatIsNotAnObject:
+    """Free text, a list or a number is stored as sent, so it cannot carry the tier.
+
+    The reader then tries Standard, Fast and Flex, and shows the first breakdown that
+    adds up to the stored cost.
+    """
+
+    @pytest.mark.parametrize("explicit", ["training run", "[1, 2]", "123"])
+    @pytest.mark.parametrize(
+        "tier, input_rate, output_rate", [("priority", 1.50, 9.00), ("flex", 0.375, 2.25)]
+    )
+    def test_the_breakdown_still_adds_up(
+        self, ingest, cache, explicit, tier, input_rate, output_rate
+    ):
+        (record,) = ingest(call(**{NEW: tier, "traceroot.span.metadata": explicit}))
+        assert record["metadata"] == explicit
+        assert record["cost"] == pytest.approx(input_rate + output_rate)
+        assert tier_the_reader_sees(record) == ""
+        details = read_side(record, cache, tier_the_reader_sees(record))
+        assert sum(details.values()) == pytest.approx(record["cost"])
+        assert details["input_uncached_cost"] == pytest.approx(input_rate)
+        assert details["output_cost"] == pytest.approx(output_rate)
+
+    def test_a_long_fast_call_finds_the_long_fast_card(self, ingest, cache):
+        attrs = call("gpt-6.2-sol", 300_000, 0, **{NEW: "priority"})
+        (record,) = ingest({**attrs, "traceroot.span.metadata": "training run"})
+        assert record["cost"] == pytest.approx(2.40)
+        details = read_side(record, cache, tier_the_reader_sees(record))
+        assert details["input_uncached_cost"] == pytest.approx(2.40)
+
+    def test_a_standard_span_with_free_text_keeps_its_standard_breakdown(self, ingest, cache):
+        (record,) = ingest(call(**{"traceroot.span.metadata": "training run"}))
+        assert record["cost"] == pytest.approx(0.75 + 4.50)
+        details = read_side(record, cache, tier_the_reader_sees(record))
+        assert details["input_uncached_cost"] == pytest.approx(0.75)
+        assert details["output_cost"] == pytest.approx(4.50)
+
+    def test_a_reported_cost_that_no_tier_explains_shows_no_breakdown(self, ingest, cache):
+        attrs = call(**{NEW: "priority", "llm.cost.total": 1.23})
+        (record,) = ingest({**attrs, "traceroot.span.metadata": "training run"})
+        assert read_side(record, cache, tier_the_reader_sees(record)) == {}

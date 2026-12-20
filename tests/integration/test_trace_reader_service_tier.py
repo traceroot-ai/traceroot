@@ -25,11 +25,13 @@ pytestmark = pytest.mark.integration
 PROJECT = "proj_service_tier"
 TRACE = "tier-t0"
 M = 1_000_000
-# gpt-5.4-mini, 1M input and 1M output tokens, as OpenAI bills each tier.
+# gpt-5.4-mini, 1M input and 1M output tokens, as OpenAI bills each tier. The last
+# span's own metadata is free text, which is stored as sent and cannot carry the tier.
 CALLS = {
     "tier-fast": ("priority", "10.5"),
     "tier-flex": ("flex", "2.625"),
     "tier-std": (None, "5.25"),
+    "tier-fast-free-text": ("priority", "10.5"),
 }
 
 
@@ -40,13 +42,14 @@ def spans(gateway):
         metadata = {"openai.response.service_tier": tier or "default", "team": "search"}
         if tier:
             metadata["traceroot.service_tier"] = tier
+        stored = "training run" if span_id.endswith("free-text") else json.dumps(metadata)
         row = _span(
             PROJECT,
             span_id,
             TRACE,
             T0 + timedelta(seconds=i),
             model="gpt-5.4-mini",
-            metadata=json.dumps(metadata),
+            metadata=stored,
         )
         row.update(
             input_tokens=M,
@@ -79,8 +82,9 @@ def test_each_span_breakdown_adds_up_to_its_tier_cost(spans, span_id):
     assert sum(span["cost_details"].values()) == pytest.approx(cost)
 
 
-def test_the_fast_breakdown_uses_the_fast_rates(spans):
-    details = spans["tier-fast"]["cost_details"]
+@pytest.mark.parametrize("span_id", ["tier-fast", "tier-fast-free-text"])
+def test_the_fast_breakdown_uses_the_fast_rates(spans, span_id):
+    details = spans[span_id]["cost_details"]
     assert details["input_uncached_cost"] == pytest.approx(1.50)
     assert details["output_cost"] == pytest.approx(9.00)
 

@@ -179,8 +179,11 @@ def test_span_cost_details_prices_at_the_stored_service_tier(tier, rates):
     usage = {"cache_read_tokens": 300, "cache_write_tokens": 0}
     with patch("worker.tokens.pricing._load_cache", lambda: [TIERED_ROW]):
         details = span_cost_details("tiered-model", 1000, 200, usage, cost, tier)
-        # Without the tier, Standard rates cannot explain the stored cost.
-        assert span_cost_details("tiered-model", 1000, 200, usage, cost) == {}
+        # With no tier recorded, Standard does not add up, so the tier that does is used.
+        assert span_cost_details("tiered-model", 1000, 200, usage, cost) == details
+        # A recorded tier is used as is, even when another tier would add up.
+        other = "flex" if tier == "priority" else "priority"
+        assert span_cost_details("tiered-model", 1000, 200, usage, cost, other) == {}
 
     assert sum(details.values()) == pytest.approx(cost)
     assert details["input_uncached_cost"] == pytest.approx(700 * input_rate)
@@ -421,7 +424,11 @@ class TestGetTraceSkeleton:
         assert span["error_type"] == "TimeoutError"
         assert SpanResponse.model_validate(span).error_type == "TimeoutError"
 
-    @pytest.mark.parametrize("stored_tier, has_breakdown", [("priority", True), ("", False)])
+    @pytest.mark.parametrize(
+        "stored_tier, has_breakdown",
+        # A recorded tier is used as is; with none, the tier that adds up is found.
+        [("priority", True), ("flex", False), ("", True)],
+    )
     def test_cost_details_use_the_service_tier_stored_in_metadata(self, stored_tier, has_breakdown):
         """The tier ingest priced the span at is read from metadata, by its key."""
         from worker.tokens.pricing import SERVICE_TIER_METADATA_KEY
