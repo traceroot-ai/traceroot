@@ -526,7 +526,9 @@ def _ordered_source_nodes(node: exp.Expression) -> list[exp.Expression]:
     return []
 
 
-def _source_output_names(source: exp.Table | Scope, visited: set[int]) -> tuple[list[str], bool]:
+def _source_output_names(
+    source: exp.Table | Scope, visited: frozenset[int] = frozenset()
+) -> tuple[list[str], bool]:
     """Return ``(column_names, has_dynamic_columns)`` exposed by *source* in order."""
     if isinstance(source, exp.Table):
         if isinstance(source.this, exp.Identifier) and source.name.lower() in PUBLIC_TABLES:
@@ -535,7 +537,7 @@ def _source_output_names(source: exp.Table | Scope, visited: set[int]) -> tuple[
 
     if id(source) in visited:
         return [], False
-    visited.add(id(source))
+    path = visited | {id(source)}
 
     expr = source.expression
     while isinstance(expr, exp.Union):
@@ -553,19 +555,20 @@ def _source_output_names(source: exp.Table | Scope, visited: set[int]) -> tuple[
         elif isinstance(proj, exp.Star):
             excluded = {col.name for col in (proj.args.get("except") or [])}
             for src in source.sources.values():
-                src_cols, src_dynamic = _source_output_names(src, visited)
+                src_cols, src_dynamic = _source_output_names(src, path)
                 cols.extend(name for name in src_cols if name not in excluded)
                 dynamic = dynamic or src_dynamic
         elif isinstance(proj, exp.Column) and isinstance(proj.this, exp.Star):
             excluded = {col.name for col in (proj.this.args.get("except") or [])}
             qualifier = proj.table.lower()
+            sources_lower = {name.lower(): src for name, src in source.sources.items()}
             candidates = (
-                [source.sources[qualifier]]
-                if qualifier in source.sources
+                [sources_lower[qualifier]]
+                if qualifier in sources_lower
                 else list(source.sources.values())
             )
             for src in candidates:
-                src_cols, src_dynamic = _source_output_names(src, visited)
+                src_cols, src_dynamic = _source_output_names(src, path)
                 cols.extend(name for name in src_cols if name not in excluded)
                 dynamic = dynamic or src_dynamic
         else:
@@ -588,7 +591,7 @@ def _source_output_names(source: exp.Table | Scope, visited: set[int]) -> tuple[
 
 def _source_outputs_column(source: exp.Table | Scope, target: str) -> bool:
     """True if *source* exposes a column named *target* (exact, case-sensitive match)."""
-    cols, dynamic = _source_output_names(source, set())
+    cols, dynamic = _source_output_names(source)
     return dynamic or target in cols
 
 

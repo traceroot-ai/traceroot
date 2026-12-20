@@ -1835,6 +1835,25 @@ class TestLeftSourceBareTimeColumn:
                 " JOIN spans AS p ON p.span_id = c.parent_span_id"
                 " WHERE span_start_time >= '2026-09-01'",
             ),
+            (
+                "repeated cte reference after star except",
+                "WITH base AS (SELECT parent_span_id, span_start_time FROM spans)"
+                " SELECT p.name FROM"
+                " (SELECT a.* EXCEPT (span_start_time), b.* FROM base AS a"
+                " JOIN base AS b ON a.parent_span_id = b.parent_span_id) AS c"
+                " JOIN spans AS p ON p.span_id = c.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
+                "uppercase wildcard qualifier with except followed by second source",
+                "SELECT p.name FROM"
+                " (SELECT A.* EXCEPT (span_start_time), B.*"
+                " FROM (SELECT parent_span_id, span_start_time FROM spans) AS A"
+                " JOIN (SELECT parent_span_id, span_start_time FROM spans) AS B"
+                " ON A.parent_span_id = B.parent_span_id) AS c"
+                " JOIN spans AS p ON p.span_id = c.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
         ],
     )
     def test_bare_time_filter_shadowed_by_left_source_is_refused(
@@ -1860,6 +1879,12 @@ class TestLeftSourceBareTimeColumn:
             (
                 "qualified star except time column",
                 "SELECT p.name FROM (SELECT s.* EXCEPT (span_start_time) FROM spans AS s) AS c"
+                " JOIN spans AS p ON p.span_id = c.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
+                "uppercase qualified star except time column",
+                "SELECT p.name FROM (SELECT S.* EXCEPT (span_start_time) FROM spans AS S) AS c"
                 " JOIN spans AS p ON p.span_id = c.parent_span_id"
                 " WHERE span_start_time >= '2026-09-01'",
             ),
