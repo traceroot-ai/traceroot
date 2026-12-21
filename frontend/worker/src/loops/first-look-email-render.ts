@@ -17,7 +17,16 @@
  * Every link is built from NEXT_PUBLIC_APP_URL, the deployment's public app
  * address.
  */
-import { type LoopRunStatus } from "@traceroot/core/loops";
+import { EMAIL_BUTTON, EMAIL_COLORS as C, escapeHtml } from "@traceroot/core";
+import {
+  FIRST_LOOK_COPY,
+  parseReport,
+  plainReportText,
+  reportItemText,
+  reportItemTitle,
+  type LoopRunStatus,
+  type ReportBlock,
+} from "@traceroot/core/loops";
 
 /** The deployment's public app address, read when an email is built. */
 export const appBaseUrl = () => process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
@@ -97,4 +106,144 @@ export function firstLookResultsUrl(
     filters: JSON.stringify([{ field: "loop", op: "in", value: [input.loopName] }]),
   });
   return `${projectUrl(input.projectId)}/signals?${params}`;
+}
+
+/**
+ * Model-written text for the HTML part: escaped, and with a zero-width space
+ * after each dot that leads into letters, so mail clients do not turn a host
+ * in it ("site.example/login") into a link. The report's text comes from
+ * traces anyone can write to. The break is invisible; the HTML part carries
+ * no prompt to paste, and the plain-text part keeps the text as written.
+ */
+function reportHtml(text: string): string {
+  return escapeHtml(text).replace(/\.(?=[A-Za-z])/g, ".&#8203;");
+}
+
+const COPY = FIRST_LOOK_COPY.email;
+const MONO = "ui-monospace,SFMono-Regular,Menlo,Consolas,monospace";
+
+const TEXT = "font-size:15px;line-height:24px";
+const paragraph = (html: string, margin = 16) =>
+  `<p style="margin:${margin}px 0 0;${TEXT};color:${C.ink}">${html}</p>`;
+
+/** The teal button of the product's email card. */
+function buttonHtml(label: string, url: string): string {
+  const fill = EMAIL_BUTTON.background;
+  return [
+    `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0 0;border-collapse:separate"><tr>`,
+    `<td bgcolor="${fill}" style="background-color:${fill};border:1px solid ${fill};border-radius:6px">`,
+    `<a href="${escapeHtml(url)}" style="display:inline-block;padding:11px 20px;color:${EMAIL_BUTTON.label};text-decoration:none;font-weight:500;font-size:14px;border-radius:6px">${escapeHtml(label)}</a>`,
+    "</td></tr></table>",
+  ].join("");
+}
+
+interface Built {
+  variant: FirstLookEmailVariant;
+  subject: string;
+  /** Whether the email names every problem the run recorded (no "+N more"). */
+  namesEveryFinding: boolean;
+  /** The body between the greeting and the wordmark, as HTML and as text. */
+  html: string[];
+  text: string[];
+}
+
+/** The run's email body, before it is addressed to anyone. */
+export function firstLookEmailBody(input: FirstLookEmailInput): Built {
+  let summary = plainReportText(input.summary);
+  if (summary.length > SUMMARY_CAP) summary = `${summary.slice(0, SUMMARY_CAP - 1).trimEnd()}…`;
+  const blocks: ReportBlock[] = summary ? parseReport(summary) : [];
+  const listed = blocks.filter((b) => b.kind === "item").length;
+  const variant = firstLookEmailVariant(input, listed);
+  const opening = COPY.opening[variant](input.projectName);
+
+  const html = [paragraph(escapeHtml(opening), 0)];
+  const text = [opening];
+  if (variant === "findings") pushReport(input, blocks, listed, html, text);
+  if (variant === "neutral") {
+    html.push(paragraph(escapeHtml(COPY.neutralLine)));
+    text.push(COPY.neutralLine);
+  }
+  // The one button; an all-clear has nothing to look at.
+  if (variant !== "healthy") {
+    const resultsUrl = firstLookResultsUrl(input);
+    html.push(buttonHtml(COPY.viewResultsButton, resultsUrl));
+    text.push(`${COPY.viewResultsButton}: ${resultsUrl}`);
+  }
+  const { before, command, after } = COPY.closing;
+  html.push(
+    paragraph(
+      `${escapeHtml(before)}<code style="font-family:${MONO};font-size:13px;background-color:${C.surface};border-radius:4px;padding:1px 4px">${escapeHtml(command)}</code>${escapeHtml(after)}`,
+      24,
+    ),
+  );
+  const loopsUrl = firstLookLoopsUrl(input);
+  html.push(
+    paragraph(
+      `<a href="${escapeHtml(loopsUrl)}" style="color:${EMAIL_BUTTON.background};font-weight:500">${escapeHtml(COPY.setUpLoopLink)}</a>`,
+      8,
+    ),
+  );
+  text.push(`${before}${command}${after}\n${COPY.setUpLoopLink}: ${loopsUrl}`);
+  return {
+    variant,
+    subject: COPY.subject[variant],
+    namesEveryFinding: variant === "findings" && listed >= input.findingCount,
+    html,
+    text,
+  };
+}
+
+/** A findings email's report: its first line, then each item's title and text, no fix prompt. */
+function pushReport(
+  input: FirstLookEmailInput,
+  blocks: ReportBlock[],
+  listed: number,
+  html: string[],
+  text: string[],
+): void {
+  const n = input.findingCount;
+  const more = n > listed ? COPY.more(n - listed) : null;
+  const lastItem = blocks.map((b) => b.kind).lastIndexOf("item");
+  for (const [index, block] of blocks.entries()) {
+    switch (block.kind) {
+      case "headline":
+        html.push(paragraph(`<strong>${reportHtml(block.text)}</strong>`));
+        text.push(block.text);
+        break;
+      case "heading":
+        // The items follow the first line directly, in both parts.
+        break;
+      case "item": {
+        const { item } = block;
+        const title = reportItemTitle(item);
+        const body = reportItemText(item);
+        html.push(
+          `<p style="margin:24px 0 0;${TEXT};color:${C.ink}"><strong>${reportHtml(title)}</strong></p>`,
+          paragraph(reportHtml(body), 4),
+        );
+        text.push([title, body].filter(Boolean).join("\n"));
+        if (index === lastItem && more) {
+          html.push(paragraph(escapeHtml(more), 20));
+          text.push(more);
+        }
+        break;
+      }
+      case "labelled":
+        html.push(
+          paragraph(`<strong>${escapeHtml(block.label)}:</strong> ${reportHtml(block.text)}`, 24),
+        );
+        text.push(`${block.label}: ${block.text}`);
+        break;
+      case "paragraph":
+        html.push(
+          `<p style="margin:16px 0 0;${TEXT};color:${C.muted}">${reportHtml(block.lines.join(" "))}</p>`,
+        );
+        text.push(block.lines.join(" "));
+        break;
+    }
+  }
+  if (more && lastItem === -1) {
+    html.push(paragraph(escapeHtml(more)));
+    text.push(more);
+  }
 }
