@@ -40,6 +40,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from shared.enums import EVALUATION_SPAN_KINDS, SpanKind, SpanStatus
+from shared.secret_redaction import redact_records
 from shared.span_attributes import (
     CAPTURE_MARKER_ATTRIBUTES,
     SPAN_IDS_PATH,
@@ -50,10 +51,18 @@ from worker.tokens.reported_usage import USAGE_FIELDS, ReportedUsage, resolve_us
 
 logger = logging.getLogger(__name__)
 
+# The stored text fields that credential redaction rewrites (see
+# shared.secret_redaction). Ids, names, model names, user/session ids and the git
+# ref and source file are left alone; a trace's `git_repo` is a remote URL, which
+# can carry `user:token@`. Spans store no git repo. `error_type` is the sender's
+# `exception.type`, free text like the status message.
+_REDACTED_SPAN_FIELDS = ("input", "output", "metadata", "status_message", "error_type")
+_REDACTED_TRACE_FIELDS = ("input", "output", "metadata", "git_repo")
+
 # Scopes whose LLM spans intentionally leave per-turn token counts unset (usage is
 # aggregated onto a few result spans). Skip text-based estimation for them, else the
 # deliberately-empty spans get fabricated counts. Python only — the TypeScript scope
-# ("@traceroot-ai/claude-agent-sdk") reports real per-turn usage and is excluded.
+# ("@traceroot-ai/claude-agent-sdk") puts usage on every LLM span and is excluded.
 _SKIP_TEXT_TOKEN_ESTIMATION_SCOPES = frozenset({"traceroot.claude-agent-sdk"})
 
 # The Anthropic instrumentations record the free token-counting endpoint as an LLM span
@@ -98,6 +107,17 @@ def _scope_skips_text_token_estimation(scope_name: str | None) -> bool:
 # scope-keyed check silently misses those traces. "invoke_agent" is a GenAI semconv
 # operation name; "agent_step" is an emitter extension, not in the spec enum.
 _AGGREGATE_USAGE_OPERATIONS = frozenset({"invoke_agent", "agent_step"})
+
+# Scopes that can put the usage of several model calls on one LLM span: a session's or
+# turn's total, or the sum of a generation's steps. Such a sum past a model's
+# long-context threshold is not a long prompt, so these spans keep the short rates.
+_SUMMED_USAGE_SCOPES = frozenset(
+    {
+        "traceroot.claude-agent-sdk",
+        "@traceroot-ai/claude-agent-sdk",
+        "traceroot-mastra",
+    }
+)
 
 
 def _span_aggregates_child_usage(
@@ -1056,6 +1076,9 @@ def transform_otel_to_clickhouse(
                             # (python + ts) spells the same bucket with
                             # Anthropic's "cache_creation" word:
                             "llm.token_count.prompt_details.cache_creation",
+                            # OTel GenAI semantic conventions: the current name, then
+                            # the name it was renamed from, still sent by older senders.
+                            "gen_ai.usage.cache_write.input_tokens",
                             "gen_ai.usage.cache_creation.input_tokens",
                             "gen_ai.usage.cache_creation_input_tokens",
                             # traceroot-pi-extension (src/handlers/llm.ts) spells the
@@ -1091,6 +1114,8 @@ def transform_otel_to_clickhouse(
                         span_attrs,
                         [
                             "llm.token_count.completion_details.reasoning",
+                            # OTel GenAI semantic conventions spelling:
+                            "gen_ai.usage.reasoning.output_tokens",
                             "gen_ai.usage.reasoning_tokens",
                             "gen_ai.usage.output_details.reasoning_tokens",
                             "gen_ai.usage.details.reasoning_tokens",
@@ -1195,7 +1220,11 @@ def transform_otel_to_clickhouse(
                             span_record["usage_details"]["cache_write_1h_tokens"] = (
                                 buckets.cache_write_1h
                             )
-                        cost = cost_from_buckets(get_model_price(model_name), buckets)
+                        cost = cost_from_buckets(
+                            get_model_price(model_name),
+                            buckets,
+                            long_context=scope_name not in _SUMMED_USAGE_SCOPES,
+                        )
                         if cost is not None:
                             span_record["cost"] = cost
                     elif (
@@ -1511,4 +1540,13 @@ def transform_otel_to_clickhouse(
             if attrs["git_repo"] is not None:
                 traces[trace_id]["git_repo"] = attrs["git_repo"]
 
-    return list(traces.values()), spans
+    # Credentials are redacted last, once every stored text field is final. Token
+    # estimation above has already read the original text, so counts and cost are
+    # what the sender's content implies; the size cut (attachment extraction) runs
+    # after this, so it only ever shortens redacted text. Every caller (the ingest
+    # task, the detector self-trace route) gets redacted rows from here.
+    trace_list = list(traces.values())
+    redact_records(spans, _REDACTED_SPAN_FIELDS, project_id=project_id, kind="spans")
+    redact_records(trace_list, _REDACTED_TRACE_FIELDS, project_id=project_id, kind="traces")
+
+    return trace_list, spans
