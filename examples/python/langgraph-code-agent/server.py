@@ -12,6 +12,8 @@ Usage:
 """
 
 import logging
+import os
+from secrets import compare_digest
 from threading import BoundedSemaphore
 
 from dotenv import find_dotenv, load_dotenv
@@ -30,7 +32,7 @@ traceroot.initialize(integrations=[Integration.LANGCHAIN])
 
 import uvicorn
 from agent import process_query
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel
 
 logging.basicConfig(level=logging.INFO)
@@ -50,7 +52,18 @@ class CodeRequest(BaseModel):
     query: str = DEFAULT_QUERY
 
 
-@app.post("/code")
+async def check_access(request: Request) -> None:
+    """Limit the demo to local clients and honor an optional local access token."""
+    if not request.client or request.client.host not in {"127.0.0.1", "::1"}:
+        raise HTTPException(status_code=403, detail="Local requests only")
+    token = os.getenv("CODE_AGENT_TOKEN")
+    if token and not compare_digest(
+        request.headers.get("authorization", "").encode(), f"Bearer {token}".encode()
+    ):
+        raise HTTPException(status_code=401, detail="Invalid or missing code agent token")
+
+
+@app.post("/code", dependencies=[Depends(check_access)])
 @observe(type="span")
 def code_endpoint(request: CodeRequest) -> dict[str, str]:
     # FastAPI runs sync handlers in its thread pool while the graph waits on I/O.

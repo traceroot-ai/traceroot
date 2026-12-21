@@ -21,6 +21,9 @@ uv run --no-project --python 3.13 --with-requirements requirements.txt python se
 
 ## Usage
 
+The demo accepts local requests only. It runs up to two graphs at a time and returns HTTP 503 when both slots are busy.
+On a shared machine, set `CODE_AGENT_TOKEN` in the server and client environments before starting the server and add `-H "Authorization: Bearer $CODE_AGENT_TOKEN"` to the request.
+
 **Server mode** (default):
 ```bash
 python server.py

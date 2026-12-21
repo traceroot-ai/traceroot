@@ -12,7 +12,31 @@ with patch.dict(os.environ, TRACEROOT_ENABLED="false", TRACEROOT_API_KEY=""):
     import server
 
 
+@patch.dict(os.environ, CODE_AGENT_TOKEN="")
 class ServerTests(IsolatedAsyncioTestCase):
+    async def test_rejects_remote_requests_before_running_the_graph(self):
+        transport = httpx.ASGITransport(app=server.app, client=("192.0.2.1", 8888))
+        with patch.object(server, "process_query") as run:
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                response = await client.post("/code", json={})
+            self.assertEqual(response.status_code, 403)
+            run.assert_not_called()
+
+    async def test_local_access_requires_the_configured_token(self):
+        os.environ["CODE_AGENT_TOKEN"] = "test-token"
+        transport = httpx.ASGITransport(app=server.app)
+        with patch.object(server, "process_query", return_value="ok") as run:
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                for headers in ({}, {"Authorization": "Bearer wrong"}):
+                    response = await client.post("/code", json={}, headers=headers)
+                    self.assertEqual(response.status_code, 401)
+                run.assert_not_called()
+                response = await client.post(
+                    "/code", json={}, headers={"Authorization": "Bearer test-token"}
+                )
+                self.assertEqual(response.status_code, 200)
+                run.assert_called_once()
+
     async def test_busy_server_rejects_excess_work_and_releases_slots_after_errors(self):
         transport = httpx.ASGITransport(app=server.app)
         with patch.object(
