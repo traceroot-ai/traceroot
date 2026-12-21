@@ -308,9 +308,11 @@ export function useAIStream(options?: UseAIStreamOptions) {
       // mutate the live run's state via shared refs.
       let currentTextId: string | null = null;
       let lastFrozenId: string | null = null;
-      // Every assistant bubble this run opened. A reload shows the turn's usage
-      // on the last of them only.
+      // Every assistant bubble this run opened, and the last of them: the one a
+      // reload shows the turn's usage and trace link on (an error bubble included,
+      // since a failed row is never folded into another).
       const runBubbleIds = new Set<string>();
+      let lastBubbleId: string | null = null;
 
       const userMsg: AIMessage = {
         id: generateId(),
@@ -329,6 +331,7 @@ export function useAIStream(options?: UseAIStreamOptions) {
         const id = generateId();
         currentTextId = id;
         runBubbleIds.add(id);
+        lastBubbleId = id;
         safeUpdate((prev) => [
           ...prev,
           {
@@ -373,9 +376,6 @@ export function useAIStream(options?: UseAIStreamOptions) {
           ),
         );
         currentTextId = null;
-        // The error bubble is the run's last, the one a reload puts the turn's
-        // usage and trace link on (a failed row is never folded into another).
-        lastFrozenId = targetId;
       };
 
       try {
@@ -446,7 +446,7 @@ export function useAIStream(options?: UseAIStreamOptions) {
                   // {status, traceId} — same fields the persisted row carries,
                   // so the reloaded session renders the identical footer link.
                   if (eventData.traceId && eventData.status !== "disabled") {
-                    const lastId = currentTextId ?? lastFrozenId;
+                    const lastId = lastBubbleId;
                     if (lastId) {
                       safeUpdate((prev) =>
                         prev.map((m) =>
@@ -465,7 +465,7 @@ export function useAIStream(options?: UseAIStreamOptions) {
                   // stored. Its cost is priced even when every call streamed 0
                   // (models with a long-context tier). A reload shows it on the
                   // run's last bubble only, so earlier bubbles' per-call numbers go.
-                  const targetId = currentTextId ?? lastFrozenId;
+                  const targetId = lastBubbleId;
                   if (targetId) {
                     safeUpdate((prev) =>
                       prev.map((m) =>

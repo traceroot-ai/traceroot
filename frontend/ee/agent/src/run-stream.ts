@@ -323,7 +323,7 @@ export async function runAgentStream(
       // `!trace` gate must see undefined, not a present-but-inert object, or a
       // tool-only turn with the flag off would gain an extra empty assistant
       // row that main never writes (byte-identical row set with the flag off).
-      await persister.finish(
+      const storedUsage = await persister.finish(
         tokenUsage,
         outcome.trace === "disabled" || !options.trace
           ? undefined
@@ -340,17 +340,18 @@ export async function runAgentStream(
           data: JSON.stringify({ status: outcome.trace, traceId: options.trace.traceId }),
         });
       }
-      // The turn's usage as persisted, so the live footer shows what a reload shows.
-      // message_end carries one call's stream cost, which is 0 for a model with a
-      // long-context tier: that cost exists only once the turn is priced, above.
-      if (tokenUsage && (tokenUsage.inputTokens || tokenUsage.outputTokens || tokenUsage.cost)) {
+      // The usage the final row stores, whenever it stores one (0 in, 0 out and $0
+      // included), so the live footer shows what a reload shows. message_end carries
+      // one call's stream cost, which is 0 for a model with a long-context tier: that
+      // cost exists only once the turn is priced, above.
+      if (storedUsage) {
         await stream.writeSSE({
           event: "usage",
           data: JSON.stringify({
-            inputTokens: tokenUsage.inputTokens,
-            outputTokens: tokenUsage.outputTokens,
-            cost: tokenUsage.cost,
-            ...(tokenUsage.totalTokens != null ? { totalTokens: tokenUsage.totalTokens } : {}),
+            inputTokens: storedUsage.inputTokens,
+            outputTokens: storedUsage.outputTokens,
+            cost: storedUsage.cost,
+            ...(storedUsage.totalTokens != null ? { totalTokens: storedUsage.totalTokens } : {}),
           }),
         });
       }

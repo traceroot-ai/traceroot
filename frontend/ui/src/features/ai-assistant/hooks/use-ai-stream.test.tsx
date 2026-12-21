@@ -558,6 +558,19 @@ describe("the turn's usage frame", () => {
     expect(replies[0].costUsd).toBeUndefined();
   });
 
+  it("shows no usage line for a call that failed before producing anything, as a reload", async () => {
+    // The stored row of such a turn carries no usage, so the agent sends no usage event.
+    const [reply] = await runTurn((sse) => {
+      sse.emit({
+        type: "message_end",
+        message: { stopReason: "error", errorMessage: "invalid api key", usage: usage(0, 0) },
+      });
+      sse.emitNamed("done", {});
+    });
+    expect(reply.content).toBe("Error: invalid api key");
+    expect(reply.inputTokens).toBeUndefined();
+  });
+
   it("puts a failed call's turn usage on the error bubble", async () => {
     const [reply] = await runTurn((sse) => {
       sse.emit(textDelta("partial"));

@@ -582,4 +582,59 @@ describe("runAgentStream — the turn's usage frame", () => {
     const frame = JSON.parse(stream.events.find((e) => e.event === "usage")!.data);
     expect(frame).toMatchObject({ inputTokens: 900, outputTokens: 10, cost: 0.004 });
   });
+
+  it("sends the stored usage when it is 0 in, 0 out and $0", async () => {
+    // A reply read wholly from the prompt cache, on a model with no price: the row
+    // stores 0 / 0 / $0 and a reload shows that usage line, so the live one must too.
+    pricing.catalogueCost = 0;
+    mockedRunAgent.mockImplementation(async (_agent, _msg, handler: AgentEventHandler) => {
+      handler.onEvent({
+        type: "message_update",
+        assistantMessageEvent: { type: "text_delta", delta: "cached answer" },
+      } as unknown as AgentEvent);
+      handler.onEvent({
+        type: "message_end",
+        message: {
+          model: "unpriced-model",
+          provider: "p",
+          usage: { input: 0, output: 0, cacheRead: 400, totalTokens: 400, cost: { total: 0 } },
+        },
+      } as unknown as AgentEvent);
+      handler.onDone();
+    });
+    const stream = fakeStream();
+    const opts = options("rs-usage-zero", new PendingDecisions());
+    await runAgentStream(stream, opts);
+
+    const rows = opts.sessionManager.appendMessage.mock.calls as unknown as unknown[][];
+    expect(rows.at(-1)?.at(-1)).toMatchObject({ inputTokens: 0, outputTokens: 0, cost: 0 });
+    expect(stream.events.map((e) => e.event).slice(-2)).toEqual(["usage", "done"]);
+    const frame = JSON.parse(stream.events.find((e) => e.event === "usage")!.data);
+    expect(frame).toEqual({ inputTokens: 0, outputTokens: 0, cost: 0, totalTokens: 400 });
+  });
+
+  it("sends no usage when the row stores none: a call that failed before producing anything", async () => {
+    pricing.catalogueCost = 0;
+    mockedRunAgent.mockImplementation(async (_agent, _msg, handler: AgentEventHandler) => {
+      handler.onEvent({
+        type: "message_end",
+        message: {
+          model: "m1",
+          provider: "p",
+          stopReason: "error",
+          errorMessage: "invalid api key",
+          usage: { input: 0, output: 0, totalTokens: 0, cost: { total: 0 } },
+        },
+      } as unknown as AgentEvent);
+      handler.onDone();
+    });
+    const stream = fakeStream();
+    const opts = options("rs-usage-none", new PendingDecisions());
+    await runAgentStream(stream, opts);
+
+    const rows = opts.sessionManager.appendMessage.mock.calls as unknown as unknown[][];
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.at(-1)?.at(-1)).toBeUndefined();
+    expect(stream.events.map((e) => e.event)).not.toContain("usage");
+  });
 });

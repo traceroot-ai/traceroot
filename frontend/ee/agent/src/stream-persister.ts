@@ -163,11 +163,14 @@ export class StreamPersister {
     this.runError ??= message || "unknown error";
   }
 
-  /** Flush the trailing text segment (with the run's usage and trace outcome) and wait for all inserts. */
+  /**
+   * Flush the trailing text segment (with the run's usage and trace outcome) and wait for
+   * all inserts. Resolves with the usage the final row stores, if any.
+   */
   async finish(
     tokenUsage?: TokenUsageData,
     trace?: { traceId: string; status: AgentTraceOutcome },
-  ): Promise<void> {
+  ): Promise<TokenUsageData | undefined> {
     // A tool that started but never ended (the run died mid-call) has no row;
     // drain the completed ones past it so they still land in start order.
     for (const toolCallId of this.toolStartOrder) {
@@ -189,8 +192,10 @@ export class StreamPersister {
       tokenUsage.inputTokens === 0 &&
       tokenUsage.outputTokens === 0 &&
       tokenUsage.cost === 0;
-    this.flushTextSegment(consumedNothing && !this.produced ? undefined : tokenUsage, trace);
+    const stored = consumedNothing && !this.produced ? undefined : tokenUsage;
+    this.flushTextSegment(stored, trace);
     await this.chain;
+    return stored;
   }
 
   /** Enqueue finished tool rows from the head of the start order — a row waits
