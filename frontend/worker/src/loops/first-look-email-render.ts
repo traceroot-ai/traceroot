@@ -17,7 +17,17 @@
  * Every link is built from NEXT_PUBLIC_APP_URL, the deployment's public app
  * address.
  */
-import { EMAIL_BUTTON, EMAIL_COLORS as C, escapeHtml } from "@traceroot/core";
+import {
+  EMAIL_BUTTON,
+  EMAIL_COLORS as C,
+  EMAIL_FONT_STACK,
+  EMAIL_HEADER_HEAD,
+  emailHeaderLines,
+  emailLogoImg,
+  escapeHtml,
+  renderEmailHeaderRow,
+} from "@traceroot/core";
+import { PRODUCT_FOOTER_SLOT } from "@traceroot/core/email";
 import {
   FIRST_LOOK_COPY,
   parseReport,
@@ -246,4 +256,38 @@ function pushReport(
     html.push(paragraph(escapeHtml(more)));
     text.push(more);
   }
+}
+
+/** Subject, text and HTML of a First look run's email, addressed to one reader. */
+export function buildFirstLookEmail(
+  input: FirstLookEmailInput,
+  reader: FirstLookReader,
+): { subject: string; text: string; html: string; variant: FirstLookEmailVariant } {
+  const body = firstLookEmailBody(input);
+  const hello = COPY.greeting(reader.firstName);
+  const optOut = COPY.optOut;
+
+  const text = [hello, "", body.text.join("\n\n"), "", `${optOut}: ${reader.unsubscribeUrl}`].join(
+    "\n",
+  );
+
+  const footer = `font-size:12px;line-height:18px;color:${C.muted}`;
+  const html = [
+    "<!doctype html>",
+    `<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${EMAIL_HEADER_HEAD}</head>`,
+    `<body style="margin:0;padding:24px 16px;background-color:${C.surface}">`,
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;margin:0 auto;background:#FFFFFF;border:1px solid ${C.border};border-radius:8px;border-collapse:separate;overflow:hidden">`,
+    renderEmailHeaderRow(emailHeaderLines.firstLook(body.variant, input.findingCount)),
+    `<tr><td style="padding:28px 32px;font-family:${EMAIL_FONT_STACK};${TEXT};color:${C.ink}">`,
+    `<p style="margin:0 0 12px;${TEXT}">${escapeHtml(hello)}</p>`,
+    ...body.html,
+    `<p style="margin:32px 0 0">${emailLogoImg(30)}</p>`,
+    `<p style="margin:24px 0 0;${footer}"><a href="${escapeHtml(reader.unsubscribeUrl)}" style="color:${C.muted};text-decoration:underline">${optOut}</a></p>`,
+    // The provider puts the postal address here, in the opt-out line's style.
+    `<p style="margin:4px 0 0;${footer}">${PRODUCT_FOOTER_SLOT}</p>`,
+    "</td></tr></table>",
+    "</body></html>",
+  ].join("\n");
+
+  return { subject: body.subject, text, html, variant: body.variant };
 }
