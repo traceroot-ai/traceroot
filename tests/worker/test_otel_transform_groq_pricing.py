@@ -183,6 +183,29 @@ def test_cached_input_is_billed_at_groqs_cached_rate():
     assert breakdown(record)["cache_read_cost"] == pytest.approx(4608 * 0.17e-6)
 
 
+def test_tokens_estimated_from_text_are_priced_at_groqs_rates():
+    # No counts on the span, so ingest estimates them from the text. A fixed counter
+    # keeps the test offline; the rates still come from the real price file.
+    def count(text, model):
+        return len(text or "") // 4
+
+    def estimate(scope, attrs):
+        counts = ("llm.token_count.", "gen_ai.usage.")
+        attrs = {k: v for k, v in attrs.items() if not k.startswith(counts)}
+        texts = {"input.value": "a" * 400, "output.value": "b" * 80}
+        with patch("worker.tokens.pricing.count_tokens", count):
+            return ingest(scope, {**attrs, **texts})
+
+    groq = estimate(*GROQ_SPANS["openinference"])
+    openrouter = estimate(*OTHER_HOSTS["openinference openrouter"])
+
+    assert (groq["input_tokens"], groq["output_tokens"]) == (100, 20)
+    assert groq["cost"] == pytest.approx((100 * 0.33 + 20 * 0.71) / 1e6, rel=1e-9)
+    assert sum(breakdown(groq).values()) == pytest.approx(groq["cost"], rel=1e-9)
+    assert (openrouter["input_tokens"], openrouter["output_tokens"]) == (100, 20)
+    assert openrouter.get("cost") is None
+
+
 @pytest.mark.parametrize("host", list(OTHER_HOSTS))
 def test_the_same_model_id_from_another_host_stays_unpriced(host):
     record = ingest(*OTHER_HOSTS[host])
