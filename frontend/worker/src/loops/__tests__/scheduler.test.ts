@@ -121,6 +121,7 @@ describe("runLoopTick", () => {
       "[Loops] reclaim read failed",
       "[Loops] pending read failed",
       "[Loops] pending findings read failed",
+      "[Loops] first look email read failed",
     ]);
   });
 

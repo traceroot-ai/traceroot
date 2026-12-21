@@ -1,7 +1,8 @@
 /**
  * First look's one-time email with Postgres faked by a table of run rows: each
  * fake statement is applied atomically, as Postgres applies one UPDATE to a
- * row, so two senders racing for a run see what two replicas would.
+ * row, so two senders racing for a run see what two replicas would. The same
+ * statements run against Postgres in first-look-email.db.test.ts.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -28,6 +29,7 @@ const { rows, users, mockRecipients, mockSendEmail, mockProductSend, db } = vi.h
   const rows = new Map<string, Row>();
   const users: FakeUser[] = [];
   const sql = (strings: TemplateStringsArray) => strings.join("?");
+  const before = (iso: unknown) => new Date(String(iso));
   const attemptsOf = (r: Row) => (r.metadata.firstLookEmailAttempts as number | undefined) ?? 0;
   /** The statements bind the marker keys rather than spell them out. */
   const boundKeys = (text: string, values: unknown[]) => {
@@ -48,6 +50,21 @@ const { rows, users, mockRecipients, mockSendEmail, mockProductSend, db } = vi.h
     $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const text = sql(strings);
       boundKeys(text, values);
+      // [key, key, cutoff]
+      if (text.includes(`'"gave_up"'`)) {
+        const out: { id: string }[] = [];
+        for (const r of rows.values()) {
+          if (
+            r.trigger === "first_look" &&
+            r.metadata.firstLookEmail === "pending" &&
+            r.finishedAt < before(values[2])
+          ) {
+            r.metadata = { ...r.metadata, firstLookEmail: "gave_up" };
+            out.push({ id: r.id });
+          }
+        }
+        return out;
+      }
       // [key, runId, key, attemptsKey]
       if (text.includes(`'"sent"'`)) {
         const r = rows.get(values[1] as string);
@@ -66,6 +83,23 @@ const { rows, users, mockRecipients, mockSendEmail, mockProductSend, db } = vi.h
             attempts: attemptsOf(r),
           },
         ];
+      }
+      // [key, cutoff, attemptsKey, batch]
+      if (text.startsWith("\n    SELECT id FROM loop_runs")) {
+        return [...rows.values()]
+          .filter(
+            (r) =>
+              r.trigger === "first_look" &&
+              r.metadata.firstLookEmail === "pending" &&
+              r.metadata.pendingFindings === undefined &&
+              r.finishedAt < before(values[1]),
+          )
+          .sort(
+            (a, b) =>
+              attemptsOf(a) - attemptsOf(b) || a.finishedAt.getTime() - b.finishedAt.getTime(),
+          )
+          .slice(0, values[3] as number)
+          .map((r) => ({ id: r.id }));
       }
       throw new Error(`unexpected query: ${text}`);
     }),
@@ -105,11 +139,13 @@ import { verifyUnsubscribeToken } from "@traceroot/core/email";
 import { FIRST_LOOK_COPY } from "@traceroot/core/loops";
 
 import {
+  FIRST_LOOK_EMAIL_GIVE_UP_MS,
   FIRST_LOOK_EMAIL_MAX_ATTEMPTS,
   FIRST_LOOK_EMAIL_SEND_TIMEOUT_MS,
   firstLookEmailMark,
   greetingName,
   sendFirstLookEmail,
+  sendFirstLookEmails,
 } from "../first-look-email.js";
 
 const NOW = new Date("2026-12-01T12:00:00Z");
@@ -464,5 +500,59 @@ describe("sendFirstLookEmail", () => {
     addRun("r1", { metadata: { agentStatus: "submitted" } });
     expect(await sendFirstLookEmail("r1")).toBe("taken");
     expect(mockRecipients).not.toHaveBeenCalled();
+  });
+});
+
+describe("sendFirstLookEmails", () => {
+  it("sends due runs, leaves runs too fresh or still publishing, and ignores unmarked ones", async () => {
+    addRun("due");
+    addRun("fresh", { finishedAt: new Date(NOW.getTime() - 30_000) });
+    addRun("publishing", { metadata: { firstLookEmail: "pending", pendingFindings: {} } });
+    addRun("old-run", { metadata: { agentStatus: "submitted" } });
+    addRun("manual", { trigger: "manual" });
+    expect(await sendFirstLookEmails(NOW)).toEqual({ sent: 1, skipped: 0, retry: 0, gave_up: 0 });
+    expect(mockSendEmail).toHaveBeenCalledTimes(1);
+    expect([mark("due"), mark("fresh"), mark("publishing"), mark("old-run")]).toEqual([
+      "sent",
+      "pending",
+      "pending",
+      undefined,
+    ]);
+  });
+
+  it("sends a run once across two ticks running at the same time", async () => {
+    addRun("r1");
+    addRun("r2");
+    const [a, b] = await Promise.all([sendFirstLookEmails(NOW), sendFirstLookEmails(NOW)]);
+    expect(a.sent + b.sent).toBe(2);
+    expect(mockSendEmail).toHaveBeenCalledTimes(2);
+    expect([mark("r1"), mark("r2")]).toEqual(["sent", "sent"]);
+  });
+
+  it("tries runs with fewer failed sends first, so a failing one never starves a newer one", async () => {
+    addRun("failing", {
+      finishedAt: new Date(NOW.getTime() - 60 * MIN),
+      metadata: { firstLookEmail: "pending", firstLookEmailAttempts: 2 },
+    });
+    addRun("newer", { finishedAt: new Date(NOW.getTime() - 5 * MIN) });
+    expect(await sendFirstLookEmails(NOW, { batch: 1 })).toMatchObject({ sent: 1 });
+    expect([mark("failing"), mark("newer")]).toEqual(["pending", "sent"]);
+  });
+
+  it("gives up on a run still pending a day after its finish", async () => {
+    addRun("stale", { finishedAt: new Date(NOW.getTime() - FIRST_LOOK_EMAIL_GIVE_UP_MS - MIN) });
+    expect(await sendFirstLookEmails(NOW)).toEqual({ sent: 0, skipped: 0, retry: 0, gave_up: 1 });
+    expect(mark("stale")).toBe("gave_up");
+    expect(mockSendEmail).not.toHaveBeenCalled();
+  });
+
+  it("keeps going past a run whose claim fails", async () => {
+    addRun("a", { finishedAt: new Date(NOW.getTime() - 20 * MIN) });
+    addRun("b");
+    db.$queryRaw.mockImplementationOnce(db.$queryRaw.getMockImplementation()!); // give up
+    db.$queryRaw.mockImplementationOnce(db.$queryRaw.getMockImplementation()!); // due
+    db.$queryRaw.mockRejectedValueOnce(new Error("deadlock")); // claim of "a"
+    expect((await sendFirstLookEmails(NOW)).sent).toBe(1);
+    expect([mark("a"), mark("b")]).toEqual(["pending", "sent"]);
   });
 });
