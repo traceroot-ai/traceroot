@@ -4,6 +4,7 @@ import { render, cleanup, screen, fireEvent } from "@testing-library/react";
 import {
   DEFAULT_SCHEDULE_DRAFT,
   ScheduleSection,
+  draftFromSchedule,
   draftToSchedule,
   scheduleProblem,
   type ScheduleDraft,
@@ -89,6 +90,23 @@ describe("ScheduleSection", () => {
   it("shows the next run in the Loop's own zone", () => {
     render(<ScheduleSection value={draft()} onChange={() => {}} now={NOW} />);
     expect(screen.getByTestId("next-run").textContent).toBe("Next run: Thu 12 Nov, 09:00 CET");
+  });
+
+  it("previews a stored offset without allowing it to be saved again", () => {
+    const legacy = draftFromSchedule(
+      { kind: "daily", hour: 9, timezone: "-05:00" },
+      DEFAULT_SCHEDULE_DRAFT,
+    );
+    const { rerender } = render(<ScheduleSection value={legacy} onChange={() => {}} now={NOW} />);
+
+    expect(screen.getByTestId("next-run").textContent).toMatch(/^Next run: Wed 11 Nov, 09:00/);
+    expect(screen.getByText("Choose a named timezone before saving.")).toBeTruthy();
+    expect(scheduleProblem(legacy)).not.toBeNull();
+
+    const updated = { ...legacy, timezone: "UTC" };
+    rerender(<ScheduleSection value={updated} onChange={() => {}} now={NOW} />);
+    expect(screen.queryByText("Choose a named timezone before saving.")).toBeNull();
+    expect(scheduleProblem(updated)).toBeNull();
   });
 
   it("shows an interval's next run in UTC, counted from now", () => {

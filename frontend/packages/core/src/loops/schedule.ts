@@ -29,7 +29,8 @@ const timezone = z.string("timezone must be a valid IANA timezone name").transfo
   return canonical;
 });
 
-const storedScheduleSchema = z.discriminatedUnion(
+/** Read and preview saved schedules, including legacy fixed offsets. */
+export const storedScheduleSchema = z.discriminatedUnion(
   "kind",
   [
     z.object({
@@ -65,7 +66,7 @@ export const loopScheduleSchema = storedScheduleSchema.refine(
 /** What a client sends (timezone spelling not yet canonical). */
 export type LoopScheduleInput = z.input<typeof loopScheduleSchema>;
 /** What is stored and returned. */
-export type LoopSchedule = z.output<typeof loopScheduleSchema>;
+export type LoopSchedule = z.output<typeof storedScheduleSchema>;
 
 /** The columns of `loops` that hold a schedule. */
 export interface LoopScheduleColumns {

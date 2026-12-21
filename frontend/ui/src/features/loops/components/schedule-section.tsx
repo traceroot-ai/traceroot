@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   MAX_INTERVAL_HOURS,
   loopScheduleSchema,
+  storedScheduleSchema,
   type LoopSchedule,
   type LoopScheduleInput,
 } from "@traceroot/core/loops/pure";
@@ -64,19 +65,10 @@ export function draftFromSchedule(schedule: LoopSchedule, fallback: ScheduleDraf
   }
 }
 
-/** The draft as the route reads it, or its first problem in the route's own words. */
-function checkSchedule(
-  draft: ScheduleDraft,
-): { schedule: LoopSchedule; problem: null } | { schedule: null; problem: string } {
-  const parsed = loopScheduleSchema.safeParse(draftToSchedule(draft));
-  return parsed.success
-    ? { schedule: parsed.data, problem: null }
-    : { schedule: null, problem: parsed.error.issues[0].message };
-}
-
-/** The first problem with a draft, in the route's own words, or null. */
+/** The first problem with saving a draft, in the route's own words, or null. */
 export function scheduleProblem(draft: ScheduleDraft): string | null {
-  return checkSchedule(draft).problem;
+  const parsed = loopScheduleSchema.safeParse(draftToSchedule(draft));
+  return parsed.success ? null : parsed.error.issues[0].message;
 }
 
 const INTERVAL_CHOICES = [1, 2, 3, 4, 6, 8, 12, MAX_INTERVAL_HOURS];
@@ -112,13 +104,14 @@ export function ScheduleSection({ value, onChange, now, paused }: ScheduleSectio
     if (v !== "") set(apply(v));
   };
   const zones = useMemo(() => timezoneChoices(value.timezone), [value.timezone]);
-  const { schedule, problem } = checkSchedule(value);
+  const preview = storedScheduleSchema.safeParse(draftToSchedule(value));
+  const legacyOffset = preview.success && scheduleProblem(value) !== null;
   // The clock is read after mount: a server render and the browser's hydration
   // would otherwise print different times and trip a hydration mismatch.
   const [mountedAt, setMountedAt] = useState<Date | null>(null);
   useEffect(() => setMountedAt(new Date()), []);
   const at = now ?? mountedAt;
-  const next = schedule && at ? describeNextRun(schedule, at) : null;
+  const next = preview.success && at ? describeNextRun(preview.data, at) : null;
 
   const field = (label: string, control: React.ReactNode, width = "w-36") => (
     <div className={width}>
@@ -222,8 +215,8 @@ export function ScheduleSection({ value, onChange, now, paused }: ScheduleSectio
             )}
         </div>
         <p className="mt-3 text-[12px] text-muted-foreground" data-testid="next-run">
-          {problem ? (
-            <span className="text-destructive">{problem}</span>
+          {!preview.success ? (
+            <span className="text-destructive">{preview.error.issues[0].message}</span>
           ) : (
             <>
               {paused ? "Next run once resumed:" : "Next run:"}{" "}
@@ -232,6 +225,11 @@ export function ScheduleSection({ value, onChange, now, paused }: ScheduleSectio
             </>
           )}
         </p>
+        {legacyOffset && (
+          <p className="mt-1 text-[12px] text-destructive">
+            Choose a named timezone before saving.
+          </p>
+        )}
       </div>
     </SectionBox>
   );
