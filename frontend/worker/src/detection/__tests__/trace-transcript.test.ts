@@ -468,6 +468,60 @@ describe("buildTraceTranscript — tool results", () => {
     expect(t.stats.tool_results_deduped_against_replay).toBe(1);
   });
 
+  it("reads the recorded chat-completions shape: request body, envelope, spaced tool args", () => {
+    const body = (messages: unknown[]) => ({
+      model: "gpt-x",
+      messages,
+      parallel_tool_calls: true,
+      reasoning_effort: "low",
+    });
+    const first = [sys("You are a support agent."), user("Where is A-1?")];
+    const asked = calling(call("call_1", "lookup_order", { order_id: "A-1" }));
+    const envelope = (message: unknown) => ({
+      id: "chatcmpl-1",
+      created: 1,
+      model: "gpt-x",
+      choices: [
+        {
+          index: 0,
+          finish_reason: "stop",
+          message: { refusal: null, annotations: [], ...(message as object) },
+        },
+      ],
+    });
+    const t = build([
+      llm("l1", 0, body(first), envelope(asked)),
+      // The SDK records the arguments with spaces; the model's call has none.
+      row(
+        {
+          span_id: "t1",
+          name: "lookup_order",
+          span_kind: "TOOL",
+          input: '{"order_id": "A-1"}',
+          output: '{"status": "shipped"}',
+          metadata: JSON.stringify({ "traceroot.span.path": ["agent", "lookup_order"] }),
+        },
+        2,
+      ),
+      llm(
+        "l2",
+        4,
+        body([...first, asked, toolMsg("call_1", '{"status":"shipped"}')]),
+        envelope(assistant("It has shipped.")),
+      ),
+    ]);
+    expect(lines(t.turns)).toEqual([
+      "system: You are a support agent.",
+      "user: Where is A-1?",
+      'assistant: [tool call] lookup_order({"order_id":"A-1"})',
+      'tool: {"status":"shipped"}',
+      "assistant: It has shipped.",
+    ]);
+    expect(t.stats.tool_results_by_name_and_args).toBe(1);
+    expect(t.stats.tool_results_deduped_against_replay).toBe(1);
+    expect(t.stats.replayed_messages_dropped).toBe(3);
+  });
+
   it("matches two parallel same-name calls in order, or by their arguments", () => {
     const out = calling(call("a", "lookup", { id: 1 }), call("b", "lookup", { id: 2 }));
     const inOrder = build([
