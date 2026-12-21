@@ -514,7 +514,14 @@ describe("buildJudgeInput", () => {
       { type: "input_image", image_url: `data:image/png;base64,${bytes}` },
       { type: "input_text", text: "Which item is missing?" },
       { type: "input_audio", input_audio: { data: bytes, format: "wav" } },
-      { type: "input_file", filename: "order.pdf", file_data: bytes },
+      {
+        type: "input_file",
+        filename: "order.pdf",
+        file_data: `data:application/pdf;base64,${bytes}`,
+      },
+      { type: "input_file", file_data: bytes },
+      { type: "input_image", image_url: `data:${bytes}` },
+      { type: "image_url", image_url: { url: "https://example.org/chat.png" } },
       { type: "input_image", image_url: "https://example.org/items.png" },
       { type: "input_file", file_id: "file-123" },
     ];
@@ -524,6 +531,10 @@ describe("buildJudgeInput", () => {
     expect(stats.pass).toBe(1);
     expect(text).not.toContain("AAAA");
     expect(text).toContain("input_image");
+    expect(text).toContain("data:image/png;base64,[image]");
+    expect(text).toContain("data:application/pdf;base64,[file]");
+    expect(text).toContain("[image_url]");
+    expect(text).not.toContain("https://example.org/chat.png");
     expect(text).toContain("wav");
     expect(text).toContain("order.pdf");
     expect(text).toContain("https://example.org/items.png");

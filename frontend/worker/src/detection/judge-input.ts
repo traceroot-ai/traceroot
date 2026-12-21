@@ -124,6 +124,13 @@ function compact(value: JsonValue): string {
   return typeof value === "string" ? value : JSON.stringify(value);
 }
 
+/** Preserve short data URI headers, but never pass raw or malformed payloads through. */
+function inlineDescriptor(data: string, marker: string): string {
+  if (!/^data:/i.test(data)) return marker;
+  const comma = data.indexOf(",");
+  return comma > 0 && comma <= 128 ? data.slice(0, comma + 1) + marker : marker;
+}
+
 /** Text of one content part: OpenAI, Anthropic and Vercel AI SDK shapes. */
 function partText(part: JsonValue): string {
   if (!isObject(part)) return compact(part);
@@ -139,14 +146,14 @@ function partText(part: JsonValue): string {
   if (part.type === "image" || part.type === "image_url" || part.type === "file") {
     return `[${part.type}]`;
   }
-  // OpenAI Responses and Chat can embed base64 in otherwise useful descriptors.
-  // Keep file names, format and remote references without spending the budget on bytes.
+  // Responses input_image and input_file retain their existing remote references.
+  // Keep Chat image_url opaque as above, including potentially signed URLs.
   if (
     part.type === "input_image" &&
     typeof part.image_url === "string" &&
     /^data:/i.test(part.image_url)
   ) {
-    return JSON.stringify({ ...part, image_url: "[image]" });
+    return JSON.stringify({ ...part, image_url: inlineDescriptor(part.image_url, "[image]") });
   }
   if (
     part.type === "input_audio" &&
@@ -156,7 +163,7 @@ function partText(part: JsonValue): string {
     return JSON.stringify({ ...part, input_audio: { ...part.input_audio, data: "[audio]" } });
   }
   if (part.type === "input_file" && typeof part.file_data === "string") {
-    return JSON.stringify({ ...part, file_data: "[file]" });
+    return JSON.stringify({ ...part, file_data: inlineDescriptor(part.file_data, "[file]") });
   }
   return JSON.stringify(part);
 }
