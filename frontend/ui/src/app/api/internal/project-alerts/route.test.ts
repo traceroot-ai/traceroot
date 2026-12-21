@@ -189,8 +189,15 @@ describe("POST /api/internal/project-alerts", () => {
     await POST(makeRequest({ projectId: "proj-1", searchQuery: "QA_32%" }));
 
     const where = { projectId: "proj-1", name: { contains: "QA\\_32\\%", mode: "insensitive" } };
-    expect(alertFindManyMock.mock.calls[0][0].where).toEqual(where);
+    expect(alertFindManyMock).toHaveBeenCalledWith({
+      where,
+      select: alertSummarySelect,
+      orderBy: [{ createTime: "asc" }, { id: "asc" }],
+      skip: 0,
+      take: 50,
+    });
     expect(alertCountMock).toHaveBeenNthCalledWith(1, { where });
+    expect(alertCountMock).toHaveBeenNthCalledWith(2, { where: { projectId: "proj-1" } });
   });
 
   it("pages, clamps the limit, and counts the whole project when searching", async () => {

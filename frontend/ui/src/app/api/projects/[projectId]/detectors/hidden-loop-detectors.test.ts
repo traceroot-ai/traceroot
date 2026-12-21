@@ -46,7 +46,16 @@ describe("detector reads skip Loop detectors", () => {
       owner: "user",
       OR: [{ name: filter }, { template: filter }, { prompt: filter }],
     };
-    expect(prismaMock.detector.findMany.mock.calls[0][0].where).toEqual(where);
+    expect(prismaMock.detector.findMany).toHaveBeenCalledWith({
+      where,
+      include: { trigger: true },
+      orderBy: expect.anything(),
+      skip: 0,
+      take: 50,
+    });
+    // Prisma accepts a single ordering or a list with additional tie-breakers.
+    const { orderBy } = prismaMock.detector.findMany.mock.calls[0][0];
+    expect(Array.isArray(orderBy) ? orderBy[0] : orderBy).toEqual({ createTime: "asc" });
     expect(prismaMock.detector.count).toHaveBeenCalledWith({ where });
   });
 
