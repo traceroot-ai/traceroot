@@ -112,6 +112,33 @@ describe("getLoopSystemPrompt", () => {
     expect(run).not.toContain("Dry run");
   });
 
+  it("lets a First look's instructions set the bar per area, in place of the recurring-problem bar", () => {
+    const prompt = getLoopSystemPrompt({
+      ...CTX,
+      run: { seq: 1, trigger: "first_look" },
+      maxNewFindingKeys: null,
+    });
+    const findings = prompt.slice(prompt.indexOf("## Findings"), prompt.indexOf("## Rules"));
+    expect(findings).toContain(
+      "- The bar: this is a first review, so the loop instructions set the bar for each area " +
+        "(setup, cost, speed, noise, bugs). An item that clears its area's bar there is a finding " +
+        "even when nothing fails. It must still be confirmed by traces you read and point to a " +
+        "concrete next step.\n",
+    );
+    expect(prompt).not.toContain("measurably more frequent");
+  });
+
+  it("keeps the recurring-problem bar for scheduled and manual runs", () => {
+    for (const trigger of ["schedule", "manual"] as const) {
+      const prompt = getLoopSystemPrompt({ ...CTX, run: { seq: 2, trigger } });
+      expect(prompt).toContain(
+        "- The bar: the problem shows in several independent traces, is measurably more frequent",
+      );
+      expect(prompt).toContain("Below the bar, mention it in the summary instead.");
+      expect(prompt).not.toContain("this is a first review");
+    }
+  });
+
   it("states a null new-key cap as no limit, never as null", () => {
     const prompt = getLoopSystemPrompt({
       ...CTX,
