@@ -164,6 +164,18 @@ make prod-lite
 
 Open [localhost:3000](http://localhost:3000). See the [self-hosting guide](https://traceroot.ai/docs/developer/self-hosting) for configuration and deployment details.
 
+#### Self-hosting with pre-built images
+
+For releases that include `selfhost.tar.gz`, extract it in an empty directory.
+Run `make env-secrets`, set `TRACEROOT_VERSION` in `.env` to the release
+number without the leading `v`, then run `make prod-lite`. Docker Compose
+pulls the images from `ghcr.io/traceroot-ai`. The images include enterprise
+code covered by [ee/LICENSE](ee/LICENSE) alongside Apache-2.0 code.
+See the [installation guide](https://traceroot.ai/docs/developer/self-hosting)
+for public URLs, upgrades, optional agent access and key rotation.
+
+#### Kubernetes
+
 For production, deploy on Kubernetes with the [Helm chart](https://github.com/traceroot-ai/traceroot-k8s), or on AWS with the [Terraform module](https://github.com/traceroot-ai/traceroot-terraform-aws), which provisions the infrastructure and installs the chart.
 
 ## Integrations
