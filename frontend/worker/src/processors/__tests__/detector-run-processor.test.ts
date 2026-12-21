@@ -74,7 +74,10 @@ vi.mock("../../queues/detector-run-queue.js", () => ({
   createRedisConnection: () => ({}),
 }));
 
-vi.mock("../../detection/sandbox-eval.js", () => ({ runDetectionForTrace: mockRunDetection }));
+vi.mock("../../detection/sandbox-eval.js", () => ({
+  runDetectionForTrace: mockRunDetection,
+  SAFETY_TRUNCATE_CHARS: 150_000,
+}));
 vi.mock("../../detection/clickhouse-writer.js", () => ({
   writeDetectorRun: mockWriteRun,
   writeDetectorFinding: mockWriteFinding,
@@ -1310,6 +1313,31 @@ describe("processTrace — shared transcript", () => {
     expect(seen).toEqual([TRANSCRIPT, TRANSCRIPT, TRANSCRIPT, TRANSCRIPT]);
     expect(mockBuildTranscript).toHaveBeenCalledTimes(1);
     expect(mockBuildTranscript).toHaveBeenCalledWith('{"span":1}\n');
+  });
+
+  it("builds the shared judge input once, from the transcript when there is one", async () => {
+    const modes: unknown[] = [];
+    mockRunDetection.mockImplementation(
+      async (params: { getJudgeInput: () => { stats: { input_mode: string } } }) => {
+        modes.push(params.getJudgeInput().stats.input_mode);
+        return CLEAN;
+      },
+    );
+    mockTranscriptEnabled.mockReturnValue(true);
+    mockBuildTranscript.mockReturnValue({
+      ...TRANSCRIPT,
+      turns: [{ role: "user", text: "hi", span: 1, kind: "message", thread: 1 }],
+      stats: { threads: 1, skipped_lines: 0 },
+    });
+
+    await processTrace("t1", "p1", ["d1", "d2"]);
+    expect(modes).toEqual(["transcript", "transcript"]);
+    expect(mockBuildTranscript).toHaveBeenCalledTimes(1);
+
+    modes.length = 0;
+    mockTranscriptEnabled.mockReturnValue(false);
+    await processTrace("t1", "p1", ["d1", "d2"]);
+    expect(modes).toEqual(["spans", "spans"]);
   });
 
   it("caches null after a build that throws, so every detector falls back to spans", async () => {

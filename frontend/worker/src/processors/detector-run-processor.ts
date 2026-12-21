@@ -378,12 +378,9 @@ async function evaluateTrace(
     return;
   }
 
-  // Built on first use and shared by this trace's detectors.
-  let judgeInput: JudgeInput | undefined;
-  const getJudgeInput = () =>
-    (judgeInput ??= buildJudgeInput(traceId, spansJsonl, { budgetChars: SAFETY_TRUNCATE_CHARS }));
-  // Same, for the transcript. The switch is read here only. A build that
-  // throws falls back to spans mode; the flag caches a null, which ??= would rebuild.
+  // Built on first use and shared by this trace's detectors. The switch is
+  // read here only. A build that throws falls back to spans mode; the flag
+  // caches a null, which ??= would rebuild.
   let transcript: TraceTranscript | null = null;
   let transcriptBuilt = false;
   const getTranscript = () => {
@@ -397,6 +394,13 @@ async function evaluateTrace(
     }
     return transcript;
   };
+  // Same, for the judge input: the transcript when there is one, else the spans.
+  let judgeInput: JudgeInput | undefined;
+  const getJudgeInput = () =>
+    (judgeInput ??= buildJudgeInput(traceId, spansJsonl, {
+      budgetChars: SAFETY_TRUNCATE_CHARS,
+      transcript: getTranscript(),
+    }));
 
   // Run all detectors in parallel; collect triggered results
   const settled = await Promise.allSettled(
