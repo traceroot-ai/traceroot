@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -266,3 +267,28 @@ def test_snippets_drift_parity() -> None:
     assert result.returncode == 0, (
         f"Doc snippets are out of sync with examples/:\nstdout: {result.stdout}\nstderr: {result.stderr}"
     )
+
+
+def test_snippet_regeneration_reports_unresolved_errors(tmp_path, monkeypatch, capsys):
+    from scripts import sync_doc_snippets as sync
+
+    snippets = sync.extract_snippets_from_examples()
+    monkeypatch.setattr(sync, "extract_snippets_from_examples", lambda: snippets)
+    monkeypatch.setattr(sync, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(sync, "DOCS_DIR", tmp_path / "docs")
+    monkeypatch.setattr(sys, "argv", ["sync_doc_snippets.py"])
+    for section in ("tracing", "getting-started"):
+        shutil.copytree(DOCS_DIR / section, sync.DOCS_DIR / section)
+
+    # Ordinary drift can be repaired by regeneration.
+    page = sync.DOCS_DIR / "tracing" / "python-sdk.mdx"
+    snippets["python-sdk-observe"]["code"] = "print('new snippet')"
+    assert sync.main() == 0
+    assert "print('new snippet')" in page.read_text()
+    capsys.readouterr()
+
+    del snippets["python-sdk-observe"]
+    assert sync.main() == 1
+    result = capsys.readouterr()
+    assert "unknown snippet ID 'python-sdk-observe'" in result.err
+    assert "Successfully synced" not in result.out

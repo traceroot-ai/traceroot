@@ -13,6 +13,7 @@ widget_registry` so it is importable and testable; this file is just the CLI +
 the canonical artifact locations.
 """
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -45,27 +46,34 @@ def _check(artifact: Path, rendered: str, regenerate_hint: str) -> int:
     return 0
 
 
-def main(argv: list[str]) -> int:
-    check = "--check" in argv
-    positional = [a for a in argv if not a.startswith("-")]
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Regenerate the public OpenAPI document, docs copy and widget field registry.",
+        allow_abbrev=False,
+    )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="Fail if any artifact is stale")
+    mode.add_argument("path", nargs="?", type=Path, help="Write only the OpenAPI document here")
+    args = parser.parse_args(argv)
+
     schema = build_public_schema(app)
     rendered = render(schema)
     docs_rendered = render(build_docs_schema(schema))
     snapshot = render_registry_snapshot()
     hint = "uv run python scripts/sync_public_openapi.py"
 
-    if check:
+    if args.check:
         return max(
             _check(ARTIFACT, rendered, hint),
             _check(DOCS_ARTIFACT, docs_rendered, hint),
             _check(REGISTRY_SNAPSHOT, snapshot, hint),
         )
 
-    out = Path(positional[0]) if positional else ARTIFACT
+    out = args.path or ARTIFACT
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(rendered, encoding="utf-8")
     print(f"Wrote {len(schema['paths'])} public paths to {out}", file=sys.stderr)
-    if not positional:
+    if args.path is None:
         DOCS_ARTIFACT.parent.mkdir(parents=True, exist_ok=True)
         DOCS_ARTIFACT.write_text(docs_rendered, encoding="utf-8")
         print(f"Wrote the docs copy to {DOCS_ARTIFACT}", file=sys.stderr)
@@ -75,4 +83,4 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:]))
+    raise SystemExit(main())

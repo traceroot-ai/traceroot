@@ -127,7 +127,7 @@ def sync_doc_file(
         new_body = f"{indent}```{lang}\n{indented_code}\n{indent}```\n"
         new_close_tag = f"{tag_indent}{{/* [end:snippet:{snippet_id}] */}}"
 
-        if old_body.strip() != new_body.strip() or old_close_tag != new_close_tag:
+        if check_mode and (old_body.strip() != new_body.strip() or old_close_tag != new_close_tag):
             mismatches.append(
                 f"{doc_path.relative_to(REPO_ROOT)}: snippet '{snippet_id}' differs from source",
             )
@@ -136,7 +136,7 @@ def sync_doc_file(
 
     new_content = DOC_EMBED_MARKER_RE.sub(replacer, content)
 
-    if not check_mode and new_content != content:
+    if not check_mode and not mismatches and new_content != content:
         doc_path.write_text(new_content, encoding="utf-8")
 
     return len(mismatches) == 0, mismatches
@@ -180,17 +180,18 @@ def main() -> int:
         ok, mismatches = sync_doc_file(
             doc_target, snippets, check_mode=args.check, expected_snippets=expected_ids
         )
-        if args.check and not ok:
+        if not ok:
             errors.extend(mismatches)
 
     if errors:
-        print("Documentation snippets drift check failed:", file=sys.stderr)
+        print("Documentation snippet sync failed:", file=sys.stderr)
         for err in errors:
             print(f"  - {err}", file=sys.stderr)
-        print(
-            "\nRun 'python scripts/sync_doc_snippets.py' to regenerate doc snippets.",
-            file=sys.stderr,
-        )
+        if args.check:
+            print(
+                "\nRun 'python scripts/sync_doc_snippets.py' to regenerate doc snippets.",
+                file=sys.stderr,
+            )
         return 1
 
     if args.check:
