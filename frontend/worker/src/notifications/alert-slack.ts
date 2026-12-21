@@ -47,6 +47,7 @@ import {
 } from "../alerts/claim.js";
 import { RETRIES_EXHAUSTED, SLACK_CONFIGURATION_FAILURES } from "../alerts/delivery.js";
 import { revertAlertEmission } from "../alerts/emission.js";
+import { isPermanentEmailError } from "./email-errors.js";
 import { logError, logInfo } from "../alerts/log.js";
 
 const APP_BASE_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
@@ -350,16 +351,6 @@ async function recordNonDelivery(payload: AlertNotificationJob, reason: string):
     at: new Date(),
     emittedAt: payload.emission ? new Date(payload.emission.evaluatedAt) : undefined,
   });
-}
-
-function isPermanentEmailError(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "responseCode" in error &&
-    typeof error.responseCode === "number" &&
-    error.responseCode >= 500
-  );
 }
 
 async function sendMetricEmail(dispatch: () => Promise<boolean>) {
