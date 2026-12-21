@@ -1,7 +1,8 @@
 /**
  * First look's one-time email against a real Postgres with the migrations
  * applied: the claim's conditional jsonb write races the way two replicas
- * would, and the opt-out is read from the users' onboarding rows. The
+ * would, and the digest reads the mark to leave First look's signals out of
+ * its email, and the opt-out is read from the users' onboarding rows. The
  * recipients and the SMTP send are faked. Skipped unless
  * TEST_DATABASE_URL is set:
  *   TEST_DATABASE_URL=postgresql://... pnpm --filter traceroot-worker test db.test
@@ -17,6 +18,7 @@ import {
   sendFirstLookEmail,
   sendFirstLookEmails,
 } from "../first-look-email.js";
+import { loadDigestInput, planSignalDigest } from "../../ee/signals/digest.js";
 
 vi.mock("@traceroot/core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@traceroot/core")>();
@@ -135,7 +137,12 @@ describe.skipIf(!url)("First look email on Postgres", () => {
     expect(outcomes.sort()).toEqual(["sent", "taken"]);
     expect(mocks.sendEmail).toHaveBeenCalledTimes(1);
     const { metadata } = await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } });
-    expect(metadata).toEqual({ agentStatus: "submitted", firstLookEmail: "sent" });
+    // With who it reached, lowercased, for the signal digest.
+    expect(metadata).toEqual({
+      agentStatus: "submitted",
+      firstLookEmail: "sent",
+      firstLookEmailTo: [OWNER.toLowerCase()],
+    });
     // Only the user who did not unsubscribe gets it.
     expect(mocks.sendEmail.mock.calls[0][0].to).toEqual([OWNER]);
   });
@@ -205,5 +212,58 @@ describe.skipIf(!url)("First look email on Postgres", () => {
     expect(await markOf(fresh.id)).toBe("pending");
     expect(await markOf(publishing.id)).toBe("pending");
     expect(await markOf(due.id)).toBe("sent");
+  });
+
+  it("leaves a sent First look run's new signals out of the digest email for whom it reached", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "sk-test");
+    const marked = await newLoop();
+    const unmarked = await newLoop();
+    const gaveUp = await newLoop();
+    const pending = await newLoop();
+    await finishedRun(marked.id, {
+      findingKeys: ["no-session-ids"],
+      metadata: {
+        agentStatus: "submitted",
+        firstLookEmail: "sent",
+        firstLookEmailTo: [OWNER.toLowerCase()],
+      },
+    });
+    await finishedRun(unmarked.id, {
+      findingKeys: ["no-session-ids"],
+      metadata: { agentStatus: "submitted" },
+    });
+    await finishedRun(gaveUp.id, {
+      findingKeys: ["no-session-ids"],
+      metadata: { agentStatus: "submitted", firstLookEmail: "gave_up" },
+    });
+    // Not sent yet: it may still give up, so it covers nobody.
+    await finishedRun(pending.id, { findingKeys: ["no-session-ids"] });
+    const signal = (detectorId: string, groupKey: string) =>
+      prisma.signal.create({
+        data: {
+          projectId: ids.project,
+          detectorId,
+          title: groupKey,
+          criteriaCovers: "covers",
+          criteriaExcludes: "excludes",
+          anchorText: "anchor",
+          groupKey,
+          firstSeenAt: NOW,
+          lastSeenAt: NOW,
+          hitCount: 1,
+        },
+      });
+    const covered = await signal(marked.detectorId, "loop:no-session-ids");
+    const otherKey = await signal(marked.detectorId, "loop:slow-search");
+    const otherLoop = await signal(unmarked.detectorId, "loop:no-session-ids");
+    const notEmailed = await signal(gaveUp.detectorId, "loop:no-session-ids");
+    const notYet = await signal(pending.detectorId, "loop:no-session-ids");
+
+    const plan = planSignalDigest(await loadDigestInput(prisma, ids.project));
+    expect(plan.items.map((i) => i.signalId).sort()).toEqual(
+      [covered.id, otherKey.id, otherLoop.id, notEmailed.id, notYet.id].sort(),
+    );
+    expect(plan.emailOmitted).toEqual([{ signalId: covered.id, addresses: [OWNER.toLowerCase()] }]);
+    vi.unstubAllEnvs();
   });
 });

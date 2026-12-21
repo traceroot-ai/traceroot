@@ -26,6 +26,13 @@
  * through the SMTP transport. Without an unsubscribe signing secret there is no
  * opt-out link to give, and the email is skipped.
  *
+ * A sent run whose email named every problem it recorded also records the
+ * addresses the email reached (metadata.firstLookEmailTo). The signal digest
+ * leaves that run's new signals out of its email only when the First look
+ * email reached every digest recipient (see digestEmailItems): anyone it did
+ * not reach, a run whose email listed only some ("+N more"), and a run whose
+ * email is pending, skipped or gave up all leave the digest as it was.
+ *
  * Sending is at most once: the claim marks the run "sent" before it sends, so
  * a worker that stops mid-send, or a failed write back to "pending", leaves
  * the run "sent" and it is not tried again.
@@ -71,6 +78,8 @@ function canSignUnsubscribe(): boolean {
 export const FIRST_LOOK_EMAIL_KEY = "firstLookEmail";
 /** The metadata entry that counts the run's failed sends. */
 export const FIRST_LOOK_EMAIL_ATTEMPTS_KEY = "firstLookEmailAttempts";
+/** The addresses a sent run's email reached, lowercased (a JSON array). */
+export const FIRST_LOOK_EMAIL_TO_KEY = "firstLookEmailTo";
 export type FirstLookEmailState = "pending" | "sent" | "skipped" | "gave_up";
 
 /** How long after its finish a run waits, so its signals can land before the button points at them. */
@@ -126,6 +135,22 @@ async function settle(run: ClaimedRun, to: FirstLookEmailState, attempts = run.a
           ARRAY[${FIRST_LOOK_EMAIL_KEY}::text], to_jsonb(${to}::text))
     WHERE id = ${run.id} AND metadata->>${FIRST_LOOK_EMAIL_KEY}::text = 'sent'`;
   return moved > 0;
+}
+
+/**
+ * Record the addresses a sent run's email reached, for the signal digest.
+ * Never throws: the email is out, so a failed write must not send it again;
+ * the digest then simply leaves nothing out.
+ */
+async function recordReached(runId: string, reached: string[]): Promise<void> {
+  try {
+    await prisma.$executeRaw`
+      UPDATE loop_runs
+      SET metadata = jsonb_set(metadata, ARRAY[${FIRST_LOOK_EMAIL_TO_KEY}::text], ${JSON.stringify(reached)}::jsonb)
+      WHERE id = ${runId} AND metadata->>${FIRST_LOOK_EMAIL_KEY}::text = 'sent'`;
+  } catch (error) {
+    console.error(`[First look] run=${runId} could not record who the email reached:`, error);
+  }
 }
 
 /** A recipient address's TraceRoot user, and whether they opted out of product email. */
@@ -271,6 +296,8 @@ export async function sendFirstLookEmail(runId: string): Promise<Outcome> {
       log(`run=${run.id} email skipped: email is not configured`);
       return "skipped";
     }
+    // An email that named only some of the run's problems covers none of them.
+    if (firstLookEmailBody(input).namesEveryFinding) await recordReached(run.id, reached);
     const failed = failures.length
       ? `; ${failures.length} failed (code=${failures.map(failureCode).join(",")})`
       : "";
