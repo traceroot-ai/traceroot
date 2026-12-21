@@ -349,9 +349,16 @@ export function useAIStream(options?: UseAIStreamOptions) {
         );
       };
 
-      // Helper: show an error in the current bubble or open a new one.
-      const showError = (errorMessage: string) => {
+      // Whether this run has shown an error. A run failure after a model
+      // call's error is the same failure, and a reload shows only the first
+      // (the persister keeps the first message it records).
+      let errorShown = false;
+
+      // Helper: show an error in the current bubble or open a new one, and
+      // return the id of the bubble that shows it.
+      const showError = (errorMessage: string): string => {
         const targetId = currentTextId ?? openTextBubble();
+        errorShown = true;
         safeUpdate((prev) =>
           prev.map((m) =>
             m.id === targetId
@@ -369,6 +376,7 @@ export function useAIStream(options?: UseAIStreamOptions) {
           ),
         );
         currentTextId = null;
+        return targetId;
       };
 
       try {
@@ -612,10 +620,18 @@ export function useAIStream(options?: UseAIStreamOptions) {
                   );
                 }
 
-                if (eventData.type === "error") {
-                  const errorMsg =
-                    eventData.message || eventData.error?.errorMessage || "Unknown error";
-                  showError(errorMsg);
+                // The run failed: the agent sends a named `error` event whose
+                // data is {message}, with no `type` field.
+                if (eventName === "error") {
+                  if (!errorShown) {
+                    const errorMsg =
+                      typeof eventData?.message === "string" && eventData.message
+                        ? eventData.message
+                        : "Unknown error";
+                    // The trace event that follows goes on the error bubble,
+                    // the row a reload shows it on.
+                    lastFrozenId = showError(errorMsg);
+                  }
                   // The run is dead: the server released its parked call as
                   // a skip before sending this, so the card goes with it.
                   safeUpdate(frozen);
