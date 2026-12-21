@@ -42,11 +42,12 @@ What this module redacts, and what it deliberately does not:
 from __future__ import annotations
 
 import bisect
+import heapq
 import json
 import logging
 import re
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 
 from shared.span_attributes import (
@@ -528,6 +529,19 @@ _PATTERNS: tuple[_Pattern, ...] = (
 )
 
 
+def _literal_starts(haystack: str, literal: str) -> Iterator[int]:
+    start = haystack.find(literal)
+    while start != -1:
+        yield start
+        start = haystack.find(literal, start + 1)
+
+
+def _stream_starts(haystack: str, literals: tuple[str, ...]) -> Iterable[int]:
+    if len(literals) == 1:
+        return _literal_starts(haystack, literals[0])
+    return heapq.merge(*(_literal_starts(haystack, literal) for literal in literals))
+
+
 def _starts_at(haystack: str, literals: tuple[str, ...]) -> list[int]:
     """Every index where one of ``literals`` occurs in ``haystack``, ascending."""
     found: list[int] = []
@@ -551,6 +565,8 @@ def redact_text(text: str) -> tuple[str, dict[str, int]]:
         tuple[str, dict[str, int]]: The redacted text (``text`` itself when nothing
         matched) and how many secrets each pattern replaced, by pattern name.
     """
+    # Keep the list path for common fields and stream offsets for large ones.
+    find_starts = _stream_starts if len(text) > 64 * 1024 else _starts_at
     lower: str | None = None
     protected: tuple[list[int], list[int]] | None = None
     # (start, end, priority, replacement, name) for every accepted match.
@@ -568,10 +584,10 @@ def redact_text(text: str) -> tuple[str, dict[str, int]]:
             # Lower-casing changed the length (a few non-ASCII letters do), so
             # its indexes are not the text's: scan the text with the regex instead.
             matches = list(pattern.regex.finditer(text))
-            candidates = [m.start() for m in matches]
+            candidates: Iterable[int] = [m.start() for m in matches]
         else:
             matches = None
-            candidates = _starts_at(haystack, pattern.starts)
+            candidates = find_starts(haystack, pattern.starts)
         resume = 0
         for n, start in enumerate(candidates):
             if start < resume:
