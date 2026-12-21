@@ -1549,6 +1549,45 @@ class TestAggregateUsageSpans:
         assert spans[0]["output_tokens"] == 50
         assert spans[0]["cost"] == pytest.approx(100 * 0.000003 + 50 * 0.000015)
 
+    @pytest.mark.parametrize("kind", ["RETRIEVER", "RERANKER", "GUARDRAIL", "EVALUATOR", "PROMPT"])
+    def test_declared_non_llm_span_keeps_reported_usage(self, kind):
+        """In the gen_ai scope, a span with no operation name reads as a wrapper unless
+        it is LLM-kind. A declared guardrail is not a wrapper: its counts are its own."""
+        attrs = [
+            make_attr("openinference.span.kind", kind),
+            make_attr("llm.model_name", "gpt-4o-mini"),
+            make_attr("llm.token_count.prompt", 100),
+            make_attr("llm.token_count.completion", 20),
+        ]
+        priced = make_span("aa" * 16, "bb" * 8, name="priced", attributes=attrs)
+        reported = make_span(
+            "aa" * 16,
+            "cc" * 8,
+            name="reported",
+            attributes=[*attrs, make_attr("llm.cost.total", 0.5)],
+        )
+        _, spans = self._transform([priced, reported])
+        assert [s["span_kind"] for s in spans] == ["SPAN", "SPAN"]
+        assert [s.get("input_tokens") for s in spans] == [100, 100]
+        assert [s.get("output_tokens") for s in spans] == [20, 20]
+        assert spans[0]["cost"] == pytest.approx(100 * 0.000003 + 20 * 0.000015)
+        assert spans[1]["cost"] == 0.5
+
+    def test_chain_without_operation_name_is_still_an_aggregate(self):
+        span = make_span(
+            "aa" * 16,
+            "bb" * 8,
+            name="wrapper",
+            attributes=[
+                make_attr("openinference.span.kind", "CHAIN"),
+                make_attr("llm.model_name", "gpt-4o-mini"),
+                make_attr("llm.token_count.prompt", 100),
+            ],
+        )
+        _, spans = self._transform([span])
+        assert spans[0].get("input_tokens") is None
+        assert spans[0].get("cost") is None
+
     def test_agent_step_aggregate_is_not_priced(self):
         """A step span aggregates the model calls made inside it, and the
         emitter marks it LLM — so the span-kind half of the check cannot catch

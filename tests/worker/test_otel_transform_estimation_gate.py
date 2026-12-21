@@ -140,6 +140,7 @@ def test_create_agent_span_gets_no_estimated_tokens():
         [_span_with(_model_and_text([make_attr("gen_ai.operation.name", "create_agent")]))]
     )
     _assert_no_fabricated_tokens(spans[0])
+    assert spans[0]["span_kind"] == "SPAN"
 
 
 def test_explicit_traceroot_agent_type_gets_no_estimated_tokens():
