@@ -107,6 +107,7 @@ import { FIRST_LOOK_COPY } from "@traceroot/core/loops";
 import {
   FIRST_LOOK_EMAIL_MAX_ATTEMPTS,
   FIRST_LOOK_EMAIL_SEND_TIMEOUT_MS,
+  firstLookEmailMark,
   greetingName,
   sendFirstLookEmail,
 } from "../first-look-email.js";
@@ -173,6 +174,23 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
+});
+
+describe("firstLookEmailMark", () => {
+  it("queues the email for a First look run that ended quiet or succeeded", () => {
+    expect(firstLookEmailMark("first_look", "quiet")).toEqual({ firstLookEmail: "pending" });
+    expect(firstLookEmailMark("first_look", "succeeded")).toEqual({ firstLookEmail: "pending" });
+  });
+
+  it("queues nothing for a failed or timed-out run, or for any other trigger", () => {
+    for (const status of ["failed", "timed_out", "skipped_no_traces"] as const) {
+      expect(firstLookEmailMark("first_look", status)).toEqual({});
+    }
+    for (const trigger of ["manual", "schedule"] as const) {
+      expect(firstLookEmailMark(trigger, "succeeded")).toEqual({});
+      expect(firstLookEmailMark(trigger, "quiet")).toEqual({});
+    }
+  });
 });
 
 describe("sendFirstLookEmail", () => {

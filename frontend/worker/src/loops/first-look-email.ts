@@ -33,7 +33,7 @@ import {
   unsubscribeHeaders,
   UNSUBSCRIBE_PATH,
 } from "@traceroot/core/email";
-import type { LoopRunStatus } from "@traceroot/core/loops";
+import type { LoopRunStatus, LoopRunTrigger } from "@traceroot/core/loops";
 import { signalsAvailable } from "../ee/signals/config.js";
 import { resolveRecipients } from "../notifications/digest-recipients.js";
 import { sendEmail } from "../notifications/email.js";
@@ -72,6 +72,19 @@ export const FIRST_LOOK_EMAIL_MAX_ATTEMPTS = 3;
 export const FIRST_LOOK_EMAIL_SEND_TIMEOUT_MS = 30_000;
 
 const log = (message: string) => console.log(`[First look] ${message}`);
+
+/**
+ * The finish metadata that queues the email: only a First look run that ended
+ * quiet or succeeded. A failed or timed-out run, and every other trigger, gets none.
+ */
+export function firstLookEmailMark(
+  trigger: LoopRunTrigger,
+  status: LoopRunStatus,
+): { [FIRST_LOOK_EMAIL_KEY]: FirstLookEmailState } | Record<string, never> {
+  return trigger === "first_look" && (status === "quiet" || status === "succeeded")
+    ? { [FIRST_LOOK_EMAIL_KEY]: "pending" }
+    : {};
+}
 
 interface ClaimedRun {
   id: string;
