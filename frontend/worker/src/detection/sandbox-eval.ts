@@ -23,6 +23,7 @@ import {
 import { fencedTextNotice, fenceUntrustedText } from "./untrusted-text.js";
 import { buildSubmitResultTool, type SubmitResultInput } from "./submit-result-tool.js";
 import { buildJudgeInput, JUDGE_INPUT_FORMAT_NOTE, type JudgeInput } from "./judge-input.js";
+import type { TraceTranscript } from "./trace-transcript.js";
 import { runJevDetection, JEV_DEFAULT_MODEL_ID } from "./jev-eval.js";
 import { usageFromError } from "./typesafe-client.js";
 import { decisionsCostFromError, runOpenAIDecisionDetection } from "./openai-decision-eval.js";
@@ -166,6 +167,11 @@ export async function runDetectionForTrace(params: {
   spansJsonl: string;
   /** Returns the trace's judge input, shared by its detectors; built here when absent. */
   getJudgeInput?: () => JudgeInput;
+  /**
+   * Returns the trace's transcript, shared by its detectors; null when the
+   * switch is off or the trace has no LLM messages. Absent means spans mode.
+   */
+  getTranscript?: () => TraceTranscript | null;
   detector: DetectorConfig;
   workspaceId: string;
 }): Promise<EvalResult> {

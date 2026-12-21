@@ -11,7 +11,11 @@
  */
 
 import { redactValue } from "@traceroot/core/capture-policy";
+import { parseJsonString } from "./messages.js";
 import type { JsonValue } from "./typesafe-client.js";
+
+// Moved to the shared parsing module; kept here for this module's importers.
+export { parseJsonString };
 
 /** A 60k-char state measured ~14k input tokens against the live API. */
 const JEV_STATE_BUDGET_CHARS = 60_000;
@@ -71,17 +75,6 @@ interface Reduction {
 export interface JevState {
   state: { trace: JsonValue };
   stats: Record<string, number>;
-}
-
-/** Parse a string that holds a JSON object, array or string; otherwise keep the text. */
-export function parseJsonString(text: string): JsonValue {
-  const head = text.trimStart()[0];
-  if (head !== "{" && head !== "[" && head !== '"') return text;
-  try {
-    return JSON.parse(text) as JsonValue;
-  } catch {
-    return text;
-  }
 }
 
 function projectSpan(row: Record<string, unknown>, redact: boolean): SpanState {

@@ -89,6 +89,18 @@ vi.mock("../../notifications/digest-schedule.js", () => ({
   scheduleFindingDigest: mockScheduleFindingDigest,
 }));
 
+const { mockTranscriptEnabled, mockBuildTranscript } = vi.hoisted(() => ({
+  mockTranscriptEnabled: vi.fn(() => false),
+  mockBuildTranscript: vi.fn(),
+}));
+vi.mock("../../detection/transcript-config.js", () => ({
+  isDetectorTranscriptEnabled: mockTranscriptEnabled,
+}));
+vi.mock("../../detection/trace-transcript.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../detection/trace-transcript.js")>()),
+  buildTraceTranscript: mockBuildTranscript,
+}));
+
 const mockFetch = vi.fn();
 vi.stubGlobal("fetch", mockFetch);
 
@@ -1240,5 +1252,83 @@ describe("processTrace — notifications", () => {
     expect(mockWriteFinding).toHaveBeenCalled();
     expect(mockScheduleFindingDigest).not.toHaveBeenCalled();
     vi.unstubAllEnvs();
+  });
+});
+
+describe("processTrace — shared transcript", () => {
+  const detector = (id: string) => ({
+    id,
+    name: id,
+    prompt: "p",
+    outputSchema: [],
+    detectionModel: null,
+    detectionProvider: null,
+    detectionSource: "system",
+    enableRca: false,
+  });
+  const CLEAN = {
+    identified: false,
+    summary: "clean",
+    data: {},
+    inferenceCost: 0,
+    inferenceInputTokens: 0,
+    inferenceOutputTokens: 0,
+    inferenceSource: "system",
+    inferenceModel: null,
+    inferenceProvider: null,
+  };
+  const TRANSCRIPT = { trace_id: "t1", turns: [], spans: [], stats: {} };
+  /** Each detector's eval calls getTranscript twice and records what it got. */
+  let seen: unknown[];
+
+  beforeEach(() => {
+    mockFetches(60_000, '{"span":1}\n');
+    mockPrisma.detector.findMany.mockResolvedValue([detector("d1"), detector("d2")]);
+    seen = [];
+    mockRunDetection.mockImplementation(async (params: { getTranscript?: () => unknown }) => {
+      seen.push(params.getTranscript?.(), params.getTranscript?.());
+      return CLEAN;
+    });
+  });
+
+  it("returns null without building when the switch is off", async () => {
+    mockTranscriptEnabled.mockReturnValue(false);
+
+    await processTrace("t1", "p1", ["d1", "d2"]);
+
+    expect(seen).toEqual([null, null, null, null]);
+    expect(mockBuildTranscript).not.toHaveBeenCalled();
+    expect(mockTranscriptEnabled).toHaveBeenCalledTimes(1);
+  });
+
+  it("builds once and shares the transcript across the trace's detectors", async () => {
+    mockTranscriptEnabled.mockReturnValue(true);
+    mockBuildTranscript.mockReturnValue(TRANSCRIPT);
+
+    await processTrace("t1", "p1", ["d1", "d2"]);
+
+    expect(seen).toEqual([TRANSCRIPT, TRANSCRIPT, TRANSCRIPT, TRANSCRIPT]);
+    expect(mockBuildTranscript).toHaveBeenCalledTimes(1);
+    expect(mockBuildTranscript).toHaveBeenCalledWith('{"span":1}\n');
+  });
+
+  it("caches null after a build that throws, so every detector falls back to spans", async () => {
+    mockTranscriptEnabled.mockReturnValue(true);
+    mockBuildTranscript.mockImplementation(() => {
+      throw new Error("bad trace");
+    });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await processTrace("t1", "p1", ["d1", "d2"]);
+
+    expect(seen).toEqual([null, null, null, null]);
+    expect(mockBuildTranscript).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining("Failed to build the transcript for trace t1"),
+      expect.any(Error),
+    );
+    // Both detectors still ran and wrote clean runs.
+    expect(mockWriteRun).toHaveBeenCalledTimes(2);
+    error.mockRestore();
   });
 });
