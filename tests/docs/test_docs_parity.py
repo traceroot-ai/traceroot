@@ -281,14 +281,18 @@ def test_snippet_regeneration_reports_unresolved_errors(tmp_path, monkeypatch, c
         shutil.copytree(DOCS_DIR / section, sync.DOCS_DIR / section)
 
     # Ordinary drift can be repaired by regeneration.
-    page = sync.DOCS_DIR / "tracing" / "python-sdk.mdx"
-    snippets["python-sdk-observe"]["code"] = "print('new snippet')"
+    page = sync.DOCS_DIR / "tracing" / "get-started.mdx"
+    snippets["tracing-get-started-python"]["code"] = "print('new snippet')"
     assert sync.main() == 0
     assert "print('new snippet')" in page.read_text()
     capsys.readouterr()
 
-    del snippets["python-sdk-observe"]
+    # A valid edit must not cause a partial write when another snippet is missing.
+    before = page.read_bytes()
+    snippets["tracing-get-started-python"]["code"] = "print('partial update')"
+    del snippets["tracing-get-started-typescript"]
     assert sync.main() == 1
+    assert page.read_bytes() == before
     result = capsys.readouterr()
-    assert "unknown snippet ID 'python-sdk-observe'" in result.err
+    assert "unknown snippet ID 'tracing-get-started-typescript'" in result.err
     assert "Successfully synced" not in result.out
