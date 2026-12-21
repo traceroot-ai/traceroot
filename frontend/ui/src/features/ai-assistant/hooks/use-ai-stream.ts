@@ -308,6 +308,9 @@ export function useAIStream(options?: UseAIStreamOptions) {
       // mutate the live run's state via shared refs.
       let currentTextId: string | null = null;
       let lastFrozenId: string | null = null;
+      // The bubble the last message_end's usage went on; the run's usage frame
+      // replaces those per-call numbers with the turn's.
+      let usageBubbleId: string | null = null;
 
       const userMsg: AIMessage = {
         id: generateId(),
@@ -453,6 +456,31 @@ export function useAIStream(options?: UseAIStreamOptions) {
                   continue;
                 }
 
+                if (eventName === "usage") {
+                  // {inputTokens, outputTokens, cost, totalTokens?}: the turn as
+                  // persisted, which a reload shows. Its cost is priced even when
+                  // every call streamed 0 (models with a long-context tier).
+                  const targetId = usageBubbleId;
+                  if (targetId) {
+                    safeUpdate((prev) =>
+                      prev.map((m) =>
+                        m.id === targetId
+                          ? {
+                              ...m,
+                              inputTokens: eventData.inputTokens,
+                              outputTokens: eventData.outputTokens,
+                              costUsd: eventData.cost,
+                              ...(eventData.totalTokens != null
+                                ? { totalTokens: eventData.totalTokens }
+                                : {}),
+                            }
+                          : m,
+                      ),
+                    );
+                  }
+                  continue;
+                }
+
                 if (eventData.type === "message_update") {
                   const delta = eventData.assistantMessageEvent;
 
@@ -490,6 +518,7 @@ export function useAIStream(options?: UseAIStreamOptions) {
 
                   if (msg?.usage) {
                     const lastId = currentTextId ?? lastFrozenId;
+                    usageBubbleId = lastId;
                     if (lastId) {
                       safeUpdate((prev) =>
                         prev.map((m) =>

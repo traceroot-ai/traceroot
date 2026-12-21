@@ -926,6 +926,20 @@ describe("MessageList reply-level trace entry point", () => {
   });
 });
 
+describe("MessageList usage line cost", () => {
+  const priced = (costUsd: number) => ({ ...finalBubble("a1"), costUsd }) as AIMessage;
+
+  it("shows the reply's estimated cost", () => {
+    render(<MessageList messages={[user("u1"), priced(0.0123)]} />);
+    expect(screen.getByTitle("Estimated cost").textContent).toBe("$0.0123");
+  });
+
+  it("shows no cost for a reply priced at 0", () => {
+    render(<MessageList messages={[user("u1"), priced(0)]} />);
+    expect(screen.queryByTitle("Estimated cost")).toBeNull();
+  });
+});
+
 describe("MessageList reloaded tool-step capture notes", () => {
   const persistedStep = (toolStep: Record<string, unknown>): AIMessage =>
     ({

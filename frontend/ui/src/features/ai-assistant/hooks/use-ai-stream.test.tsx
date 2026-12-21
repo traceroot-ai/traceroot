@@ -478,6 +478,90 @@ describe("final trace event annotation", () => {
   });
 });
 
+describe("the turn's usage frame", () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  // A model with a long-context tier: every call streams a cost of 0.
+  const callEnd = (input: number, output: number, totalTokens: number) => ({
+    type: "message_end",
+    message: { usage: { input, output, totalTokens, cost: { total: 0 } } },
+  });
+
+  const runTurn = async (emit: (sse: ReturnType<typeof createSSE>) => void) => {
+    const sse = createSSE();
+    fetchMock.mockResolvedValueOnce(sse.response);
+    const { result } = renderHook(() => useAIStream());
+    act(() => {
+      void result.current.sendMessage({ sessionId: "U", message: "hi", projectId: "p1" });
+    });
+    emit(sse);
+    sse.close();
+    await waitFor(() => expect(result.current.streamingSessions["U"]).toBeUndefined());
+    return result.current.messagesBySession["U"]!.filter((m) => m.role === "assistant");
+  };
+
+  it("shows the priced cost on the reply when the stream reported 0", async () => {
+    const [reply] = await runTurn((sse) => {
+      sse.emit(textDelta("answer"));
+      sse.emit(callEnd(1_200, 80, 1_280));
+      sse.emitNamed("usage", {
+        inputTokens: 1_200,
+        outputTokens: 80,
+        cost: 0.0123,
+        totalTokens: 1_280,
+      });
+      sse.emitNamed("done", {});
+    });
+    expect(reply).toMatchObject({
+      inputTokens: 1_200,
+      outputTokens: 80,
+      totalTokens: 1_280,
+      costUsd: 0.0123,
+    });
+  });
+
+  it("replaces the last call's numbers with the turn's, on the bubble they were on", async () => {
+    const replies = await runTurn((sse) => {
+      sse.emit(textDelta("looking"));
+      sse.emit(callEnd(1_000, 50, 1_050));
+      sse.emit({ type: "tool_execution_start", toolCallId: "tc1", toolName: "search", args: {} });
+      sse.emit({ type: "tool_execution_end", toolCallId: "tc1", result: {}, isError: false });
+      sse.emit(textDelta("found it"));
+      sse.emit(callEnd(1_100, 70, 2_220));
+      sse.emitNamed("usage", {
+        inputTokens: 2_100,
+        outputTokens: 120,
+        cost: 0.02,
+        totalTokens: 2_220,
+      });
+    });
+    expect(replies.map((m) => m.content)).toEqual(["looking", "found it"]);
+    expect(replies[1]).toMatchObject({ inputTokens: 2_100, outputTokens: 120, costUsd: 0.02 });
+    expect(replies[0]).toMatchObject({ inputTokens: 1_000, outputTokens: 50, costUsd: 0 });
+  });
+
+  it("leaves the reply's numbers alone when no usage frame arrives", async () => {
+    const [reply] = await runTurn((sse) => {
+      sse.emit(textDelta("answer"));
+      sse.emit({
+        type: "message_end",
+        message: { usage: { input: 10, output: 5, totalTokens: 15, cost: { total: 0.0007 } } },
+      });
+    });
+    expect(reply).toMatchObject({ inputTokens: 10, outputTokens: 5, costUsd: 0.0007 });
+  });
+});
+
 const toolEndEvent = {
   type: "tool_execution_end",
   toolCallId: "tc1",

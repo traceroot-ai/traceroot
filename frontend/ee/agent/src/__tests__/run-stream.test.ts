@@ -28,6 +28,15 @@ vi.mock("../agent.js", () => ({
   runAgent: vi.fn(),
 }));
 
+// The catalogue price of a call the stream reported at 0; a positive streamed
+// cost is kept, as priceReportedCall does.
+const pricing = vi.hoisted(() => ({ catalogueCost: 0 }));
+vi.mock("@traceroot/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@traceroot/core")>()),
+  priceReportedCall: async (_model: string, call: { cost: number }) =>
+    call.cost > 0 ? call.cost : pricing.catalogueCost,
+}));
+
 const mockedRunAgent = vi.mocked(runAgent);
 
 const CONFIRM_ENTRY = {
@@ -497,5 +506,80 @@ describe("runAgentStream — what the run resolves with", () => {
     const frame = stream.events.find((e) => e.event === "error");
     expect(result.error).toBe((JSON.parse(frame!.data) as { message: string }).message);
     expect(result.usage).toBeUndefined();
+  });
+});
+
+describe("runAgentStream — the turn's usage frame", () => {
+  // A model with a long-context tier streams a cost of 0 on every call; the
+  // turn is priced from the price file when it is persisted.
+  const zeroCostCall = (input: number, output: number, totalTokens: number) =>
+    ({
+      type: "message_end",
+      message: {
+        model: "claude-haiku-5-5",
+        provider: "anthropic",
+        usage: { input, output, totalTokens, cost: { total: 0 } },
+      },
+    }) as unknown as AgentEvent;
+
+  it("sends the priced cost the stream reported as 0, as persisted, before done", async () => {
+    pricing.catalogueCost = 0.0123;
+    mockedRunAgent.mockImplementation(async (_agent, _msg, handler: AgentEventHandler) => {
+      handler.onEvent(zeroCostCall(1_200, 80, 1_280));
+      handler.onDone();
+    });
+    const stream = fakeStream();
+    const opts = options("rs-usage-priced", new PendingDecisions());
+    const result = await runAgentStream(stream, opts);
+
+    const names = stream.events.map((e) => e.event);
+    expect(names.slice(-2)).toEqual(["usage", "done"]);
+    const frame = JSON.parse(stream.events.find((e) => e.event === "usage")!.data);
+    expect(frame).toEqual({
+      inputTokens: 1_200,
+      outputTokens: 80,
+      cost: 0.0123,
+      totalTokens: 1_280,
+    });
+    // The same numbers the final row stores and a reload shows.
+    const rows = opts.sessionManager.appendMessage.mock.calls as unknown as unknown[][];
+    const persisted = rows.at(-1)?.at(-1);
+    expect(persisted).toMatchObject({ inputTokens: 1_200, outputTokens: 80, cost: 0.0123 });
+    expect(result.usage?.cost).toBe(0.0123);
+  });
+
+  it("carries the whole turn, not the last call", async () => {
+    pricing.catalogueCost = 0.01;
+    mockedRunAgent.mockImplementation(async (_agent, _msg, handler: AgentEventHandler) => {
+      handler.onEvent(zeroCostCall(1_000, 50, 1_050));
+      handler.onEvent(zeroCostCall(1_100, 70, 2_220));
+      handler.onDone();
+    });
+    const stream = fakeStream();
+    await runAgentStream(stream, options("rs-usage-turn", new PendingDecisions()));
+
+    const frame = JSON.parse(stream.events.find((e) => e.event === "usage")!.data);
+    expect(frame).toEqual({
+      inputTokens: 2_100,
+      outputTokens: 120,
+      cost: 0.02,
+      totalTokens: 2_220,
+    });
+  });
+
+  it("still sends the turn's usage when the run fails after a call", async () => {
+    pricing.catalogueCost = 0.004;
+    mockedRunAgent.mockImplementation(async (_agent, _msg, handler: AgentEventHandler) => {
+      handler.onEvent(zeroCostCall(900, 10, 910));
+      handler.onError(new Error("provider unavailable"));
+    });
+    const stream = fakeStream();
+    await runAgentStream(stream, options("rs-usage-error", new PendingDecisions()));
+
+    const names = stream.events.map((e) => e.event);
+    expect(names).toContain("error");
+    expect(names).not.toContain("done");
+    const frame = JSON.parse(stream.events.find((e) => e.event === "usage")!.data);
+    expect(frame).toMatchObject({ inputTokens: 900, outputTokens: 10, cost: 0.004 });
   });
 });

@@ -340,6 +340,20 @@ export async function runAgentStream(
           data: JSON.stringify({ status: outcome.trace, traceId: options.trace.traceId }),
         });
       }
+      // The turn's usage as persisted, so the live footer shows what a reload shows.
+      // message_end carries one call's stream cost, which is 0 for a model with a
+      // long-context tier: that cost exists only once the turn is priced, above.
+      if (tokenUsage && (tokenUsage.inputTokens || tokenUsage.outputTokens || tokenUsage.cost)) {
+        await stream.writeSSE({
+          event: "usage",
+          data: JSON.stringify({
+            inputTokens: tokenUsage.inputTokens,
+            outputTokens: tokenUsage.outputTokens,
+            cost: tokenUsage.cost,
+            ...(tokenUsage.totalTokens != null ? { totalTokens: tokenUsage.totalTokens } : {}),
+          }),
+        });
+      }
       if (!error) {
         console.log(`[Agent] Done. Run persisted for session ${sessionId}`);
         // Awaited so the terminal event is flushed before the stream closes.
