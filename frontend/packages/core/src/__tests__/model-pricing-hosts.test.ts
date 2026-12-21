@@ -6,12 +6,14 @@ import standardModels from "../standard-model-prices.json" with { type: "json" }
 // that name Groq. This lookup prices TraceRoot's own model calls, which never go to
 // Groq, so it keeps pricing by model ID alone: OpenAI's gpt-oss IDs stay unpriced here.
 
+// A rate a row leaves out is undefined in the JSON's inferred type.
+type Rates = Record<string, number | null | undefined>;
 type Entry = {
   modelName: string;
   matchPattern: string;
   regionalPremium?: number;
-  longContext?: { thresholdTokens: number; prices: Record<string, number | null> };
-  prices: Record<string, number | null>;
+  longContext?: { thresholdTokens: number; prices: Rates };
+  prices: Rates;
 };
 
 // The real catalogue as syncStandardPrices stores it: one price row per non-null rate.
