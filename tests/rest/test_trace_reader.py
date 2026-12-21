@@ -171,7 +171,7 @@ TIERED_ROW = {
     ],
 )
 def test_span_cost_details_prices_at_the_stored_service_tier(tier, rates):
-    from rest.services.trace_reader import span_cost_details
+    from rest.services.trace_reader import TIER_NOT_RECORDABLE, span_cost_details
 
     input_rate, output_rate, read_rate = rates
     # Gross input 1000 = 700 uncached + 300 cache read; output 200.
@@ -179,8 +179,12 @@ def test_span_cost_details_prices_at_the_stored_service_tier(tier, rates):
     usage = {"cache_read_tokens": 300, "cache_write_tokens": 0}
     with patch("worker.tokens.pricing._load_cache", lambda: [TIERED_ROW]):
         details = span_cost_details("tiered-model", 1000, 200, usage, cost, tier)
-        # With no tier recorded, Standard does not add up, so the tier that does is used.
-        assert span_cost_details("tiered-model", 1000, 200, usage, cost) == details
+        # Metadata that could not hold a tier: the one card that adds up is used.
+        unknown = span_cost_details("tiered-model", 1000, 200, usage, cost, TIER_NOT_RECORDABLE)
+        assert unknown == details
+        # Metadata that could hold a tier and has none means Standard, which does not
+        # add up here.
+        assert span_cost_details("tiered-model", 1000, 200, usage, cost) == {}
         # A recorded tier is used as is, even when another tier would add up.
         other = "flex" if tier == "priority" else "priority"
         assert span_cost_details("tiered-model", 1000, 200, usage, cost, other) == {}
@@ -191,33 +195,56 @@ def test_span_cost_details_prices_at_the_stored_service_tier(tier, rates):
     assert details["output_cost"] == pytest.approx(200 * output_rate)
 
 
-def test_span_cost_details_tries_standard_before_fast_and_flex():
-    """With no tier recorded, a span that adds up on Standard gets the Standard split,
-    even when a tier adds up to the same total with a different split."""
+# Fast moves cost from output to input, so 100 + 100 tokens cost the same on both.
+EVEN_ROW = {
+    "model_name": "even-model",
+    "match_pattern": "(?i)^even-model$",
+    "regional_premium": None,
+    "prices": {
+        "input": 0.000001,
+        "output": 0.000004,
+        "inputPriority": 0.000003,
+        "outputPriority": 0.000002,
+    },
+}
+EVEN_COST = 100 * 0.000001 + 100 * 0.000004
+
+
+def test_span_cost_details_reads_a_span_with_no_recorded_tier_as_standard():
+    """Metadata that could hold a tier and has none: Standard, even when a tier adds
+    up to the same total with a different split."""
     from rest.services.trace_reader import span_cost_details
 
-    # Fast moves cost from output to input, so 100 + 100 tokens cost the same on both.
-    row = {
-        "model_name": "even-model",
-        "match_pattern": "(?i)^even-model$",
-        "regional_premium": None,
-        "prices": {
-            "input": 0.000001,
-            "output": 0.000004,
-            "inputPriority": 0.000003,
-            "outputPriority": 0.000002,
-        },
-    }
-    cost = 100 * 0.000001 + 100 * 0.000004
-    with patch("worker.tokens.pricing._load_cache", lambda: [row]):
-        unrecorded = span_cost_details("even-model", 100, 100, {}, cost)
-        fast = span_cost_details("even-model", 100, 100, {}, cost, "priority")
+    with patch("worker.tokens.pricing._load_cache", lambda: [EVEN_ROW]):
+        standard = span_cost_details("even-model", 100, 100, {}, EVEN_COST)
+        fast = span_cost_details("even-model", 100, 100, {}, EVEN_COST, "priority")
 
-    assert unrecorded["input_uncached_cost"] == pytest.approx(100 * 0.000001)
-    assert unrecorded["output_cost"] == pytest.approx(100 * 0.000004)
-    # The Fast split adds up to the same cost, so only the order picks Standard.
-    assert sum(fast.values()) == pytest.approx(cost)
+    assert standard["input_uncached_cost"] == pytest.approx(100 * 0.000001)
+    assert standard["output_cost"] == pytest.approx(100 * 0.000004)
+    assert sum(fast.values()) == pytest.approx(EVEN_COST)
     assert fast["input_uncached_cost"] == pytest.approx(100 * 0.000003)
+
+
+def test_span_cost_details_shows_no_split_when_the_tier_is_unknown_and_cards_disagree():
+    """Metadata that could not hold a tier: Standard and Fast both add up to the cost
+    but split it differently, so the real split is unknown and none is shown."""
+    from rest.services.trace_reader import TIER_NOT_RECORDABLE, span_cost_details
+
+    with patch("worker.tokens.pricing._load_cache", lambda: [EVEN_ROW]):
+        details = span_cost_details("even-model", 100, 100, {}, EVEN_COST, TIER_NOT_RECORDABLE)
+    assert details == {}
+
+
+def test_span_cost_details_shows_the_split_when_the_tier_is_unknown_and_cards_agree():
+    """Metadata that could not hold a tier: every card that adds up splits the cost
+    the same way (here only input is used, and Fast lists no input rate)."""
+    from rest.services.trace_reader import TIER_NOT_RECORDABLE, span_cost_details
+
+    row = {**EVEN_ROW, "prices": {"input": 0.000001, "output": 0.000004, "outputPriority": 0.0}}
+    with patch("worker.tokens.pricing._load_cache", lambda: [row]):
+        details = span_cost_details("even-model", 100, 0, {}, 100 * 0.000001, TIER_NOT_RECORDABLE)
+    assert details["input_uncached_cost"] == pytest.approx(100 * 0.000001)
+    assert sum(details.values()) == pytest.approx(100 * 0.000001)
 
 
 def test_span_path_attribute_names_are_the_sdk_wire_strings():
@@ -455,8 +482,9 @@ class TestGetTraceSkeleton:
 
     @pytest.mark.parametrize(
         "stored_tier, has_breakdown",
-        # A recorded tier is used as is; with none, the tier that adds up is found.
-        [("priority", True), ("flex", False), ("", True)],
+        # A recorded tier is used as is; none recorded means Standard; metadata that
+        # could not hold a tier finds the one card that adds up.
+        [("priority", True), ("flex", False), ("", False), ("unknown", True)],
     )
     def test_cost_details_use_the_service_tier_stored_in_metadata(self, stored_tier, has_breakdown):
         """The tier ingest priced the span at is read from metadata, by its key."""
@@ -503,10 +531,15 @@ class TestGetTraceSkeleton:
             span = service.get_trace("proj", "abc123")["spans"][0]
 
         assert SERVICE_TIER_METADATA_KEY == "traceroot.service_tier"
-        assert (
-            f"JSONExtractString(ifNull(metadata, ''), '{SERVICE_TIER_METADATA_KEY}')"
-            in captured["spans_query"]
-        )
+        from rest.services.trace_reader import TIER_NOT_RECORDABLE
+        from shared.secret_redaction import METADATA_WITHHELD_KEY
+
+        query = captured["spans_query"]
+        assert f"JSONExtractString(ifNull(metadata, ''), '{SERVICE_TIER_METADATA_KEY}')" in query
+        # Metadata that is not a JSON object, or was withheld, cannot show the tier.
+        assert "JSONType(ifNull(metadata, '')) = 'Object'" in query
+        assert f"NOT JSONHas(ifNull(metadata, ''), '{METADATA_WITHHELD_KEY}')" in query
+        assert f"'{TIER_NOT_RECORDABLE}'" in query
         assert bool(span["cost_details"]) is has_breakdown
         if has_breakdown:
             assert sum(span["cost_details"].values()) == pytest.approx(fast_cost)
