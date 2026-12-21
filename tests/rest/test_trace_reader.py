@@ -191,6 +191,35 @@ def test_span_cost_details_prices_at_the_stored_service_tier(tier, rates):
     assert details["output_cost"] == pytest.approx(200 * output_rate)
 
 
+def test_span_cost_details_tries_standard_before_fast_and_flex():
+    """With no tier recorded, a span that adds up on Standard gets the Standard split,
+    even when a tier adds up to the same total with a different split."""
+    from rest.services.trace_reader import span_cost_details
+
+    # Fast moves cost from output to input, so 100 + 100 tokens cost the same on both.
+    row = {
+        "model_name": "even-model",
+        "match_pattern": "(?i)^even-model$",
+        "regional_premium": None,
+        "prices": {
+            "input": 0.000001,
+            "output": 0.000004,
+            "inputPriority": 0.000003,
+            "outputPriority": 0.000002,
+        },
+    }
+    cost = 100 * 0.000001 + 100 * 0.000004
+    with patch("worker.tokens.pricing._load_cache", lambda: [row]):
+        unrecorded = span_cost_details("even-model", 100, 100, {}, cost)
+        fast = span_cost_details("even-model", 100, 100, {}, cost, "priority")
+
+    assert unrecorded["input_uncached_cost"] == pytest.approx(100 * 0.000001)
+    assert unrecorded["output_cost"] == pytest.approx(100 * 0.000004)
+    # The Fast split adds up to the same cost, so only the order picks Standard.
+    assert sum(fast.values()) == pytest.approx(cost)
+    assert fast["input_uncached_cost"] == pytest.approx(100 * 0.000003)
+
+
 def test_span_path_attribute_names_are_the_sdk_wire_strings():
     """Pin the attribute names: they are a wire contract with both SDKs.
 
