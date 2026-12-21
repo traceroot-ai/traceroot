@@ -19,4 +19,7 @@ RUN apk upgrade --no-cache
 COPY --from=build /go/bin/goose /usr/local/bin/goose
 COPY backend/db/clickhouse/migrations /migrations
 
+COPY backend/db/clickhouse/bootstrap/sql_gateway_bootstrap_user.xml /bootstrap/zz-sql-gateway-bootstrap.xml
+COPY backend/db/clickhouse/bootstrap/sql_gateway_users.sql backend/db/clickhouse/bootstrap/sql_gateway_readonly.sql docker/minio/lifecycle.json /bootstrap/
+
 ENTRYPOINT ["goose", "-dir", "/migrations", "clickhouse"]
