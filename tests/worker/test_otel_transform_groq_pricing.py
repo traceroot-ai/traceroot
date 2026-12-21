@@ -133,12 +133,13 @@ def ingest(scope, attrs, span_id="bb" * 8):
 
 
 def breakdown(record):
-    """The trace reader's cost breakdown of a stored record."""
+    """The trace reader's cost breakdown of a stored record. An estimated span has no
+    usage_details, which ClickHouse stores as an empty map."""
     return span_cost_details(
         record["model_name"],
         record["input_tokens"],
         record["output_tokens"],
-        record["usage_details"],
+        record.get("usage_details", {}),
         record.get("cost"),
     )
 
