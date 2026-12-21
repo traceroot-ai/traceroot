@@ -4,3 +4,4 @@ export * from "./schedule.ts";
 export * from "./templates.ts";
 export * from "./keys.ts";
 export * from "./first-look.ts";
+export * from "./first-look-copy.ts";
