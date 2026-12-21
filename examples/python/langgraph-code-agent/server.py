@@ -49,7 +49,8 @@ class CodeRequest(BaseModel):
 
 @app.post("/code")
 @observe(type="span")
-async def code_endpoint(request: CodeRequest) -> dict[str, str]:
+def code_endpoint(request: CodeRequest) -> dict[str, str]:
+    # FastAPI runs sync handlers in its thread pool while the graph waits on I/O.
     try:
         with using_attributes(
             user_id="example-user",
