@@ -79,6 +79,7 @@ import {
   DETECTOR_SYSTEM_DEFAULT_MODEL_ID,
   DETECTOR_SYSTEM_FALLBACK_MODEL_ID,
 } from "@traceroot/core/llm-providers";
+import type { TraceTranscript } from "../trace-transcript.js";
 
 const DETECTOR = {
   id: "det-1",
@@ -473,6 +474,7 @@ describe("runDetectionForTrace", () => {
         detector,
         providerConfig: typesafeConfig,
         timeoutMs: 12345,
+        transcript: null,
       });
       expect(mockResolvePiModel).not.toHaveBeenCalled();
       expect(mockComplete).not.toHaveBeenCalled();
@@ -575,6 +577,7 @@ describe("runDetectionForTrace", () => {
           detector: aliasDetector,
           providerConfig: openaiConfig,
           timeoutMs: 12345,
+          transcript: null,
         });
         expect(mockRunJevDetection).not.toHaveBeenCalled();
         expect(mockResolvePiModel).not.toHaveBeenCalled();
@@ -657,6 +660,50 @@ describe("runDetectionForTrace", () => {
 
       expect(mockRunOpenAIDecisionDetection).not.toHaveBeenCalled();
       expect(mockResolvePiModel).toHaveBeenCalledWith("gpt-6-luna", openaiConfig);
+    });
+  });
+
+  describe("decision judges and the trace transcript", () => {
+    const transcript = {
+      trace_id: "trace-abc",
+      turns: [{ role: "user", text: "hello", span: 1, kind: "message" as const }],
+      spans: [{ index: 1, name: "llm", kind: "LLM", status: "OK" }],
+      stats: {} as TraceTranscript["stats"],
+    };
+
+    it("passes the shared transcript to Jev and to the Decisions API", async () => {
+      const getTranscript = vi.fn(() => transcript);
+      const cases = [
+        {
+          config: { adapter: "typesafe", key: "ts-key", baseUrl: null, config: null },
+          model: "jev-1.13.0",
+          mock: mockRunJevDetection,
+        },
+        {
+          config: { adapter: "openai", key: "sk-key", baseUrl: null, config: null },
+          model: "gpt-6-luna-decisions",
+          mock: mockRunOpenAIDecisionDetection,
+        },
+      ];
+      for (const { config, model, mock } of cases) {
+        mockFetchProviderConfig.mockResolvedValueOnce(config);
+        mock.mockResolvedValueOnce({ identified: false, summary: "", data: {} });
+        await runDetectionForTrace({
+          traceId: "trace-abc",
+          spansJsonl: "{}",
+          getTranscript,
+          detector: {
+            ...DETECTOR,
+            detectionSource: "byok",
+            detectionProvider: "p",
+            detectionModel: model,
+          },
+          workspaceId: "ws-1",
+        });
+        expect(mock).toHaveBeenCalledWith(expect.objectContaining({ transcript }));
+      }
+      expect(getTranscript).toHaveBeenCalledTimes(2);
+      expect(mockComplete).not.toHaveBeenCalled();
     });
   });
 

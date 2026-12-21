@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildJevState } from "../jev-state.js";
+import { buildTraceTranscript, formatSpanLine } from "../trace-transcript.js";
 
 /** A full `spans` row as the backend's spans-jsonl route serializes it (`SELECT *`). */
 function row(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -309,5 +310,283 @@ describe("buildJevState reduction", () => {
     expect(() => buildJevState(jsonl(rows), { budgetChars: 150 })).toThrow(
       /Jev state does not fit the 150-char budget.*2 spans/,
     );
+  });
+});
+
+// A booking agent: a model call asks for a tool, the tool fails, and the
+// second call replays the system prompt, the user turn, the call and its
+// result before answering. The last line is not JSON.
+const BOOKING_ROWS: Array<Record<string, unknown>> = [
+  {
+    span_id: "s1",
+    trace_id: "trace-golden",
+    parent_span_id: null,
+    span_start_time: "2026-09-21T20:00:00.000000",
+    span_end_time: "2026-09-21T20:00:03.000000",
+    name: "agent.run",
+    span_kind: "AGENT",
+    status: "OK",
+    status_message: null,
+    model_name: null,
+    cost: 0.002,
+    total_tokens: 300,
+    input: '{"task":"Book a table for two"}',
+    output: '"Booked for 7pm."',
+    metadata: '{"user_id":"u-1","api_key":"not-a-real-key"}',
+    git_source_file: "agent.py",
+    git_source_line: 12,
+    git_source_function: "run",
+    environment: "production",
+  },
+  {
+    span_id: "s2",
+    trace_id: "trace-golden",
+    parent_span_id: "s1",
+    span_start_time: "2026-09-21T20:00:00.100000",
+    span_end_time: "2026-09-21T20:00:01.000000",
+    name: "chat gpt-x",
+    span_kind: "LLM",
+    status: "OK",
+    model_name: "gpt-x",
+    input:
+      '[{"role":"system","content":"You book tables."},{"role":"user","content":"Book a table for two"}]',
+    output:
+      '{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"reserve","arguments":"{\\"party\\":2}"}}]}',
+    metadata: "{}",
+  },
+  {
+    span_id: "s3",
+    trace_id: "trace-golden",
+    parent_span_id: "s1",
+    span_start_time: "2026-09-21T20:00:01.100000",
+    span_end_time: "2026-09-21T20:00:01.500000",
+    name: "reserve",
+    span_kind: "TOOL",
+    status: "ERROR",
+    status_message: "slot taken",
+    input: '{"party":2}',
+    output: "",
+    metadata: '{"tool.name":"reserve"}',
+  },
+  {
+    span_id: "s4",
+    trace_id: "trace-golden",
+    parent_span_id: "s1",
+    span_start_time: "2026-09-21T20:00:01.600000",
+    span_end_time: "2026-09-21T20:00:02.900000",
+    name: "chat gpt-x",
+    span_kind: "LLM",
+    status: "OK",
+    model_name: "gpt-x",
+    input:
+      '[{"role":"system","content":"You book tables."},{"role":"user","content":"Book a table for two"},{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"reserve","arguments":"{\\"party\\":2}"}}]},{"role":"tool","tool_call_id":"c1","content":"Error: slot taken"}]',
+    output: '{"role":"assistant","content":"Booked for 7pm."}',
+    metadata: "{}",
+  },
+];
+const BOOKING = `${jsonl(BOOKING_ROWS)}\nnot json`;
+
+// Captured from main's buildJevState on BOOKING, before transcript mode existed.
+const GOLDEN_DEFAULT =
+  '{"trace":{"trace_id":"trace-golden","span_count":4,"spans":[{"name":"agent.run","span_kind":"AGENT","status":"OK","input":{"task":"Book a table for two"},"output":"Booked for 7pm.","metadata":{"user_id":"u-1","api_key":"not-a-real-key"},"environment":"production","git_source_file":"agent.py","git_source_line":12,"git_source_function":"run"},{"name":"chat gpt-x","span_kind":"LLM","status":"OK","model_name":"gpt-x","input":[{"role":"system","content":"You book tables."},{"role":"user","content":"Book a table for two"}],"output":{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"reserve","arguments":"{\\"party\\":2}"}}]},"metadata":{}},{"name":"reserve","span_kind":"TOOL","status":"ERROR","status_message":"slot taken","input":{"party":2},"metadata":{"tool.name":"reserve"}},{"name":"chat gpt-x","span_kind":"LLM","status":"OK","model_name":"gpt-x","input":[{"role":"system","content":"You book tables."},{"role":"user","content":"Book a table for two"},{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"reserve","arguments":"{\\"party\\":2}"}}]},{"role":"tool","tool_call_id":"c1","content":"Error: slot taken"}],"output":{"role":"assistant","content":"Booked for 7pm."},"metadata":{}}]}}';
+const GOLDEN_BUDGET_900 =
+  '{"trace":{"trace_id":"trace-golden","span_count":4,"spans":[{"name":"agent.run","span_kind":"AGENT","status":"OK","input":{"task":"Book a table for two"},"output":"Booked for 7pm."},{"omitted_spans":2},{"name":"chat gpt-x","span_kind":"LLM","status":"OK","model_name":"gpt-x","input":"[{\\"role\\":\\"system\\",\\"content\\":\\"You book tables.\\"},{\\"role\\":\\"user\\",\\"content\\":\\"Book a table for two\\"},{\\"role\\":\\"assistant\\",\\"content\\":\\"\\",\\"tool_calls\\":[{\\"id\\":\\"c1\\",\\"type\\":\\"function\\",\\"function\\":{\\"name\\":\\"reserve\u2026[truncated 100 chars]","output":{"role":"assistant","content":"Booked for 7pm."}}]}}';
+const GOLDEN_STATS_BUDGET_900 =
+  '{"span_count":4,"kept_spans":2,"omitted_spans":2,"truncated_inputs":1,"truncated_status_messages":0,"input_cap_chars":200,"dropped_metadata":1,"truncated_outputs":0,"output_cap_chars":200,"skipped_lines":1,"original_chars":1282,"final_chars":609,"budget_chars":900}';
+const GOLDEN_REDACTED =
+  '{"trace":{"trace_id":"trace-golden","span_count":4,"spans":[{"name":"agent.run","span_kind":"AGENT","status":"OK","input":{"task":"Book a table for two"},"output":"Booked for 7pm.","metadata":{"user_id":"u-1","api_key":"[REDACTED]"},"environment":"production","git_source_file":"agent.py","git_source_line":12,"git_source_function":"run"},{"name":"chat gpt-x","span_kind":"LLM","status":"OK","model_name":"gpt-x","input":[{"role":"system","content":"You book tables."},{"role":"user","content":"Book a table for two"}],"output":{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"reserve","arguments":"{\\"party\\":2}"}}]},"metadata":{}},{"name":"reserve","span_kind":"TOOL","status":"ERROR","status_message":"slot taken","input":{"party":2},"metadata":{"tool.name":"reserve"}},{"name":"chat gpt-x","span_kind":"LLM","status":"OK","model_name":"gpt-x","input":[{"role":"system","content":"You book tables."},{"role":"user","content":"Book a table for two"},{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"reserve","arguments":"{\\"party\\":2}"}}]},{"role":"tool","tool_call_id":"c1","content":"Error: slot taken"}],"output":{"role":"assistant","content":"Booked for 7pm."},"metadata":{}}]}}';
+
+describe("buildJevState without a transcript", () => {
+  it("is byte-identical to main, with and without reduction and redaction", () => {
+    for (const transcript of [undefined, null]) {
+      expect(JSON.stringify(buildJevState(BOOKING, { transcript }).state)).toBe(GOLDEN_DEFAULT);
+      const reduced = buildJevState(BOOKING, { budgetChars: 900, transcript });
+      expect(JSON.stringify(reduced.state)).toBe(GOLDEN_BUDGET_900);
+      expect(reduced.stats).toEqual({
+        ...JSON.parse(GOLDEN_STATS_BUDGET_900),
+        transcript_input: 0,
+      });
+      expect(JSON.stringify(buildJevState(BOOKING, { redact: true, transcript }).state)).toBe(
+        GOLDEN_REDACTED,
+      );
+    }
+  });
+});
+
+type TurnState = { role: string; span: number; text: string; label?: string; thread?: number };
+type TranscriptTrace = {
+  trace_id: string | null;
+  span_count: number;
+  turns: Array<TurnState | { omitted_turns: number }>;
+  spans: Array<string | { omitted_spans: number }>;
+};
+function transcriptTraceOf(state: unknown): TranscriptTrace {
+  return (state as { trace: TranscriptTrace }).trace;
+}
+const isTurn = (t: TurnState | { omitted_turns: number }): t is TurnState => "role" in t;
+
+/** One LLM call per user message, each replaying the whole history before it. */
+function chatRows(count: number, text: (i: number) => string): Array<Record<string, unknown>> {
+  const history: Array<Record<string, string>> = [{ role: "system", content: "You help." }];
+  const rows: Array<Record<string, unknown>> = [];
+  for (let i = 0; i < count; i++) {
+    history.push({ role: "user", content: `question ${i}: ${text(i)}` });
+    const answer = { role: "assistant", content: `answer ${i}: ${text(i)}` };
+    rows.push({
+      span_id: `llm-${i}`,
+      trace_id: "trace-chat",
+      span_start_time: `2026-09-21T20:${String(i).padStart(2, "0")}:00.000000`,
+      span_end_time: `2026-09-21T20:${String(i).padStart(2, "0")}:01.000000`,
+      name: "chat",
+      span_kind: "LLM",
+      status: "OK",
+      input: JSON.stringify(history),
+      output: JSON.stringify(answer),
+    });
+    history.push(answer);
+  }
+  return rows;
+}
+
+describe("buildJevState with a transcript", () => {
+  it("emits turns, each replayed message once, and one header line per span", () => {
+    const transcript = buildTraceTranscript(BOOKING)!;
+    const { state, stats } = buildJevState(BOOKING, { transcript });
+    const trace = transcriptTraceOf(state);
+
+    expect(Object.keys(trace)).toEqual(["trace_id", "span_count", "turns", "spans"]);
+    expect(trace.trace_id).toBe("trace-golden");
+    expect(trace.span_count).toBe(4);
+    const turns = trace.turns.filter(isTurn);
+    expect(turns).toHaveLength(transcript.turns.length);
+    const texts = turns.map((t) => `${t.role}: ${t.text}`);
+    expect(texts.filter((t) => t === "system: You book tables.")).toHaveLength(1);
+    expect(texts.filter((t) => t === "user: Book a table for two")).toHaveLength(1);
+    for (const turn of turns) {
+      for (const value of Object.values(turn)) expect(typeof value).not.toBe("object");
+    }
+    // One thread, so turns don't say which.
+    expect(turns.some((t) => "thread" in t)).toBe(false);
+    expect(trace.spans).toEqual(transcript.spans.map(formatSpanLine));
+    expect(trace.spans[0]).toContain("source: agent.py:12 (run)");
+    expect(trace.spans[2]).toContain("status message: slot taken");
+    expect(JSON.stringify(state)).not.toContain("not-a-real-key");
+
+    expect(stats.transcript_input).toBe(1);
+    expect(stats.replayed_messages_dropped).toBe(transcript.stats.replayed_messages_dropped);
+    expect(stats.replayed_messages_dropped).toBeGreaterThan(0);
+    expect(stats.final_chars).toBe(JSON.stringify(state).length);
+    for (const value of Object.values(stats)) expect(typeof value).toBe("number");
+  });
+
+  it("is smaller than the spans state for a trace that replays its history", () => {
+    const text = jsonl(chatRows(10, () => "x".repeat(200)));
+    const spans = buildJevState(text, { budgetChars: 1_000_000 });
+    const turns = buildJevState(text, {
+      budgetChars: 1_000_000,
+      transcript: buildTraceTranscript(text),
+    });
+    expect(turns.stats.final_chars).toBeLessThan(spans.stats.final_chars / 3);
+  });
+
+  it("redacts a credential key in tool-call arguments from its own redacted transcript", () => {
+    const fake = "sk-test-0000-not-a-real-key";
+    const rows = [
+      {
+        span_id: "s1",
+        trace_id: "trace-secret",
+        name: "chat",
+        span_kind: "LLM",
+        status: "OK",
+        input: JSON.stringify([{ role: "user", content: "Deploy it" }]),
+        output: JSON.stringify({
+          role: "assistant",
+          content: "",
+          tool_calls: [
+            {
+              id: "c1",
+              type: "function",
+              function: { name: "deploy", arguments: JSON.stringify({ api_key: fake }) },
+            },
+          ],
+        }),
+      },
+    ];
+    const text = jsonl(rows);
+    // The shared transcript is unredacted: the request reads the real trace.
+    const shared = buildTraceTranscript(text)!;
+    expect(JSON.stringify(buildJevState(text, { transcript: shared }).state)).toContain(fake);
+
+    const preview = buildJevState(text, { redact: true, transcript: shared });
+    expect(transcriptTraceOf(preview.state).turns.length).toBeGreaterThan(0);
+    expect(JSON.stringify(preview.state)).not.toContain(fake);
+    expect(JSON.stringify(preview.state)).toContain("deploy");
+    expect(preview.stats.transcript_input).toBe(1);
+  });
+
+  it("truncates other turns, then the model's own head and tail, before dropping turns", () => {
+    const text = jsonl(chatRows(2, (i) => `${"h".repeat(3_000)}${i}${"t".repeat(3_000)}`));
+    const transcript = buildTraceTranscript(text);
+    const { state, stats } = buildJevState(text, { budgetChars: 3_000, transcript });
+    const turns = transcriptTraceOf(state).turns.filter(isTurn);
+
+    expect(stats.omitted_turns).toBe(0);
+    expect(stats.truncated_turns).toBe(2);
+    expect(stats.turn_cap_chars).toBe(200);
+    expect(stats.dropped_source).toBe(1);
+    expect(stats.truncated_assistant_turns).toBe(2);
+    const answer = turns.find((t) => t.role === "assistant")!;
+    expect(answer.text.endsWith("t".repeat(50))).toBe(true);
+    const question = turns.find((t) => t.role === "user")!;
+    expect(question.text.endsWith("chars]")).toBe(true);
+    expect(stats.final_chars).toBe(JSON.stringify(state).length);
+    expect(stats.final_chars).toBeLessThanOrEqual(3_000);
+  });
+
+  it("drops middle turns behind an omitted_turns marker, keeping the head and the tail", () => {
+    const text = jsonl(chatRows(40, () => "y".repeat(300)));
+    const transcript = buildTraceTranscript(text)!;
+    const { state, stats } = buildJevState(text, { budgetChars: 4_000, transcript });
+    const turns = transcriptTraceOf(state).turns;
+
+    expect(stats.omitted_turns).toBeGreaterThan(0);
+    expect(stats.kept_turns + stats.omitted_turns).toBe(transcript.turns.length);
+    const marker = turns.find((t) => !isTurn(t)) as { omitted_turns: number };
+    expect(marker).toEqual({ omitted_turns: stats.omitted_turns });
+    expect((turns[0] as TurnState).text).toBe("You help.");
+    expect((turns.at(-1) as TurnState).text).toMatch(/^answer 39/);
+    expect(stats.final_chars).toBe(JSON.stringify(state).length);
+    expect(stats.final_chars).toBeLessThanOrEqual(4_000);
+  });
+
+  it("holds a long metadata channel to half the budget once turns must go", () => {
+    const rows: Array<Record<string, unknown>> = chatRows(4, () => "z".repeat(500));
+    for (let i = 0; i < 400; i++) {
+      rows.push({
+        span_id: `step-${i}`,
+        trace_id: "trace-chat",
+        name: `step ${i}`,
+        span_kind: "SPAN",
+      });
+    }
+    const text = jsonl(rows);
+    const { state, stats } = buildJevState(text, {
+      budgetChars: 8_000,
+      transcript: buildTraceTranscript(text),
+    });
+    const spans = transcriptTraceOf(state).spans;
+    expect(stats.omitted_spans).toBeGreaterThan(0);
+    expect(spans.find((s) => typeof s !== "string")).toEqual({
+      omitted_spans: stats.omitted_spans,
+    });
+    expect(stats.kept_spans + stats.omitted_spans).toBe(404);
+    expect(stats.final_chars).toBeLessThanOrEqual(8_000);
+  });
+
+  it("throws when even the first turn and the channel do not fit", () => {
+    const text = jsonl(chatRows(2, () => "w".repeat(5_000)));
+    expect(() =>
+      buildJevState(text, { budgetChars: 150, transcript: buildTraceTranscript(text) }),
+    ).toThrow(/Jev state does not fit the 150-char budget.*turns/);
   });
 });

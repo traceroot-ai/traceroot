@@ -24,6 +24,7 @@ import {
   runOpenAIDecisionDetection,
 } from "../openai-decision-eval.js";
 import type { DetectorConfig } from "../sandbox-eval.js";
+import { buildTraceTranscript } from "../trace-transcript.js";
 
 const DETECTOR: DetectorConfig = {
   id: "det-decisions",
@@ -373,5 +374,71 @@ describe("runOpenAIDecisionDetection", () => {
     expect((err as Error).message).toBe("OpenAI decisions returned 401");
     expect(decisionsCostFromError(err)).toBeNull();
     expect(mockCalculateCost).not.toHaveBeenCalled();
+  });
+});
+
+describe("runOpenAIDecisionDetection with a transcript", () => {
+  const FAKE_KEY = "sk-test-0000-not-a-real-key";
+  const SPANS_WITH_KEY =
+    JSON.stringify({
+      trace_id: "t-1",
+      span_id: "s1",
+      name: "chat",
+      span_kind: "LLM",
+      status: "OK",
+      input: JSON.stringify([{ role: "user", content: "Deploy it" }]),
+      output: JSON.stringify({
+        role: "assistant",
+        content: "",
+        tool_calls: [
+          {
+            id: "c1",
+            type: "function",
+            function: { name: "deploy", arguments: JSON.stringify({ api_key: FAKE_KEY }) },
+          },
+        ],
+      }),
+    }) + "\n";
+  const meta = () =>
+    mockTracedDecision.mock.calls.at(-1)![0] as unknown as {
+      input: { state_preview: unknown; state_stats: Record<string, number> };
+    };
+
+  beforeEach(() => {
+    mockCallDecisions.mockReset();
+    mockTracedDecision.mockClear();
+    mockCalculateCost.mockResolvedValue(0.000042);
+  });
+
+  it("sends the turns, and previews a redacted transcript of the same trace", async () => {
+    const transcript = buildTraceTranscript(SPANS_WITH_KEY);
+    mockScope.mockReturnValueOnce({ projectId: "proj-1" });
+    mockCallDecisions.mockResolvedValueOnce(result(0.2, FAILURE_PROBS));
+
+    await run({ spansJsonl: SPANS_WITH_KEY, transcript });
+
+    const data = sentOptions().input[0].content[0].data;
+    expect(data.trace.turns.map((t: { role: string }) => t.role)).toEqual(["user", "assistant"]);
+    // The request reads the real trace; only the recorded preview is redacted.
+    expect(JSON.stringify(data)).toContain(FAKE_KEY);
+    const preview = String(meta().input.state_preview);
+    expect(preview).toContain("turns");
+    expect(preview).toContain("deploy");
+    expect(preview).not.toContain(FAKE_KEY);
+    expect(meta().input.state_stats).toMatchObject({
+      transcript_input: 1,
+      json_turns_as_text: 0,
+      json_omitted_turns: 0,
+    });
+  });
+
+  it("records no turn stats in spans mode", async () => {
+    mockCallDecisions.mockResolvedValueOnce(result(0.2, FAILURE_PROBS));
+
+    await run({ transcript: null });
+
+    expect(sentOptions().input[0].content[0].data.trace.turns).toBeUndefined();
+    expect(meta().input.state_stats.transcript_input).toBe(0);
+    expect(meta().input.state_stats).not.toHaveProperty("json_turns_as_text");
   });
 });

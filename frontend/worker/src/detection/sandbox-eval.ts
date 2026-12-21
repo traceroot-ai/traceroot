@@ -218,6 +218,7 @@ export async function runDetectionForTrace(params: {
           detector,
           providerConfig,
           timeoutMs: parseDetectorEvalTimeoutMs(process.env.DETECTOR_EVAL_TIMEOUT_MS),
+          transcript: params.getTranscript?.() ?? null,
         });
       } catch (err) {
         // TypeSafe bills a 200 whose answers we then reject, and the thrown
@@ -257,6 +258,7 @@ export async function runDetectionForTrace(params: {
           detector,
           providerConfig,
           timeoutMs: parseDetectorEvalTimeoutMs(process.env.DETECTOR_EVAL_TIMEOUT_MS),
+          transcript: params.getTranscript?.() ?? null,
         });
       } catch (err) {
         // A refusal or rejected answer is still billed; keep its usage, and
