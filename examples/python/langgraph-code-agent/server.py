@@ -12,6 +12,7 @@ Usage:
 """
 
 import logging
+from threading import BoundedSemaphore
 
 from dotenv import find_dotenv, load_dotenv
 
@@ -36,6 +37,8 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 app = FastAPI(title="LangGraph Code Agent")
+# Each graph can start a subprocess and make multiple model calls.
+graph_slots = BoundedSemaphore(2)
 
 DEFAULT_QUERY = (
     "Given an array of integers nums and an integer target, return indices of "
@@ -51,6 +54,8 @@ class CodeRequest(BaseModel):
 @observe(type="span")
 def code_endpoint(request: CodeRequest) -> dict[str, str]:
     # FastAPI runs sync handlers in its thread pool while the graph waits on I/O.
+    if not graph_slots.acquire(blocking=False):
+        raise HTTPException(status_code=503, detail="Code agent busy. Try again later.")
     try:
         with using_attributes(
             user_id="example-user",
@@ -61,6 +66,8 @@ def code_endpoint(request: CodeRequest) -> dict[str, str]:
     except Exception as e:
         logger.error(f"Error: {e}")
         raise HTTPException(status_code=500, detail=str(e)) from e
+    finally:
+        graph_slots.release()
 
 
 if __name__ == "__main__":
@@ -71,4 +78,4 @@ if __name__ == "__main__":
         f'-H "Content-Type: application/json" '
         f'-d \'{{"query": "2 sum in python"}}\''
     )
-    uvicorn.run(app, host="0.0.0.0", port=PORT)
+    uvicorn.run(app, host="127.0.0.1", port=PORT)
