@@ -252,6 +252,7 @@ class TestGetTraceSkeleton:
                         12,  # git_source_line
                         "fn",  # git_source_function
                         "",  # error_type
+                        "",  # price_host
                     )
                 ]
             )
@@ -293,7 +294,7 @@ class TestGetTraceSkeleton:
         # subquery. Adding a column to one SELECT list and not the other is a
         # ClickHouse UNKNOWN_IDENTIFIER at runtime — i.e. every trace open 500s.
         outer_select = spans_sql.split("FROM (")[0]
-        for alias in ("tree_ids_path", "tree_name_path"):
+        for alias in ("tree_ids_path", "tree_name_path", "price_host"):
             assert f"AS {alias}" in inner_select, f"{alias} not projected by the subquery"
             assert alias in outer_select, f"{alias} not read by the outer SELECT"
         # Uses dedup subquery instead of FINAL for better read performance.
@@ -365,6 +366,7 @@ class TestGetTraceSkeleton:
                         None,
                         None,
                         "TimeoutError",  # error_type
+                        "",  # price_host
                     )
                 ]
             )

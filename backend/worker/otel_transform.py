@@ -47,6 +47,7 @@ from shared.span_attributes import (
     SPAN_PATH,
     SPAN_TREE_ATTRIBUTES,
 )
+from worker.tokens.pricing import PRICE_HOST_METADATA_KEY
 from worker.tokens.reported_usage import USAGE_FIELDS, ReportedUsage, resolve_usage
 
 logger = logging.getLogger(__name__)
@@ -149,6 +150,51 @@ def _span_aggregates_child_usage(
     )
 
 
+# What says Groq served a call: a provider attribute naming it, Groq's API host (all an
+# OpenAI client pointed at Groq records), or a Groq client instrumentation's scope
+# (OpenInference's Groq releases before 0.1.20 record no provider at all).
+_GROQ_PROVIDER_ATTRIBUTES = (
+    "gen_ai.provider.name",  # OTel GenAI semconv, e.g. Traceloop and AI SDK 7: "groq"
+    "gen_ai.system",  # its older name; AI SDK 6 sets the model's provider, "groq.chat"
+    "llm.provider",  # OpenInference: "groq"
+    "ai.model.provider",  # Vercel AI SDK: "groq.chat"
+)
+_GROQ_API_HOST = "api.groq.com"
+_GROQ_SCOPES = frozenset(
+    {"openinference.instrumentation.groq", "opentelemetry.instrumentation.groq"}
+)
+
+
+def _names_groq(value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+    value = value.strip().lower()
+    return value == "groq" or value.startswith("groq.")
+
+
+def _price_host(
+    attrs: dict[str, Any], scope_name: str | None, model_name: str | None
+) -> str | None:
+    """The host whose own price row prices this span, or None.
+
+    "groq" when the span says Groq served the call and the price file has Groq's row
+    for the model (named groq/<model ID>). Otherwise None, and the model ID is priced
+    by the rows it matches whoever served it, as before.
+    """
+    if not model_name:
+        return None
+    from_groq = (
+        scope_name in _GROQ_SCOPES
+        or str(attrs.get("server.address") or "").strip().lower() == _GROQ_API_HOST
+        or any(_names_groq(attrs.get(key)) for key in _GROQ_PROVIDER_ATTRIBUTES)
+    )
+    if not from_groq:
+        return None
+    from worker.tokens.pricing import get_model_price
+
+    return "groq" if get_model_price(model_name, "groq") is not None else None
+
+
 # Attributes that are already extracted into dedicated fields
 _KNOWN_ATTRIBUTE_PREFIXES = {
     "traceroot.span.input",
@@ -199,6 +245,7 @@ _KNOWN_ATTRIBUTE_EXACT = frozenset(
         # -> cost column (OpenInference caller-reported total). Consumed on any
         # non-wrapper span, with or without a model name.
         "llm.cost.total",
+        PRICE_HOST_METADATA_KEY,  # written only by ingest (the host whose row priced it)
     }
 )
 
@@ -1004,6 +1051,9 @@ def transform_otel_to_clickhouse(
                         else None
                     )
                 )
+                # Set when the host that served the call has its own row for the model.
+                # Prices the call, and is recorded in the metadata below.
+                price_host = _price_host(span_attrs, scope_name, model_name)
                 # Agent-invocation and step spans stamp aggregate
                 # gen_ai.usage.* totals restating the SUM of their LLM
                 # children — the same wrapper pattern as the raw ai.usage.*
@@ -1221,7 +1271,7 @@ def transform_otel_to_clickhouse(
                                 buckets.cache_write_1h
                             )
                         cost = cost_from_buckets(
-                            get_model_price(model_name),
+                            get_model_price(model_name, price_host),
                             buckets,
                             long_context=scope_name not in _SUMMED_USAGE_SCOPES,
                         )
@@ -1282,6 +1332,7 @@ def transform_otel_to_clickhouse(
                         output_text = span_record.get("output")
                         usage = calculate_cost(
                             model=model_name,
+                            host=price_host,
                             input_text=input_text and without_inline_images(input_text),
                             output_text=output_text and without_inline_images(output_text),
                         )
@@ -1322,11 +1373,15 @@ def transform_otel_to_clickhouse(
                     for key in (*SPAN_TREE_ATTRIBUTES, *CAPTURE_MARKER_ATTRIBUTES)
                     if span_attrs.get(key) is not None
                 }
-                usage_note = (
+                ingest_notes = (
                     {IGNORED_USAGE_METADATA_KEY: dataclasses.asdict(ignored_usage)}
                     if ignored_usage
                     else {}
                 )
+                # The read side prices the cost breakdown from the same host's row.
+                # Every other span gets no entry, so its metadata is unchanged.
+                if price_host:
+                    ingest_notes[PRICE_HOST_METADATA_KEY] = price_host
                 explicit_metadata = span_attrs.get("traceroot.span.metadata")
                 if explicit_metadata is not None:
                     parsed_explicit = explicit_metadata
@@ -1337,14 +1392,14 @@ def transform_otel_to_clickhouse(
                         except (TypeError, ValueError, RecursionError):
                             parsed_explicit = None
                     if isinstance(parsed_explicit, dict):
-                        # The note is ingest's own: a copy the span sends is dropped.
+                        # The notes are ingest's own: a copy the span sends is dropped.
                         parsed_explicit = {
                             k: v
                             for k, v in parsed_explicit.items()
-                            if k != IGNORED_USAGE_METADATA_KEY
+                            if k not in (IGNORED_USAGE_METADATA_KEY, PRICE_HOST_METADATA_KEY)
                         }
                         span_record["metadata"] = json.dumps(
-                            {**parsed_explicit, **span_path_attrs, **usage_note}
+                            {**parsed_explicit, **span_path_attrs, **ingest_notes}
                         )
                     elif isinstance(explicit_metadata, str):
                         # Not a JSON object (free-text or a scalar): store it as
@@ -1362,7 +1417,7 @@ def transform_otel_to_clickhouse(
                         for k, v in span_attrs.items()
                         if not _is_known_attribute(k) and v is not None
                     }
-                    extra_attrs.update(usage_note)
+                    extra_attrs.update(ingest_notes)
                     if extra_attrs:
                         span_record["metadata"] = json.dumps(extra_attrs)
 
