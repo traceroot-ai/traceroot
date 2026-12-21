@@ -245,18 +245,23 @@ def test_breakdown_limit_counts_the_utc_buckets_touched_by_the_window():
     _mock_detail(_detail([_widget(1, spec=series_spec)]))
     client = TestClient(app)
     with patch(RUN, return_value=_rows(98)) as run:
-        for end, expected in [("00:00:00", "ok"), ("00:00:01", "error")]:
+        for start, end, expected in [
+            ("01:00:00", "00:00:00", "ok"),
+            ("00:59:59.999999", "00:00:00", "ok"),
+            ("00:59:59.999000", "00:00:00", "error"),
+            ("01:00:00", "00:00:01", "error"),
+        ]:
             resp = client.get(
                 PATH,
                 headers=KEY_HEADER,
                 params={
-                    "start_time": "2026-01-01T01:00:00+01:00",
+                    "start_time": f"2026-01-01T{start}+01:00",
                     "end_time": f"2026-04-09T{end}Z",
                 },
             )
             assert resp.status_code == 200, resp.text
             assert resp.json()["widgets"][0]["status"] == expected
-    run.assert_called_once()
+    assert run.call_count == 2
 
 
 @respx.mock

@@ -154,10 +154,10 @@ def is_series(spec: WidgetSpec) -> bool:
 def _bucket_count(granule_seconds: int, start_time: datetime, end_time: datetime) -> int:
     # Match the UTC grid used by WITH FILL. Count the end bucket only when
     # the half-open window extends past its boundary.
-    epoch = datetime(1970, 1, 1)
+    epoch = datetime(1970, 1, 1, tzinfo=UTC)
     step = timedelta(seconds=granule_seconds)
-    first = (to_utc_naive(start_time) - epoch) // step
-    last = (to_utc_naive(end_time) - epoch - timedelta(microseconds=1)) // step
+    first = (_window_bound(to_utc_naive(start_time)) - epoch) // step
+    last = (_window_bound(to_utc_naive(end_time)) - epoch - timedelta(milliseconds=1)) // step
     return last - first + 1
 
 
