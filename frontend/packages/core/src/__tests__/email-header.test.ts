@@ -157,6 +157,34 @@ describe("email header lines", () => {
       "teal",
     ],
     ["always (approved)", L.selfHostedWelcome(), "SELF-HOSTED", "CLI · DOCS · WEB APP", "teal"],
+    [
+      "first look, 4 items (new)",
+      L.firstLook("findings", 4),
+      "FIRST LOOK",
+      "4 WAYS TO IMPROVE YOUR AGENT",
+      "teal",
+    ],
+    [
+      "first look, 1 item (new)",
+      L.firstLook("findings", 1),
+      "FIRST LOOK",
+      "1 WAY TO IMPROVE YOUR AGENT",
+      "teal",
+    ],
+    [
+      "first look, healthy (new)",
+      L.firstLook("healthy", 0),
+      "FIRST LOOK",
+      "YOUR SETUP LOOKS GOOD",
+      "teal",
+    ],
+    [
+      "first look, neutral (new)",
+      L.firstLook("neutral", 0),
+      "FIRST LOOK",
+      "YOUR FIRST SCAN IS READY",
+      "teal",
+    ],
   ])("%s", (_case, header, line1, line2, tone) => {
     expect([header.line1, header.line2]).toEqual([line1, line2]);
     expect(header.tone ?? "teal").toBe(tone);
@@ -172,6 +200,7 @@ describe("email header lines", () => {
       L.invite("W".repeat(80), "VIEWER"),
       L.invite("W".repeat(80), "ADMIN"),
       L.invite("数据平台团队数据平台团队", "MEMBER"),
+      L.firstLook("findings", 999),
     ]) {
       expect(emailHeaderWidth(h.line1)).toBeLessThanOrEqual(EMAIL_HEADER_LINE1_MAX);
       expect(emailHeaderWidth(h.line2)).toBeLessThanOrEqual(EMAIL_HEADER_LINE2_MAX);
