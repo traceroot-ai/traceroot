@@ -1,5 +1,6 @@
 import { prisma } from "../lib/prisma.ts";
 import { registerCacheClear } from "./sync-standard-prices.ts";
+import standardModels from "../standard-model-prices.json" with { type: "json" };
 
 export interface LongContextPrices {
   input: number | null;
@@ -25,6 +26,16 @@ export interface ModelPricing {
   long: { threshold: number; prices: LongContextPrices } | null;
 }
 
+/** An OpenAI service tier with its own rates: Fast ("priority") or Flex. */
+export type ServiceTier = "priority" | "flex";
+
+// A tier's rate sits next to the Standard one with the tier as a suffix
+// (inputPriority, cacheReadFlex), also on the long card (inputPriority_long).
+// Same keys and fallback as the Python worker (backend/worker/tokens/pricing.py).
+const TIER_RATE_KEYS = ["input", "output", "cacheRead", "cacheWrite"] as const;
+type TierRates = Partial<Record<(typeof TIER_RATE_KEYS)[number], number>>;
+type TierCards = Record<ServiceTier, { short: TierRates; long: TierRates }>;
+
 interface CachedModel {
   modelName: string;
   // Compiled at cache-load time, or null when the catalogue pattern cannot compile.
@@ -32,6 +43,39 @@ interface CachedModel {
   // Multiplier for a regional Bedrock id. Null means the card is the price.
   regionalPremium: number | null;
   prices: ModelPricing;
+  // The row's Fast and Flex rates, short and long. Empty for a row without them.
+  tierRates: TierCards;
+}
+
+/** The Fast and Flex rates among a row's price rows (usage type → rate). */
+function tierRatesFrom(priceMap: Record<string, number>): TierCards {
+  const pick = (suffix: string): TierRates => {
+    const rates: TierRates = {};
+    for (const key of TIER_RATE_KEYS) {
+      const rate = priceMap[`${key}${suffix}`];
+      if (rate != null) rates[key] = rate;
+    }
+    return rates;
+  };
+  return {
+    priority: { short: pick("Priority"), long: pick("Priority_long") },
+    flex: { short: pick("Flex"), long: pick("Flex_long") },
+  };
+}
+
+/**
+ * `pricing` on `tier`: each category uses the tier's rate where the row lists one
+ * and keeps its Standard rate otherwise, on the short card and on the long card.
+ */
+function onServiceTier(pricing: ModelPricing, rates: TierCards[ServiceTier]): ModelPricing {
+  return {
+    ...pricing,
+    ...rates.short,
+    long:
+      pricing.long == null
+        ? null
+        : { ...pricing.long, prices: { ...pricing.long.prices, ...rates.long } },
+  };
 }
 
 // Bedrock regional and country profiles. global. is the base endpoint.
@@ -111,6 +155,7 @@ async function loadCache(): Promise<CachedModel[]> {
                 },
               },
       },
+      tierRates: tierRatesFrom(priceMap),
     };
   });
 
@@ -135,17 +180,18 @@ function scaleLong(long: ModelPricing["long"], premium: number): ModelPricing["l
   };
 }
 
-function ratesFor(modelId: string, model: CachedModel): ModelPricing {
+function ratesFor(modelId: string, model: CachedModel, tier?: ServiceTier | null): ModelPricing {
+  const prices = tier ? onServiceTier(model.prices, model.tierRates[tier]) : model.prices;
   const premium = model.regionalPremium;
   // 0 is unset, matching Python's `if not premium`. A cleared column must not price at $0.
-  if (!premium || !REGIONAL_PROFILE.test(modelId)) return model.prices;
+  if (!premium || !REGIONAL_PROFILE.test(modelId)) return prices;
   return {
-    input: model.prices.input * premium,
-    output: model.prices.output * premium,
-    cacheRead: scaleRate(model.prices.cacheRead, premium),
-    cacheWrite: scaleRate(model.prices.cacheWrite, premium),
-    cacheWrite1h: scaleRate(model.prices.cacheWrite1h, premium),
-    long: scaleLong(model.prices.long, premium),
+    input: prices.input * premium,
+    output: prices.output * premium,
+    cacheRead: scaleRate(prices.cacheRead, premium),
+    cacheWrite: scaleRate(prices.cacheWrite, premium),
+    cacheWrite1h: scaleRate(prices.cacheWrite1h, premium),
+    long: scaleLong(prices.long, premium),
   };
 }
 
@@ -166,19 +212,23 @@ function cardForPrompt(pricing: ModelPricing, promptTokens: number): ModelPricin
 /**
  * Look up pricing for a model by name.
  * Tries exact match on modelName first, then regex matchPattern fallback.
- * Returns prices in USD per token, or null if not found.
+ * Returns prices in USD per token, or null if not found. With a service tier, the
+ * card carries that tier's rates where the row lists them (Standard otherwise).
  */
-export async function getModelPricing(modelId: string): Promise<ModelPricing | null> {
+export async function getModelPricing(
+  modelId: string,
+  serviceTier?: ServiceTier | null,
+): Promise<ModelPricing | null> {
   const models = await loadCache();
 
   // Exact match
   const exact = models.find((m) => m.modelName === modelId);
-  if (exact) return ratesFor(modelId, exact);
+  if (exact) return ratesFor(modelId, exact, serviceTier);
 
   // Regex fallback — catches provider-prefixed and Bedrock/Vertex-style aliases
   // (e.g. "anthropic/claude-opus-5", "us.anthropic.claude-opus-5-v1:0").
   for (const m of models) {
-    if (m.matcher?.test(modelId)) return ratesFor(modelId, m);
+    if (m.matcher?.test(modelId)) return ratesFor(modelId, m, serviceTier);
   }
 
   return null;
@@ -239,8 +289,9 @@ export async function calculateCost(
   cacheReadTokens: number = 0,
   cacheWriteTokens: number = 0,
   cacheWrite1hTokens: number = 0,
+  serviceTier: ServiceTier | null = null,
 ): Promise<number> {
-  const pricing = await getModelPricing(modelId);
+  const pricing = await getModelPricing(modelId, serviceTier);
   if (!pricing) return 0;
 
   return calculateCostFromPricing(
@@ -263,9 +314,60 @@ export interface ReportedCall {
   cost: number;
 }
 
-/** Keep a positive reported cost. Otherwise price this one call from the catalogue. */
+type PriceFileRow = {
+  modelName: string;
+  longContext?: unknown;
+  prices: Record<string, number | null | undefined>;
+};
+
+// pi-ai prices an OpenAI Responses call on the model's flat rates, then multiplies
+// every category by the served tier's factor (openai-responses.js in pi-ai 0.74 and
+// 0.80): 0.5 for flex, 2 for priority (2.5 on gpt-5.5). That product is the only
+// place the served tier reaches us.
+const PI_AI_TIER_FACTORS: ReadonlyArray<[number, ServiceTier]> = [
+  [0.5, "flex"],
+  [2, "priority"],
+  [2.5, "priority"],
+];
+
+/**
+ * The service tier a long-context row's call was served on, read back from its
+ * streamed total. The model resolver gives such a row its short Standard card (see
+ * model-resolver.ts), so the total is that card's cost times pi-ai's tier factor.
+ * Null (Standard) for a factor of 1, an unknown factor, or a call with no cost.
+ */
+function servedTier(row: PriceFileRow, call: ReportedCall): ServiceTier | null {
+  const p = row.prices;
+  const cacheWrite = call.cacheWrite ?? 0;
+  const cacheWrite1h = Math.min(call.cacheWrite1h ?? 0, cacheWrite);
+  // pi-ai's own formula (calculateCost in pi-ai's models.js), 1-hour writes included.
+  const standard =
+    call.input * (p.input ?? 0) +
+    call.output * (p.output ?? 0) +
+    (call.cacheRead ?? 0) * (p.cacheRead ?? 0) +
+    (cacheWrite - cacheWrite1h) * (p.cacheWrite ?? 0) +
+    cacheWrite1h * 2 * (p.input ?? 0);
+  if (!(standard > 0) || !(call.cost > 0)) return null;
+  const factor = call.cost / standard;
+  for (const [known, tier] of PI_AI_TIER_FACTORS) {
+    if (Math.abs(factor - known) <= known * 1e-6) return tier;
+  }
+  return null;
+}
+
+/**
+ * Keep a positive reported cost. Otherwise price this one call from the catalogue.
+ *
+ * A row with a long-context card is always priced from the catalogue, on the tier
+ * the call was served on: its streamed total is only its short Standard card's cost
+ * times pi-ai's tier factor, which is wrong past the threshold and for any tier rate
+ * that is not an exact multiple of Standard.
+ */
 export async function priceReportedCall(modelId: string, call: ReportedCall): Promise<number> {
-  if (call.cost > 0) return call.cost;
+  const longRow = (standardModels as PriceFileRow[]).find(
+    (row) => row.modelName === modelId && row.longContext != null,
+  );
+  if (!longRow && call.cost > 0) return call.cost;
   return calculateCost(
     modelId,
     call.input,
@@ -273,5 +375,6 @@ export async function priceReportedCall(modelId: string, call: ReportedCall): Pr
     call.cacheRead ?? 0,
     call.cacheWrite ?? 0,
     call.cacheWrite1h ?? 0,
+    longRow ? servedTier(longRow, call) : null,
   );
 }

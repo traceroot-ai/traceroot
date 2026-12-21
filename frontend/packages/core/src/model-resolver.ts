@@ -92,24 +92,24 @@ function catalogHasLongContext(modelId: string): boolean {
   );
 }
 
-/** Flat zeros so pi-ai's calculateCost still runs and reports total 0. */
-const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+/** Flat rates in dollars per million tokens, the shape of pi-ai's `model.cost`. */
+type FlatCost = { input: number; output: number; cacheRead: number; cacheWrite: number };
 
 /**
- * The exact catalogue row's flat rates in dollars per million tokens, as pi-ai
- * expects (the row is per token). Zeros for a row with a long-context tier, so
- * the price file prices each call. Undefined when no row has this name.
+ * The exact catalogue row's flat (short, Standard) rates in dollars per million
+ * tokens, as pi-ai expects (the row is per token). Undefined when no row has this
+ * name. For a row with a long-context card these rates only carry pi-ai's OpenAI
+ * service-tier factor back: priceReportedCall prices every call of such a row from
+ * the price file (model-pricing/lookup.ts).
  */
-function catalogRowCost(modelId: string): typeof ZERO_COST | undefined {
+function catalogRowCost(modelId: string): FlatCost | undefined {
   const row = (
     standardModels as Array<{
       modelName: string;
-      longContext?: unknown;
       prices: Record<string, number | null | undefined>;
     }>
   ).find((entry) => entry.modelName === modelId);
   if (!row) return undefined;
-  if (row.longContext != null) return { ...ZERO_COST };
   return {
     input: (row.prices.input ?? 0) * 1_000_000,
     output: (row.prices.output ?? 0) * 1_000_000,
@@ -123,11 +123,11 @@ function catalogRowCost(modelId: string): typeof ZERO_COST | undefined {
  * pi-ai registry data (pricing, context window) when available.
  * Falls back to a manual object for models not in the registry.
  *
- * A catalogue row with a long-context tier must not carry pi-ai's flat short
- * rates. Those rates make usage.cost.total positive, and callers that keep any
- * positive total never ask the price file. Zero the rates instead of deleting
- * `cost`: pi-ai's calculateCost reads model.cost.input and throws if it is
- * missing.
+ * A catalogue row with a long-context tier carries its own short Standard card,
+ * whatever pi-ai's registry says. priceReportedCall prices every call of such a
+ * row from the price file, on the long card past the threshold, and reads the
+ * served OpenAI tier back from the factor pi-ai multiplied this card by. Zero
+ * rates would lose that factor.
  */
 function buildFallbackModel(
   modelId: string,
@@ -142,7 +142,7 @@ function buildFallbackModel(
   if (registryModel) {
     const model = { ...registryModel, api: apiProtocol } as Model<Api>;
     if (catalogHasLongContext(modelId)) {
-      (model as { cost: typeof ZERO_COST }).cost = { ...ZERO_COST };
+      (model as { cost: FlatCost }).cost = catalogRowCost(modelId)!;
     }
     return model;
   }
@@ -159,7 +159,7 @@ function buildFallbackModel(
     reasoning: false,
     input: ["text", "image"] as ("text" | "image")[],
     cost: catalogHasLongContext(modelId)
-      ? { ...ZERO_COST }
+      ? catalogRowCost(modelId)!
       : {
           input: (prices?.input ?? 0) * 1_000_000,
           output: (prices?.output ?? 0) * 1_000_000,
@@ -263,7 +263,7 @@ export function resolvePiModel(
       // recorded cost is what overage billing charges.
       const rowCost = catalogRowCost(fallbackModelId);
       if (rowCost) {
-        (model as { cost: typeof ZERO_COST }).cost = rowCost;
+        (model as { cost: FlatCost }).cost = rowCost;
       }
       const baseUrl = providerConfig.baseUrl || ADAPTER_DEFAULT_BASE_URL[providerConfig.adapter];
       if (baseUrl) {

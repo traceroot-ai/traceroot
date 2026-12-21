@@ -62,7 +62,6 @@ for (const r of catalogue) {
   });
 }
 
-const ZEROS = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 const CALL = { input: 10_000, output: 2_000, cacheRead: 5_000, cacheWrite: 1_000 };
 type Counts = typeof CALL;
 
@@ -129,7 +128,7 @@ describe("BYOK run cost", () => {
         const { streamed, recorded } = await priceCall(resolvePiModel(id, byok(adapter)), CALL);
         const priceFile = await priceReportedCall(id, { ...CALL, cost: 0 });
         expect(recorded, `${adapter}/${id}`).toBeCloseTo(priceFile, 12);
-        // A long-context row streams 0 and is priced per call from the price file.
+        // A long-context row streams its short card and is priced per call from the price file.
         if (!row(id).longContext) {
           expect(streamed, `${adapter}/${id}`).toBeCloseTo(priceFile, 12);
         }
@@ -161,7 +160,14 @@ describe("BYOK run cost", () => {
 
   it("prices a long BYOK prompt on the catalogue's long card", async () => {
     const model = resolvePiModel("gpt-5.6-sol", byok("openai"));
-    expect(model.cost).toEqual(ZEROS);
+    // The short Standard card streams; the call itself is priced from the price file.
+    const short = row("gpt-5.6-sol").prices;
+    expect(model.cost).toEqual({
+      input: short.input! * 1_000_000,
+      output: short.output! * 1_000_000,
+      cacheRead: short.cacheRead! * 1_000_000,
+      cacheWrite: short.cacheWrite! * 1_000_000,
+    });
     const long = row("gpt-5.6-sol").longContext!.prices;
     const counts = { input: 300_000, output: 1_000, cacheRead: 0, cacheWrite: 0 };
     expect((await priceCall(model, counts)).recorded).toBeCloseTo(

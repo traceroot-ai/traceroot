@@ -100,24 +100,21 @@ describe("resolvePiModel", () => {
     expect(m.provider).toBe("openai");
   });
 
-  it("zeros flat rates for catalogue rows with a long-context tier", async () => {
-    // Hosted replacements copy the short card into pi-ai's cost. That makes
-    // usage.cost.total positive, so callers never ask the price file.
-    // Deleting cost throws inside pi-ai's calculateCost; zeros report total 0.
-    const { calculateCost } = await import("@earendil-works/pi-ai");
-    const zeros = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-    for (const id of ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-6-sol", "claude-haiku-5-5"]) {
-      const m = resolvePiModel(id, null);
-      expect(m.cost, id).toEqual(zeros);
-      const usage = {
-        input: 300_000,
-        output: 0,
-        cacheRead: 0,
-        cacheWrite: 0,
-        totalTokens: 300_000,
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-      };
-      expect(calculateCost(m, usage).total, id).toBe(0);
+  it("gives catalogue rows with a long-context tier their short Standard card", async () => {
+    // priceReportedCall prices every call of these rows from the price file; the
+    // short card only carries pi-ai's OpenAI service-tier factor back to it.
+    const standardModels = (await import("../standard-model-prices.json")).default as Array<{
+      modelName: string;
+      prices: Record<string, number | null | undefined>;
+    }>;
+    for (const id of ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-6-sol", "gpt-5.4", "claude-haiku-5-5"]) {
+      const p = standardModels.find((row) => row.modelName === id)!.prices;
+      expect(resolvePiModel(id, null).cost, id).toEqual({
+        input: (p.input ?? 0) * 1_000_000,
+        output: (p.output ?? 0) * 1_000_000,
+        cacheRead: (p.cacheRead ?? 0) * 1_000_000,
+        cacheWrite: (p.cacheWrite ?? 0) * 1_000_000,
+      });
     }
   });
 
