@@ -43,6 +43,10 @@ async function processReading(findMany: ReturnType<typeof vi.fn>, opts: { file?:
   return import("../model-pricing/lookup.ts");
 }
 
+// The whole query the table fallback must make: every model with its price rows. Without
+// `include` each model comes back with no prices and is priced at $0.
+const TABLE_QUERY = { include: { prices: true } };
+
 afterEach(() => {
   vi.doUnmock("../standard-model-prices.json");
 });
@@ -97,6 +101,9 @@ describe("priceReportedCall — the table copy is older than the price file", ()
     await expect(priceReportedCall("model-in-no-catalogue", shortCall)).rejects.toThrow(
       "connection refused",
     );
+    // Only the model in neither reached the table.
+    expect(findMany).toHaveBeenCalledTimes(1);
+    expect(findMany).toHaveBeenCalledWith(TABLE_QUERY);
   });
 
   it("still prices a row only the table has", async () => {
@@ -108,12 +115,15 @@ describe("priceReportedCall — the table copy is older than the price file", ()
         { usageType: "output", price: 0.000002 },
       ],
     };
-    const { priceReportedCall } = await processReading(vi.fn().mockResolvedValue([retired]));
+    const findMany = vi.fn().mockResolvedValue([retired]);
+    const { priceReportedCall } = await processReading(findMany);
 
     expect(await priceReportedCall("retired-model-x", shortCall)).toBeCloseTo(
       1_000 * 0.000001 + 100 * 0.000002,
       12,
     );
+    expect(findMany).toHaveBeenCalledTimes(1);
+    expect(findMany).toHaveBeenCalledWith(TABLE_QUERY);
   });
 });
 
@@ -122,10 +132,8 @@ describe("getModelPricing — the file gives the card the synced table gives", (
     const { getModelPricing: fromFile } = await processReading(
       vi.fn().mockRejectedValue(new Error("the table is not read for file rows")),
     );
-    const { getModelPricing: fromTable } = await processReading(
-      vi.fn().mockResolvedValue(file.map((row) => tableRow(row))),
-      { file: [] },
-    );
+    const tableFindMany = vi.fn().mockResolvedValue(file.map((row) => tableRow(row)));
+    const { getModelPricing: fromTable } = await processReading(tableFindMany, { file: [] });
 
     for (const row of file) {
       expect(await fromFile(row.modelName), row.modelName).toEqual(await fromTable(row.modelName));
@@ -141,5 +149,8 @@ describe("getModelPricing — the file gives the card the synced table gives", (
       expect(pricing, id).not.toBeNull();
       expect(pricing, id).toEqual(await fromTable(id));
     }
+    // One read of the table, with every model's price rows, for the whole process.
+    expect(tableFindMany).toHaveBeenCalledTimes(1);
+    expect(tableFindMany).toHaveBeenCalledWith(TABLE_QUERY);
   });
 });
