@@ -8,7 +8,7 @@ traceroot prices a span when its model ID matches an entry in the pricing table,
 
 ## A span has tokens but no cost
 
-**Cause:** the model ID on the span matched no entry in traceroot's pricing table. The span keeps its token counts and has no calculated cost. Matching uses the model ID pattern alone, whichever provider or integration sent the span, and covers the model families listed under [Pricing coverage](/tracing/cost-tracking#pricing-coverage). Families without pricing entries include Mistral, Groq-hosted models, Amazon Nova and Titan, and Meta Llama.
+**Cause:** the model ID on the span matched no entry in traceroot's pricing table. The span keeps its token counts and has no calculated cost. Matching uses the model ID pattern alone, whichever provider or integration sent the span, except that Groq's gpt-oss entries also need the span to name Groq, and covers the model families listed under [Pricing coverage](/tracing/cost-tracking#pricing-coverage). Families without pricing entries include Mistral, Groq-hosted models other than gpt-oss, Amazon Nova and Titan, and Meta Llama.
 
 **Fix:**
 
