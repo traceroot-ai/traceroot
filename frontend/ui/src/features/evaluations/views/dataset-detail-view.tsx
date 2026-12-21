@@ -89,9 +89,11 @@ export function DatasetDetailView({
     `datasets:${projectId}`,
     `/projects/${projectId}/datasets`,
   );
-  // null = the current version. Selecting an older version loads its snapshot
-  // (read-only — editing always branches from the current version).
-  const [selectedVersionId, setSelectedVersionId] = React.useState<string | null>(null);
+  // null = the current version. A row opened in a new tab pins the snapshot
+  // it came from so the case deep link resolves against the same rows.
+  const [selectedVersionId, setSelectedVersionId] = React.useState<string | null>(
+    () => searchParams.get("version_id") || null,
+  );
   const { data, isLoading, error, refetch, isFetching } = useDataset(
     projectId,
     datasetId,
@@ -570,7 +572,13 @@ function CasePanel({
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => window.open(`/projects/${projectId}/datasets/${datasetId}`, "_blank")}
+            onClick={() => {
+              const params = new URLSearchParams({
+                case: testCase.testCaseId,
+                version_id: testCase.datasetVersionId,
+              });
+              window.open(`/projects/${projectId}/datasets/${datasetId}?${params}`, "_blank");
+            }}
             className="h-7 w-7 p-0"
             title="Open in new tab"
           >

@@ -788,7 +788,10 @@ describe("Dataset detail — the slide-in case panel", () => {
     fireEvent.click(screen.getByTitle("Expand to full screen"));
     fireEvent.click(await screen.findByTitle("Restore default size"));
     fireEvent.click(screen.getByTitle("Open in new tab"));
-    expect(window.open).toHaveBeenCalledWith("/projects/p1/datasets/ds1", "_blank");
+    expect(window.open).toHaveBeenLastCalledWith(
+      "/projects/p1/datasets/ds1?case=tc_1&version_id=dv2",
+      "_blank",
+    );
   });
 
   it("the Evaluations view lists every evaluation run that measured the case", async () => {
@@ -847,6 +850,25 @@ describe("Dataset detail — deep link", () => {
     expect(await screen.findByTitle("Copy ID")).toBeDefined();
     expect(await screen.findByText("tc_2")).toBeDefined();
   });
+  it("reopens the same case and snapshot from the row's new-tab URL", async () => {
+    const { unmount } = mountDetail();
+    await screen.findByText(/charged twice/);
+    fireEvent.click(screen.getByRole("combobox"));
+    fireEvent.click(await screen.findByRole("option", { name: new RegExp(V1.id) }));
+    await openCase("seeded ticket");
+    fireEvent.click(screen.getByTitle("Open in new tab"));
+    const [href] = vi.mocked(window.open).mock.lastCall!;
+    unmount();
+
+    searchParams = new URL(String(href), "http://x").searchParams;
+    requests = [];
+    mountDetail();
+    expect(await screen.findByRole("dialog", { name: "Test case tc_1" })).toBeDefined();
+    expect(screen.getByText("seeded ticket", { selector: "td" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Add row" }).hasAttribute("disabled")).toBe(true);
+    expect(requests.some((r) => r.url.includes("version_id=dv1"))).toBe(true);
+  });
+
   it("ignores a ?case that no row matches", async () => {
     searchParams = new URLSearchParams("case=tc_missing");
     mountDetail();
