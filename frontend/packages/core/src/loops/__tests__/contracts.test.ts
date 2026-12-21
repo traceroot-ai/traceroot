@@ -170,11 +170,11 @@ describe("loopStatusActionSchema and templates", () => {
 });
 
 describe("loop run triggers", () => {
-  it("caps a First look run at one new finding key, runs it when paused, and does not meter it", () => {
+  it("gives a First look run no new finding key cap, runs it when paused, and does not meter it", () => {
     expect(LOOP_RUN_TRIGGER_POLICY.first_look).toMatchObject({
       runsOnPaused: true,
       metered: false,
-      maxNewFindingKeys: 1,
+      maxNewFindingKeys: null,
     });
     for (const trigger of ["schedule", "manual"] as const) {
       expect(LOOP_RUN_TRIGGER_POLICY[trigger]).toMatchObject({
@@ -349,5 +349,12 @@ describe("parseLoopAgentResult: the findings a trigger may return", () => {
     for (const trigger of ["schedule", "manual"]) {
       expect(parseLoopAgentResult(at, trigger).success).toBe(true);
     }
+  });
+
+  it("accepts more than findingsPerRun findings from a First look run, up to its record budget", () => {
+    const many = answer({ findings: findingsOf(LOOP_LIMITS.findingsPerRun + 2) });
+    expect(parseLoopAgentResult(many, "first_look").success).toBe(true);
+    const over = answer({ findings: findingsOf(LOOP_LIMITS.toolCalls + 1) });
+    expect(parseLoopAgentResult(over, "first_look").success).toBe(false);
   });
 });

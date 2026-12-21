@@ -45,7 +45,10 @@ export type LoopRunTrigger = (typeof LOOP_RUN_TRIGGERS)[number];
 
 /**
  * Per trigger: whether a paused Loop still runs, whether a user's edit, pause or resume skips
- * a run not yet started, whether the plan counts it, and its new finding key cap.
+ * a run not yet started, whether the plan counts it, and its new finding key cap. A null cap
+ * means no limit: the run records every finding it confirms, past LOOP_LIMITS.findingsPerRun
+ * too (First look, a broad one-time review). A number caps new keys and the run's findings
+ * stay at most LOOP_LIMITS.findingsPerRun.
  */
 export const LOOP_RUN_TRIGGER_POLICY: Record<
   LoopRunTrigger,
@@ -54,7 +57,7 @@ export const LOOP_RUN_TRIGGER_POLICY: Record<
     runsOnPaused: boolean;
     skipsOnUserTouch: boolean;
     metered: boolean;
-    maxNewFindingKeys: number;
+    maxNewFindingKeys: number | null;
   }
 > = {
   schedule: {
@@ -76,7 +79,7 @@ export const LOOP_RUN_TRIGGER_POLICY: Record<
     runsOnPaused: true,
     skipsOnUserTouch: true,
     metered: false,
-    maxNewFindingKeys: 1,
+    maxNewFindingKeys: null,
   },
 };
 

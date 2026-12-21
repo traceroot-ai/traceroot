@@ -983,6 +983,21 @@ describe.skipIf(!url)("processLoopRun on Postgres", () => {
       expect(mocks.writeDetectorRun).not.toHaveBeenCalled();
     });
 
+    it("accepts more than findingsPerRun findings from a First look run", async () => {
+      const ids = await setup();
+      const run = await addRun(ids, { trigger: "first_look" });
+      const many = Array.from({ length: LOOP_LIMITS.findingsPerRun + 2 }, (_, i) => ({
+        ...findings[0]!,
+        key: `problem-${i + 1}`,
+      }));
+      agentAnswers({ findings: many });
+      await runJob(run.id);
+      expect(await runRow(run.id)).toMatchObject({
+        status: "succeeded",
+        findingKeys: many.map((f) => f.key),
+      });
+    });
+
     it("loses nothing when the backend times out after the accept: the tick publishes later", async () => {
       const ids = await setup();
       const run = await addRun(ids);
