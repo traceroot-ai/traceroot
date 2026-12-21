@@ -572,8 +572,64 @@ describe("buildTraceTranscript — tool results", () => {
     ]);
     expect(t.stats.tool_results_unmatched).toBe(1);
     const result = t.turns.find((turn) => turn.kind === "tool-result");
-    expect(result?.label).toBe("lookup result (no matching call found)");
+    expect(result?.label).toBe("lookup result, not requested by a model call");
     expect(result?.text).toBe('input: {"id":1}\noutput: found');
+  });
+
+  it("labels a tool the agent's code ran, and one another tool ran, without a model call", () => {
+    const t = build([
+      row({ span_id: "a", name: "support_agent", span_kind: "AGENT" }, 0, 20),
+      tool("pre", 1, "get_customer", { id: "C-1" }, { tier: "gold" }, { parent_span_id: "a" }),
+      llm("l1", 2, [user("Track A-1")], calling(call("c1", "get_tracking", { order: "A-1" })), {
+        parent_span_id: "a",
+      }),
+      row(
+        {
+          span_id: "track",
+          parent_span_id: "a",
+          name: "get_tracking",
+          span_kind: "TOOL",
+          input: '{"order": "A-1"}',
+          output: '"in transit"',
+        },
+        4,
+        5,
+      ),
+      // get_tracking looks the order up itself; the model's lookup_order call is not this one.
+      tool(
+        "inner",
+        5,
+        "lookup_order",
+        { order: "A-1" },
+        { status: "shipped" },
+        {
+          parent_span_id: "track",
+        },
+      ),
+    ]);
+
+    const labels = t.turns.filter((turn) => turn.kind === "tool-result").map((turn) => turn.label);
+    expect(labels).toEqual([
+      "get_customer result, not requested by a model call; called by [1] support_agent",
+      "lookup_order result, called inside [4] get_tracking",
+      "get_tracking result, for the call in [3]",
+    ]);
+    expect(t.stats.tool_results_unmatched).toBe(1);
+    expect(t.stats.tool_results_inside_tool).toBe(1);
+    expect(t.stats.tool_results_by_name_and_args).toBe(1);
+  });
+
+  it("does not let a tool inside another tool take the model's call of the same name", () => {
+    const t = build([
+      llm("l1", 0, [user("Refund A-1")], calling(call("c1", "lookup_order", { order: "A-1" }))),
+      row({ span_id: "refund", name: "issue_refund", span_kind: "TOOL", output: '"ok"' }, 2, 4),
+      tool("inner", 3, "lookup_order", { order: "A-1" }, "found", { parent_span_id: "refund" }),
+      tool("outer", 7, "lookup_order", { order: "A-1" }, "found"),
+    ]);
+    const label = (span: number) => t.turns.find((turn) => turn.span === span)?.label;
+    expect(label(3)).toBe("lookup_order result, called inside [2] issue_refund");
+    expect(label(4)).toBe("lookup_order result, for the call in [1]");
+    expect(label(2)).toBe("issue_refund result, not requested by a model call");
   });
 
   it("keeps the replayed error text of a failed tool that recorded no output", () => {

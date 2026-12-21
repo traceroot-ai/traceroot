@@ -99,7 +99,10 @@ export interface TranscriptStats {
   tool_results_by_id: number;
   tool_results_by_name_and_args: number;
   tool_results_by_name: number;
+  /** TOOL spans run by the agent's code, with no model call asking for them. */
   tool_results_unmatched: number;
+  /** TOOL spans run inside another TOOL span: the outer tool's work, not a model's call. */
+  tool_results_inside_tool: number;
   tool_results_deduped_against_replay: number;
   /** Spans of other kinds (and unparsed LLM inputs) with text no other turn shows. */
   spans_rendered_as_turns: number;
@@ -652,6 +655,7 @@ export function buildTraceTranscript(
     tool_results_by_name_and_args: 0,
     tool_results_by_name: 0,
     tool_results_unmatched: 0,
+    tool_results_inside_tool: 0,
     tool_results_deduped_against_replay: 0,
     spans_rendered_as_turns: 0,
   };
@@ -911,10 +915,14 @@ export function buildTraceTranscript(
     const rawResult = span.output ?? metadata["ai.toolCall.result"];
     const result = rawResult === undefined || rawResult === null ? undefined : parsed(rawResult);
 
+    const parent = span.line.parent !== undefined ? spans[span.line.parent - 1].line : undefined;
+    // A tool that another tool runs answers that tool, so it never takes a model's call.
+    const insideTool = parent?.kind === "TOOL";
     // Only a call from a model call that started before this span can be the one it answers.
-    const open = calls.filter((c) => !c.matched && c.span < index);
+    const open = insideTool ? [] : calls.filter((c) => !c.matched && c.span < index);
     let call = id !== undefined ? open.find((c) => c.id === id) : undefined;
-    if (call) stats.tool_results_by_id++;
+    if (insideTool) stats.tool_results_inside_tool++;
+    else if (call) stats.tool_results_by_id++;
     else if ((call = open.find((c) => names.includes(c.name) && c.args === args)))
       stats.tool_results_by_name_and_args++;
     else if ((call = open.find((c) => names.includes(c.name)))) stats.tool_results_by_name++;
@@ -933,7 +941,12 @@ export function buildTraceTranscript(
       // No call shows what it was asked, so the result carries its own input.
       if (rawArgs !== undefined)
         turn.text = `input: ${compact(parsed(rawArgs))}\noutput: ${output}`;
-      turn.label = `${names[0]} result (no matching call found)`;
+      // Said plainly: the agent's own code ran it, which is not by itself a problem.
+      turn.label =
+        insideTool && parent
+          ? `${names[0]} result, called inside [${parent.index}] ${parent.name}`
+          : `${names[0]} result, not requested by a model call` +
+            (parent ? `; called by [${parent.index}] ${parent.name}` : "");
     }
     toolResults.push({
       callId: call?.id ?? id,
