@@ -115,3 +115,15 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
           platforms: linux/amd64
+
+  web-runtime:
+    name: Check web image for build-time URLs
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Check stable and candidate tags
+        run: |
+          test "$(bash scripts/image-tags.sh v1.2.3 123456789)" = '1.2.3 sha-1234567 1.2 1 latest'
+          test "$(bash scripts/image-tags.sh v1.2.3-rc.4 123456789)" = '1.2.3-rc.4 sha-1234567'
+          if bash scripts/image-tags.sh v1.2.3-beta 123456789; then exit 1; fi
+      - run: bash scripts/check-web-image.sh sentinel:test

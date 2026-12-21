@@ -1,0 +1,157 @@
+name: Public release images
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        required: true
+        type: string
+      push:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: public-release-images
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  PUSH: ${{ github.event_name == 'release' || inputs.push }}
+  PREFIX: ghcr.io/traceroot-ai/traceroot-
+
+jobs:
+  release:
+    if: github.repository == 'traceroot-ai/traceroot' && (github.event_name == 'release' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-24.04
+    outputs:
+      revision: ${{ steps.resolve.outputs.revision }}
+      services: ${{ steps.resolve.outputs.services }}
+      created: ${{ steps.resolve.outputs.created }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: resolve
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]
+          revision=$(git rev-parse --verify "refs/tags/$TAG^{commit}")
+          git merge-base --is-ancestor "$revision" origin/main
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          echo 'services=["web","rest","worker","agent","detector","mcp","migrate-clickhouse","migrate-postgres"]' >> "$GITHUB_OUTPUT"
+          git checkout --detach "$revision"
+          bash scripts/image-tags.sh "$TAG" "$revision"
+          echo "created=$(git show -s --format=%cI HEAD)" >> "$GITHUB_OUTPUT"
+          bash scripts/check-web-image.sh sentinel:test
+          /usr/bin/python3 scripts/package-selfhost.py
+          docker compose -f docker-compose.selfhost.yml --profile '*' config --no-interpolate --quiet
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: selfhost-${{ env.TAG }}
+          path: |
+            selfhost.tar.gz
+            docker-compose.selfhost.yml
+
+  build:
+    needs: release
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        service: ${{ fromJSON(needs.release.outputs.services) }}
+        arch: [amd64, arm64]
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    env:
+      SERVICE: ${{ matrix.service }}
+      ARCH: ${{ matrix.arch }}
+      REVISION: ${{ needs.release.outputs.revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.REVISION }}
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+      - if: env.PUSH == 'true'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
+        with:
+          context: .
+          file: docker/Dockerfile.${{ matrix.service == 'migrate-postgres' && 'web' || matrix.service }}
+          target: ${{ matrix.service == 'migrate-postgres' && 'migrate' || '' }}
+          platforms: linux/${{ matrix.arch }}
+          build-args: APP_VERSION=${{ env.TAG }}
+          cache-from: type=gha,scope=public-${{ matrix.service }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=public-${{ matrix.service }}-${{ matrix.arch }}
+          provenance: false
+          outputs: ${{ env.PUSH == 'true' && format('type=image,name={0}{1},push-by-digest=true,name-canonical=true,push=true',env.PREFIX,matrix.service) || 'type=docker,name=local:test' }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/traceroot-ai/traceroot
+            org.opencontainers.image.version=${{ env.TAG }}
+            org.opencontainers.image.revision=${{ env.REVISION }}
+            org.opencontainers.image.created=${{ needs.release.outputs.created }}
+            org.opencontainers.image.title=traceroot-${{ matrix.service }}
+            org.opencontainers.image.licenses=Apache-2.0 AND LicenseRef-TraceRoot-Enterprise
+            org.opencontainers.image.description=Code under ee is subject to ee/LICENSE.
+      - name: Run native smoke before assigning any tags
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          image=local:test
+          if [[ "$PUSH" == true ]]; then
+            [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+            image="$PREFIX$SERVICE@$DIGEST"
+            echo "$image" > "$ARCH.digest"
+          fi
+          bash scripts/smoke-image.sh "$SERVICE" "$image"
+      - if: env.PUSH == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ matrix.service }}-${{ matrix.arch }}
+          path: '*.digest'
+
+  manifests:
+    needs: [release, build]
+    if: github.event_name == 'release' || inputs.push
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        service: ${{ fromJSON(needs.release.outputs.services) }}
+    env:
+      SERVICE: ${{ matrix.service }}
+      REVISION: ${{ needs.release.outputs.revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.REVISION }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: ${{ matrix.service }}-*
+          merge-multiple: true
+          path: digests
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - run: |
+          tags=$(bash scripts/image-tags.sh "$TAG" "$REVISION")
+          args=()
+          for tag in $tags; do args+=(-t "$PREFIX$SERVICE:$tag"); done
+          docker buildx imagetools create "${args[@]}" "$(cat digests/amd64.digest)" "$(cat digests/arm64.digest)"
+          docker logout ghcr.io
+          docker buildx imagetools inspect "$PREFIX$SERVICE:${TAG#v}" --raw |
+            jq -e '[.manifests[].platform | .os + "/" + .architecture] | sort == ["linux/amd64","linux/arm64"]'
+          docker pull "$PREFIX$SERVICE:${TAG#v}"
