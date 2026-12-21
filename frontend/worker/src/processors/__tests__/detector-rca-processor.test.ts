@@ -827,6 +827,24 @@ describe("runRcaSession — time limits", () => {
     expect(rcaRunTimeoutMs()).toBe(DEFAULT_RCA_RUN_TIMEOUT_MS);
     expect(rcaIdleTimeoutMs()).toBe(DEFAULT_RCA_IDLE_TIMEOUT_MS);
   });
+
+  it("falls back to the defaults for limits past Node's timer maximum", async () => {
+    // setTimeout clamps a larger delay to 1 ms, which would abort every turn at once.
+    vi.stubEnv("RCA_RUN_TIMEOUT_MS", "2147483648");
+    vi.stubEnv("RCA_IDLE_TIMEOUT_MS", "3000000000");
+    const {
+      rcaRunTimeoutMs,
+      rcaIdleTimeoutMs,
+      DEFAULT_RCA_RUN_TIMEOUT_MS,
+      DEFAULT_RCA_IDLE_TIMEOUT_MS,
+      MAX_RCA_TIMEOUT_MS,
+    } = await import("../detector-rca-processor.js");
+    expect(rcaRunTimeoutMs()).toBe(DEFAULT_RCA_RUN_TIMEOUT_MS);
+    expect(rcaIdleTimeoutMs()).toBe(DEFAULT_RCA_IDLE_TIMEOUT_MS);
+
+    vi.stubEnv("RCA_RUN_TIMEOUT_MS", String(MAX_RCA_TIMEOUT_MS));
+    expect(rcaRunTimeoutMs()).toBe(MAX_RCA_TIMEOUT_MS);
+  });
 });
 
 describe("processRcaJob", () => {

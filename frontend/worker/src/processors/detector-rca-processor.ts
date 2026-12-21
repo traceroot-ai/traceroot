@@ -36,15 +36,22 @@ export const DEFAULT_RCA_RUN_TIMEOUT_MS = 20 * 60_000;
 // Longer than any single tool call the agent makes without emitting a frame, and
 // shorter than Node fetch's own 5-minute body timeout, so this error is the one reported.
 export const DEFAULT_RCA_IDLE_TIMEOUT_MS = 4 * 60_000;
+/** Node's setTimeout max delay; larger values clamp to 1ms (an instant abort). */
+export const MAX_RCA_TIMEOUT_MS = 2_147_483_647;
+
+function timeoutEnv(value: string | undefined, fallback: number): number {
+  const parsed = positiveIntEnv(value, fallback);
+  return parsed <= MAX_RCA_TIMEOUT_MS ? parsed : fallback;
+}
 
 /** Wall-clock limit for one RCA turn, read on every call so a test sees the current value. */
 export function rcaRunTimeoutMs(): number {
-  return positiveIntEnv(process.env.RCA_RUN_TIMEOUT_MS, DEFAULT_RCA_RUN_TIMEOUT_MS);
+  return timeoutEnv(process.env.RCA_RUN_TIMEOUT_MS, DEFAULT_RCA_RUN_TIMEOUT_MS);
 }
 
 /** How long the agent's stream may go without sending anything before the turn is aborted. */
 export function rcaIdleTimeoutMs(): number {
-  return positiveIntEnv(process.env.RCA_IDLE_TIMEOUT_MS, DEFAULT_RCA_IDLE_TIMEOUT_MS);
+  return timeoutEnv(process.env.RCA_IDLE_TIMEOUT_MS, DEFAULT_RCA_IDLE_TIMEOUT_MS);
 }
 
 function formatDuration(ms: number): string {
