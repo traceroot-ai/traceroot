@@ -55,7 +55,8 @@ jobs:
           - service: migrate-clickhouse
             dockerfile: docker/Dockerfile.migrate-clickhouse
           - service: migrate-postgres
-            dockerfile: docker/Dockerfile.migrate-postgres
+            dockerfile: docker/Dockerfile.web
+            target: migrate
 
     steps:
       - name: Checkout
@@ -98,6 +99,7 @@ jobs:
         with:
           context: .
           file: ${{ matrix.dockerfile }}
+          target: ${{ matrix.target }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
