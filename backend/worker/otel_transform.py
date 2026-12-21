@@ -182,9 +182,11 @@ def _price_host(
     """
     if not model_name:
         return None
+    # The address may carry a port, as in api.groq.com:443.
+    address = str(attrs.get("server.address") or "").strip().lower().partition(":")[0]
     from_groq = (
         scope_name in _GROQ_SCOPES
-        or str(attrs.get("server.address") or "").strip().lower() == _GROQ_API_HOST
+        or address == _GROQ_API_HOST
         or any(_names_groq(attrs.get(key)) for key in _GROQ_PROVIDER_ATTRIBUTES)
     )
     if not from_groq:

@@ -91,6 +91,7 @@ GROQ_SPANS = {
         },
     ),
     "openai client at groq": _openai_client("api.groq.com"),
+    "openai client at groq, with a port": _openai_client("api.groq.com:443"),
     "traceloop": (
         "opentelemetry.instrumentation.groq",
         {"gen_ai.provider.name": "groq", "gen_ai.request.model": GPT_OSS_120B, **_usage()},
@@ -101,6 +102,7 @@ GROQ_SPANS = {
 OTHER_HOSTS = {
     "openrouter": _openai_client("openrouter.ai"),
     "self-hosted": _openai_client("10.0.0.5"),
+    "self-hosted, with a port": _openai_client("10.0.0.5:8000"),
     "no host named": (
         "acme.tracer",
         {"openinference.span.kind": "LLM", "llm.model_name": GPT_OSS_120B, **_usage(genai=False)},
