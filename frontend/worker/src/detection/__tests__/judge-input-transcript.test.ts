@@ -510,6 +510,25 @@ describe("buildJudgeInput with a transcript", () => {
       expect(text).toContain("chars truncated");
     });
 
+    it("shortens span context turns in pass 2, before model answers", () => {
+      const context: Turn = {
+        role: "span",
+        text: long("agent json", 3000),
+        span: 2,
+        kind: "span-context",
+        label: "agent · AGENT output",
+      };
+      const withContext = transcriptOf([...turns, context], spans);
+      const full = buildJudgeInput("t", "", { transcript: withContext }).stats.final_chars;
+      const { text, stats } = buildJudgeInput("t", "", {
+        transcript: withContext,
+        budgetChars: full - 3000,
+      });
+      expect(stats.pass).toBe(2);
+      expect(text).not.toContain(context.text.split("\n").join("\n  "));
+      expect(text).toContain(turns[1].text.split("\n").join("\n  "));
+    });
+
     it("then shortens everything, status lines included", () => {
       const { text, stats } = buildJudgeInput("t", "", { transcript, budgetChars: 5000 });
       expect(stats.pass).toBe(3);
@@ -562,6 +581,7 @@ describe("buildJudgeInput with a transcript", () => {
       "CONVERSATION",
       "thread k",
       "for the call in [m]",
+      "in the order they finished",
       "shown once",
       "turns omitted",
       "chars truncated",
