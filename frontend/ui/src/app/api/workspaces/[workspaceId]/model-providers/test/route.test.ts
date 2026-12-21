@@ -857,6 +857,54 @@ describe("POST model-providers/test - local address protection", () => {
   );
 });
 
+describe("POST model-providers/test - Base URL length and trailing slashes", () => {
+  it("rejects a Base URL longer than 2048 characters before any request", async () => {
+    const baseUrl = `https://h.example/${"a".repeat(2031)}`;
+    expect(baseUrl).toHaveLength(2049);
+    const res = await POST(makeRequest({ adapter: "openai", apiKey: "k", baseUrl }), makeParams());
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "Base URL must be at most 2048 characters" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("accepts a Base URL of exactly 2048 characters", async () => {
+    fetchMock.mockResolvedValue(okResponse());
+    const baseUrl = `https://h.example/${"a".repeat(2030)}`;
+    expect(baseUrl).toHaveLength(2048);
+    const res = await POST(makeRequest({ adapter: "openai", apiKey: "k", baseUrl }), makeParams());
+    expect(await res.json()).toEqual({ success: true });
+    expect(fetchMock.mock.calls[0][0]).toBe(`${baseUrl}/models`);
+  });
+
+  it.each([
+    ["openai", "https://h.example/v1///", "https://h.example/v1/models"],
+    ["openai", "https://h.example/a//b//", "https://h.example/a//b/models"],
+    ["openai", "https://h.example//////x", "https://h.example//////x/models"],
+    ["anthropic", "https://h.example///", "https://h.example/v1/messages"],
+    [
+      "azure",
+      "https://my.openai.azure.com///",
+      "https://my.openai.azure.com/openai/v1/models?api-version=v1",
+    ],
+    [
+      "azure",
+      "https://my.openai.azure.com/openai///",
+      "https://my.openai.azure.com/openai/v1/models?api-version=v1",
+    ],
+    [
+      "azure",
+      "https://my.openai.azure.com/openai/v1/responses//",
+      "https://my.openai.azure.com/openai/v1/models?api-version=v1",
+    ],
+    ["azure", "https://proxy.test/custom//", "https://proxy.test/custom/models?api-version=v1"],
+  ])("strips only trailing slashes for %s (%s)", async (adapter, baseUrl, url) => {
+    fetchMock.mockResolvedValue(okResponse());
+    const res = await POST(makeRequest({ adapter, apiKey: "k", baseUrl }), makeParams());
+    expect(await res.json()).toEqual({ success: true });
+    expect(fetchMock.mock.calls[0][0]).toBe(url);
+  });
+});
+
 describe("provider check rate limiting", () => {
   it("rejects a throttled operation before decrypting or opening a connection", async () => {
     const denied = new Response(null, { status: 429, headers: { "retry-after": "30" } });

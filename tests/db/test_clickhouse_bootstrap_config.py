@@ -291,3 +291,15 @@ def test_readonly_account_is_provisioned_only_with_its_password(compose_path, tm
     assert (
         _hash(on["sql_gateway_users.sql"], "sql_gateway_writer") == hashlib.sha256(b"w").hexdigest()
     )
+
+
+def test_the_profile_settings_are_written_once_in_the_alter():
+    """`CREATE ... IF NOT EXISTS` leaves an existing profile untouched, so the settings
+    live only in the ALTER, which every run applies. `ALTER ... SETTINGS` replaces the
+    whole list, so a setting missing from it would be dropped from every deployment."""
+    sql = (_BOOTSTRAP / "sql_gateway_readonly.sql").read_text()
+    assert "CREATE SETTINGS PROFILE IF NOT EXISTS sql_readonly_profile;" in sql
+    match = re.search(r"ALTER SETTINGS PROFILE sql_readonly_profile SETTINGS(.*?);", sql, re.S)
+    assert match, "no ALTER SETTINGS PROFILE for sql_readonly_profile"
+    altered = [" ".join(item.split()) for item in match.group(1).split(",")]
+    assert "use_query_cache = 0 CONST" in altered

@@ -40,6 +40,8 @@ import { loopRunRoute } from "./loop-run-route.js";
 import { getSystemPrompt } from "./prompts/system.js";
 import { createExecutor, sandboxProvider } from "./executors/index.js";
 import { reclaimOrphanedSandboxes } from "./executors/docker.js";
+import { closeDaytonaV2Client } from "./executors/daytona-v2.js";
+import { createCleanup } from "./cleanup.js";
 import {
   SandboxRegistry,
   idleTtlMsFromEnv,
@@ -52,10 +54,12 @@ import {
   markSessionDeleted,
 } from "./executors/deleted-session-fence.js";
 import { createTools } from "./tools/index.js";
+import { closeCloneWorkers } from "./tools/isolated-clone.js";
 import {
   closePreviousListener,
   registerSignalHandlers,
   rememberExecutors,
+  rememberCleanup,
   rememberListener,
   rememberLoopConsumer,
 } from "./hot-reload.js";
@@ -298,6 +302,8 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
     workspaceId: ownedSession.workspaceId,
     agentSessionId: sessionId,
     executor,
+    createCloneExecutor: () =>
+      createExecutor({ sessionId: `clone-${randomUUID()}`, ownerId: INSTANCE_ID }),
     window,
   });
 
@@ -419,18 +425,25 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
 // Graceful shutdown
 let isShuttingDown = false;
 let stopLoopConsumer: () => Promise<void> = async () => undefined;
+const cleanupSandboxes = createCleanup(
+  {
+    consumer: () => stopLoopConsumer(),
+    clones: closeCloneWorkers,
+    sessions: () => sessionExecutors.destroyAll(),
+  },
+  { daytona: closeDaytonaV2Client },
+);
 
 async function shutdown(signal: string): Promise<void> {
   if (isShuttingDown) return;
   isShuttingDown = true;
   console.log(`\n[Agent] Received ${signal}, shutting down...`);
   try {
-    await stopLoopConsumer();
-    // Destroy all active executors (sandbox containers) concurrently — N
-    // sequential `docker rm -f` calls can outlast compose's stop grace period,
-    // and everything still alive when SIGKILL lands is leaked.
-    await sessionExecutors.destroyAll();
-    await prisma.$disconnect();
+    try {
+      await cleanupSandboxes();
+    } finally {
+      await createCleanup({ database: () => prisma.$disconnect() })();
+    }
     console.log("[Agent] Cleanup complete");
     process.exit(0);
   } catch (error) {
@@ -453,6 +466,7 @@ async function main(): Promise<void> {
     void shutdown(signal);
   });
   rememberExecutors(sessionExecutors);
+  rememberCleanup(cleanupSandboxes);
 
   // Verify DB connection
   try {

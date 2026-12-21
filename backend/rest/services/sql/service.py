@@ -32,9 +32,11 @@ the ones the query would have come back with had a row matched.
 
 **Every statement carries the tenant in its query id.** Each query, the
 ``DESCRIBE`` included, is sent with ``tenant_query_id(project_id)`` for the
-authenticated project. The public views' tenant check (a later migration) reads
-the tenant from this id and returns nothing when it does not match the project
-the SQL names; an id the server generated, or any other shape, reads nothing.
+authenticated project. The public views' tenant check (migration
+``020_check_tenant_in_public_sql_views.sql``) reads the tenant from this id and
+returns nothing when it does not match the project the SQL names; an id the
+server generated, or any other shape, reads nothing. That migration's header has
+the threat model, rollout and limits.
 """
 
 from __future__ import annotations
@@ -291,7 +293,9 @@ def tenant_query_id(project_id: str) -> str:
     id the server generated, one with an upper-case or missing suffix) reads
     nothing.
 
-    The public views' tenant check parses this format: change both together.
+    The public views' tenant check in migration
+    ``020_check_tenant_in_public_sql_views.sql`` parses this format: change both
+    together.
     """
     return f"{project_id}:{uuid.uuid4()}"
 
