@@ -162,16 +162,9 @@ _KNOWN_ATTRIBUTE_PREFIXES = {
     # sender-supplied marker out of the metadata blob the UI renders.
     "traceroot.source",
     "traceroot.git.",
-    "openinference.span.kind",
-    "session.id",
-    "session.user_id",
-    "user.id",
-    "input.value",
-    "output.value",
     "gen_ai.",
     "llm.token_count.",
     "decision.token_count.",
-    "llm.model_name",
     "llm.input_messages",
     "llm.output_messages",
 }
@@ -187,6 +180,13 @@ IGNORED_USAGE_METADATA_KEY = "traceroot.ignored_usage"
 # traceroot.llm.model_parameters, which must flow to metadata instead).
 _KNOWN_ATTRIBUTE_EXACT = frozenset(
     {
+        "openinference.span.kind",
+        "session.id",
+        "session.user_id",
+        "user.id",
+        "input.value",
+        "output.value",
+        "llm.model_name",
         INPUT_IS_NET_ATTRIBUTE,  # -> token/cost pipeline (parse_input_is_net)
         IGNORED_USAGE_METADATA_KEY,  # written only by ingest (resolve_usage)
         "traceroot.llm.model",  # -> model_name column + LLM span-kind detection
@@ -1414,10 +1414,8 @@ def transform_otel_to_clickhouse(
                 # a trace_id, so it appears in the UI immediately. When the root
                 # span arrives later, upgrade to a "full" trace with rich metadata.
                 if trace_id not in traces:
-                    # Shallow trace — minimal placeholder so the trace appears in the
-                    # list immediately. The post-loop _trace_name_candidates correction
-                    # always overwrites "name" with the authoritative value, so there
-                    # is no need to compute path[0] here.
+                    # Keep the first span's name as a fallback when neither the
+                    # root nor a child with a recorded path is in this batch.
                     traces[trace_id] = {
                         "trace_id": trace_id,
                         "project_id": project_id,
@@ -1441,15 +1439,14 @@ def transform_otel_to_clickhouse(
                 else:
                     span_path_c = span_attrs.get(SPAN_PATH)
                     ids_path_c = span_attrs.get(SPAN_IDS_PATH)
-                    candidate_name = (
-                        str_attr(span_path_c[0])
-                        if isinstance(span_path_c, (list, tuple)) and span_path_c
-                        else span_name
-                    )
-                    depth = len(ids_path_c) if isinstance(ids_path_c, (list, tuple)) else 1
-                    existing = _trace_name_candidates.get(trace_id)
-                    if existing is None or depth < existing[0]:
-                        _trace_name_candidates[trace_id] = (depth, candidate_name)
+                    # Native spans may have no SDK path. Their own names carry
+                    # no information about the root, regardless of depth.
+                    if isinstance(span_path_c, (list, tuple)) and span_path_c:
+                        candidate_name = str_attr(span_path_c[0])
+                        depth = len(ids_path_c) if isinstance(ids_path_c, (list, tuple)) else 1
+                        existing = _trace_name_candidates.get(trace_id)
+                        if candidate_name and (existing is None or depth < existing[0]):
+                            _trace_name_candidates[trace_id] = (depth, candidate_name)
 
                 if not parent_span_id:
                     # Root span arrived — upgrade to full trace with rich metadata
