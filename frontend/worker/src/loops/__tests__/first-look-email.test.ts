@@ -106,6 +106,15 @@ const { rows, users, mockRecipients, mockSendEmail, mockProductSend, db } = vi.h
     $executeRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const text = sql(strings);
       boundKeys(text, values);
+      // recordReached: [toKey, addresses (JSON), runId, key], only on "sent"
+      if (text.includes("::jsonb)")) {
+        const [toKey, json, id] = values as [string, string, string];
+        if (toKey !== "firstLookEmailTo") throw new Error(`unexpected key ${toKey}`);
+        const r = rows.get(id);
+        if (!r || r.metadata.firstLookEmail !== "sent") return 0;
+        r.metadata = { ...r.metadata, firstLookEmailTo: JSON.parse(json) };
+        return 1;
+      }
       // settle: [attemptsKey, attempts, key, to, runId, key], only from "sent"
       const [, attempts, , to, id] = values as [string, number, string, string, string];
       const r = rows.get(id);
@@ -254,6 +263,8 @@ describe("sendFirstLookEmail", () => {
     expect(mockProductSend).not.toHaveBeenCalled();
     expect(mockSendEmail.mock.calls[0][1]).toBe(FIRST_LOOK_EMAIL_SEND_TIMEOUT_MS);
     expect(mark("r1")).toBe("sent");
+    // Who it reached, lowercased, for the signal digest.
+    expect(rows.get("r1")!.metadata.firstLookEmailTo).toEqual(["owner@example.com"]);
   });
 
   it("points its button at the Loop's signals, by the Loop's name, where findings make signals", async () => {
@@ -266,6 +277,33 @@ describe("sendFirstLookEmail", () => {
         filters: '[{"field":"loop","op":"in","value":["First look"]}]',
       })}\n`,
     );
+  });
+
+  it("records nobody when the email named only some of the run's problems", async () => {
+    // Three recorded, two listed: the email says "+1 more", so the digest still announces them.
+    addRun("r1", { findingKeys: ["a", "b", "c"] });
+    expect(await sendFirstLookEmail("r1")).toBe("sent");
+    expect(mockSendEmail.mock.calls[0][0].text).toContain(FIRST_LOOK_COPY.email.more(1));
+    expect(mark("r1")).toBe("sent");
+    expect(rows.get("r1")!.metadata.firstLookEmailTo).toBeUndefined();
+  });
+
+  it("stays sent when recording who it reached fails, so nobody gets it twice", async () => {
+    addRun("r1");
+    const original = db.$executeRaw.getMockImplementation()!;
+    db.$executeRaw.mockImplementation(
+      async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        if (strings.join("?").includes("::jsonb)")) throw new Error("connection reset");
+        return original(strings, ...values);
+      },
+    );
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await sendFirstLookEmail("r1")).toBe("sent");
+    expect(mark("r1")).toBe("sent");
+    expect(rows.get("r1")!.metadata.firstLookEmailTo).toBeUndefined();
+    expect(await sendFirstLookEmail("r1")).toBe("taken");
+    expect(mockSendEmail).toHaveBeenCalledTimes(1);
+    db.$executeRaw.mockImplementation(original);
   });
 
   it("logs the claim and the send, and never an address", async () => {

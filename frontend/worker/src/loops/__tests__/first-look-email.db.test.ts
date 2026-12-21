@@ -135,7 +135,12 @@ describe.skipIf(!url)("First look email on Postgres", () => {
     expect(outcomes.sort()).toEqual(["sent", "taken"]);
     expect(mocks.sendEmail).toHaveBeenCalledTimes(1);
     const { metadata } = await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } });
-    expect(metadata).toEqual({ agentStatus: "submitted", firstLookEmail: "sent" });
+    // With who it reached, lowercased, for the signal digest.
+    expect(metadata).toEqual({
+      agentStatus: "submitted",
+      firstLookEmail: "sent",
+      firstLookEmailTo: [OWNER.toLowerCase()],
+    });
     // Only the user who did not unsubscribe gets it.
     expect(mocks.sendEmail.mock.calls[0][0].to).toEqual([OWNER]);
   });
