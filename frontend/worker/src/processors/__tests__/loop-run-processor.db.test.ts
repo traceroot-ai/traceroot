@@ -967,6 +967,22 @@ describe.skipIf(!url)("processLoopRun on Postgres", () => {
       expect(mocks.writeDetectorRun).not.toHaveBeenCalled();
     });
 
+    it("fails a manual run that returns more than findingsPerRun findings", async () => {
+      const ids = await setup();
+      const run = await addRun(ids, { trigger: "manual" });
+      const over = Array.from({ length: LOOP_LIMITS.findingsPerRun + 1 }, (_, i) => ({
+        ...findings[0]!,
+        key: `problem-${i + 1}`,
+      }));
+      agentAnswers({ findings: over });
+      await runJob(run.id);
+      expect(await runRow(run.id)).toMatchObject({
+        status: "failed",
+        error: "The agent service answered with a result this worker cannot read.",
+      });
+      expect(mocks.writeDetectorRun).not.toHaveBeenCalled();
+    });
+
     it("loses nothing when the backend times out after the accept: the tick publishes later", async () => {
       const ids = await setup();
       const run = await addRun(ids);

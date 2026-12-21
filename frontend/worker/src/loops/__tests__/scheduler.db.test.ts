@@ -1121,6 +1121,54 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
     expect(mocks.writeDetectorFinding).not.toHaveBeenCalled();
   });
 
+  it("ends a scheduled run's stored result with more findings than its cap allows as failed", async () => {
+    const loop = await loopDueAt(null);
+    const run = await runOf(loop.id, { status: "running" });
+    await attemptOf(run, {
+      deadline: new Date(Date.now() + 60_000),
+      result: stored(
+        Array.from({ length: LOOP_LIMITS.findingsPerRun + 1 }, (_, i) => ({
+          key: `problem-${i + 1}`,
+          title: `Problem ${i + 1}`,
+          covers: "Traces that show the problem.",
+          summary: "Seen in two traces.",
+          traceIds: ["t1"],
+        })),
+      ),
+    });
+    await reconcileDurableRuns(new Date());
+    expect(await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } })).toMatchObject({
+      status: "failed",
+      error: "The agent returned an invalid result.",
+      findingKeys: [],
+    });
+    expect(mocks.writeDetectorFinding).not.toHaveBeenCalled();
+  });
+
+  it("ends a scheduled run's stored result with more findings than its cap allows as failed", async () => {
+    const loop = await loopDueAt(null);
+    const run = await runOf(loop.id, { status: "running" });
+    await attemptOf(run, {
+      deadline: new Date(Date.now() + 60_000),
+      result: stored(
+        Array.from({ length: LOOP_LIMITS.findingsPerRun + 1 }, (_, i) => ({
+          key: `problem-${i + 1}`,
+          title: `Problem ${i + 1}`,
+          covers: "Traces that show the problem.",
+          summary: "Seen in two traces.",
+          traceIds: ["t1"],
+        })),
+      ),
+    });
+    await reconcileDurableRuns(new Date());
+    expect(await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } })).toMatchObject({
+      status: "failed",
+      error: "The agent returned an invalid result.",
+      findingKeys: [],
+    });
+    expect(mocks.writeDetectorFinding).not.toHaveBeenCalled();
+  });
+
   it("accepts and publishes a stored result's findings once over two ticks", async () => {
     const loop = await loopDueAt(null);
     const run = await runOf(loop.id, { status: "running" });

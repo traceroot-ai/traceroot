@@ -13,6 +13,7 @@ import {
   LOOP_RUN_TRIGGER_POLICY,
   LOOP_RUN_TRIGGERS,
   loopRunPolicy,
+  parseLoopAgentResult,
   parseLoopRunTrigger,
 } from "../contracts.ts";
 import {
@@ -288,7 +289,7 @@ describe("loopAgentResultSchema", () => {
     expect(loopAgentResultSchema.safeParse({ ...result, status: "done" }).success).toBe(false);
   });
 
-  it("rejects more findings than a run may record", () => {
+  it("rejects more findings than an uncapped run's record budget allows", () => {
     const finding = (i: number) => ({
       key: `problem-${i}`,
       title: "t",
@@ -297,7 +298,8 @@ describe("loopAgentResultSchema", () => {
       traceIds: ["t1"],
     });
     const findings = (n: number) => Array.from({ length: n }, (_, i) => finding(i));
-    const max = LOOP_LIMITS.findingsPerRun;
+    // The worker holds capped triggers to LOOP_LIMITS.findingsPerRun on top of this.
+    const max = LOOP_LIMITS.toolCalls;
     expect(loopAgentResultSchema.safeParse({ ...result, findings: findings(max) }).success).toBe(
       true,
     );
@@ -310,5 +312,42 @@ describe("loopAgentResultSchema", () => {
     const finding = { key: "same-key", title: "t", covers: "c", summary: "s", traceIds: ["t1"] };
     const twice = [finding, { ...finding, traceIds: ["t2"] }];
     expect(loopAgentResultSchema.safeParse({ ...result, findings: twice }).success).toBe(false);
+  });
+});
+
+describe("parseLoopAgentResult: the findings a trigger may return", () => {
+  const answer = (over: { findings: unknown[] }) => ({
+    status: "submitted",
+    summary: "Found some.",
+    tracesRead: 3,
+    toolCalls: 9,
+    costUsd: null,
+    error: null,
+    modelUsed: null,
+    ...over,
+  });
+  const findingsOf = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      key: `problem-${i + 1}`,
+      title: `Problem ${i + 1}`,
+      covers: "Traces that show the problem.",
+      summary: "Seen in two traces.",
+      traceIds: ["t1"],
+    }));
+
+  it("rejects more than findingsPerRun findings from a scheduled or manual run", () => {
+    const over = answer({ findings: findingsOf(LOOP_LIMITS.findingsPerRun + 1) });
+    for (const trigger of ["schedule", "manual"]) {
+      const parsed = parseLoopAgentResult(over, trigger);
+      expect(parsed.success).toBe(false);
+      expect(parsed.error?.issues[0]?.path).toEqual(["findings"]);
+    }
+  });
+
+  it("accepts findingsPerRun findings from a scheduled or manual run", () => {
+    const at = answer({ findings: findingsOf(LOOP_LIMITS.findingsPerRun) });
+    for (const trigger of ["schedule", "manual"]) {
+      expect(parseLoopAgentResult(at, trigger).success).toBe(true);
+    }
   });
 });

@@ -308,13 +308,33 @@ export const loopAgentResultSchema = z.object({
   error: z.string().nullable(),
   /** Null when the turn never started. */
   modelUsed: loopRunModelSchema.nullable(),
-  /** Empty when the run recorded none, and on a dry run. */
+  /**
+   * Empty when the run recorded none, and on a dry run. An uncapped run records at most its
+   * record-call budget (LOOP_LIMITS.toolCalls); the worker re-checks capped triggers against
+   * LOOP_LIMITS.findingsPerRun.
+   */
   findings: z
     .array(loopFindingSchema)
-    .max(LOOP_LIMITS.findingsPerRun)
+    .max(LOOP_LIMITS.toolCalls)
     .refine((findings) => unique(findings.map((f) => f.key)), "finding keys must be unique"),
 });
 export type LoopAgentResult = z.infer<typeof loopAgentResultSchema>;
+
+/**
+ * The agent's answer, read against the run's trigger. The schema admits an
+ * uncapped run's findings (up to its record-call budget), so a trigger with a
+ * new-key cap is held to LOOP_LIMITS.findingsPerRun here. Both ways a worker
+ * receives an answer (the direct call and a dispatched attempt) read it so.
+ */
+export function parseLoopAgentResult(body: unknown, trigger: string) {
+  const capped = loopRunPolicy(trigger).maxNewFindingKeys !== null;
+  return loopAgentResultSchema
+    .refine((result) => !capped || result.findings.length <= LOOP_LIMITS.findingsPerRun, {
+      message: `a capped run records at most ${LOOP_LIMITS.findingsPerRun} findings`,
+      path: ["findings"],
+    })
+    .safeParse(body);
+}
 
 // ---------------------------------------------------------------------------
 // Responses (dates as ISO strings)
