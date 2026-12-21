@@ -4,7 +4,8 @@
  * the agent replied in its turn (LOOP_REPLIED_MESSAGE_WHERE): a run whose
  * model failed before answering is not. Messages outlive the Loop (its
  * loop_runs go with it), so deleting a Loop gives back no runs. An unmetered
- * session (a project's First look) is not a run here; its tokens still count.
+ * session (a project's First look) is not a run here; its tokens still count
+ * in the usage, but its hosted cost (complimentaryCost) is never billed.
  * Written to currentUsage.loop, which the billing tab's Loop usage card and
  * the Loop pages' plan banner read, and to loopBlocked the way detectorBlocked
  * is: Free plans are capped, paid plans are never blocked. Paid plans are
@@ -40,6 +41,11 @@ export interface LoopMeter {
   usage: MeteredLoopUsage;
   /** The new loopBlocked, or undefined when it does not change. */
   loopBlocked?: boolean;
+  /**
+   * The hosted cost of unmetered sessions (First look), included in
+   * usage.systemTokenCost: complimentary, so the overage leaves it out.
+   */
+  complimentaryCost: number;
 }
 
 export async function meterLoopRuns(
@@ -47,7 +53,7 @@ export async function meterLoopRuns(
   plan: PlanType,
   periodWindow: { createTime: { gte: Date; lt: Date } },
 ): Promise<LoopMeter> {
-  const [runSessions, agg] = await Promise.all([
+  const [runSessions, agg, complimentary] = await Promise.all([
     // One session per run (the worker opens a fresh one for each), and a
     // person's later turn in it is billed as RCA, not as "loop".
     prisma.aIMessage.groupBy({
@@ -62,7 +68,21 @@ export async function meterLoopRuns(
       },
     }),
     aggregateMessagesForKind(workspace.id, "loop", periodWindow),
+    // The same hosted turns as the aggregate's, from unmetered sessions only.
+    prisma.aIMessage.aggregate({
+      where: {
+        workspaceId: workspace.id,
+        kind: "loop",
+        role: "assistant",
+        inputTokens: { not: null },
+        isByok: false,
+        session: { metered: false },
+        ...periodWindow,
+      },
+      _sum: { cost: true },
+    }),
   ]);
+  const complimentaryCost = Number(complimentary._sum.cost ?? 0);
   const runsUsed = runSessions.length;
 
   const usage: MeteredLoopUsage = {
@@ -83,9 +103,9 @@ export async function meterLoopRuns(
 
   // Free: hard cap. Paid: always unblocked (a stale flag from a Free past is cleared).
   const shouldBlock = isLoopRunBlocked(plan, runsUsed);
-  if (workspace.loopBlocked === shouldBlock) return { usage };
+  if (workspace.loopBlocked === shouldBlock) return { usage, complimentaryCost };
   console.log(
     `[Billing] Workspace ${workspace.id}: ${runsUsed}/${LOOP_RUN_QUOTAS[plan].included} Loop runs, loop_blocked: ${shouldBlock}`,
   );
-  return { usage, loopBlocked: shouldBlock };
+  return { usage, loopBlocked: shouldBlock, complimentaryCost };
 }
