@@ -3,7 +3,7 @@ import { NextRequest } from "next/server";
 import { prisma } from "@traceroot/core";
 import { requireAuth, requireProjectAccess, successResponse } from "@/lib/auth-helpers";
 import { compareRuns } from "@/lib/eval/comparison";
-import { literalSearchFilter } from "@/lib/eval/literal-search";
+import { literalSearchFilter } from "@traceroot/core/literal-search";
 import { toComparisonRun, toComparisonResults } from "@/lib/eval/comparison-db";
 import { countResultStatuses, excludedSummary } from "@/lib/eval/result-status-counts";
 
@@ -78,7 +78,8 @@ async function handleGET(req: NextRequest, { params }: RouteParams) {
   const evaluationId = searchParams.get("evaluation_id")?.trim() || null;
   const datasetId = searchParams.get("dataset_id")?.trim() || null;
   const status = searchParams.get("status")?.trim() || null;
-  const search = literalSearchFilter(searchParams.get("search_query"));
+  const query = searchParams.get("search_query")?.trim();
+  const search = query ? literalSearchFilter(query) : null;
   const sort = parseSort(searchParams.get("sort"));
   const order = parseOrder(searchParams.get("order"));
   const startedAfter = parseDateParam(searchParams.get("started_after"));

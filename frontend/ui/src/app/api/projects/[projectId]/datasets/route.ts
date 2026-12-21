@@ -9,7 +9,7 @@ import {
 } from "@/lib/auth-helpers";
 import { isPrismaKnownError } from "@/lib/eval/prisma-errors";
 import { stableDatasetId } from "@/lib/eval/dataset-id";
-import { literalSearchFilter } from "@/lib/eval/literal-search";
+import { literalSearchFilter } from "@traceroot/core/literal-search";
 
 type RouteParams = { params: Promise<{ projectId: string }> };
 
@@ -26,7 +26,8 @@ async function handleGET(req: NextRequest, { params }: RouteParams) {
   const rawPage = parseInt(searchParams.get("page") ?? "0", 10);
   const limit = isNaN(rawLimit) ? 50 : Math.min(Math.max(rawLimit, 1), 200);
   const page = isNaN(rawPage) ? 0 : Math.max(rawPage, 0);
-  const search = literalSearchFilter(searchParams.get("search_query"));
+  const query = searchParams.get("search_query")?.trim();
+  const search = query ? literalSearchFilter(query) : null;
 
   const where = search
     ? { projectId, OR: [{ name: search }, { description: search }] }

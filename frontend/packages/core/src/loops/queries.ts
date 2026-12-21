@@ -1,5 +1,6 @@
 /** Loop reads and their JSON shapes: the list with its roll-ups, one Loop, its runs, and memory. */
 import type { Loop, LoopRun, Prisma } from "@prisma/client";
+import { literalSearchFilter } from "../lib/literal-search.ts";
 import {
   COUNTED_RUN_STATUSES,
   LOOP_REPLIED_MESSAGE_WHERE,
@@ -145,7 +146,7 @@ export async function listLoops(
 ): Promise<Paged<LoopSummaryDto>> {
   const where: Prisma.LoopWhereInput = {
     projectId: input.projectId,
-    ...(input.search ? { name: { contains: input.search, mode: "insensitive" as const } } : {}),
+    ...(input.search ? { name: literalSearchFilter(input.search) } : {}),
   };
   const [loops, total] = await Promise.all([
     db.loop.findMany({

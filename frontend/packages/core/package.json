@@ -22,6 +22,10 @@
       "types": "./src/lib/capture-policy.ts",
       "default": "./src/lib/capture-policy.ts"
     },
+    "./literal-search": {
+      "types": "./src/lib/literal-search.ts",
+      "default": "./src/lib/literal-search.ts"
+    },
     "./detectors": {
       "types": "./src/lib/detectors.ts",
       "default": "./src/lib/detectors.ts"

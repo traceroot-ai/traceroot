@@ -36,6 +36,20 @@ beforeEach(() => {
 });
 
 describe("detector reads skip Loop detectors", () => {
+  it("searches all three detector fields literally within user-owned detectors", async () => {
+    const nextUrl = new URL("http://x/api/detectors?search_query=QA_32%25");
+    await list({ nextUrl } as never, { params: Promise.resolve({ projectId: "proj-1" }) });
+
+    const filter = { contains: "QA\\_32\\%", mode: "insensitive" };
+    const where = {
+      projectId: "proj-1",
+      owner: "user",
+      OR: [{ name: filter }, { template: filter }, { prompt: filter }],
+    };
+    expect(prismaMock.detector.findMany.mock.calls[0][0].where).toEqual(where);
+    expect(prismaMock.detector.count).toHaveBeenCalledWith({ where });
+  });
+
   it("leaves them out of the list, with and without a search term", async () => {
     const req = (q: string) => ({ nextUrl: new URL(`http://x/api/detectors${q}`) }) as never;
     const params = { params: Promise.resolve({ projectId: "proj-1" }) };
