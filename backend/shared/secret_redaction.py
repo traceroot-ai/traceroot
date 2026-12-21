@@ -582,7 +582,8 @@ def redact_text(text: str) -> tuple[str, dict[str, int]]:
             haystack = text
         if len(haystack) != len(text):
             # Lower-casing changed the length (a few non-ASCII letters do), so
-            # its indexes are not the text's: scan the text with the regex instead.
+            # its indexes are not the text's: scan the original text instead.
+            # This fallback still buffers regex matches at any field length.
             matches = list(pattern.regex.finditer(text))
             candidates: Iterable[int] = [m.start() for m in matches]
         else:

@@ -727,3 +727,17 @@ def test_repeated_benign_candidates_do_not_buffer_offsets():
     # The lowercased text is retained during scanning. Allow a generous fixed
     # overhead, but never one Python integer per rejected candidate.
     assert peak - baseline < len(text) + 256 * 1024
+
+
+def test_large_mixed_text_streaming_matches_list_scanner(monkeypatch):
+    log = "Status: bearer authentication unavailable. " * 2_000
+    text = f"{log}\nBearer FAKEfake0000FAKEfake0000\n{ANTHROPIC}"
+    assert len(text) > 64 * 1024
+    streamed = redact_text(text)
+
+    monkeypatch.setattr(secret_redaction, "_stream_starts", secret_redaction._starts_at)
+    assert streamed == redact_text(text)
+    assert streamed == (
+        f"{log}\nBearer {REDACTED}\nsk-ant-{REDACTED}",
+        {"bearer": 1, "anthropic": 1},
+    )
