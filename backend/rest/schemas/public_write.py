@@ -79,7 +79,8 @@ def _require_encodable_json(value: Any) -> Any:
             past the per-field byte cap.
     """
     try:
-        encoded = json.dumps(value, allow_nan=False)
+        # Match httpx JSON encoding so the limit measures forwarded UTF-8 bytes.
+        encoded = json.dumps(value, allow_nan=False, ensure_ascii=False, separators=(",", ":"))
     except ValueError as e:
         raise ValueError("must not contain NaN or Infinity") from e
     if len(encoded.encode("utf-8")) > MAX_JSON_PAYLOAD_BYTES:
