@@ -18,6 +18,7 @@ import {
   createLoopWithDetector,
   createRun,
   dispatchLoopAttempt,
+  type LoopRunTrigger,
 } from "@traceroot/core/loops";
 import {
   claimDueLoops,
@@ -104,14 +105,14 @@ async function loopDueAt(nextRunAt: Date | null, status = "active", projectId = 
 
 async function runOf(
   loopId: string,
-  data: { status: "pending" | "running"; attempts?: number },
+  data: { status: "pending" | "running"; attempts?: number; trigger?: LoopRunTrigger },
   projectId = ids.project,
 ) {
   return prisma.$transaction((tx) =>
     createRun(tx, {
       loopId,
       projectId,
-      trigger: "schedule",
+      trigger: data.trigger ?? "schedule",
       status: data.status,
       data: {
         attempts: data.attempts ?? 1,
@@ -1121,28 +1122,14 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
     expect(mocks.writeDetectorFinding).not.toHaveBeenCalled();
   });
 
-  it("ends a scheduled run's stored result with more findings than its cap allows as failed", async () => {
+  it("queues First look's email when it settles a First look run's stored result", async () => {
     const loop = await loopDueAt(null);
-    const run = await runOf(loop.id, { status: "running" });
-    await attemptOf(run, {
-      deadline: new Date(Date.now() + 60_000),
-      result: stored(
-        Array.from({ length: LOOP_LIMITS.findingsPerRun + 1 }, (_, i) => ({
-          key: `problem-${i + 1}`,
-          title: `Problem ${i + 1}`,
-          covers: "Traces that show the problem.",
-          summary: "Seen in two traces.",
-          traceIds: ["t1"],
-        })),
-      ),
-    });
+    const quiet = await runOf(loop.id, { status: "running", trigger: "first_look" });
+    await attemptOf(quiet, { deadline: new Date(Date.now() + 60_000), result: stored() });
     await reconcileDurableRuns(new Date());
-    expect(await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } })).toMatchObject({
-      status: "failed",
-      error: "The agent returned an invalid result.",
-      findingKeys: [],
-    });
-    expect(mocks.writeDetectorFinding).not.toHaveBeenCalled();
+    const ended = await prisma.loopRun.findUniqueOrThrow({ where: { id: quiet.id } });
+    expect(ended.status).toBe("quiet");
+    expect(ended.metadata).toMatchObject({ firstLookEmail: "pending" });
   });
 
   it("ends a scheduled run's stored result with more findings than its cap allows as failed", async () => {

@@ -4,13 +4,19 @@
  * write, so a try that lost the run accepts and publishes nothing.
  */
 import { publicErrorMessage } from "@traceroot/core/public-error";
-import type { LoopAgentResult, LoopFinding } from "@traceroot/core/loops";
+import {
+  parseLoopRunTrigger,
+  type LoopAgentResult,
+  type LoopFinding,
+  type LoopRunStatus,
+} from "@traceroot/core/loops";
 import {
   finishLoopRun,
   type FinishGuard,
   type FinishTarget,
   type LoopRunFinish,
 } from "./finish.js";
+import { firstLookEmailMark } from "./first-look-email.js";
 import { PENDING_FINDINGS_KEY, publishLoopFindings } from "./publish.js";
 
 export const LOOP_NO_SUMMARY = "The run ended without a summary.";
@@ -71,7 +77,17 @@ export async function settleLoopResult(
     source: ranOn?.source ?? null,
     ...finish.metadata,
   };
-  if (findings.length === 0) return finishLoopRun(run, { ...finish, metadata }, now, guard);
+  // Queues First look's one-time email in the finish's own write (see first-look-email.ts).
+  const emailMark = (status: LoopRunStatus) =>
+    firstLookEmailMark(parseLoopRunTrigger(run.trigger), status);
+  if (findings.length === 0) {
+    return finishLoopRun(
+      run,
+      { ...finish, metadata: { ...metadata, ...emailMark(finish.status) } },
+      now,
+      guard,
+    );
+  }
 
   const accepted = await finishLoopRun(
     run,
@@ -79,7 +95,7 @@ export async function settleLoopResult(
       ...finish,
       status: "succeeded",
       findingKeys: findings.map((f) => f.key),
-      metadata: { ...metadata, [PENDING_FINDINGS_KEY]: { findings } },
+      metadata: { ...metadata, ...emailMark("succeeded"), [PENDING_FINDINGS_KEY]: { findings } },
     },
     now,
     guard,
