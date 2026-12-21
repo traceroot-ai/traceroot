@@ -221,7 +221,8 @@ class TestGetSpanKind:
 
 class TestTransformOtelToClickhouse:
     @pytest.mark.parametrize("native_first", [True, False])
-    def test_child_without_a_path_cannot_hide_the_root_name(self, native_first):
+    @pytest.mark.parametrize("has_path", [True, False])
+    def test_child_names_prefer_recorded_root_then_shallowest_span(self, native_first, has_path):
         # A native span and an SDK grandchild finish while the root is still open.
         def path(key, values):
             return {
@@ -230,20 +231,20 @@ class TestTransformOtelToClickhouse:
             }
 
         native = make_span("aa" * 16, "33" * 8, "GET", parent_span_id_hex="11" * 8)
+        attributes = [path("traceroot.span.ids_path", ["11" * 8, "22" * 8])]
+        if has_path:
+            attributes.append(path("traceroot.span.path", ["research", "agent", "chat"]))
         sdk = make_span(
             "aa" * 16,
             "44" * 8,
             "chat",
             parent_span_id_hex="22" * 8,
-            attributes=[
-                path("traceroot.span.path", ["research", "agent", "chat"]),
-                path("traceroot.span.ids_path", ["11" * 8, "22" * 8]),
-            ],
+            attributes=attributes,
         )
         spans = [native, sdk] if native_first else [sdk, native]
         traces, _ = transform_otel_to_clickhouse(make_otel_payload(spans), "proj-1")
 
-        assert traces[0]["name"] == "research"
+        assert traces[0]["name"] == ("research" if has_path else "GET")
 
     def test_empty_payload(self):
         traces, spans = transform_otel_to_clickhouse({"resourceSpans": []}, "proj-1")

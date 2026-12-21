@@ -811,10 +811,8 @@ def transform_otel_to_clickhouse(
         str, dict[str, str | None]
     ] = {}  # trace_id -> {"user_id": ..., "session_id": ...}
 
-    # Best-known root name per trace: (ids_path_length, name).
-    # Shortest ids_path = closest to root. Used to correct eager trace names
-    # when the first span in a batch isn't the closest-to-root span for that trace.
-    _trace_name_candidates: dict[str, tuple[int, str]] = {}
+    # Rank by (missing root name, depth), preferring the actual root at depth zero.
+    _trace_name_candidates: dict[str, tuple[tuple[bool, int], str]] = {}
     trace_git_attrs: dict[str, dict[str, str | None]] = {}
 
     # Trace-level fields collected from ANY span in the batch and applied post-loop.
@@ -1414,8 +1412,7 @@ def transform_otel_to_clickhouse(
                 # a trace_id, so it appears in the UI immediately. When the root
                 # span arrives later, upgrade to a "full" trace with rich metadata.
                 if trace_id not in traces:
-                    # Keep the first span's name as a fallback when neither the
-                    # root nor a child with a recorded path is in this batch.
+                    # Correct this provisional name after seeing the full batch.
                     traces[trace_id] = {
                         "trace_id": trace_id,
                         "project_id": project_id,
@@ -1429,24 +1426,22 @@ def transform_otel_to_clickhouse(
                     if trace_git_attrs[trace_id]["git_repo"] is not None:
                         traces[trace_id]["git_repo"] = trace_git_attrs[trace_id]["git_repo"]
 
-                # Track the best-known root name for this trace using the span
-                # closest to the root (shortest ids_path). Batches may contain
-                # spans out of depth order, so the first span processed might not
-                # be the shallowest one.
                 if not parent_span_id:
-                    # Actual root span — definitive, depth 0.
-                    _trace_name_candidates[trace_id] = (0, span_name)
+                    _trace_name_candidates[trace_id] = ((False, 0), span_name)
                 else:
                     span_path_c = span_attrs.get(SPAN_PATH)
                     ids_path_c = span_attrs.get(SPAN_IDS_PATH)
-                    # Native spans may have no SDK path. Their own names carry
-                    # no information about the root, regardless of depth.
-                    if isinstance(span_path_c, (list, tuple)) and span_path_c:
-                        candidate_name = str_attr(span_path_c[0])
-                        depth = len(ids_path_c) if isinstance(ids_path_c, (list, tuple)) else 1
-                        existing = _trace_name_candidates.get(trace_id)
-                        if candidate_name and (existing is None or depth < existing[0]):
-                            _trace_name_candidates[trace_id] = (depth, candidate_name)
+                    root_name = (
+                        str_attr(span_path_c[0])
+                        if isinstance(span_path_c, (list, tuple)) and span_path_c
+                        else ""
+                    )
+                    # Without a recorded root name, fall back to the shallowest child.
+                    depth = len(ids_path_c) if isinstance(ids_path_c, (list, tuple)) else 1
+                    rank = (not root_name, max(1, depth))
+                    existing = _trace_name_candidates.get(trace_id)
+                    if existing is None or rank < existing[0]:
+                        _trace_name_candidates[trace_id] = (rank, root_name or span_name)
 
                 if not parent_span_id:
                     # Root span arrived — upgrade to full trace with rich metadata
@@ -1495,8 +1490,7 @@ def transform_otel_to_clickhouse(
                     trace = traces[trace_id]
                     trace["trace_start_time"] = min(trace["trace_start_time"], start_time)
 
-    # Correct eager trace names: the first span processed may not be the shallowest.
-    # Apply the best candidate (shortest ids_path) found across all spans in this batch.
+    # A better name may have arrived after the first span in this batch.
     for trace_id, (_, best_name) in _trace_name_candidates.items():
         if trace_id in traces:
             traces[trace_id]["name"] = best_name
