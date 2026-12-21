@@ -2009,6 +2009,26 @@
     }
   },
   {
+    "id": "tr-grok-build-0-1",
+    "modelName": "grok-build-0.1",
+    "matchPattern": "(?i)^(xai\\/|x-ai\\/)?grok-build-0\\.1(-[\\d-]+)?$",
+    "provider": "xai",
+    "longContext": {
+      "thresholdTokens": 200000,
+      "prices": {
+        "input": 0.000002,
+        "output": 0.000004,
+        "cacheRead": 0.0000004
+      }
+    },
+    "prices": {
+      "input": 0.000001,
+      "output": 0.000002,
+      "cacheRead": 0.0000002,
+      "cacheWrite": null
+    }
+  },
+  {
     "id": "tr-grok-4-6",
     "modelName": "grok-4.6",
     "matchPattern": "(?i)^(xai\\/|x-ai\\/|(global\\.|us\\.)xai\\.)?grok-4[.-]6(-[\\d-]+|-latest)?$",
@@ -2043,6 +2063,54 @@
       "input": 0.00000095,
       "output": 0.000004,
       "cacheRead": 0.00000016,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-kimi-k2-7-code",
+    "modelName": "kimi-k2.7-code",
+    "matchPattern": "(?i)^(moonshot\\/|moonshotai\\/)?kimi-k2\\.7-code(-[\\d-]+)?$",
+    "provider": "moonshot",
+    "prices": {
+      "input": 0.00000095,
+      "output": 0.000004,
+      "cacheRead": 0.00000019,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-kimi-k2-7-code-highspeed",
+    "modelName": "kimi-k2.7-code-highspeed",
+    "matchPattern": "(?i)^(moonshot\\/|moonshotai\\/)?kimi-k2\\.7-code-highspeed$",
+    "provider": "moonshot",
+    "prices": {
+      "input": 0.0000019,
+      "output": 0.000008,
+      "cacheRead": 0.00000038,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-kimi-k2-5",
+    "modelName": "kimi-k2.5",
+    "matchPattern": "(?i)^(moonshot\\/|moonshotai\\/)?kimi-k2\\.5(-[\\d-]+)?$",
+    "provider": "moonshot",
+    "prices": {
+      "input": 0.0000006,
+      "output": 0.000003,
+      "cacheRead": 0.0000001,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-kimi-k2-thinking",
+    "modelName": "kimi-k2-thinking",
+    "matchPattern": "(?i)^(moonshot\\/|moonshotai\\/)?kimi-k2-thinking(-[\\d-]+)?$",
+    "provider": "moonshot",
+    "prices": {
+      "input": 0.0000006,
+      "output": 0.0000025,
+      "cacheRead": 0.0000001,
       "cacheWrite": null
     }
   },
@@ -2087,6 +2155,18 @@
     "id": "tr-jev-1-13-0",
     "modelName": "jev-1.13.0",
     "matchPattern": "(?i)^jev-1\\.13\\.0(-[\\w-]+)?$",
+    "provider": "typesafe",
+    "prices": {
+      "input": 0.000000042,
+      "output": 0,
+      "cacheRead": null,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-jev-1-14-0",
+    "modelName": "jev-1.14.0",
+    "matchPattern": "(?i)^jev-1\\.14\\.0(-[\\w-]+)?$",
     "provider": "typesafe",
     "prices": {
       "input": 0.000000042,
