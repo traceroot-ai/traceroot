@@ -503,7 +503,7 @@ describe("the turn's usage frame", () => {
     message: { usage: { ...usage(input, output, cost), totalTokens } },
   });
 
-  const runTurn = async (emit: (sse: ReturnType<typeof createSSE>) => void) => {
+  const runTurnMessages = async (emit: (sse: ReturnType<typeof createSSE>) => void) => {
     const sse = createSSE();
     fetchMock.mockResolvedValueOnce(sse.response);
     const { result } = renderHook(() => useAIStream());
@@ -513,8 +513,87 @@ describe("the turn's usage frame", () => {
     emit(sse);
     sse.close();
     await waitFor(() => expect(result.current.streamingSessions["U"]).toBeUndefined());
-    return result.current.messagesBySession["U"]!.filter((m) => m.role === "assistant");
+    return result.current.messagesBySession["U"]!;
   };
+  const runTurn = async (emit: (sse: ReturnType<typeof createSSE>) => void) =>
+    (await runTurnMessages(emit)).filter((m) => m.role === "assistant");
+
+  // A turn whose only output is a tool call: no text or thinking bubble opens.
+  const toolOnly = (sse: ReturnType<typeof createSSE>) => {
+    sse.emit({ type: "tool_execution_start", toolCallId: "tc1", toolName: "search", args: {} });
+    sse.emit({ type: "tool_execution_end", toolCallId: "tc1", result: {}, isError: false });
+    sse.emit(callEnd(50, 5, 55));
+  };
+  const toolOnlyUsage = { inputTokens: 50, outputTokens: 5, cost: 0.01, totalTokens: 55 };
+
+  it("opens the empty bubble a reload shows for a tool-only turn's usage line and trace link", async () => {
+    const messages = await runTurnMessages((sse) => {
+      toolOnly(sse);
+      sse.emitNamed("trace", { status: "available", traceId: "tr-1" });
+      sse.emitNamed("usage", toolOnlyUsage);
+      sse.emitNamed("done", {});
+    });
+    // One bubble for both events, after the tool step, as the reloaded usage row.
+    expect(messages.map((m) => m.role)).toEqual(["user", "tool_step", "assistant"]);
+    expect(messages[2]).toMatchObject({
+      content: "",
+      isStreaming: false,
+      inputTokens: 50,
+      outputTokens: 5,
+      totalTokens: 55,
+      costUsd: 0.01,
+      traceId: "tr-1",
+      traceStatus: "available",
+    });
+  });
+
+  it("opens that bubble for an untraced tool-only turn too", async () => {
+    const messages = await runTurnMessages((sse) => {
+      toolOnly(sse);
+      sse.emitNamed("usage", toolOnlyUsage);
+      sse.emitNamed("done", {});
+    });
+    expect(messages.map((m) => m.role)).toEqual(["user", "tool_step", "assistant"]);
+    expect(messages[2]).toMatchObject({ content: "", inputTokens: 50, costUsd: 0.01 });
+    expect(messages[2].traceId).toBeUndefined();
+  });
+
+  it("never puts a tool-only turn's footer on the previous turn's bubble", async () => {
+    const first = createSSE();
+    const second = createSSE();
+    fetchMock.mockResolvedValueOnce(first.response).mockResolvedValueOnce(second.response);
+    const { result } = renderHook(() => useAIStream());
+    const send = (message: string) =>
+      act(() => {
+        void result.current.sendMessage({ sessionId: "U", message, projectId: "p1" });
+      });
+
+    send("one");
+    first.emit(textDelta("first answer"));
+    first.emit(callEnd(10, 2, 12));
+    first.emitNamed("usage", { inputTokens: 10, outputTokens: 2, cost: 0.001, totalTokens: 12 });
+    first.close();
+    await waitFor(() => expect(result.current.streamingSessions["U"]).toBeUndefined());
+
+    send("two");
+    toolOnly(second);
+    second.emitNamed("usage", toolOnlyUsage);
+    second.close();
+    await waitFor(() =>
+      expect(result.current.messagesBySession["U"]!.map((m) => m.role)).toEqual([
+        "user",
+        "assistant",
+        "user",
+        "tool_step",
+        "assistant",
+      ]),
+    );
+    const [firstReply, secondReply] = result.current.messagesBySession["U"]!.filter(
+      (m) => m.role === "assistant",
+    );
+    expect(firstReply).toMatchObject({ content: "first answer", inputTokens: 10, costUsd: 0.001 });
+    expect(secondReply).toMatchObject({ content: "", inputTokens: 50, costUsd: 0.01 });
+  });
 
   it("shows the priced cost on the reply when the stream reported 0", async () => {
     const [reply] = await runTurn((sse) => {

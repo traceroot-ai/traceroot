@@ -378,6 +378,16 @@ export function useAIStream(options?: UseAIStreamOptions) {
         currentTextId = null;
       };
 
+      // The bubble the turn's usage line and trace link go on: the last one the run
+      // opened. A turn whose only output was tool calls has none, and a reload shows
+      // its footer under an empty bubble after the tools, so open that same bubble.
+      const footerBubbleId = (): string => {
+        if (lastBubbleId) return lastBubbleId;
+        const id = openTextBubble();
+        freezeCurrentBubble();
+        return id;
+      };
+
       try {
         // Goes through Next.js proxy which handles auth + adds headers
         const url = `/api/projects/${params.projectId}/ai/sessions/${sessionId}/messages`;
@@ -446,16 +456,14 @@ export function useAIStream(options?: UseAIStreamOptions) {
                   // {status, traceId} — same fields the persisted row carries,
                   // so the reloaded session renders the identical footer link.
                   if (eventData.traceId && eventData.status !== "disabled") {
-                    const lastId = lastBubbleId;
-                    if (lastId) {
-                      safeUpdate((prev) =>
-                        prev.map((m) =>
-                          m.id === lastId
-                            ? { ...m, traceId: eventData.traceId, traceStatus: eventData.status }
-                            : m,
-                        ),
-                      );
-                    }
+                    const lastId = footerBubbleId();
+                    safeUpdate((prev) =>
+                      prev.map((m) =>
+                        m.id === lastId
+                          ? { ...m, traceId: eventData.traceId, traceStatus: eventData.status }
+                          : m,
+                      ),
+                    );
                   }
                   continue;
                 }
@@ -465,32 +473,30 @@ export function useAIStream(options?: UseAIStreamOptions) {
                   // stored. Its cost is priced even when every call streamed 0
                   // (models with a long-context tier). A reload shows it on the
                   // run's last bubble only, so earlier bubbles' per-call numbers go.
-                  const targetId = lastBubbleId;
-                  if (targetId) {
-                    safeUpdate((prev) =>
-                      prev.map((m) =>
-                        m.id === targetId
+                  const targetId = footerBubbleId();
+                  safeUpdate((prev) =>
+                    prev.map((m) =>
+                      m.id === targetId
+                        ? {
+                            ...m,
+                            inputTokens: eventData.inputTokens,
+                            outputTokens: eventData.outputTokens,
+                            costUsd: eventData.cost,
+                            ...(eventData.totalTokens != null
+                              ? { totalTokens: eventData.totalTokens }
+                              : {}),
+                          }
+                        : runBubbleIds.has(m.id)
                           ? {
                               ...m,
-                              inputTokens: eventData.inputTokens,
-                              outputTokens: eventData.outputTokens,
-                              costUsd: eventData.cost,
-                              ...(eventData.totalTokens != null
-                                ? { totalTokens: eventData.totalTokens }
-                                : {}),
+                              inputTokens: undefined,
+                              outputTokens: undefined,
+                              totalTokens: undefined,
+                              costUsd: undefined,
                             }
-                          : runBubbleIds.has(m.id)
-                            ? {
-                                ...m,
-                                inputTokens: undefined,
-                                outputTokens: undefined,
-                                totalTokens: undefined,
-                                costUsd: undefined,
-                              }
-                            : m,
-                      ),
-                    );
-                  }
+                          : m,
+                    ),
+                  );
                   continue;
                 }
 
