@@ -97,6 +97,30 @@ function workspace(plan: string) {
   m.findFirst.mockResolvedValue({ id: "ws-1", billingPlan: plan, billingSubscriptionId: "sub_1" });
 }
 
+describe("POST /api/billing/change-plan validation", () => {
+  it("returns 400 on malformed JSON, without touching the workspace", async () => {
+    const res = await POST({
+      json: async () => {
+        throw new SyntaxError("bad");
+      },
+    } as never);
+    expect(res.status).toBe(400);
+    expect(m.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 when workspaceId is missing, instead of matching an arbitrary workspace", async () => {
+    const res = await POST(req({ newPlan: "pro" }));
+    expect(res.status).toBe(400);
+    expect(m.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 when workspaceId is blank", async () => {
+    const res = await POST(req({ workspaceId: "   ", newPlan: "pro" }));
+    expect(res.status).toBe(400);
+    expect(m.findFirst).not.toHaveBeenCalled();
+  });
+});
+
 describe("POST /api/billing/change-plan discounts", () => {
   it("upgrade ends a discount that belongs to the old plan, in the same update", async () => {
     workspace("starter");
