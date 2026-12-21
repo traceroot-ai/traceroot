@@ -588,6 +588,10 @@ services:
       # Per-attempt wall-clock timeout (ms) for the LLM-as-judge eval call so a
       # hung or unreachable provider can't pin a worker slot indefinitely.
       DETECTOR_EVAL_TIMEOUT_MS: ${DETECTOR_EVAL_TIMEOUT_MS:-60000}
+      # An automatic RCA turn is aborted and failed (then retried) once it runs
+      # this long, or once the agent's stream sends nothing for the idle limit.
+      RCA_RUN_TIMEOUT_MS: ${RCA_RUN_TIMEOUT_MS:-1200000}
+      RCA_IDLE_TIMEOUT_MS: ${RCA_IDLE_TIMEOUT_MS:-240000}
       # --- Alerts config ---
       # The threshold-alert scheduler shares this worker. On unless set;
       # "false"/"0"/"no"/"off" turn it off, as does a value it cannot read,

@@ -684,6 +684,151 @@ describe("runRcaSession", () => {
   });
 });
 
+describe("runRcaSession — time limits", () => {
+  const params = {
+    findingId: "f1",
+    projectId: "p1",
+    workspaceId: "ws1",
+    traceId: "t1",
+    findings: [{ detectorName: "d1", summary: "s1", detectorId: "did1" }],
+    hasGitHub: false,
+    ...EXEC,
+  };
+
+  // A stream whose reads never settle on their own, like a stalled provider.
+  function stalledBody() {
+    const cancel = vi.fn().mockResolvedValue(undefined);
+    return {
+      cancel,
+      response: {
+        ok: true,
+        body: { getReader: () => ({ read: () => new Promise(() => {}), cancel }) },
+      },
+    };
+  }
+
+  // A stream that keeps sending tool-call frames and never finishes the turn.
+  function endlessBody() {
+    const cancel = vi.fn().mockResolvedValue(undefined);
+    const frame = new TextEncoder().encode(
+      sseText([{ event: "tool_execution_end", data: { type: "tool_execution_end" } }]),
+    );
+    return {
+      cancel,
+      response: {
+        ok: true,
+        body: {
+          getReader: () => ({
+            read: () =>
+              new Promise((resolve) =>
+                setTimeout(() => resolve({ done: false, value: frame }), 10),
+              ),
+            cancel,
+          }),
+        },
+      },
+    };
+  }
+
+  beforeEach(async () => {
+    mockFetch.mockReset();
+    const { prisma: p } = await import("@traceroot/core");
+    vi.spyOn(p.detectorRca, "upsert").mockResolvedValue({} as any);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.stubEnv("INTERNAL_API_SECRET", "unit-test-internal-secret-0123456789abcdef");
+  });
+
+  it("passes an abort signal to both agent calls", async () => {
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ id: "s1" }) })
+      .mockResolvedValueOnce(sseBody([textDeltaFrame]));
+
+    const { runRcaSession } = await import("../detector-rca-processor.js");
+    await runRcaSession(params);
+
+    expect(mockFetch.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
+    expect(mockFetch.mock.calls[1][1].signal).toBeInstanceOf(AbortSignal);
+    expect(mockFetch.mock.calls[1][1].signal.aborted).toBe(false);
+  });
+
+  it("aborts a turn whose stream goes quiet, and cancels the stream", async () => {
+    vi.stubEnv("RCA_IDLE_TIMEOUT_MS", "50");
+    const stalled = stalledBody();
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ id: "s1" }) })
+      .mockResolvedValueOnce(stalled.response);
+
+    const { runRcaSession } = await import("../detector-rca-processor.js");
+    await expect(runRcaSession(params)).rejects.toThrow("RCA agent sent nothing for 50 ms");
+    expect(mockFetch.mock.calls[1][1].signal.aborted).toBe(true);
+    expect(stalled.cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("aborts a turn that keeps streaming past the run limit", async () => {
+    vi.stubEnv("RCA_RUN_TIMEOUT_MS", "120000");
+    vi.stubEnv("RCA_IDLE_TIMEOUT_MS", "60000");
+    vi.useFakeTimers();
+    try {
+      const endless = endlessBody();
+      mockFetch
+        .mockResolvedValueOnce({ ok: true, json: async () => ({ id: "s1" }) })
+        .mockResolvedValueOnce(endless.response);
+
+      const { runRcaSession } = await import("../detector-rca-processor.js");
+      const run = runRcaSession(params);
+      const assertion = expect(run).rejects.toThrow("RCA agent did not finish within 2 min");
+      await vi.advanceTimersByTimeAsync(120_000);
+      await assertion;
+      expect(endless.cancel).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("aborts a turn whose response headers never arrive", async () => {
+    vi.stubEnv("RCA_IDLE_TIMEOUT_MS", "50");
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ id: "s1" }) })
+      .mockImplementationOnce(
+        (_url: string, init: RequestInit) =>
+          new Promise((_resolve, reject) =>
+            init.signal!.addEventListener("abort", () => reject(init.signal!.reason)),
+          ),
+      );
+
+    const { runRcaSession } = await import("../detector-rca-processor.js");
+    await expect(runRcaSession(params)).rejects.toThrow("RCA agent sent nothing for 50 ms");
+  });
+
+  it("reports a session create that times out", async () => {
+    mockFetch.mockRejectedValueOnce(
+      new DOMException("The operation was aborted due to timeout", "TimeoutError"),
+    );
+
+    const { runRcaSession } = await import("../detector-rca-processor.js");
+    await expect(runRcaSession(params)).rejects.toThrow(
+      "The agent service did not create the RCA session in time.",
+    );
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back to the defaults for unset or invalid limits", async () => {
+    vi.stubEnv("RCA_RUN_TIMEOUT_MS", "soon");
+    vi.stubEnv("RCA_IDLE_TIMEOUT_MS", "-5");
+    const {
+      rcaRunTimeoutMs,
+      rcaIdleTimeoutMs,
+      DEFAULT_RCA_RUN_TIMEOUT_MS,
+      DEFAULT_RCA_IDLE_TIMEOUT_MS,
+    } = await import("../detector-rca-processor.js");
+    expect(rcaRunTimeoutMs()).toBe(DEFAULT_RCA_RUN_TIMEOUT_MS);
+    expect(rcaIdleTimeoutMs()).toBe(DEFAULT_RCA_IDLE_TIMEOUT_MS);
+  });
+});
+
 describe("processRcaJob", () => {
   describe("a finding held by a trace deletion request", () => {
     const legacyJob = {
@@ -917,6 +1062,68 @@ describe("processRcaJob", () => {
     // A failed RCA must still alert: scheduleDigestFlush runs from the catch
     // block so the finding isn't silently dropped from the digest.
     expect(digestAddMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("marks the finding failed when the agent's stream stalls, so its slot is freed", async () => {
+    vi.stubEnv("RCA_IDLE_TIMEOUT_MS", "50");
+    const { prisma: p } = await import("@traceroot/core");
+    vi.spyOn(p.workspace, "findUnique").mockResolvedValue({
+      billingPlan: "pro",
+      rcaBlocked: false,
+    } as any);
+    vi.spyOn(p.detectorRca, "upsert").mockResolvedValue({} as any);
+    vi.spyOn(p.gitHubInstallation, "count").mockResolvedValue(0);
+    vi.spyOn(p.project, "findUnique").mockResolvedValue({
+      rcaModel: null,
+      rcaProvider: null,
+      rcaSource: null,
+      alertConfig: { alertWindow: "30m" },
+    } as any);
+
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ id: "s1" }) })
+      .mockResolvedValueOnce({
+        ok: true,
+        body: {
+          getReader: () => ({
+            read: () => new Promise(() => {}),
+            cancel: vi.fn().mockResolvedValue(undefined),
+          }),
+        },
+      });
+
+    try {
+      const { processRcaJob } = await import("../detector-rca-processor.js");
+      await expect(
+        processRcaJob({
+          data: {
+            findingId: "f1",
+            projectId: "p1",
+            traceId: "t1",
+            workspaceId: "ws1",
+            findings: [{ detectorName: "d1", summary: "s1", detectorId: "did1" }],
+          },
+        } as any),
+      ).rejects.toThrow("RCA agent sent nothing for 50 ms");
+
+      expect(finishFindingIfLatestMock).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          findingId: "f1",
+          status: "failed",
+          result: "RCA failed: RCA agent sent nothing for 50 ms",
+        }),
+      );
+      expect(detectorRcaExecutionUpdateMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: "exec-1" },
+          data: expect.objectContaining({ traceStatus: "failed" }),
+        }),
+      );
+    } finally {
+      vi.unstubAllEnvs();
+      vi.stubEnv("INTERNAL_API_SECRET", "unit-test-internal-secret-0123456789abcdef");
+    }
   });
 
   it("sanitises a secret-shaped, multi-line agent error before persisting it", async () => {
