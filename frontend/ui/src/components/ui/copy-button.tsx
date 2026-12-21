@@ -23,13 +23,19 @@ const CopyButton = React.forwardRef<HTMLButtonElement, CopyButtonProps>(
     const resetTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
     const copyAttempt = React.useRef(0);
 
-    React.useEffect(
-      () => () => {
+    // Panels reuse the button as users move between rows. Reset the old
+    // value's feedback before paint and ignore writes that finish afterward.
+    React.useLayoutEffect(() => {
+      setCopied(false);
+      setCopyError(false);
+      return () => {
         copyAttempt.current += 1;
-        if (resetTimer.current) clearTimeout(resetTimer.current);
-      },
-      [],
-    );
+        if (resetTimer.current) {
+          clearTimeout(resetTimer.current);
+          resetTimer.current = null;
+        }
+      };
+    }, [value]);
 
     const handleCopy = async () => {
       const attempt = ++copyAttempt.current;

@@ -105,3 +105,54 @@ it("ignores a pending copy after the button unmounts", async () => {
   await act(async () => resolveCopy());
   expect(onCopy).not.toHaveBeenCalled();
 });
+
+it("clears success feedback when the displayed value changes without losing focus", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  const { rerender } = render(<CopyButton aria-label="Copy" value="first" />);
+  const button = screen.getByRole("button", { name: "Copy" });
+  button.focus();
+  fireEvent.click(button);
+  await waitFor(() => expect(button.querySelector(".lucide-check")).toBeTruthy());
+
+  rerender(<CopyButton aria-label="Copy" value="second" />);
+  expect(button.querySelector(".lucide-check")).toBeNull();
+  expect(document.activeElement).toBe(button);
+
+  fireEvent.click(button);
+  await waitFor(() => expect(button.querySelector(".lucide-check")).toBeTruthy());
+  expect(writeText).toHaveBeenNthCalledWith(2, "second");
+});
+
+it("clears failed-copy feedback when the displayed value changes", async () => {
+  const writeText = vi.fn().mockRejectedValue(new Error("Permission denied"));
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  const { rerender } = render(<CopyButton aria-label="Copy" value="first" />);
+  fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+  await screen.findByRole("alert");
+
+  rerender(<CopyButton aria-label="Copy" value="second" />);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("ignores the prior value's pending copy after the displayed value changes", async () => {
+  let resolveCopy!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    resolveCopy = resolve;
+  });
+  const writeText = vi.fn().mockReturnValueOnce(pending).mockResolvedValueOnce(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  const onCopy = vi.fn();
+  const { rerender } = render(<CopyButton aria-label="Copy" value="first" onCopy={onCopy} />);
+  const button = screen.getByRole("button", { name: "Copy" });
+  fireEvent.click(button);
+
+  rerender(<CopyButton aria-label="Copy" value="second" onCopy={onCopy} />);
+  await act(async () => resolveCopy());
+  expect(onCopy).not.toHaveBeenCalled();
+  expect(button.querySelector(".lucide-check")).toBeNull();
+
+  fireEvent.click(button);
+  await waitFor(() => expect(onCopy).toHaveBeenCalledTimes(1));
+  expect(writeText).toHaveBeenNthCalledWith(2, "second");
+});
