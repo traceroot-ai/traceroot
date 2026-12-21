@@ -145,8 +145,9 @@ export class DockerExecutor implements Executor {
 
       child.on("close", (code) => {
         clearTimeout(timeoutHandle);
-        stdout += stdoutDecoder.end();
-        stderr += stderrDecoder.end();
+        // The flush can add a character, so apply the limit once more.
+        stdout = (stdout + stdoutDecoder.end()).slice(0, MAX_BYTES);
+        stderr = (stderr + stderrDecoder.end()).slice(0, MAX_BYTES);
         if (timedOut) {
           resolve({ stdout, stderr: `Command timed out after ${timeoutMs / 1000}s`, code: 1 });
           return;

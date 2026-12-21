@@ -137,6 +137,20 @@ describe("DockerExecutor.exec output decoding", () => {
       expect(result[stream]).toBe("ok \ufffd");
     },
   );
+
+  it.each(["stdout", "stderr"] as const)(
+    "keeps %s within the output limit when it ends in a cut-off character",
+    async (stream) => {
+      const executor = await readyExecutor();
+      const limit = 10 * 1024 * 1024;
+      // The output fills the limit exactly, then ends on the first byte of a character.
+      stubSpawnChunks(stream, [Buffer.alloc(limit, "a"), Buffer.from("價").subarray(0, 1)]);
+
+      const result = await executor.exec("cat big.txt");
+
+      expect(result[stream].length).toBe(limit);
+    },
+  );
 });
 
 describe("DockerExecutor.cloneRepo", () => {
