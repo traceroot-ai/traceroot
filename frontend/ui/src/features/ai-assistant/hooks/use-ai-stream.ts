@@ -308,9 +308,9 @@ export function useAIStream(options?: UseAIStreamOptions) {
       // mutate the live run's state via shared refs.
       let currentTextId: string | null = null;
       let lastFrozenId: string | null = null;
-      // The bubble the last message_end's usage went on; the run's usage frame
-      // replaces those per-call numbers with the turn's.
-      let usageBubbleId: string | null = null;
+      // Every assistant bubble this run opened. A reload shows the turn's usage
+      // on the last of them only.
+      const runBubbleIds = new Set<string>();
 
       const userMsg: AIMessage = {
         id: generateId(),
@@ -328,6 +328,7 @@ export function useAIStream(options?: UseAIStreamOptions) {
       const openTextBubble = (): string => {
         const id = generateId();
         currentTextId = id;
+        runBubbleIds.add(id);
         safeUpdate((prev) => [
           ...prev,
           {
@@ -372,6 +373,9 @@ export function useAIStream(options?: UseAIStreamOptions) {
           ),
         );
         currentTextId = null;
+        // The error bubble is the run's last, the one a reload puts the turn's
+        // usage and trace link on (a failed row is never folded into another).
+        lastFrozenId = targetId;
       };
 
       try {
@@ -458,9 +462,10 @@ export function useAIStream(options?: UseAIStreamOptions) {
 
                 if (eventName === "usage") {
                   // {inputTokens, outputTokens, cost, totalTokens?}: the turn as
-                  // persisted, which a reload shows. Its cost is priced even when
-                  // every call streamed 0 (models with a long-context tier).
-                  const targetId = usageBubbleId;
+                  // stored. Its cost is priced even when every call streamed 0
+                  // (models with a long-context tier). A reload shows it on the
+                  // run's last bubble only, so earlier bubbles' per-call numbers go.
+                  const targetId = currentTextId ?? lastFrozenId;
                   if (targetId) {
                     safeUpdate((prev) =>
                       prev.map((m) =>
@@ -474,7 +479,15 @@ export function useAIStream(options?: UseAIStreamOptions) {
                                 ? { totalTokens: eventData.totalTokens }
                                 : {}),
                             }
-                          : m,
+                          : runBubbleIds.has(m.id)
+                            ? {
+                                ...m,
+                                inputTokens: undefined,
+                                outputTokens: undefined,
+                                totalTokens: undefined,
+                                costUsd: undefined,
+                              }
+                            : m,
                       ),
                     );
                   }
@@ -518,7 +531,6 @@ export function useAIStream(options?: UseAIStreamOptions) {
 
                   if (msg?.usage) {
                     const lastId = currentTextId ?? lastFrozenId;
-                    usageBubbleId = lastId;
                     if (lastId) {
                       safeUpdate((prev) =>
                         prev.map((m) =>

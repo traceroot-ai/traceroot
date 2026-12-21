@@ -491,10 +491,16 @@ describe("the turn's usage frame", () => {
     vi.unstubAllGlobals();
   });
 
-  // A model with a long-context tier: every call streams a cost of 0.
-  const callEnd = (input: number, output: number, totalTokens: number) => ({
+  // The streamed cost defaults to 0, as for a model with a long-context tier.
+  const usage = (input: number, output: number, cost = 0) => ({
+    input,
+    output,
+    totalTokens: input + output,
+    cost: { total: cost },
+  });
+  const callEnd = (input: number, output: number, totalTokens: number, cost = 0) => ({
     type: "message_end",
-    message: { usage: { input, output, totalTokens, cost: { total: 0 } } },
+    message: { usage: { ...usage(input, output, cost), totalTokens } },
   });
 
   const runTurn = async (emit: (sse: ReturnType<typeof createSSE>) => void) => {
@@ -530,24 +536,59 @@ describe("the turn's usage frame", () => {
     });
   });
 
-  it("replaces the last call's numbers with the turn's, on the bubble they were on", async () => {
+  it("shows a multi-call turn's usage once, on its last bubble, as a reload does", async () => {
     const replies = await runTurn((sse) => {
       sse.emit(textDelta("looking"));
-      sse.emit(callEnd(1_000, 50, 1_050));
+      sse.emit(callEnd(1_000, 50, 1_050, 0.004));
       sse.emit({ type: "tool_execution_start", toolCallId: "tc1", toolName: "search", args: {} });
       sse.emit({ type: "tool_execution_end", toolCallId: "tc1", result: {}, isError: false });
       sse.emit(textDelta("found it"));
-      sse.emit(callEnd(1_100, 70, 2_220));
+      sse.emit(callEnd(1_100, 70, 2_220, 0.005));
       sse.emitNamed("usage", {
         inputTokens: 2_100,
         outputTokens: 120,
-        cost: 0.02,
+        cost: 0.009,
         totalTokens: 2_220,
       });
     });
     expect(replies.map((m) => m.content)).toEqual(["looking", "found it"]);
-    expect(replies[1]).toMatchObject({ inputTokens: 2_100, outputTokens: 120, costUsd: 0.02 });
-    expect(replies[0]).toMatchObject({ inputTokens: 1_000, outputTokens: 50, costUsd: 0 });
+    expect(replies[1]).toMatchObject({ inputTokens: 2_100, outputTokens: 120, costUsd: 0.009 });
+    // The first call's numbers are inside the turn's; keeping them would count it twice.
+    expect(replies[0].inputTokens).toBeUndefined();
+    expect(replies[0].costUsd).toBeUndefined();
+  });
+
+  it("puts a failed call's turn usage on the error bubble", async () => {
+    const [reply] = await runTurn((sse) => {
+      sse.emit(textDelta("partial"));
+      sse.emit({
+        type: "message_end",
+        message: { stopReason: "error", errorMessage: "overloaded", usage: usage(500, 20) },
+      });
+      sse.emitNamed("usage", { inputTokens: 500, outputTokens: 20, cost: 0.0012 });
+      sse.emitNamed("done", {});
+    });
+    expect(reply.content).toBe("partial\n\nError: overloaded");
+    expect(reply).toMatchObject({ inputTokens: 500, outputTokens: 20, costUsd: 0.0012 });
+  });
+
+  it("after a tool, puts a failed turn's usage and trace on the error bubble, not the earlier one", async () => {
+    const replies = await runTurn((sse) => {
+      sse.emit(textDelta("looking"));
+      sse.emit(callEnd(1_000, 30, 1_030));
+      sse.emit({ type: "tool_execution_start", toolCallId: "tc1", toolName: "search", args: {} });
+      sse.emit({ type: "tool_execution_end", toolCallId: "tc1", result: {}, isError: false });
+      sse.emit({
+        type: "message_end",
+        message: { stopReason: "error", errorMessage: "overloaded", usage: usage(1_100, 20) },
+      });
+      sse.emitNamed("trace", { status: "available", traceId: "t-err" });
+      sse.emitNamed("usage", { inputTokens: 2_100, outputTokens: 50, cost: 0.002 });
+    });
+    expect(replies.map((m) => m.content)).toEqual(["looking", "Error: overloaded"]);
+    expect(replies[1]).toMatchObject({ costUsd: 0.002, inputTokens: 2_100, traceId: "t-err" });
+    expect(replies[0].costUsd).toBeUndefined();
+    expect(replies[0].traceId).toBeUndefined();
   });
 
   it("leaves the reply's numbers alone when no usage frame arrives", async () => {
