@@ -28,7 +28,13 @@ import {
   requireInternalSecret,
 } from "./internal-auth.js";
 import { pendingDecisions, SESSION_DELETED_SKIP_REASON } from "./pending-decisions.js";
-import { claimRun, releaseRun, runAgentStream, waitForRunToSettle } from "./run-stream.js";
+import {
+  claimRun,
+  releaseRun,
+  runAgentStream,
+  stopRunOnDisconnect,
+  waitForRunToSettle,
+} from "./run-stream.js";
 import {
   isAgentTraceEnabled,
   turnTraceId,
@@ -403,9 +409,13 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
     // Held for the whole turn: a tool loop can outlast the idle TTL, and without
     // this the sweeper would tear the sandbox down mid-request.
     const releaseSandbox = sessionExecutors.retain(sessionId);
+    // The worker gives up on an RCA at its time limit and retries it in a new
+    // session; nobody else reads this turn, so it stops instead of running on.
+    const runStream =
+      attribution.turnKind === "rca_execution" ? stopRunOnDisconnect(stream, agent) : stream;
     // .finally, not a trailing call: an aborted or failed turn must give the
     // sandbox back too, or that session is never swept again.
-    await runAgentStream(stream, {
+    await runAgentStream(runStream, {
       agent,
       message: body.message,
       sessionId,
