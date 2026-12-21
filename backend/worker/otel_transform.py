@@ -1110,6 +1110,21 @@ def transform_otel_to_clickhouse(
                             "anthropic.usage.cache_creation.ephemeral_1h_input_tokens",
                         ],
                     )
+                    if api_cache_write_1h_tokens is None:
+                        # pydantic-ai on Claude splits the 1-hour write between the
+                        # request and its compaction iterations, and its cache-write
+                        # total counts both (usage_to_extract in
+                        # pydantic_ai/models/anthropic/_response.py), so sum the parts.
+                        one_hour_parts = [
+                            int_or_zero(span_attrs.get(key))
+                            for key in (
+                                "gen_ai.usage.details.ephemeral_1h_input_tokens",
+                                "gen_ai.usage.details.compaction_ephemeral_1h_input_tokens",
+                            )
+                            if _usable_token_value(span_attrs.get(key))
+                        ]
+                        if one_hour_parts:
+                            api_cache_write_1h_tokens = sum(one_hour_parts)
                     # Reasoning tokens (o-series / GPT-5): a SUBSET of output
                     # tokens, already priced at the output rate, so this is
                     # display-only and must NOT feed the cost buckets.
