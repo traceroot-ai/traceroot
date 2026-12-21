@@ -61,14 +61,67 @@ The run also exposes counts (`case_count`, `errored`, `not_scored`), the `candid
 
 ## Upload later
 
-Save a run and upload it afterwards, for when the run happens somewhere without credentials.
+`upload()` sends the saved results and scores. It expects a dataset already published in the destination project. With a new, local-only dataset, registration fails with `404 Dataset not found`. If the run has no version ID, the server uses the dataset's current version at upload time, which may have changed.
+
+To run offline against a fixed version, first [publish or choose a dataset version](/evals/datasets) while connected to the project with an API key. Replace `VERSION_ID` with its ID and save a copy for the offline machine. Use the same SDK for all three steps.
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    from traceroot import pull_dataset_version
+
+    pull_dataset_version("VERSION_ID").save("weather.jsonl")
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript
+    import { pullDatasetVersion } from "@traceroot-ai/traceroot";
+
+    const weather = await pullDatasetVersion("VERSION_ID");
+    weather.save("weather.jsonl");
+    ```
+  </Tab>
+</Tabs>
+
+On the offline machine, run the saved cases unchanged in local mode. This example uses the task and scorer from [Running Evals](/evals/running-evals).
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    from traceroot import Dataset, evaluate
+
+    result = evaluate(
+        name="weather",
+        dataset=Dataset.load("weather.jsonl"),
+        task=task,
+        scorers=[reports_temp],
+        local=True,
+    )
+    result.save("run.json")
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript
+    import { Dataset, evaluate } from "@traceroot-ai/traceroot";
+
+    const result = await evaluate({
+      name: "weather",
+      dataset: Dataset.load("weather.jsonl"),
+      task,
+      scorers: [reportsTemp],
+      local: true,
+    });
+    result.save("run.json");
+    ```
+  </Tab>
+</Tabs>
+
+Back online, set `TRACEROOT_API_KEY` to an Ingest key for the same project and load the saved run.
 
 <Tabs>
   <Tab title="Python">
     ```python
     from traceroot import EvalRunResult
-
-    result.save("run.json")
 
     later = EvalRunResult.load("run.json")
     later.upload()
@@ -77,8 +130,6 @@ Save a run and upload it afterwards, for when the run happens somewhere without 
   <Tab title="TypeScript">
     ```typescript
     import { EvalRunResult } from "@traceroot-ai/traceroot";
-
-    result.save("run.json");
 
     const later = EvalRunResult.load("run.json");
     await later.upload();
