@@ -203,6 +203,16 @@ class TestGetSpanKind:
     def test_chain_maps_to_span(self):
         assert get_span_kind({"openinference.span.kind": "CHAIN"}, None) == "SPAN"
 
+    @pytest.mark.parametrize("kind", ["RETRIEVER", "RERANKER", "GUARDRAIL", "EVALUATOR", "PROMPT"])
+    def test_declared_non_llm_kind_wins_over_model_presence(self, kind):
+        # The sender said what the span is; a model name on it must not turn it into a model call.
+        attrs = {"openinference.span.kind": kind, "llm.model_name": "gpt-4o"}
+        assert get_span_kind(attrs, None) == "SPAN"
+
+    def test_unknown_openinference_kind_still_infers_from_model(self):
+        attrs = {"openinference.span.kind": "UNKNOWN", "llm.model_name": "gpt-4o"}
+        assert get_span_kind(attrs, None) == "LLM"
+
     def test_infer_from_gen_ai_system(self):
         assert get_span_kind({"gen_ai.system": "openai"}, None) == "LLM"
 
@@ -1351,6 +1361,15 @@ class TestGetSpanKindGenAI:
 
     def test_gen_ai_operation_name_invoke_agent_is_agent(self):
         assert get_span_kind({"gen_ai.operation.name": "invoke_agent"}, None) == "AGENT"
+
+    @pytest.mark.parametrize("operation", ["create_agent", "retrieval"])
+    def test_non_inference_operation_wins_over_model_presence(self, operation):
+        attrs = {
+            "gen_ai.operation.name": operation,
+            "gen_ai.system": "openai",
+            "gen_ai.request.model": "gpt-4o",
+        }
+        assert get_span_kind(attrs, None) == "SPAN"
 
     def test_mcp_method_name_tools_call_is_tool(self):
         assert get_span_kind({"mcp.method.name": "tools/call"}, None) == "TOOL"
