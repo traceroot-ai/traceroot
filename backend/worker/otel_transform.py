@@ -589,9 +589,11 @@ def nanos_to_datetime(nanos: int | str | None) -> datetime | None:
         if not nanos:
             return None
         nanos = int(nanos)
-    # Convert nanos to seconds (float to preserve precision)
-    seconds = nanos / 1_000_000_000
-    return datetime.fromtimestamp(seconds, tz=UTC).replace(tzinfo=None)
+    # Round down to datetime precision so a span cannot move into the next time bucket.
+    seconds, remainder = divmod(nanos, 1_000_000_000)
+    return datetime.fromtimestamp(seconds, tz=UTC).replace(
+        microsecond=int(remainder // 1_000), tzinfo=None
+    )
 
 
 def extract_attribute_value(attr_value: dict) -> Any:
