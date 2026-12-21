@@ -261,6 +261,7 @@ def span_cost_details(
     output_tokens: int | None,
     usage_details: dict[str, int],
     cost: float | None,
+    *,
     price_host: str | None = None,
 ) -> dict[str, float]:
     """Per-category dollar breakdown for a stored span.
@@ -1159,7 +1160,12 @@ class TraceReaderService:
                     "total_tokens": int(row[13]) if row[13] is not None else None,
                     "usage_details": usage_details,
                     "cost_details": span_cost_details(
-                        row[9], input_tokens, output_tokens, usage_details, cost, row[20]
+                        row[9],
+                        input_tokens,
+                        output_tokens,
+                        usage_details,
+                        cost,
+                        price_host=row[20],
                     ),
                     # Already reduced to the span-path subset by the query.
                     "metadata": row[15],
