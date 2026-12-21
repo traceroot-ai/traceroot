@@ -59,6 +59,8 @@ EXPECTED_SPANS_COLUMNS = {
     "git_source_line",
     "git_source_function",
     "error_type",
+    "cache_read_tokens",
+    "cache_write_tokens",
 }
 
 EXPECTED_TRACES_COLUMNS = {
@@ -141,6 +143,8 @@ def test_column_types_match_clickhouse_contract():
     assert spans_types["git_source_line"] == "Nullable(Int32)"
     # The physical type, projected without a CAST, so the contract says what the view surfaces.
     assert spans_types["error_type"] == "LowCardinality(String)"
+    assert spans_types["cache_read_tokens"] == "Nullable(Int64)"
+    assert spans_types["cache_write_tokens"] == "Nullable(Int64)"
 
     traces_types = {c.name: c.type for c in PUBLIC_TABLES["traces"].columns}
     assert traces_types["trace_id"] == "String"
@@ -151,9 +155,11 @@ def test_column_types_match_clickhouse_contract():
 def test_error_type_is_appended_after_the_existing_spans_columns():
     # SELECT * expands in contract order, so a column added later goes last: placing it
     # mid-list would shift every column after it for a caller reading by position.
-    assert [c.name for c in PUBLIC_TABLES["spans"].columns][-2:] == [
+    assert [c.name for c in PUBLIC_TABLES["spans"].columns][-4:] == [
         "git_source_function",
         "error_type",
+        "cache_read_tokens",
+        "cache_write_tokens",
     ]
 
 
