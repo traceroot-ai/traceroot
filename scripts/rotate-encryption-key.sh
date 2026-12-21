@@ -12,7 +12,12 @@ umask 077
 ROOT=$(pwd -P)
 ENV_FILE="$ROOT/.env"
 ENV_VALUE="$(cd "$(dirname "$0")" && pwd -P)/env-value.sh"
-COMPOSE="${ROTATE_COMPOSE:-docker compose -f docker-compose.prod.yml}"
+case "${ROTATE_INSTALL:-source}" in
+    source) file=docker-compose.prod.yml ;;
+    image) file=docker-compose.selfhost.yml ;;
+    *) echo "Unknown rotation install type" >&2; exit 1 ;;
+esac
+COMPOSE="${ROTATE_COMPOSE:-docker compose -f $file}"
 ENV_SECRETS="${ROTATE_ENV_SECRETS:-${MAKE:-make} --no-print-directory env-secrets-unlocked}"
 
 die() {
@@ -89,13 +94,17 @@ fi
 
 # Stop what reads the key while it changes. Stopping a service that is not running
 # succeeds, so a failure here means something may still be using the old key: abort.
-if ! compose stop web worker agent detector billing >/dev/null 2>&1; then
-	die "could not stop web, worker, agent, detector and billing, so the key was not changed. Stop them and run again."
+if [ "$file" = docker-compose.selfhost.yml ]; then
+	compose --profile agent stop web worker agent detector >/dev/null 2>&1 ||
+		die "could not stop key consumers, so the key was not changed."
+	set -- --profile rotate run --rm rotate-encryption-key
+else
+	compose stop web worker agent detector billing >/dev/null 2>&1 ||
+		die "could not stop web, worker, agent, detector and billing, so the key was not changed. Stop them and run again."
+	set -- --profile rotate run --rm --build rotate-encryption-key
 fi
 
-# The keys travel in this process's environment, never on a command line.
-OLD_ENCRYPTION_KEY="$current" NEW_ENCRYPTION_KEY="$new" \
-	compose --profile rotate run --rm --build rotate-encryption-key
+OLD_ENCRYPTION_KEY="$current" NEW_ENCRYPTION_KEY="$new" compose "$@"
 DB_UPDATED=1
 
 tmpdir=$(mktemp -d "$ROOT/.env.tmp.XXXXXX")

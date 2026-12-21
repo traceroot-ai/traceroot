@@ -581,3 +581,15 @@ def test_a_start_is_allowed_when_compose_reads_the_env_file_this_manages(rotatio
     result = _with_lock(work, "true", extra_env={"COMPOSE_ENV_FILES": ".env"})
 
     assert result.returncode == 0, result.stderr
+
+
+def test_image_rotation_stops_profiled_agent_without_billing_or_build(rotation):
+    work, log, _, run = rotation
+    (work / ".env").write_text(f"ENCRYPTION_KEY={_OLD_KEY}\n")
+    result = run(extra_env={"ROTATE_INSTALL": "image"})
+    assert result.returncode == 0, result.stderr
+    calls = log.read_text()
+    assert "--profile agent stop web worker agent detector" in calls
+    assert "billing" not in calls
+    assert "--build" not in calls
+    assert "docker-compose.selfhost.yml" in calls
