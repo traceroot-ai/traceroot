@@ -5,9 +5,8 @@ expressions; every user value binds as a ClickHouse parameter. User strings
 never appear in SQL text, so injection is structurally impossible.
 """
 
-import math
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from db.clickhouse import get_clickhouse_client
@@ -153,9 +152,13 @@ def is_series(spec: WidgetSpec) -> bool:
 
 
 def _bucket_count(granule_seconds: int, start_time: datetime, end_time: datetime) -> int:
-    window_seconds = (end_time - start_time).total_seconds()
-    # +1: misaligned windows straddle one extra bucket (half-open [start, end) over toStartOfX boundaries).
-    return math.ceil(window_seconds / granule_seconds) + 1
+    # Match the UTC grid used by WITH FILL. Count the end bucket only when
+    # the half-open window extends past its boundary.
+    epoch = datetime(1970, 1, 1)
+    step = timedelta(seconds=granule_seconds)
+    first = (to_utc_naive(start_time) - epoch) // step
+    last = (to_utc_naive(end_time) - epoch - timedelta(microseconds=1)) // step
+    return last - first + 1
 
 
 def series_row_bound(
@@ -177,6 +180,16 @@ def series_row_bound(
     groups = MAX_GROUPS + 1 if spec.breakdown is not None else 1
     _, _, granule_seconds = _time_bucket(start_time, end_time, bucket_seconds)
     return _bucket_count(granule_seconds, start_time, end_time) * groups
+
+
+def _window_bound(value: datetime) -> datetime:
+    """Bind a normalized UTC bound to the first stored millisecond at or after it."""
+    # Both >= start and < end need the ceiling when the requested instant falls
+    # between two DateTime64(3) ticks. Naive stamps would be read as local time.
+    try:
+        return value.replace(tzinfo=UTC) + timedelta(microseconds=-value.microsecond % 1000)
+    except OverflowError as e:
+        raise WidgetSpecError("time_range", "Window bound is out of range") from e
 
 
 def compile_widget_query(
@@ -244,8 +257,10 @@ def compile_widget_query(
     view = REGISTRY[spec.view]
     params: dict[str, Any] = {
         "project_id": project_id,
-        "start_time": start_time,
-        "end_time": end_time,
+        # clickhouse-connect strips _64 from the parameter name and preserves
+        # fractional seconds. Plain datetime parameters lose the entire fraction.
+        "start_time_64": _window_bound(start_time),
+        "end_time_64": _window_bound(end_time),
     }
 
     # --- filters ---

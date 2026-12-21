@@ -6,6 +6,7 @@ from typing import get_args
 from unittest.mock import MagicMock
 
 import pytest
+from clickhouse_connect.driver.binding import bind_query
 from fastapi.encoders import jsonable_encoder
 from pydantic import ValidationError
 
@@ -149,7 +150,21 @@ def test_compile_timeseries_adds_bucket():
     sql, params = compile_(make_spec(display={"type": "line"}))
     # 7-day range → day buckets in UTC
     assert "toStartOfDay(event_time, 'UTC')" in sql
-    assert params["start_time"] == START
+    assert params["start_time_64"] == START.replace(tzinfo=UTC)
+
+
+def test_widget_window_binds_subsecond_utc_bounds():
+    """Check the driver's actual wire values, including a boundary between stored ticks."""
+    spec = WidgetSpec.model_validate(make_spec())
+    sql, params = compile_widget_query(
+        spec,
+        project_id="p",
+        start_time=datetime.fromisoformat("2026-06-01T02:00:00.200001+02:00"),
+        end_time=datetime(2026, 6, 1, microsecond=300000),
+    )
+    _, wire = bind_query(sql, params, UTC)
+    assert wire["param_start_time"] == "2026-06-01 00:00:00.201000"
+    assert wire["param_end_time"] == "2026-06-01 00:00:00.300000"
 
 
 def test_compile_hour_bucket_for_short_range():
@@ -182,8 +197,9 @@ def test_metric_tiles_exclude_evaluation_traces(spec):
     # Both halves of the excluded set, bounded by the tile's own window parameters.
     assert re.search(r"FROM traces WHERE project_id = \{project_id:String\} AND is_evaluation", sql)
     assert re.search(r"FROM spans WHERE project_id = \{project_id:String\} AND span_kind IN", sql)
+    _, wire = bind_query(sql, params, UTC)
     for name in set(re.findall(r"\{(\w+):", sql)):
-        assert name in params, f"placeholder {name} is unbound"
+        assert f"param_{name}" in wire, f"placeholder {name} is unbound"
 
 
 def test_compile_histogram():
@@ -378,9 +394,8 @@ def test_mixed_timezone_awareness_normalized():
         end_time=datetime(2026, 6, 8),
     )
     assert "WITH FILL" in sql
-    # Params are handed to ClickHouse tz-naive, matching every other endpoint.
-    assert params["start_time"].tzinfo is None
-    assert params["end_time"].tzinfo is None
+    assert params["start_time_64"].tzinfo is UTC
+    assert params["end_time_64"].tzinfo is UTC
 
 
 def test_pie_and_bar_require_breakdown():
