@@ -3,11 +3,10 @@
 Each span runs through the real ingest transform with the worker's price cache built
 from the real standard-model-prices.json, the way the TS sync writes it (see
 tests/fixtures/price_catalog.py). No price lookup is mocked. The stored record then
-goes through the trace reader's cost breakdown, with the host the reader extracts from
-the stored metadata.
+goes through the trace reader's cost breakdown, which has only the stored model, tokens
+and cost to find the row by.
 """
 
-import json
 from unittest.mock import patch
 
 import pytest
@@ -17,7 +16,6 @@ from tests.fixtures.otel_payloads import make_attr, make_otel_payload, make_span
 from tests.fixtures.price_catalog import catalog_cache
 from worker.otel_transform import transform_otel_to_clickhouse
 
-PRICE_HOST_KEY = "traceroot.price_host"
 GPT_OSS_120B = "openai/gpt-oss-120b"
 # Issue #3317's call: 312 prompt tokens and 35 completion tokens.
 PROMPT, COMPLETION = 312, 35
@@ -132,24 +130,14 @@ def ingest(scope, attrs, span_id="bb" * 8):
     return record
 
 
-def metadata(record):
-    raw = record.get("metadata")
-    try:
-        parsed = json.loads(raw) if raw else {}
-    except ValueError:
-        return {}
-    return parsed if isinstance(parsed, dict) else {}
-
-
 def breakdown(record):
-    """The trace reader's breakdown, with the host it reads back from the metadata."""
+    """The trace reader's cost breakdown of a stored record."""
     return span_cost_details(
         record["model_name"],
         record["input_tokens"],
         record["output_tokens"],
         record["usage_details"],
         record.get("cost"),
-        price_host=metadata(record).get(PRICE_HOST_KEY) or None,
     )
 
 
@@ -159,11 +147,12 @@ def test_a_groq_span_is_priced_at_groqs_rates(emitter):
 
     assert record["input_tokens"] == PROMPT
     assert record["cost"] == pytest.approx(COST_120B, rel=1e-9)
-    assert metadata(record)[PRICE_HOST_KEY] == "groq"
 
 
 @pytest.mark.parametrize("emitter", list(GROQ_SPANS))
 def test_the_breakdown_of_a_groq_span_adds_up_on_groqs_rates(emitter):
+    # The stored span doesn't say Groq served it: the reader finds Groq's row after
+    # the model's own rows find nothing.
     details = breakdown(ingest(*GROQ_SPANS[emitter]))
 
     assert details["input_uncached_cost"] == pytest.approx(312 * 0.33e-6)
@@ -198,7 +187,6 @@ def test_the_same_model_id_from_another_host_stays_unpriced(host):
 
     assert record["input_tokens"] == PROMPT
     assert record.get("cost") is None
-    assert PRICE_HOST_KEY not in metadata(record)
 
 
 @pytest.mark.parametrize("tier", ["on_demand", "flex", "performance"])
@@ -227,7 +215,7 @@ def test_a_regional_bedrock_id_keeps_its_premium_on_a_span_naming_groq():
     # claude-sonnet-5-5 is $2 / $10 per 1M, times the 1.1 regional premium.
     assert plain["cost"] == pytest.approx((1000 * 2 + 100 * 10) * 1.1 / 1e6, rel=1e-9)
     assert named_groq["cost"] == plain["cost"]
-    assert PRICE_HOST_KEY not in metadata(named_groq)
+    assert sum(breakdown(named_groq).values()) == pytest.approx(plain["cost"], rel=1e-9)
 
 
 def test_a_groq_prefixed_model_id_is_priced_by_its_name():
@@ -236,36 +224,6 @@ def test_a_groq_prefixed_model_id_is_priced_by_its_name():
 
     assert record["cost"] == pytest.approx(COST_120B, rel=1e-9)
     assert sum(breakdown(record).values()) == pytest.approx(COST_120B, rel=1e-9)
-
-
-def test_a_span_cannot_claim_groqs_rates_by_sending_the_note():
-    scope, attrs = OTHER_HOSTS["openrouter"]
-    as_attribute = ingest(scope, {**attrs, PRICE_HOST_KEY: "groq"})
-    in_metadata = ingest(
-        scope, {**attrs, "traceroot.span.metadata": json.dumps({PRICE_HOST_KEY: "groq"})}
-    )
-
-    for record in (as_attribute, in_metadata):
-        assert record.get("cost") is None
-        assert PRICE_HOST_KEY not in metadata(record)
-
-
-def test_free_text_metadata_cannot_carry_the_note_but_the_breakdown_is_still_found():
-    scope, attrs = GROQ_SPANS["openinference"]
-    record = ingest(scope, {**attrs, "traceroot.span.metadata": "nightly eval run"})
-
-    assert record["metadata"] == "nightly eval run"
-    assert record["cost"] == pytest.approx(COST_120B, rel=1e-9)
-    details = breakdown(record)
-    assert details["output_cost"] == pytest.approx(35 * 0.71e-6)
-    assert sum(details.values()) == pytest.approx(COST_120B, rel=1e-9)
-
-
-def test_json_metadata_keeps_the_senders_keys_next_to_the_note():
-    scope, attrs = GROQ_SPANS["ai sdk 7"]
-    record = ingest(scope, {**attrs, "traceroot.span.metadata": json.dumps({"team": "search"})})
-
-    assert metadata(record) == {"team": "search", PRICE_HOST_KEY: "groq"}
 
 
 def test_a_reported_cost_on_another_hosts_span_gets_no_groq_breakdown():

@@ -35,9 +35,6 @@ _REGIONAL_PROFILE = re.compile(
 # only when the span names that host. The same model ID from any other host never
 # reaches it.
 PRICE_HOSTS = ("groq",)
-# Span metadata key where ingest records the host whose row priced the span. The
-# trace reader prices the cost breakdown from the same row.
-PRICE_HOST_METADATA_KEY = "traceroot.price_host"
 
 # ---------------------------------------------------------------------------
 # In-memory cache (populated on first call)

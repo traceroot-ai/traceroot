@@ -1,8 +1,9 @@
-"""Live check that the trace reader reads the price host out of span metadata (#3317).
+"""Live check of the trace reader's cost breakdown for host-priced spans (#3317).
 
-get_trace extracts traceroot.price_host from each span's metadata blob in ClickHouse, so
-the cost breakdown of a Groq gpt-oss span is priced from Groq's row, as its stored cost
-was. Runs the reader's own SQL against the migrations as written, with the real catalog.
+A Groq gpt-oss span is stored with Groq's cost, and nothing stored says Groq served it.
+get_trace finds Groq's row anyway: the model's own rows first, then each host's, keeping
+the one that adds up to the stored cost. Runs the reader's own SQL against the
+migrations as written, with the real catalog.
 """
 
 from __future__ import annotations
@@ -22,19 +23,14 @@ from .conftest import T0, _insert, _span, _trace
 
 pytestmark = pytest.mark.integration
 
-PROJECT = "proj_price_host"
-TRACE = "price-host-t0"
+PROJECT = "proj_host_rows"
+TRACE = "host-rows-t0"
 # 1M input and 1M output tokens: Groq bills $0.33 + $0.71 for gpt-oss-120b.
 M = 1_000_000
 GROQ_COST = "1.04"
 SPANS = {
     # span id: (model, stored metadata, stored cost)
-    "groq-note": (
-        "openai/gpt-oss-120b",
-        json.dumps({"llm.provider": "groq", "traceroot.price_host": "groq"}),
-        GROQ_COST,
-    ),
-    # Free-text metadata is stored as sent and cannot carry the note.
+    "groq": ("openai/gpt-oss-120b", json.dumps({"llm.provider": "groq"}), GROQ_COST),
     "groq-free-text": ("openai/gpt-oss-120b", "nightly eval run", GROQ_COST),
     # The same model from OpenRouter with a cost its caller reported: no row adds up.
     "openrouter-reported": (
@@ -44,6 +40,12 @@ SPANS = {
     ),
     # A model priced by its own row, untouched by the host rows: $2 + $10.
     "sonnet": ("claude-sonnet-5-5", json.dumps({"team": "search"}), "12"),
+    # Metadata naming a host, in a string only ClickHouse parses as JSON, changes nothing.
+    "sonnet-host-key": (
+        "claude-sonnet-5-5",
+        '\ufeff{"traceroot.price_host": "groq"}',
+        "12",
+    ),
 }
 
 
@@ -77,7 +79,7 @@ def spans(gateway):
     return {span["span_id"]: span for span in trace["spans"]}
 
 
-@pytest.mark.parametrize("span_id", ["groq-note", "groq-free-text"])
+@pytest.mark.parametrize("span_id", ["groq", "groq-free-text"])
 def test_a_groq_spans_breakdown_uses_groqs_rates(spans, span_id):
     details = spans[span_id]["cost_details"]
 
@@ -91,13 +93,13 @@ def test_a_reported_cost_on_another_hosts_span_has_no_breakdown(spans):
     assert spans["openrouter-reported"]["cost_details"] == {}
 
 
-def test_a_model_priced_by_its_own_row_is_unchanged(spans):
-    details = spans["sonnet"]["cost_details"]
+@pytest.mark.parametrize("span_id", ["sonnet", "sonnet-host-key"])
+def test_a_model_priced_by_its_own_row_is_unchanged(spans, span_id):
+    details = spans[span_id]["cost_details"]
 
     assert details["input_uncached_cost"] == pytest.approx(2.0)
     assert details["output_cost"] == pytest.approx(10.0)
 
 
 def test_the_skeleton_still_carries_only_the_span_path_metadata(spans):
-    # The host is read for pricing only; the skeleton's metadata stays the path subset.
     assert all(span["metadata"] is None for span in spans.values())

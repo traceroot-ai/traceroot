@@ -16,12 +16,7 @@ from shared.span_attributes import (
     SPAN_TREE_ATTRIBUTES,
 )
 from worker.tokens.buckets import TokenBuckets, reconcile_cache_write_1h
-from worker.tokens.pricing import (
-    PRICE_HOST_METADATA_KEY,
-    PRICE_HOSTS,
-    cost_breakdown_from_buckets,
-    get_model_price,
-)
+from worker.tokens.pricing import PRICE_HOSTS, cost_breakdown_from_buckets, get_model_price
 
 # Lookback for the trace-detail spans query lower bound:
 # span_start_time >= trace_start_time - this value.
@@ -261,19 +256,16 @@ def span_cost_details(
     output_tokens: int | None,
     usage_details: dict[str, int],
     cost: float | None,
-    *,
-    price_host: str | None = None,
 ) -> dict[str, float]:
     """Per-category dollar breakdown for a stored span.
 
     Rebuilds the disjoint token buckets from the stored GROSS input_tokens and the
     cache counts in usage_details, then prices each bucket with the model's current
-    rates: the host's own row when ingest recorded one in the span's metadata. With
-    none recorded, the model's own rows are tried first and then each host's: a span
-    whose own metadata is not a JSON object cannot carry the host. Display-only:
-    returned only when the values sum to the span's stored `cost`, so a
-    caller-reported cost or a since-changed rate yields {}. Returns {} when the model
-    has no known prices or the span has no cost.
+    rates: the model's own rows first, then each host's own row (PRICE_HOSTS), as the
+    stored span doesn't say which host served it. Display-only: returned only when the
+    values sum to the span's stored `cost`, so a caller-reported cost or a
+    since-changed rate yields {}. Returns {} when the model has no known prices or the
+    span has no cost.
     """
     if not model_name or cost is None:
         return {}
@@ -295,7 +287,7 @@ def span_cost_details(
     )
     # A host's row prices only that host's spans, so trying it after the model's own
     # rows changes nothing for a span those rows add up for.
-    for host in (price_host,) if price_host else (None, *PRICE_HOSTS):
+    for host in (None, *PRICE_HOSTS):
         prices = get_model_price(model_name, host)
         details = cost_breakdown_from_buckets(prices, buckets) or {}
         # A span that sums several calls is stored on the short card. Try that when the
@@ -1095,8 +1087,6 @@ class TraceReaderService:
         # The subquery must project every path column the outer SELECT reads —
         # referencing them by alias means a missing projection fails loudly
         # instead of silently returning the wrong shape.
-        # The host whose own row ingest priced the span with is read from the same
-        # blob, so cost_details uses that row. It is '' for every other span.
         spans_query = f"""
             SELECT
                 span_id, trace_id, parent_span_id, name, span_kind,
@@ -1111,8 +1101,7 @@ class TraceReaderService:
                         '{SPAN_PATH}', tree_name_path
                     ))
                 ) AS metadata,
-                git_source_file, git_source_line, git_source_function, error_type,
-                price_host
+                git_source_file, git_source_line, git_source_function, error_type
             FROM (
                 SELECT
                     span_id, trace_id, parent_span_id, name, span_kind,
@@ -1121,9 +1110,7 @@ class TraceReaderService:
                     usage_details,
                     {_extract_span_path_attr(SPAN_IDS_PATH)} AS tree_ids_path,
                     {_extract_span_path_attr(SPAN_PATH)} AS tree_name_path,
-                    git_source_file, git_source_line, git_source_function, error_type,
-                    JSONExtractString(ifNull(metadata, ''), '{PRICE_HOST_METADATA_KEY}')
-                        AS price_host
+                    git_source_file, git_source_line, git_source_function, error_type
                 FROM spans
                 WHERE {spans_where_clause}
                 ORDER BY ch_update_time DESC
@@ -1160,12 +1147,7 @@ class TraceReaderService:
                     "total_tokens": int(row[13]) if row[13] is not None else None,
                     "usage_details": usage_details,
                     "cost_details": span_cost_details(
-                        row[9],
-                        input_tokens,
-                        output_tokens,
-                        usage_details,
-                        cost,
-                        price_host=row[20],
+                        row[9], input_tokens, output_tokens, usage_details, cost
                     ),
                     # Already reduced to the span-path subset by the query.
                     "metadata": row[15],

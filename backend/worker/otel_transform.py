@@ -47,7 +47,6 @@ from shared.span_attributes import (
     SPAN_PATH,
     SPAN_TREE_ATTRIBUTES,
 )
-from worker.tokens.pricing import PRICE_HOST_METADATA_KEY
 from worker.tokens.reported_usage import USAGE_FIELDS, ReportedUsage, resolve_usage
 
 logger = logging.getLogger(__name__)
@@ -245,7 +244,6 @@ _KNOWN_ATTRIBUTE_EXACT = frozenset(
         # -> cost column (OpenInference caller-reported total). Consumed on any
         # non-wrapper span, with or without a model name.
         "llm.cost.total",
-        PRICE_HOST_METADATA_KEY,  # written only by ingest (the host whose row priced it)
     }
 )
 
@@ -1051,8 +1049,8 @@ def transform_otel_to_clickhouse(
                         else None
                     )
                 )
-                # Set when the host that served the call has its own row for the model.
-                # Prices the call, and is recorded in the metadata below.
+                # Set when the host that served the call has its own row for the model,
+                # which then prices the call.
                 price_host = _price_host(span_attrs, scope_name, model_name)
                 # Agent-invocation and step spans stamp aggregate
                 # gen_ai.usage.* totals restating the SUM of their LLM
@@ -1373,15 +1371,11 @@ def transform_otel_to_clickhouse(
                     for key in (*SPAN_TREE_ATTRIBUTES, *CAPTURE_MARKER_ATTRIBUTES)
                     if span_attrs.get(key) is not None
                 }
-                ingest_notes = (
+                usage_note = (
                     {IGNORED_USAGE_METADATA_KEY: dataclasses.asdict(ignored_usage)}
                     if ignored_usage
                     else {}
                 )
-                # The read side prices the cost breakdown from the same host's row.
-                # Every other span gets no entry, so its metadata is unchanged.
-                if price_host:
-                    ingest_notes[PRICE_HOST_METADATA_KEY] = price_host
                 explicit_metadata = span_attrs.get("traceroot.span.metadata")
                 if explicit_metadata is not None:
                     parsed_explicit = explicit_metadata
@@ -1392,14 +1386,14 @@ def transform_otel_to_clickhouse(
                         except (TypeError, ValueError, RecursionError):
                             parsed_explicit = None
                     if isinstance(parsed_explicit, dict):
-                        # The notes are ingest's own: a copy the span sends is dropped.
+                        # The note is ingest's own: a copy the span sends is dropped.
                         parsed_explicit = {
                             k: v
                             for k, v in parsed_explicit.items()
-                            if k not in (IGNORED_USAGE_METADATA_KEY, PRICE_HOST_METADATA_KEY)
+                            if k != IGNORED_USAGE_METADATA_KEY
                         }
                         span_record["metadata"] = json.dumps(
-                            {**parsed_explicit, **span_path_attrs, **ingest_notes}
+                            {**parsed_explicit, **span_path_attrs, **usage_note}
                         )
                     elif isinstance(explicit_metadata, str):
                         # Not a JSON object (free-text or a scalar): store it as
@@ -1417,7 +1411,7 @@ def transform_otel_to_clickhouse(
                         for k, v in span_attrs.items()
                         if not _is_known_attribute(k) and v is not None
                     }
-                    extra_attrs.update(ingest_notes)
+                    extra_attrs.update(usage_note)
                     if extra_attrs:
                         span_record["metadata"] = json.dumps(extra_attrs)
 
