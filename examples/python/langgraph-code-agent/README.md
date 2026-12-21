@@ -37,11 +37,13 @@ curl -X POST http://localhost:9999/code \
      -d '{"query": "2 sum in python"}'
 ```
 
-If you set `CODE_AGENT_TOKEN`, include it in the authorization header.
+If you set `CODE_AGENT_TOKEN`, pass the authorization header through standard input to keep the token out of curl's command line.
 
 ```bash
 curl -X POST http://localhost:9999/code \
      -H "Content-Type: application/json" \
-     -H "Authorization: Bearer $CODE_AGENT_TOKEN" \
-     -d '{"query": "2 sum in python"}'
+     -H @- \
+     -d '{"query": "2 sum in python"}' <<EOF
+Authorization: Bearer $CODE_AGENT_TOKEN
+EOF
 ```
