@@ -250,6 +250,45 @@ describe("sendFirstLookEmail", () => {
     expect(sent[1].text.startsWith("Hi,\n")).toBe(true);
   });
 
+  it("sends the others their copy when the server rejects one address, and gives up only when nobody got it", async () => {
+    addRun("r1");
+    users.push(owner({ id: "u_two", email: "two@example.com" }));
+    mockRecipients.mockResolvedValue({
+      ...recipients,
+      emailAddresses: ["owner@example.com", "two@example.com"],
+    });
+    mockSendEmail.mockRejectedValueOnce(Object.assign(new Error("550"), { responseCode: 550 }));
+    expect(await sendFirstLookEmail("r1")).toBe("sent");
+    expect(mockSendEmail.mock.calls.map((c) => c[0].to)).toEqual([
+      ["Owner@Example.com"],
+      ["two@example.com"],
+    ]);
+    const lines = vi.mocked(console.log).mock.calls.map((c) => c.join(" "));
+    expect(lines).toContain(
+      "[First look] run=r1 email sent (findings) to 1 of 2 recipients (0 unsubscribed); 1 failed (code=550)",
+    );
+
+    addRun("r2");
+    mockSendEmail
+      .mockReset()
+      .mockRejectedValue(Object.assign(new Error("550"), { responseCode: 550 }));
+    expect(await sendFirstLookEmail("r2")).toBe("gave_up");
+  });
+
+  it("never sends a reader a second copy after a partial failure", async () => {
+    addRun("r1");
+    users.push(owner({ id: "u_two", email: "two@example.com" }));
+    mockRecipients.mockResolvedValue({
+      ...recipients,
+      emailAddresses: ["owner@example.com", "two@example.com"],
+    });
+    mockSendEmail.mockResolvedValueOnce(true).mockRejectedValueOnce(new Error("timeout"));
+    expect(await sendFirstLookEmail("r1")).toBe("sent");
+    expect(mark("r1")).toBe("sent");
+    expect(await sendFirstLookEmail("r1")).toBe("taken");
+    expect(mockSendEmail).toHaveBeenCalledTimes(2);
+  });
+
   it("sends nothing to a user who unsubscribed from product email, as the follow-ups do", async () => {
     addRun("r1");
     users.splice(0, users.length, owner({ onboarding: { unsubscribedAt: new Date() } }));
@@ -304,5 +343,108 @@ describe("sendFirstLookEmail", () => {
     expect(email.headers["List-Unsubscribe"]).toMatch(
       /^<mailto:reply@example\.test\?subject=unsubscribe>, <http:\/\/localhost:3000\/api\/email\/unsubscribe\?t=/,
     );
+  });
+
+  it("sends once when two senders race for the same run", async () => {
+    addRun("r1");
+    let release: (v: boolean) => void = () => {};
+    mockSendEmail.mockReturnValueOnce(new Promise<boolean>((r) => (release = r)));
+    const first = sendFirstLookEmail("r1");
+    const second = sendFirstLookEmail("r1");
+    expect(await second).toBe("taken");
+    release(true);
+    expect(await first).toBe("sent");
+    expect(mockSendEmail).toHaveBeenCalledTimes(1);
+    expect(mark("r1")).toBe("sent");
+    expect(await sendFirstLookEmail("r1")).toBe("taken");
+    expect(mockSendEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it("puts a run whose send threw back to pending, and the next try sends it", async () => {
+    addRun("r1");
+    mockSendEmail.mockRejectedValueOnce(new Error("smtp down"));
+    expect(await sendFirstLookEmail("r1")).toBe("retry");
+    expect(mark("r1")).toBe("pending");
+    expect(await sendFirstLookEmail("r1")).toBe("sent");
+    expect(mockSendEmail).toHaveBeenCalledTimes(2);
+  });
+
+  it("gives up after three failed sends, counting each one", async () => {
+    addRun("r1");
+    mockSendEmail.mockRejectedValue(Object.assign(new Error("timeout"), { code: "ETIMEDOUT" }));
+    expect(await sendFirstLookEmail("r1")).toBe("retry");
+    expect(rows.get("r1")!.metadata.firstLookEmailAttempts).toBe(1);
+    expect(await sendFirstLookEmail("r1")).toBe("retry");
+    expect(await sendFirstLookEmail("r1")).toBe("gave_up");
+    expect(mockSendEmail).toHaveBeenCalledTimes(FIRST_LOOK_EMAIL_MAX_ATTEMPTS);
+    expect(rows.get("r1")!.metadata).toMatchObject({
+      firstLookEmail: "gave_up",
+      firstLookEmailAttempts: 3,
+    });
+    expect(await sendFirstLookEmail("r1")).toBe("taken");
+  });
+
+  it("gives up at once when the mail server rejects the email for good, without logging it", async () => {
+    addRun("r1");
+    mockSendEmail.mockRejectedValueOnce(
+      Object.assign(new Error("550 owner@example.com: mailbox unavailable"), {
+        responseCode: 550,
+      }),
+    );
+    expect(await sendFirstLookEmail("r1")).toBe("gave_up");
+    expect(rows.get("r1")!.metadata).toMatchObject({
+      firstLookEmail: "gave_up",
+      firstLookEmailAttempts: 1,
+    });
+    const logged = [
+      ...vi.mocked(console.log).mock.calls,
+      ...vi.mocked(console.error).mock.calls,
+    ].map((c) => c.map(String).join(" "));
+    expect(logged).toContain(
+      "[First look] run=r1 email gave up: rejected by the mail server (code=550)",
+    );
+    expect(logged.join("\n")).not.toContain("example.com");
+  });
+
+  it("retries a 4xx reply like any other passing failure", async () => {
+    addRun("r1");
+    mockSendEmail.mockRejectedValueOnce(Object.assign(new Error("busy"), { responseCode: 421 }));
+    expect(await sendFirstLookEmail("r1")).toBe("retry");
+    expect(mark("r1")).toBe("pending");
+  });
+
+  it("puts the run back to pending when its recipients cannot be read", async () => {
+    addRun("r1");
+    mockRecipients.mockRejectedValueOnce(new Error("db down"));
+    expect(await sendFirstLookEmail("r1")).toBe("retry");
+    expect(mark("r1")).toBe("pending");
+  });
+
+  it("skips a project with no recipients, or with Slack only", async () => {
+    addRun("r1");
+    addRun("r2");
+    mockRecipients.mockResolvedValueOnce(null);
+    mockRecipients.mockResolvedValueOnce({
+      ...recipients,
+      emailAddresses: [],
+      slackChannelId: "C1",
+    });
+    expect(await sendFirstLookEmail("r1")).toBe("skipped");
+    expect(await sendFirstLookEmail("r2")).toBe("skipped");
+    expect(mockSendEmail).not.toHaveBeenCalled();
+    expect([mark("r1"), mark("r2")]).toEqual(["skipped", "skipped"]);
+  });
+
+  it("skips when email is not configured (sendEmail has no transport)", async () => {
+    addRun("r1");
+    mockSendEmail.mockResolvedValueOnce(false);
+    expect(await sendFirstLookEmail("r1")).toBe("skipped");
+    expect(mark("r1")).toBe("skipped");
+  });
+
+  it("does nothing for a run without the mark", async () => {
+    addRun("r1", { metadata: { agentStatus: "submitted" } });
+    expect(await sendFirstLookEmail("r1")).toBe("taken");
+    expect(mockRecipients).not.toHaveBeenCalled();
   });
 });
