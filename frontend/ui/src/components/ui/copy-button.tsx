@@ -10,13 +10,30 @@ export interface CopyButtonProps extends Omit<ButtonProps, "onClick"> {
   value: string;
   onCopy?: () => void;
   iconClassName?: string;
+  /** Text beside the icon, for a labelled button; without it the button is the icon alone. */
+  label?: string;
+  /** The text while the check shows; defaults to `label`. */
+  copiedLabel?: string;
 }
 
 /**
  * Copy button that shows a check icon after copying
  */
 const CopyButton = React.forwardRef<HTMLButtonElement, CopyButtonProps>(
-  ({ value, onCopy, className, iconClassName, variant = "ghost", size = "sm", ...props }, ref) => {
+  (
+    {
+      value,
+      onCopy,
+      className,
+      iconClassName,
+      label,
+      copiedLabel,
+      variant = "ghost",
+      size = "sm",
+      ...props
+    },
+    ref,
+  ) => {
     const [copied, setCopied] = React.useState(false);
     const [copyError, setCopyError] = React.useState(false);
     const errorId = React.useId();
@@ -55,11 +72,11 @@ const CopyButton = React.forwardRef<HTMLButtonElement, CopyButtonProps>(
             ref={ref}
             variant={variant}
             size={size}
-            className={cn("h-7 w-7 p-0", className)}
+            className={cn(label ? "h-7 gap-1.5 px-2.5" : "h-7 w-7 p-0", className)}
             onClick={handleCopy}
             {...props}
-            aria-label={props["aria-label"] ?? props.title ?? "Copy"}
-            title={props.title ?? props["aria-label"] ?? "Copy"}
+            aria-label={props["aria-label"] ?? props.title ?? label ?? "Copy"}
+            title={props.title ?? props["aria-label"] ?? label ?? "Copy"}
             aria-describedby={
               copyError
                 ? [props["aria-describedby"], errorId].filter(Boolean).join(" ")
@@ -71,6 +88,7 @@ const CopyButton = React.forwardRef<HTMLButtonElement, CopyButtonProps>(
             ) : (
               <Copy className={cn("h-3.5 w-3.5", iconClassName)} />
             )}
+            {label && <span>{copied ? (copiedLabel ?? label) : label}</span>}
           </Button>
         </PopoverAnchor>
         <PopoverContent

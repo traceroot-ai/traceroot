@@ -65,3 +65,15 @@ it("identifies code copy actions by their snippet heading", () => {
     "Copy python snippet",
   );
 });
+
+it("shows a text label beside the copy icon when given one, and its copied text after copying", async () => {
+  Object.assign(navigator, { clipboard: { writeText: () => Promise.resolve() } });
+  const { act, fireEvent } = await import("@testing-library/react");
+  render(<CopyButton value="example" label="Copy fix prompt" copiedLabel="Copied" />);
+  const button = screen.getByRole("button", { name: "Copy fix prompt" });
+  expect(button.textContent).toBe("Copy fix prompt");
+  await act(async () => {
+    fireEvent.click(button);
+  });
+  expect(button.textContent).toBe("Copied");
+});

@@ -13,6 +13,7 @@ import { LoopActionsMenu } from "@/features/loops/components/loop-actions-menu";
 import { LoopRunsTable } from "@/features/loops/components/loop-runs-table";
 import { RunLoop } from "@/features/loops/components/run-loop";
 import { LoopNoticeList } from "@/features/loops/components/loop-notice-list";
+import { FirstLookReview } from "@/features/loops/components/first-look-review";
 import {
   isActiveRun,
   useDeleteLoop,
@@ -36,7 +37,10 @@ export default function LoopDetailPage() {
   const projectId = params.projectId as string;
   const loopId = params.loopId as string;
   // `?run=<id>`: a signal's "Seen in run #n" link, which opens that run's transcript.
-  const linkedRunId = useSearchParams().get("run");
+  const searchParams = useSearchParams();
+  const linkedRunId = searchParams.get("run");
+  // `?review=<id>`: a First look email's link to that run's review.
+  const reviewRunId = searchParams.get("review");
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   // Page and page size live in the URL.
@@ -72,6 +76,19 @@ export default function LoopDetailPage() {
     linkedRunId && !runs.isLoading && !linkedOnPage ? linkedRunId : null,
   );
   const linkedRun = linkedRunId ? (linkedOnPage ?? linkedById.data) : undefined;
+
+  // The First look review: the linked run's (nothing while it loads, or if it
+  // is gone), else the newest First look run on this page. Other runs, and
+  // other Loops, show no review.
+  const reviewOnPage = runs.data?.data.find((r) => r.id === reviewRunId);
+  const reviewById = useLoopRun(
+    projectId,
+    loopId,
+    reviewRunId && !runs.isLoading && !reviewOnPage ? reviewRunId : null,
+  );
+  const reviewRun = reviewRunId
+    ? (reviewOnPage ?? reviewById.data)
+    : runs.data?.data.find((r) => r.trigger === "first_look" && r.summary);
 
   // The transcript opens in the assistant rail, which loads the run's session.
   const openTranscript = useCallback(
@@ -147,6 +164,9 @@ export default function LoopDetailPage() {
             <LoopNoticeList notices={notices} />
 
             <div className="flex-1 overflow-auto bg-background">
+              {reviewRun?.trigger === "first_look" && (
+                <FirstLookReview run={reviewRun} projectId={projectId} />
+              )}
               {runs.isLoading ? (
                 <div className="flex h-64 items-center justify-center">
                   <LoadingState label="Loading runs..." />

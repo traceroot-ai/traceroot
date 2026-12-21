@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, cleanup, screen, fireEvent, within } from "@testing-library/react";
 import type { Loop } from "@/features/loops/hooks/use-loops";
-import { FIRST_LOOK_NOTICE, type LoopRunDto } from "@traceroot/core/loops/pure";
+import { FIRST_LOOK_COPY, FIRST_LOOK_NOTICE, type LoopRunDto } from "@traceroot/core/loops/pure";
 
 const mocks = vi.hoisted(() => ({
   loop: { data: undefined as unknown, isLoading: false, error: null as Error | null },
@@ -504,5 +504,50 @@ describe("Loop detail", () => {
     mocks.loop = { data: undefined, isLoading: false, error: new Error("Loop not found") };
     render(<LoopDetailPage />);
     expect(screen.getByText("Loop not found")).toBeTruthy();
+  });
+
+  describe("First look review", () => {
+    const REPORT =
+      "1 fix.\nWhat to fix first:\n1. [Cost] A step costs too much.\nFix prompt: Use a smaller model.";
+    const review = () =>
+      screen
+        .queryAllByRole("region")
+        .find((r) =>
+          r.getAttribute("aria-label")?.startsWith(FIRST_LOOK_COPY.review.title(0).split(" ·")[0]),
+        ) ?? null;
+
+    it("shows the newest First look run's review above the runs", () => {
+      withRuns([
+        run({ id: "r2", seq: 2, trigger: "manual", summary: "later" }),
+        run({ id: "r1", seq: 1, trigger: "first_look", summary: REPORT }),
+      ]);
+      render(<LoopDetailPage />);
+      expect(review()?.getAttribute("aria-label")).toBe(FIRST_LOOK_COPY.review.title(1));
+      expect(within(review()!).getByText("1. Cost")).toBeTruthy();
+    });
+
+    it("shows no review on a Loop a user created", () => {
+      withRuns([
+        run({ trigger: "schedule", summary: REPORT }),
+        run({ id: "r2", trigger: "manual", summary: REPORT }),
+      ]);
+      render(<LoopDetailPage />);
+      expect(review()).toBeNull();
+    });
+
+    it("shows the linked run's review, and no other run's while it loads or when it is gone", () => {
+      withRuns([run({ id: "r1", seq: 1, trigger: "first_look", summary: REPORT })]);
+      mocks.search = new URLSearchParams("review=r9");
+      const { unmount } = render(<LoopDetailPage />);
+      expect(mocks.useLoopRun).toHaveBeenCalledWith("proj-1", "loop-1", "r9");
+      expect(review()).toBeNull();
+      unmount();
+      mocks.runById = {
+        data: run({ id: "r9", seq: 9, trigger: "first_look", summary: REPORT }),
+        error: null,
+      };
+      render(<LoopDetailPage />);
+      expect(review()?.getAttribute("aria-label")).toBe(FIRST_LOOK_COPY.review.title(9));
+    });
   });
 });
