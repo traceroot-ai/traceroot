@@ -151,7 +151,10 @@ describe("sandbox read line counts", () => {
     if (result.error) throw result.error;
     return { stdout: result.stdout, stderr: result.stderr, code: result.status ?? 1 };
   };
-  const executor = { isReady: () => true, exec: async (command: string) => run(command) } as unknown as Executor;
+  const executor = {
+    isReady: () => true,
+    exec: async (command: string) => run(command),
+  } as unknown as Executor;
 
   beforeEach(() => {
     directory = mkdtempSync(join(tmpdir(), "sandbox-read-lines-"));
@@ -179,12 +182,16 @@ describe("sandbox read line counts", () => {
   it("reports the real total when a long newline-terminated file is truncated", async () => {
     const content = Array.from({ length: 2500 }, (_, i) => "line" + (i + 1)).join("\n") + "\n";
     const path = file("many.txt", content);
-    expect(await read({ path })).toContain("[Showing lines 1-2000 of 2500. Use offset=2001 to continue]");
+    expect(await read({ path })).toContain(
+      "[Showing lines 1-2000 of 2500. Use offset=2001 to continue]",
+    );
   });
 
   it("rejects an offset past the end of a newline-terminated file", async () => {
     const path = file("three-offset.txt", "a\nb\nc\n");
-    await expect(read({ path, offset: 4 })).rejects.toThrow("Offset 4 is beyond end of file (3 lines total)");
+    await expect(read({ path, offset: 4 })).rejects.toThrow(
+      "Offset 4 is beyond end of file (3 lines total)",
+    );
   });
 
   it("still counts a final line that has no trailing newline", async () => {
