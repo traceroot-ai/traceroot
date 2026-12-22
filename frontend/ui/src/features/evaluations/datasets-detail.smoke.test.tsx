@@ -279,6 +279,20 @@ describe("Dataset detail view renders server data", () => {
 });
 
 describe("Dataset detail — versions", () => {
+  it("returns from a snapshot link to the live dataset without a version pin", async () => {
+    searchParams = new URLSearchParams("version_id=dv1");
+    mountDetail();
+    await screen.findByText("seeded ticket");
+    expect(screen.getByRole("button", { name: "Add row" }).hasAttribute("disabled")).toBe(true);
+
+    fireEvent.click(screen.getByRole("combobox"));
+    fireEvent.click(await screen.findByRole("option", { name: "Current version" }));
+
+    await screen.findByText(/charged twice/);
+    expect(detailGets().at(-1)!.url).not.toContain("version_id");
+    expect(screen.getByRole("button", { name: "Add row" }).hasAttribute("disabled")).toBe(false);
+  });
+
   it("switching to an older version loads its snapshot read-only", async () => {
     mountDetail();
     await screen.findByText(/charged twice/);

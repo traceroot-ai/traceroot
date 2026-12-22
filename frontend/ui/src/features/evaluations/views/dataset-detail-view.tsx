@@ -43,6 +43,8 @@ import { TestCaseEditorModal, type TestCaseEditorMode } from "../components/test
 import { DeleteTestCaseDialog } from "../components/delete-test-case-dialog";
 import type { TestCaseRow } from "../types";
 
+const CURRENT_VERSION = "current";
+
 /** A dash for the list; empty reads as a placeholder, not a blank cell. */
 function orDash(value: string | null): React.ReactNode {
   return value && value.trim() !== "" ? value : <span className="text-muted-foreground">-</span>;
@@ -256,8 +258,8 @@ export function DatasetDetailView({
                 <div className="flex items-center gap-1.5">
                   <span className="text-[12px] text-muted-foreground">Version</span>
                   <Select
-                    value={selectedVersion?.id ?? ""}
-                    onValueChange={(v) => setSelectedVersionId(v)}
+                    value={selectedVersionId ?? CURRENT_VERSION}
+                    onValueChange={(v) => setSelectedVersionId(v === CURRENT_VERSION ? null : v)}
                   >
                     {/* The version id IS the time-sortable snowflake (`v.id`); the
                           dropdown pairs each version NUMBER with that id so both the
@@ -270,6 +272,7 @@ export function DatasetDetailView({
                       </span>
                     </SelectTrigger>
                     <SelectContent align="end">
+                      <SelectItem value={CURRENT_VERSION}>Current version</SelectItem>
                       {versions.map((v) => (
                         <SelectItem key={v.id} value={v.id}>
                           <span className="flex items-center gap-2">
