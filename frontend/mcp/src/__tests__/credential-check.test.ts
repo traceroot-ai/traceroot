@@ -56,6 +56,41 @@ describe("CredentialCheck", () => {
     expect(await check.check("tok")).toEqual({ status: "accepted" });
   });
 
+  it("grants writes in the credential's project when the answer says can_write: true", async () => {
+    const { check, fetchImpl } = checkWith(() => ({
+      status: 200,
+      body: { kind: "oauth", project_id: "p-granted", can_write: true },
+    }));
+    const granted = { status: "accepted", write: { projectId: "p-granted" } };
+    expect(await check.check("tok")).toStrictEqual(granted);
+    // The grant is cached with the verdict, like the rest of it.
+    expect(await check.check("tok")).toStrictEqual(granted);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["can_write: false", { kind: "oauth", project_id: "p1", can_write: false }],
+    ["no can_write field", { kind: "oauth", project_id: "p1" }],
+    ["an API key's answer", { kind: "api_key", project_id: "p1", can_write: false }],
+    ['the string "true"', { kind: "oauth", project_id: "p1", can_write: "true" }],
+    ["the number 1", { kind: "oauth", project_id: "p1", can_write: 1 }],
+    ["no project", { kind: "oauth", can_write: true }],
+    ["an empty project", { kind: "oauth", project_id: "", can_write: true }],
+    ["a null body", null],
+    ["a body that is not JSON", undefined],
+  ])("grants no writes for %s", async (_name, body) => {
+    const { check } = checkWith(() => ({ status: 200, body }));
+    expect(await check.check("tok")).toStrictEqual({ status: "accepted" });
+  });
+
+  it("grants no writes from a refusal, whatever its body says", async () => {
+    const { check } = checkWith(() => ({
+      status: 403,
+      body: { project_id: "p1", can_write: true },
+    }));
+    expect(await check.check("tok")).toStrictEqual({ status: "accepted" });
+  });
+
   it.each([0, 429, 500, 503])("has no verdict, and caches none, on %i", async (status) => {
     const { check, fetchImpl } = checkWith(() => ({ status }));
     expect(await check.check("tok")).toEqual({ status: "unknown" });

@@ -8,11 +8,18 @@ import { createHash } from "node:crypto";
  * The probe is `GET /api/v1/public/whoami/check`, which runs the tools' own
  * auth and answers only about the credential: 401 invalid, expired or revoked
  * (an OAuth grant is checked live), 403 genuine without access, 400 a user
- * credential with no project.
+ * credential with no project. An accepted answer also says, in `can_write`,
+ * whether the connection may make changes in its project.
  *
  * Verdicts are cached briefly by a hash of the credential, never the
  * credential itself: a revoked token is refused again within `ttlMs`.
  */
+
+/** A connection the backend lets make changes, and the project they go to. */
+export interface WriteGrant {
+  /** The project the credential was granted for; the server sends every write there. */
+  projectId: string;
+}
 
 /** What the backend said about a credential. */
 export type CredentialVerdict =
@@ -21,9 +28,11 @@ export type CredentialVerdict =
   /**
    * Anything else the backend decided: accepted, or a genuine credential it
    * refuses for another reason (403 no access, 400 needs a project). The tool
-   * results carry that reason; signing in again would not change it.
+   * results carry that reason; signing in again would not change it. `write`
+   * is set only when the backend accepted the credential with
+   * `can_write: true` and named its project; anything else is read-only.
    */
-  | { status: "accepted" }
+  | { status: "accepted"; write?: WriteGrant }
   /** No decision (outage, timeout, rate limit): let the request through, uncached. */
   | { status: "unknown" };
 
@@ -107,6 +116,7 @@ export class CredentialCheck {
     if (response.status === 401) {
       return { status: "invalid", detail: await detailOf(response) };
     }
+    if (response.status === 200) return { status: "accepted", ...(await writeGrantOf(response)) };
     // Drain the body so the connection can be reused.
     await response.body?.cancel().catch(() => undefined);
     if (response.status === 429 || response.status >= 500) return { status: "unknown" };
@@ -117,6 +127,24 @@ export class CredentialCheck {
 /** The cache key: a credential is never held or logged in the clear. */
 function hashCredential(bearer: string): string {
   return createHash("sha256").update(bearer).digest("hex");
+}
+
+/**
+ * The write grant in an accepted answer. Only `can_write: true`, the boolean,
+ * with a project to send the writes to grants one; a missing or other value,
+ * or a body that is not JSON, leaves the connection read-only.
+ */
+async function writeGrantOf(response: Response): Promise<{ write?: WriteGrant }> {
+  try {
+    const body = (await response.json()) as { can_write?: unknown; project_id?: unknown } | null;
+    const projectId = body?.project_id;
+    if (body?.can_write === true && typeof projectId === "string" && projectId !== "") {
+      return { write: { projectId } };
+    }
+  } catch {
+    // Not JSON: read-only.
+  }
+  return {};
 }
 
 /** The backend's `detail`, when it is a string; a fixed text otherwise. */
