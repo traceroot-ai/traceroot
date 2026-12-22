@@ -489,7 +489,7 @@ class RunMetricItem(BaseModel):
         default=None,
         description=(
             "The run's own mean over observed_count results. Null when nothing was observed, "
-            "or for categorical scores or observations of mixed or mismatched kinds."
+            "and always for a categorical score or one that stored labels and numbers together."
         ),
     )
     observed_count: JsonNonNegativeInt = Field(

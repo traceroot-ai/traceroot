@@ -392,8 +392,8 @@ export const RunMetricItemSchema = z.object({
     .nullable()
     .optional()
     .describe(
-      "The run's own mean over observed_count results. Null when nothing was observed, or " +
-        "for categorical scores or observations of mixed or mismatched kinds.",
+      "The run's own mean over observed_count results. Null when nothing was observed, and " +
+        "always for a categorical score or one that stored labels and numbers together.",
     ),
   observed_count: z
     .number()
