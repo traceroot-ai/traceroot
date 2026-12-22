@@ -1772,3 +1772,5 @@ class TestLongAndChain:
         )
         rendered, _ = scope_and_render(sql, PID)
         assert _trace_ids(rendered) == {"spans": ["abc"]}
+        call = _view_call(rendered, "spans_public_v1")
+        assert "start_time = toTimeZone(toDateTime64('2024-01-01', 3), timezone())" in call
