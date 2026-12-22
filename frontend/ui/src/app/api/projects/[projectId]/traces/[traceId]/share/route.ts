@@ -1,0 +1,100 @@
+import { type NextRequest, NextResponse } from "next/server";
+import { prisma } from "@traceroot/core";
+import { requireAuth, requireProjectAccess } from "@/lib/auth-helpers";
+import { withImpersonationPolicy } from "@/lib/support/route-guard";
+import { sanitizeSnapshot, snapshotToken, tokenHash } from "@/lib/trace-snapshot";
+
+type Context = { params: Promise<{ projectId: string; traceId: string }> };
+const headers = { "Cache-Control": "private, no-store" };
+
+async function authorize({ params }: Context) {
+  const auth = await requireAuth();
+  if (auth.error) return { error: auth.error };
+  const { projectId, traceId } = await params;
+  const access = await requireProjectAccess(auth.user.id, projectId);
+  if (access.error) return { error: access.error };
+  if ([projectId, traceId].some((id) => !id || id === "." || id === "..")) {
+    return {
+      error: NextResponse.json({ error: "Invalid ID" }, { status: 400 }),
+    };
+  }
+  return { user: auth.user, projectId, traceId };
+}
+
+function sameOrigin(req: NextRequest) {
+  return req.headers.get("origin") === new URL(req.url).origin;
+}
+
+async function post(req: NextRequest, context: Context) {
+  if (!sameOrigin(req)) return NextResponse.json({ error: "Invalid origin" }, { status: 403 });
+  const access = await authorize(context);
+  if (access.error) return access.error;
+  const { projectId, traceId, user } = access;
+  // Forward the browser session so the trace API also enforces the user's retention plan.
+  let response: Response;
+  try {
+    response = await fetch(
+      `${process.env.BACKEND_INTERNAL_URL || "http://localhost:8000"}/api/v1/projects/${encodeURIComponent(projectId)}/traces/${encodeURIComponent(traceId)}`,
+      {
+        headers: { cookie: req.headers.get("cookie") || "" },
+        cache: "no-store",
+      },
+    );
+  } catch {
+    return NextResponse.json({ error: "Trace service unavailable" }, { status: 502 });
+  }
+  if (!response.ok) {
+    return NextResponse.json({ error: "Trace unavailable" }, { status: response.status });
+  }
+  let snapshot: ReturnType<typeof sanitizeSnapshot>;
+  try {
+    const trace = await response.json();
+    if (trace.project_id !== projectId || trace.trace_id !== traceId) {
+      return NextResponse.json({ error: "Trace not found" }, { status: 404 });
+    }
+    snapshot = sanitizeSnapshot(trace);
+  } catch {
+    return NextResponse.json({ error: "Invalid or oversized trace" }, { status: 422 });
+  }
+  const token = snapshotToken();
+  const expiresAt = new Date(Date.now() + 7 * 86400000);
+  await prisma.traceSnapshot.create({
+    data: {
+      tokenHash: tokenHash(token),
+      projectId,
+      traceId,
+      snapshot,
+      createdBy: user.id,
+      expiresAt,
+    },
+  });
+  return NextResponse.json({ path: `/share/trace/${token}`, expiresAt }, { status: 201, headers });
+}
+
+async function get(_req: NextRequest, context: Context) {
+  const access = await authorize(context);
+  if (access.error) return access.error;
+  const links = await prisma.traceSnapshot.findMany({
+    where: {
+      projectId: access.projectId,
+      traceId: access.traceId,
+      expiresAt: { gt: new Date() },
+    },
+    select: { createdAt: true, expiresAt: true },
+  });
+  return NextResponse.json({ links }, { headers });
+}
+
+async function del(req: NextRequest, context: Context) {
+  if (!sameOrigin(req)) return NextResponse.json({ error: "Invalid origin" }, { status: 403 });
+  const access = await authorize(context);
+  if (access.error) return access.error;
+  await prisma.traceSnapshot.deleteMany({
+    where: { projectId: access.projectId, traceId: access.traceId },
+  });
+  return NextResponse.json({ revoked: true }, { headers });
+}
+
+export const POST = withImpersonationPolicy(post);
+export const GET = withImpersonationPolicy(get);
+export const DELETE = withImpersonationPolicy(del);

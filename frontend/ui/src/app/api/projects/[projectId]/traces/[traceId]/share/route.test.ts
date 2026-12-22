@@ -1,0 +1,103 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest, NextResponse } from "next/server";
+
+const mocks = vi.hoisted(() => ({
+  auth: vi.fn(),
+  access: vi.fn(),
+  create: vi.fn(),
+  list: vi.fn(),
+  remove: vi.fn(),
+}));
+vi.mock("@/lib/auth-helpers", () => ({
+  requireAuth: mocks.auth,
+  requireProjectAccess: mocks.access,
+}));
+vi.mock("@/lib/support/route-guard", () => ({
+  withImpersonationPolicy: (fn: unknown) => fn,
+}));
+vi.mock("@traceroot/core", () => ({
+  prisma: {
+    traceSnapshot: {
+      create: mocks.create,
+      findMany: mocks.list,
+      deleteMany: mocks.remove,
+    },
+  },
+}));
+
+import { POST, GET, DELETE } from "./route";
+
+const context = { params: Promise.resolve({ projectId: "p1", traceId: "t1" }) };
+const request = (method: string) =>
+  new NextRequest("https://example.com/api/share", {
+    method,
+    headers: { origin: "https://example.com", cookie: "session=test" },
+  });
+beforeEach(() => {
+  vi.resetAllMocks();
+  mocks.auth.mockResolvedValue({ user: { id: "u1" } });
+  mocks.access.mockResolvedValue({ project: { id: "p1" } });
+});
+describe("share management", () => {
+  it("creates an allowlisted snapshot after checking membership", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        Response.json({
+          project_id: "p1",
+          trace_id: "t1",
+          trace_start_time: "2026-01-01T00:00:00Z",
+          spans: [{ span_id: "s1", span_kind: "LLM", input: "secret" }],
+        }),
+      ),
+    );
+    try {
+      const response = await POST(request("POST"), context);
+      expect(response.status).toBe(201);
+      expect(mocks.access).toHaveBeenCalledWith("u1", "p1");
+      const data = mocks.create.mock.calls[0][0].data;
+      expect(data).toMatchObject({
+        projectId: "p1",
+        traceId: "t1",
+        createdBy: "u1",
+      });
+      expect(JSON.stringify(data.snapshot)).not.toContain("secret");
+      expect((await response.json()).path).toMatch(/^\/share\/trace\/[\w-]{43}$/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(["POST", "GET", "DELETE"] as const)("denies unauthenticated %s", async (method) => {
+    mocks.auth.mockResolvedValue({
+      error: NextResponse.json({}, { status: 401 }),
+    });
+    const handler = { POST, GET, DELETE }[method];
+    expect((await handler(request(method), context)).status).toBe(401);
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect(mocks.remove).not.toHaveBeenCalled();
+  });
+  it.each(["POST", "DELETE"] as const)("denies cross-project %s", async (method) => {
+    mocks.access.mockResolvedValue({
+      error: NextResponse.json({}, { status: 403 }),
+    });
+    const handler = { POST, DELETE }[method];
+    expect((await handler(request(method), context)).status).toBe(403);
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect(mocks.remove).not.toHaveBeenCalled();
+  });
+  it("revokes only the requested project and trace", async () => {
+    expect((await DELETE(request("DELETE"), context)).status).toBe(200);
+    expect(mocks.remove).toHaveBeenCalledWith({
+      where: { projectId: "p1", traceId: "t1" },
+    });
+  });
+  it("rejects cross-origin mutations", async () => {
+    const req = new NextRequest("https://example.com/api/share", {
+      method: "POST",
+      headers: { origin: "https://evil.example" },
+    });
+    expect((await POST(req, context)).status).toBe(403);
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+});

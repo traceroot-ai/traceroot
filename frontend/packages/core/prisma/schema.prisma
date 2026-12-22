@@ -1806,3 +1806,16 @@ model OauthClientAssertion {
   @@index([expiresAt], map: "ix_oauth_client_assertion_expires_at")
   @@map("oauth_client_assertions")
 }
+
+model TraceSnapshot {
+  tokenHash String @id @map("token_hash")
+  projectId String @map("project_id") @db.VarChar
+  traceId String @map("trace_id")
+  snapshot Json
+  createdBy String @map("created_by")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  expiresAt DateTime @map("expires_at") @db.Timestamptz
+
+  @@index([projectId, traceId], map: "ix_trace_snapshots_project_trace")
+  @@map("trace_snapshots")
+}
