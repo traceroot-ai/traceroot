@@ -24,11 +24,17 @@ from clickhouse_connect.driver.exceptions import DatabaseError
 from rest.services.sql import rewriter
 from rest.services.sql.errors import SqlValidationError
 from rest.services.sql.schema import PUBLIC_TABLES, TABLE_VIEW_MAP
-from rest.services.sql.service import _DESCRIBE, SqlQueryService, _described_columns
+from rest.services.sql.service import (
+    _DESCRIBE,
+    SqlQueryService,
+    _described_columns,
+    tenant_query_id,
+)
 
 from .conftest import (
     DATABASE,
     EVAL_PARTITION,
+    OPEN_BOUNDS,
     PROFILE_MAX_RESULT_ROWS,
     PROJECT_A,
     PROJECT_B,
@@ -38,18 +44,11 @@ from .conftest import (
     WIDE_TRACES_PER_PROJECT,
     Gateway,
     Seeded,
+    _direct_count,
     explain_reads,
 )
 
 pytestmark = pytest.mark.integration
-
-# `trace_ids` is declared by the spans view only. The traces view ignores it, as
-# ClickHouse does any argument a view does not declare, so one constant serves both.
-OPEN_BOUNDS = (
-    "start_time = toDateTime64('1900-01-01 00:00:00.000', 3), "
-    "end_time = toDateTime64('2299-12-31 23:59:59.999', 3), "
-    "trace_ids = []"
-)
 
 
 def _render(sql: str, project: str, *, open_bounds: bool = False) -> tuple[str, dict]:
@@ -64,7 +63,7 @@ def _render(sql: str, project: str, *, open_bounds: bool = False) -> tuple[str, 
 
 def _rows(gw: Gateway, sql: str, project: str, *, open_bounds: bool = False) -> list[tuple]:
     rendered, binds = _render(sql, project, open_bounds=open_bounds)
-    return gw.ro.query(rendered, parameters=binds or None).result_rows
+    return gw.ro_query(project, rendered, parameters=binds or None).result_rows
 
 
 def _values(rows: list[tuple]) -> set:
@@ -121,7 +120,7 @@ def test_rendered_sql_executes_in_both_scoping_modes(gateway, scoping_mode):
     else:
         assert binds == {}
         assert f"'{PROJECT_A}'" in rendered
-    rows = gateway.ro.query(rendered, parameters=binds or None).result_rows
+    rows = gateway.ro_query(PROJECT_A, rendered, parameters=binds or None).result_rows
     assert rows == [(len(gateway.seeded.spans[PROJECT_A]),)]
 
 
@@ -212,9 +211,12 @@ def test_a_project_sees_exactly_its_own_rows(gateway, scoping_mode, project, lab
 # ---------------------------------------------------------------------------
 
 
-def _ro_error(gateway: Gateway, sql: str, **kw) -> int | None:
+def _ro_error(gateway: Gateway, sql: str, project: str | None = None, **kw) -> int | None:
     with pytest.raises(DatabaseError) as exc:
-        gateway.ro.query(sql, **kw)
+        if project is None:
+            gateway.ro.query(sql, **kw)
+        else:
+            gateway.ro_query(project, sql, **kw)
     return _code(exc.value)
 
 
@@ -260,21 +262,57 @@ def test_readonly_account_cannot_override_its_caps(gateway):
     assert _ro_error(gateway, sql) == 164
 
 
-def test_the_database_does_not_choose_the_tenant(gateway):
-    """No database-level backstop: the read-only account calling a view directly gets
-    whichever project it names. Isolation rests entirely on the rewriter binding the
-    authenticated project, which is why the isolation tests above are the gate, and why
-    user SQL may never name a view itself."""
-    rows = gateway.ro.query(
-        f"SELECT count() FROM spans_public_v1(project_id = '{PROJECT_B}', {OPEN_BOUNDS})"
-    ).result_rows
-    assert rows == [(len(gateway.seeded.spans[PROJECT_B]),)]
+def test_readonly_account_cannot_turn_the_query_cache_on(gateway):
+    """The cache keys on SQL text and settings, not on the query id, so one tenant's
+    cached answer could be served to another. `readonly = 1` already refuses this, which
+    is why the CONST below is asserted separately rather than inferred from it."""
+    sql = f"SELECT count() FROM spans_public_v1(project_id = '{PROJECT_A}', {OPEN_BOUNDS})"
+    assert _ro_error(gateway, f"{sql} SETTINGS use_query_cache = 1", PROJECT_A) == 164
 
-    with pytest.raises(SqlValidationError):
-        rewriter.scope_and_render(
-            f"SELECT span_id FROM spans_public_v1(project_id = '{PROJECT_B}', {OPEN_BOUNDS})",
-            PROJECT_A,
-        )
+
+#: Everything the bootstrap profile holds, as system.settings_profile_elements reports it.
+PROFILE = {
+    "readonly": ("1", None),
+    "max_execution_time": ("30", "CONST"),
+    "max_result_rows": (str(PROFILE_MAX_RESULT_ROWS), "CONST"),
+    "max_result_bytes": ("536870912", "CONST"),
+    "max_memory_usage": ("4294967296", "CONST"),
+    "use_query_cache": ("0", "CONST"),
+}
+
+
+def _profile(gateway: Gateway) -> dict[str, tuple[str, str | None]]:
+    return {
+        name: (value, writability)
+        for name, value, writability in gateway.admin.query(
+            "SELECT setting_name, value, writability FROM system.settings_profile_elements "
+            "WHERE profile_name = 'sql_readonly_profile'"
+        ).result_rows
+    }
+
+
+def test_the_profile_pins_the_query_cache_off(gateway):
+    assert _profile(gateway)["use_query_cache"] == ("0", "CONST")
+
+
+def test_bootstrap_over_an_old_profile_brings_it_up_to_date(gateway):
+    """`CREATE ... IF NOT EXISTS` leaves an existing profile as it was, so a server
+    provisioned before the query cache setting only gets it from the ALTER. Run twice to
+    show the whole bootstrap is idempotent."""
+    gateway.admin.command(
+        "ALTER SETTINGS PROFILE sql_readonly_profile SETTINGS readonly = 1, "
+        "max_execution_time = 30 CONST, max_result_rows = 100000 CONST, "
+        "max_result_bytes = 536870912 CONST, max_memory_usage = 4294967296 CONST"
+    )
+    assert "use_query_cache" not in _profile(gateway), "the old shape was not restored"
+    gateway.rerun_bootstrap()
+    gateway.rerun_bootstrap()
+    assert _profile(gateway) == PROFILE
+    # The accounts kept their passwords and the views' tenant check still holds.
+    assert _direct_count(gateway, "spans", PROJECT_B, tenant_query_id(PROJECT_A)) == 0
+    assert _direct_count(gateway, "spans", PROJECT_A, tenant_query_id(PROJECT_A)) == len(
+        gateway.seeded.spans[PROJECT_A]
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -351,7 +389,7 @@ def test_dangerous_queries_are_rejected_before_execution(gateway, label, sql, mo
 
 def test_result_row_cap_fires_for_the_readonly_account(gateway):
     rendered, binds = rewriter.scope_and_render("SELECT span_id FROM spans", PROJECT_CAP)
-    assert _ro_error(gateway, rendered, parameters=binds or None) == 396
+    assert _ro_error(gateway, rendered, PROJECT_CAP, parameters=binds or None) == 396
 
 
 def test_aggregates_over_capped_data_still_answer(gateway):
@@ -635,7 +673,11 @@ def _index_columns(gw: Gateway, sql: str, project: str) -> list[tuple[str, set[s
     setting, so the admin asks; the view body runs as its definer either way."""
     rendered, binds = _render(sql, project)
     return explain_reads(
-        gw.admin, rendered, binds or None, {"query_plan_filter_push_down_below_limit_by": 0}
+        gw.admin,
+        rendered,
+        binds or None,
+        {"query_plan_filter_push_down_below_limit_by": 0},
+        query_id=tenant_query_id(project),
     )
 
 
@@ -777,10 +819,10 @@ def test_describing_an_empty_result_reads_none_of_its_rows(gateway):
     wrapped = f"SELECT * FROM (\n{scoped}\n) LIMIT 101"
     # The statement the service sends, not a copy of it, so a change to that
     # statement is measured here rather than silently left unmeasured.
-    describe_id = gateway.ro.query(_DESCRIBE.format(sql=wrapped), parameters=binds or None).summary[
-        "query_id"
-    ]
-    select_id = gateway.ro.query(wrapped, parameters=binds or None).summary["query_id"]
+    describe_id = gateway.ro_query(
+        PROJECT_CAP, _DESCRIBE.format(sql=wrapped), parameters=binds or None
+    ).summary["query_id"]
+    select_id = gateway.ro_query(PROJECT_CAP, wrapped, parameters=binds or None).summary["query_id"]
 
     gateway.admin.command("SYSTEM FLUSH LOGS")
     costs = dict(
