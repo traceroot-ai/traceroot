@@ -65,10 +65,12 @@ function useLastError(
   query: { error: unknown; isPending: boolean },
 ): unknown {
   const { error, isPending } = query;
-  const [last, setLast] = React.useState<{ traceId: string; error: unknown } | null>(null);
+  // Kept in a ref, not state: keeping it is no reason to render again.
+  const settled = React.useRef<{ traceId: string; error: unknown } | null>(null);
   React.useEffect(() => {
-    if (traceId && !isPending) setLast(error ? { traceId, error } : null);
-  }, [traceId, isPending, error]);
+    if (traceId && !isPending) settled.current = error ? { traceId, error } : null;
+  });
   if (error) return error;
+  const last = settled.current;
   return isPending && traceId && last?.traceId === traceId ? last.error : null;
 }

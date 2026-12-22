@@ -408,6 +408,16 @@ describe("A comparison case in the trace panel", () => {
     expect(traces.refetch).toHaveBeenCalledTimes(1);
   });
 
+  it("reads a failed trace whose error is a new object each time it is asked", () => {
+    const useTrace = traces.useTrace.getMockImplementation()!;
+    traces.useTrace.mockImplementation((...args: [string, string, boolean]) => {
+      const fetched = useTrace(...args);
+      return args[1] === "trace-c2" ? { ...fetched, error: new ApiError(500, "boom") } : fetched;
+    });
+    withQueries(<Page initial={{ caseToken: "id:refund", pair: [CAND.id, BASE.id] }} />);
+    expect(divergence()).toBe("Couldn't load #2's trace");
+  });
+
   it("says when the baseline's trace is outside the plan's retention window", () => {
     traces.errors.set("trace-c2", retentionError());
     withQueries(<Page initial={{ caseToken: "id:refund", pair: [CAND.id, BASE.id] }} />);
