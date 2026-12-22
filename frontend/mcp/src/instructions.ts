@@ -5,7 +5,7 @@
  * model, so the same essentials live in the tool descriptions too.
  *
  * A connection the user let make changes is told so, with the writes it has;
- * every other connection is told how the user would allow changes.
+ * every other connection is told it cannot change anything.
  */
 const instructions = (scope: string) =>
   [
@@ -20,12 +20,16 @@ const instructions = (scope: string) =>
     "If a call is refused with an authentication error, the user's connection was revoked or their key is wrong; ask them to reconnect rather than retrying.",
   ].join("\n");
 
-/** How the user lets a connection make changes; a read-only one is told it. */
+/** How the user lets a connection make changes again, after a write is refused as read-only. */
 const HOW_TO_ALLOW_CHANGES = 'reconnect, signing in with "Allow changes" turned on';
 
-/** For a connection that cannot make changes: an API key, or a sign-in without "Allow changes". */
+/**
+ * For a connection that cannot make changes: an API key, or a sign-in without
+ * "Allow changes". It is not pointed at that switch: no sign-in shows it until
+ * the server asks assistants for write access.
+ */
 export const SERVER_INSTRUCTIONS = instructions(
-  `These tools read one project's data, the project the connection was granted for, and they cannot change anything. There is no project argument. To make changes, the user must ${HOW_TO_ALLOW_CHANGES}.`,
+  "These tools read one project's data, the project the connection was granted for, and they cannot change anything. There is no project argument.",
 );
 
 /** For a connection the user let make changes in its project. */

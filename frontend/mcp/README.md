@@ -98,10 +98,9 @@ MEMBER role or higher in the project:
 
 All three are `readOnlyHint: false, openWorldHint: false`. An API key, an
 OAuth sign-in without "Allow changes", an answer without the field and a check
-that did not answer all get the reads only, and their instructions say that
-changes need reconnecting with "Allow changes" turned on. A connection with
-the writes is told to say what a change will do and wait for the user's yes,
-and that nothing can be deleted.
+that did not answer all get the reads only, and instructions that say the
+tools cannot change anything. A connection with the writes is told to say what
+a change will do and wait for the user's yes, and that nothing can be deleted.
 
 - **The project is the credential's.** As on the reads, `project_id` is hidden;
   the server sends the project from the credential check's answer with every
