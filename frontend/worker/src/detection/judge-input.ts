@@ -367,7 +367,7 @@ function fitKeep(
 }
 
 /** Any line break, including the ones a model may read as one. */
-const LINE_BREAK = /\r\n|[\r\n\u2028\u2029]/;
+const LINE_BREAK = /\r\n|[\r\n\v\f\u0085\u2028\u2029]/;
 
 /**
  * `head: text`, with every line of the text after its first indented, so a
@@ -392,7 +392,7 @@ function turnLabel(turn: Turn, threads: number): string {
   let head = `[${turn.span}] ${turn.role}`;
   if (threads > 1 && turn.thread !== undefined) head += ` · thread ${turn.thread}`;
   // A label holds span and tool names, which come from the agent: kept on one line.
-  if (turn.label) head += ` (${turn.label.replace(/\s+/g, " ").trim()})`;
+  if (turn.label) head += ` (${turn.label.replace(/[\s\u0085]+/g, " ").trim()})`;
   return head;
 }
 
@@ -449,7 +449,7 @@ function buildTranscriptInput(
   // Span names come from the agent too: each span stays on its one line.
   const spanFields: TranscriptField[] = spans.map((line) => ({
     label: "",
-    text: formatSpanLine(line).replace(/[\r\n\u2028\u2029]+/g, " "),
+    text: formatSpanLine(line).replace(/[\r\n\v\f\u0085\u2028\u2029]+/g, " "),
     spanLine: true,
   }));
   const turnFields: TranscriptField[] = turns.map((turn) => ({
