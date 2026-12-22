@@ -4,12 +4,13 @@
  * one block per span.
  *
  * A chat agent resends its whole history on every model call, so a span log
- * shows turn 1 once per call. Here the LLM spans' input messages are
- * deduplicated by occurrence count: the k-th copy of a message in one input is
- * new only when its thread has shown fewer than k copies. A replayed history
- * is dropped, a second "Thanks" is kept. A model call joins the thread whose
- * last conversation shares the longest prefix with its input, so a sub-agent
- * counts its own messages.
+ * shows turn 1 once per call. Here each LLM span's input is aligned, in order,
+ * with its thread's previous conversation (that call's input and output): a
+ * message found there is a replay and dropped, any other is new. So a second
+ * "Thanks" is kept, an identical retry is not shown again, and a message
+ * shown long ago that comes back (a system prompt switched back) is shown
+ * again. A model call joins the thread whose last conversation shares the
+ * longest prefix with its input, so a sub-agent's messages are its own.
  *
  * A TOOL span's result follows the call it answers (by call id, then name and
  * arguments, then name, from model calls that started before it), and the
@@ -344,10 +345,31 @@ interface Thread {
   id: number;
   /** Keys of the thread's last input plus its output: what the next call replays. */
   seq: string[];
-  /** Copies of each message the thread has shown. */
-  counts: Map<string, number>;
-  system?: string;
+  /** The thread's last system prompt, and the span that sent it. */
+  system?: SystemPrompt;
   tools?: string;
+}
+
+interface SystemPrompt {
+  text: string;
+  span: number;
+}
+
+/** Chars at each end of a system prompt that index it for finding a similar one. */
+const SIGNATURE_CHARS = 16;
+/** Shorter prompts may share less than that at both ends; they are compared with the last few. */
+const SHORT_PROMPT_CHARS = Math.ceil(SIGNATURE_CHARS / (SAME_TEXT_MIN_RATIO / 2));
+const SHORT_PROMPTS_KEPT = 8;
+
+/**
+ * The last system prompts seen, by their first and last SIGNATURE_CHARS. Two prompts that
+ * changedPart finds alike share at least SAME_TEXT_MIN_RATIO / 2 of the longer at one end, so a
+ * prompt long enough shares one of the two signatures with any prompt like it.
+ */
+interface SystemIndex {
+  byHead: Map<string, SystemPrompt>;
+  byTail: Map<string, SystemPrompt>;
+  short: SystemPrompt[];
 }
 
 /** A tool call a model made, open until a TOOL span answers it. */
@@ -377,6 +399,7 @@ interface Assembler {
   calls: OpenCall[];
   toolResults: { callId?: string; key: string }[];
   parsedInputs: number;
+  systems: SystemIndex;
 }
 
 function show(a: Assembler, turn: Turn) {
@@ -390,35 +413,80 @@ function addTurn(a: Assembler, turn: Turn) {
 }
 
 function newThread(a: Assembler): Thread {
-  const thread: Thread = { id: a.threads.length + 1, seq: [], counts: new Map() };
+  const thread: Thread = { id: a.threads.length + 1, seq: [] };
   a.threads.push(thread);
   return thread;
 }
 
+/** How many of `messages` from `from` on equal `seq` from `at` on, one by one. */
+function run(seq: string[], at: number, messages: Msg[], from: number): number {
+  let n = 0;
+  while (
+    from + n < messages.length &&
+    at + n < seq.length &&
+    messages[from + n].key === seq[at + n]
+  )
+    n++;
+  return n;
+}
+
 /**
  * The thread whose last conversation shares the longest prefix with `messages` (one message at
- * least). A system prompt that only changed a little still matches, so the change is shown
- * against the thread's previous prompt.
+ * least). A system prompt that only changed a little (a timestamp) still matches when the
+ * messages after it are the thread's; a similar prompt alone does not make two calls one thread,
+ * since agents built from one template are still separate conversations.
  */
 function pickThread(a: Assembler, messages: Msg[]): Thread {
   let best: Thread | undefined;
   let bestLength = 0;
+  const first = messages[0];
   for (const thread of a.threads) {
-    let n = 0;
-    while (n < messages.length && n < thread.seq.length) {
-      const msg = messages[n];
-      const same =
-        msg.key === thread.seq[n] ||
-        (msg.role === "system" &&
-          thread.seq[n].startsWith("system\u0000") &&
-          thread.system !== undefined &&
-          changedPart(msg.text, thread.system) !== null);
-      if (!same) break;
-      n++;
+    let n = run(thread.seq, 0, messages, 0);
+    if (
+      n === 0 &&
+      first.role === "system" &&
+      thread.system !== undefined &&
+      thread.seq[0]?.startsWith("system\u0000")
+    ) {
+      const rest = run(thread.seq, 1, messages, 1);
+      if (rest > 0 && changedPart(first.text, thread.system.text) !== null) n = rest + 1;
     }
     if (n > bestLength) [best, bestLength] = [thread, n];
   }
   return best ?? newThread(a);
+}
+
+/** A prompt seen before that `text` changed a little: the thread's own, else the last like it. */
+function similarSystem(
+  a: Assembler,
+  text: string,
+  own: SystemPrompt | undefined,
+): { previous: SystemPrompt; change: { was: string; now: string } } | null {
+  const { byHead, byTail, short } = a.systems;
+  const candidates = [own];
+  if (text.length >= SHORT_PROMPT_CHARS) {
+    candidates.push(byHead.get(text.slice(0, SIGNATURE_CHARS)));
+    candidates.push(byTail.get(text.slice(-SIGNATURE_CHARS)));
+  } else {
+    for (let i = short.length - 1; i >= 0; i--) candidates.push(short[i]);
+  }
+  for (const previous of candidates) {
+    if (!previous || previous.text === text) continue;
+    const change = changedPart(text, previous.text);
+    if (change) return { previous, change };
+  }
+  return null;
+}
+
+function rememberSystem(a: Assembler, prompt: SystemPrompt) {
+  const { byHead, byTail, short } = a.systems;
+  byHead.set(prompt.text.slice(0, SIGNATURE_CHARS), prompt);
+  byTail.set(prompt.text.slice(-SIGNATURE_CHARS), prompt);
+  // A prompt is alike only to one no more than 1 / SAME_TEXT_MIN_RATIO times as long.
+  if (prompt.text.length < SHORT_PROMPT_CHARS / SAME_TEXT_MIN_RATIO) {
+    short.push(prompt);
+    if (short.length > SHORT_PROMPTS_KEPT) short.shift();
+  }
 }
 
 /** Text of `value` that no turn shows yet, as a context turn; null when every turn of it is shown. */
@@ -484,7 +552,36 @@ function replayedResult(a: Assembler, msg: Msg): "same" | "differs" | "unknown" 
   return "unknown";
 }
 
-/** An LLM span's input: the messages its thread has not shown yet. */
+/**
+ * Which of `messages` replay `previous` (the keys of the thread's last conversation): each message
+ * is looked for in order, after the last one found, so a k-th copy is a replay only when the
+ * previous conversation has a k-th copy at or after that place.
+ */
+function replays(previous: string[], messages: Msg[]): boolean[] {
+  const at = new Map<string, number[]>();
+  previous.forEach((key, i) => {
+    const list = at.get(key);
+    if (list) list.push(i);
+    else at.set(key, [i]);
+  });
+  // Per key, how far its positions have been used; the place found only moves forward.
+  const used = new Map<string, number>();
+  let next = 0;
+  return messages.map((msg) => {
+    if (msg.empty) return false;
+    const list = at.get(msg.key);
+    if (!list) return false;
+    let k = used.get(msg.key) ?? 0;
+    while (k < list.length && list[k] < next) k++;
+    used.set(msg.key, k);
+    if (k === list.length) return false;
+    next = list[k] + 1;
+    used.set(msg.key, k + 1);
+    return true;
+  });
+}
+
+/** An LLM span's input: the messages its thread's previous conversation does not hold. */
 function readInput(a: Assembler, span: SpanData) {
   const { stats } = a;
   const index = span.line.index;
@@ -513,18 +610,17 @@ function readInput(a: Assembler, span: SpanData) {
       kind: "span-context",
     });
   }
-  const local = new Map<string, number>();
-  for (const msg of input.messages) {
-    if (msg.empty) continue;
-    const copy = (local.get(msg.key) ?? 0) + 1;
-    local.set(msg.key, copy);
-    const previousSystem = msg.role === "system" ? thread.system : undefined;
-    if (msg.role === "system") thread.system = msg.text;
-    if (copy <= (thread.counts.get(msg.key) ?? 0)) {
+  const replayed = replays(thread.seq, input.messages);
+  input.messages.forEach((msg, i) => {
+    if (msg.empty) return;
+    const previousSystem = thread.system;
+    if (replayed[i]) {
+      // The prompt keeps citing the span that showed it.
+      if (msg.role === "system" && previousSystem?.text !== msg.text)
+        thread.system = { text: msg.text, span: index };
       stats.replayed_messages_dropped++;
-      continue;
+      return;
     }
-    thread.counts.set(msg.key, copy);
     a.shownKeys.add(msg.key);
     const turn: Turn = {
       role: msg.role,
@@ -533,17 +629,24 @@ function readInput(a: Assembler, span: SpanData) {
       thread: thread.id,
       kind: "message",
     };
-    // A prompt that differs from the last one by a timestamp or an id shows only the change.
-    const change = previousSystem !== undefined ? changedPart(msg.text, previousSystem) : null;
-    if (change) {
+    // A prompt that differs from one seen before by a timestamp or an id shows only the change.
+    const similar = msg.role === "system" ? similarSystem(a, msg.text, previousSystem) : null;
+    if (msg.role === "system") {
+      thread.system = { text: msg.text, span: index };
+      rememberSystem(a, thread.system);
+    }
+    if (similar) {
+      const { previous, change } = similar;
       stats.system_prompts_changed++;
-      turn.text = `(system prompt changed; the rest is as before)\nwas: ${change.was}\nnow: ${change.now}`;
+      turn.text =
+        `(system prompt changed from the one in [${previous.span}]; the rest is the same)\n` +
+        `was: ${change.was}\nnow: ${change.now}`;
     }
     if (msg.resultsOnly) {
       const replay = replayedResult(a, msg);
       if (replay === "same") {
         stats.tool_results_deduped_against_replay += msg.results.length;
-        continue;
+        return;
       }
       if (replay === "differs") {
         turn.kind = "tool-replay";
@@ -551,7 +654,7 @@ function readInput(a: Assembler, span: SpanData) {
       }
     }
     addTurn(a, turn);
-  }
+  });
   thread.seq = keys;
 }
 
@@ -568,7 +671,6 @@ function readOutput(a: Assembler, span: SpanData) {
     newThread(a);
   for (const msg of output) {
     if (msg.empty) continue;
-    thread.counts.set(msg.key, (thread.counts.get(msg.key) ?? 0) + 1);
     thread.seq.push(msg.key);
     a.shownKeys.add(msg.key);
     addTurn(a, {
@@ -715,6 +817,7 @@ export function buildTraceTranscript(
     calls: [],
     toolResults: [],
     parsedInputs: 0,
+    systems: { byHead: new Map(), byTail: new Map(), short: [] },
   };
 
   for (const { end, span } of spanEvents(spans)) {

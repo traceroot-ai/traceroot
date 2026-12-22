@@ -197,6 +197,91 @@ describe("buildTraceTranscript — replayed history", () => {
       [4, 2],
     ]);
   });
+
+  const policy =
+    "You are a careful support agent for Acme. Follow the refund policy, cite order ids, " +
+    "and hand off to a human when unsure. Mode: ";
+
+  it("shows a system prompt that switches back, A to B to A", () => {
+    const t = build([
+      llm("l1", 0, [sys(`${policy}alpha`), user("Hi")], assistant("Hello")),
+      llm(
+        "l2",
+        2,
+        [sys(`${policy}beta`), user("Hi"), assistant("Hello"), user("Refund")],
+        assistant("Which order?"),
+      ),
+      llm(
+        "l3",
+        4,
+        [
+          sys(`${policy}alpha`),
+          user("Hi"),
+          assistant("Hello"),
+          user("Refund"),
+          assistant("Which order?"),
+          user("O-1"),
+        ],
+        assistant("Refunded."),
+      ),
+    ]);
+    expect(t.stats.threads).toBe(1);
+    const prompts = t.turns.filter((turn) => turn.role === "system");
+    expect(prompts.map((turn) => turn.span)).toEqual([1, 2, 3]);
+    expect(prompts[2].text).toContain("was: beta");
+    expect(prompts[2].text).toContain("now: alpha");
+    expect(lines(t.turns).filter((l) => l === "user: Hi")).toHaveLength(1);
+  });
+
+  it("keeps a new message after a sliding window drops its older copies", () => {
+    const t = build([
+      llm("l1", 0, [sys("S"), user("start")], assistant("a1")),
+      llm("l2", 2, [sys("S"), user("start"), assistant("a1"), user("continue")], assistant("a2")),
+      llm(
+        "l3",
+        4,
+        [sys("S"), user("start"), assistant("a1"), user("continue"), assistant("a2")],
+        assistant("a3"),
+      ),
+      // The window drops "start", a1 and the first "continue"; the last "continue" is new.
+      llm("l4", 6, [sys("S"), assistant("a2"), assistant("a3"), user("continue")], assistant("a4")),
+    ]);
+    expect(lines(t.turns)).toEqual([
+      "system: S",
+      "user: start",
+      "assistant: a1",
+      "user: continue",
+      "assistant: a2",
+      "assistant: a3",
+      "user: continue",
+      "assistant: a4",
+    ]);
+    expect(t.turns.filter((turn) => turn.text === "continue").map((turn) => turn.span)).toEqual([
+      2, 4,
+    ]);
+  });
+
+  it("keeps interleaved agents from one prompt template apart, each message once", () => {
+    const agent = (topic: string) => sys(`${policy}research ${topic}`);
+    const x = [agent("x"), user("Research X")];
+    const y = [agent("y"), user("Research Y")];
+    const t = build([
+      llm("x1", 0, x, assistant("X found 1")),
+      llm("y1", 2, y, assistant("Y found 1")),
+      llm("x2", 4, [...x, assistant("X found 1"), user("more")], assistant("X found 2")),
+      llm("y2", 6, [...y, assistant("Y found 1"), user("more")], assistant("Y found 2")),
+    ]);
+    expect(t.stats.threads).toBe(2);
+    expect(lines(t.turns).filter((l) => l.includes("Research"))).toHaveLength(2);
+    expect(lines(t.turns).filter((l) => l.includes("found 1"))).toHaveLength(2);
+    expect(t.turns.filter((turn) => turn.text === "more").map((turn) => turn.thread)).toEqual([
+      1, 2,
+    ]);
+    // The second agent's prompt still shows only how it differs from the first's.
+    const second = t.turns.find((turn) => turn.span === 2 && turn.role === "system");
+    expect(second?.text).toContain("changed from the one in [1]");
+    expect(second?.text).toContain("now: y");
+  });
 });
 
 describe("buildTraceTranscript — output shapes", () => {
