@@ -38,6 +38,7 @@ import {
   parseJsonString,
   present,
   SAME_TEXT_MIN_RATIO,
+  SDK_COPY_KEYS,
   timeMs,
 } from "./messages.js";
 import {
@@ -92,6 +93,12 @@ export interface SpanLine {
   git_source_file?: string;
   git_source_line?: string;
   git_source_function?: string;
+  environment?: string;
+  /**
+   * The span's metadata as `key: value` entries, each on one line: the values
+   * spans mode shows, less the SDK's own bookkeeping (METADATA_SKIP).
+   */
+  metadata?: string[];
 }
 
 export interface TranscriptStats {
@@ -117,6 +124,8 @@ export interface TranscriptStats {
   tool_results_deduped_against_replay: number;
   /** Spans of other kinds (and unparsed LLM inputs) with text no other turn shows. */
   spans_rendered_as_turns: number;
+  /** Metadata values left out: copies of the input or output, and SDK bookkeeping. */
+  metadata_values_dropped: number;
 }
 
 export interface TraceTranscript {
@@ -124,6 +133,53 @@ export interface TraceTranscript {
   turns: Turn[];
   spans: SpanLine[];
   stats: TranscriptStats;
+}
+
+/** The fewest characters a metadata value keeps at each end, as in spans mode. */
+const METADATA_KEEP_CHARS = 500;
+
+/**
+ * Metadata the SDK records on every span: the span's path by name and by id
+ * (which the parent numbers already give) and the SDK's name and version.
+ */
+function skipMetadata(key: string): boolean {
+  return (
+    key === "traceroot.span.path" ||
+    key === "traceroot.span.ids_path" ||
+    key.startsWith("traceroot.sdk.")
+  );
+}
+
+/** One line of text, its head and tail kept when long, with the marker spans mode uses. */
+function metadataValue(value: JsonValue): string {
+  const text = compact(value).replace(/\s+/g, " ").trim();
+  if (text.length <= 2 * METADATA_KEEP_CHARS) return text;
+  const removed = text.length - 2 * METADATA_KEEP_CHARS;
+  return `${text.slice(0, METADATA_KEEP_CHARS)} ... (${removed} chars truncated) ... ${text.slice(-METADATA_KEEP_CHARS)}`;
+}
+
+/**
+ * The metadata entries a span shows: what spans mode shows, less the SDK's
+ * bookkeeping. The input and output copies are what the turns already show.
+ */
+function metadataEntries(
+  metadata: Record<string, JsonValue>,
+  input: JsonValue | undefined,
+  output: JsonValue | undefined,
+): { entries: string[]; dropped: number } {
+  const copies = new Set([input, output].filter((v) => v !== undefined).map((v) => canonical(v!)));
+  const entries: string[] = [];
+  let dropped = 0;
+  for (const [key, raw] of Object.entries(metadata)) {
+    if (raw === null || raw === "") continue;
+    const value = parsed(raw);
+    if (SDK_COPY_KEYS.has(key) || skipMetadata(key) || copies.has(canonical(value))) {
+      dropped++;
+      continue;
+    }
+    entries.push(`${key.replace(/\s+/g, " ")}: ${metadataValue(value)}`);
+  }
+  return { entries, dropped };
 }
 
 const TOOL_ID_KEYS = ["ai.toolCall.id", "tool_call_id", "toolCallId", "tool_use_id", "call_id"];
@@ -177,7 +233,14 @@ export function formatSpanLine(line: SpanLine): string {
   const source = [line.git_source_file, line.git_source_line].filter(Boolean).join(":");
   const fn = line.git_source_function;
   if (source || fn) parts.push(`source: ${[source, fn && `(${fn})`].filter(Boolean).join(" ")}`);
+  if (line.environment !== undefined) parts.push(`environment: ${line.environment}`);
   return parts.join(" · ");
+}
+
+/** formatSpanLine plus the span's metadata entries: one string per span, for a decision state. */
+export function formatChannelLine(line: SpanLine): string {
+  const metadata = line.metadata?.length ? ` · metadata: ${line.metadata.join(" · ")}` : "";
+  return formatSpanLine(line) + metadata;
 }
 
 function firstString(record: Record<string, JsonValue>, keys: string[]): string | undefined {
@@ -238,7 +301,7 @@ function changedPart(text: string, previous: string): { was: string; now: string
 function readSpans(
   spansJsonl: string,
   redact: boolean,
-): { spans: SpanData[]; traceId: string | null; skippedLines: number } {
+): { spans: SpanData[]; traceId: string | null; skippedLines: number; droppedMetadata: number } {
   const rows: Record<string, unknown>[] = [];
   let skippedLines = 0;
   for (const line of spansJsonl.split("\n")) {
@@ -258,6 +321,7 @@ function readSpans(
     if (typeof row.span_id === "string") indexById.set(row.span_id, i + 1);
   });
   const spans: SpanData[] = [];
+  let droppedMetadata = 0;
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
     const line = spanLine(row, i + 1, indexById);
@@ -266,17 +330,33 @@ function readSpans(
     const rawMetadata =
       typeof row.metadata === "string" ? parseJsonString(row.metadata) : row.metadata;
     const metadata = isObject(rawMetadata) ? column(rawMetadata, redact) : undefined;
+    const input = column(row.input, redact);
+    const output = column(row.output, redact);
+    if (present(row.environment)) {
+      const environment = String(row.environment).replace(/\s+/g, " ").trim();
+      line.environment = redact ? String(redactValue(environment)) : environment;
+    }
+    if (isObject(metadata)) {
+      const { entries, dropped } = metadataEntries(metadata, input, output);
+      if (entries.length) line.metadata = entries;
+      droppedMetadata += dropped;
+    }
     spans.push({
       line,
-      input: column(row.input, redact),
-      output: column(row.output, redact),
+      input,
+      output,
       metadata: isObject(metadata) ? metadata : {},
       start: timeMs(row.span_start_time),
       end: timeMs(row.span_end_time),
     });
     rows[i] = {};
   }
-  return { spans, traceId: typeof traceId === "string" ? traceId : null, skippedLines };
+  return {
+    spans,
+    traceId: typeof traceId === "string" ? traceId : null,
+    skippedLines,
+    droppedMetadata,
+  };
 }
 
 function emptyStats(spanCount: number, skippedLines: number): TranscriptStats {
@@ -297,6 +377,7 @@ function emptyStats(spanCount: number, skippedLines: number): TranscriptStats {
     tool_results_inside_tool: 0,
     tool_results_deduped_against_replay: 0,
     spans_rendered_as_turns: 0,
+    metadata_values_dropped: 0,
   };
 }
 
@@ -908,8 +989,12 @@ export function buildTraceTranscript(
   spansJsonl: string,
   opts?: { redact?: boolean },
 ): TraceTranscript | null {
-  const { spans, traceId, skippedLines } = readSpans(spansJsonl, opts?.redact ?? false);
+  const { spans, traceId, skippedLines, droppedMetadata } = readSpans(
+    spansJsonl,
+    opts?.redact ?? false,
+  );
   const stats = emptyStats(spans.length, skippedLines);
+  stats.metadata_values_dropped = droppedMetadata;
 
   const llm = new Map<number, LlmMessages>();
   for (const span of spans) {

@@ -12,8 +12,9 @@
  * Given the trace's transcript (trace-transcript.ts), the state is the
  * conversation instead: `turns` (each message once) and `spans`, one header
  * line per span as the metadata channel. Its reduction truncates turn text
- * (other turns first, then the model's own with head and tail), drops the git
- * source from the channel before its status messages, then drops middle turns
+ * (other turns first, then the model's own with head and tail), drops the
+ * channel's extras (git source, environment, metadata) before its status
+ * messages, then drops middle turns
  * behind an `omitted_turns` marker.
  */
 
@@ -21,7 +22,7 @@ import { redactValue } from "@traceroot/core/capture-policy";
 import { parseJsonString } from "./messages.js";
 import {
   buildTraceTranscript,
-  formatSpanLine,
+  formatChannelLine,
   type SpanLine,
   type TraceTranscript,
   type Turn,
@@ -284,16 +285,16 @@ export function buildJevState(
 interface TranscriptStep {
   /** Cap on every turn but the model's own. */
   turnCap: number;
-  /** Drop the git source from the metadata channel. */
-  dropSource?: boolean;
+  /** Drop the channel's extras: git source, environment and metadata. */
+  dropExtras?: boolean;
   /** Cap on the model's own turns (head and tail), and on status messages. */
   assistantCap?: number;
 }
 
 const TRANSCRIPT_STEPS: TranscriptStep[] = [
   ...CAPS.map((turnCap) => ({ turnCap })),
-  { turnCap: TIGHTEST_CAP, dropSource: true },
-  ...CAPS.map((assistantCap) => ({ turnCap: TIGHTEST_CAP, dropSource: true, assistantCap })),
+  { turnCap: TIGHTEST_CAP, dropExtras: true },
+  ...CAPS.map((assistantCap) => ({ turnCap: TIGHTEST_CAP, dropExtras: true, assistantCap })),
 ];
 
 /** The share of the budget the metadata channel keeps once middle turns must go. */
@@ -346,10 +347,12 @@ function transcriptState(transcript: TraceTranscript, budget: number, redact: bo
       "git_source_file",
       "git_source_line",
       "git_source_function",
+      "environment",
     ] as const) {
       const value = out[key];
       if (value !== undefined) out[key] = text(value);
     }
+    if (out.metadata) out.metadata = out.metadata.map(text);
     return out;
   });
 
@@ -378,12 +381,14 @@ function transcriptState(transcript: TraceTranscript, budget: number, redact: bo
     });
     const spans = lines.map((line) => {
       let out = line;
-      if (step?.dropSource) {
+      if (step?.dropExtras) {
         out = {
           ...out,
           git_source_file: undefined,
           git_source_line: undefined,
           git_source_function: undefined,
+          environment: undefined,
+          metadata: undefined,
         };
       }
       if (step?.assistantCap !== undefined && out.status_message !== undefined) {
@@ -393,7 +398,7 @@ function transcriptState(transcript: TraceTranscript, budget: number, redact: bo
           out = { ...out, status_message: cut };
         }
       }
-      return formatSpanLine(out);
+      return formatChannelLine(out);
     });
     return {
       turns: reducedTurns,
@@ -423,7 +428,7 @@ function transcriptState(transcript: TraceTranscript, budget: number, redact: bo
     omitted_spans: omittedSpans,
     truncated_turns: r.truncatedTurns,
     turn_cap_chars: r.step?.turnCap ?? 0,
-    dropped_source: r.step?.dropSource ? 1 : 0,
+    dropped_extras: r.step?.dropExtras ? 1 : 0,
     truncated_assistant_turns: r.truncatedAssistantTurns,
     assistant_cap_chars: r.step?.assistantCap ?? 0,
     truncated_status_messages: r.truncatedStatusMessages,

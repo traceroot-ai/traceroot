@@ -983,6 +983,46 @@ describe("buildTraceTranscript — fallback and limits", () => {
   });
 });
 
+describe("buildTraceTranscript — span metadata", () => {
+  it("keeps the span's own attributes and environment, not SDK bookkeeping or I/O copies", () => {
+    const t = build([
+      llm("l1", 0, [user("Hi")], "Hello", {
+        environment: "production",
+        metadata: JSON.stringify({
+          user_tier: "gold",
+          retry_count: 2,
+          "traceroot.span.path": ["agent", "chat"],
+          "traceroot.span.ids_path": ["a1"],
+          "traceroot.sdk.name": "traceroot-py",
+          "ai.prompt.messages": JSON.stringify([user("Hi")]),
+          echo: JSON.stringify([user("Hi")]),
+          long: "x".repeat(3_000),
+        }),
+      }),
+    ]);
+    const meta = t.spans[0].metadata!;
+
+    expect(t.spans[0].environment).toBe("production");
+    expect(meta.slice(0, 2)).toEqual(["user_tier: gold", "retry_count: 2"]);
+    expect(meta).toHaveLength(3);
+    expect(meta[2]).toMatch(/^long: x{500} \.\.\. \(2000 chars truncated\) \.\.\. x{500}$/);
+    expect(t.stats.metadata_values_dropped).toBe(5);
+    expect(formatSpanLine(t.spans[0])).toContain(" · environment: production");
+  });
+
+  it("redacts a credential-shaped metadata key before it becomes text", () => {
+    const rows = [
+      llm("l1", 0, [user("Hi")], "Hello", {
+        metadata: JSON.stringify({ config: { api_key: "not-a-real-key" }, user_tier: "gold" }),
+      }),
+    ];
+    expect(JSON.stringify(build(rows).spans)).toContain("not-a-real-key");
+    const redacted = buildTraceTranscript(rows.join("\n"), { redact: true })!;
+    expect(JSON.stringify(redacted.spans)).not.toContain("not-a-real-key");
+    expect(redacted.spans[0].metadata).toContain("user_tier: gold");
+  });
+});
+
 describe("formatSpanHeader / formatSpanLine", () => {
   it("formats the spans-mode header, then the status message and source on one line", () => {
     const t = build([

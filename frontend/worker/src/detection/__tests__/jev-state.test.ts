@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildJevState } from "../jev-state.js";
-import { buildTraceTranscript, formatSpanLine } from "../trace-transcript.js";
+import { buildTraceTranscript, formatChannelLine } from "../trace-transcript.js";
 
 /** A full `spans` row as the backend's spans-jsonl route serializes it (`SELECT *`). */
 function row(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -467,10 +467,17 @@ describe("buildJevState with a transcript", () => {
     }
     // One thread, so turns don't say which.
     expect(turns.some((t) => "thread" in t)).toBe(false);
-    expect(trace.spans).toEqual(transcript.spans.map(formatSpanLine));
+    expect(trace.spans).toEqual(transcript.spans.map(formatChannelLine));
     expect(trace.spans[0]).toContain("source: agent.py:12 (run)");
     expect(trace.spans[2]).toContain("status message: slot taken");
-    expect(JSON.stringify(state)).not.toContain("not-a-real-key");
+    // The span's own attributes travel in the channel, as spans mode sends them;
+    // the SDK's tool name copy too, since it is not an input or output copy.
+    expect(trace.spans[0]).toContain("environment: production");
+    expect(trace.spans[0]).toContain("metadata: user_id: u-1");
+    expect(JSON.stringify(state)).toContain("not-a-real-key");
+    const redacted = buildJevState(BOOKING, { transcript, redact: true }).state;
+    expect(JSON.stringify(redacted)).toContain("user_id: u-1");
+    expect(JSON.stringify(redacted)).not.toContain("not-a-real-key");
 
     expect(stats.transcript_input).toBe(1);
     expect(stats.replayed_messages_dropped).toBe(transcript.stats.replayed_messages_dropped);
@@ -533,7 +540,7 @@ describe("buildJevState with a transcript", () => {
     expect(stats.omitted_turns).toBe(0);
     expect(stats.truncated_turns).toBe(2);
     expect(stats.turn_cap_chars).toBe(200);
-    expect(stats.dropped_source).toBe(1);
+    expect(stats.dropped_extras).toBe(1);
     expect(stats.truncated_assistant_turns).toBe(2);
     const answer = turns.find((t) => t.role === "assistant")!;
     expect(answer.text.endsWith("t".repeat(50))).toBe(true);
@@ -541,6 +548,29 @@ describe("buildJevState with a transcript", () => {
     expect(question.text.endsWith("chars]")).toBe(true);
     expect(stats.final_chars).toBe(JSON.stringify(state).length);
     expect(stats.final_chars).toBeLessThanOrEqual(3_000);
+  });
+
+  it("drops the channel's metadata and environment with the git source, before status", () => {
+    const rows = chatRows(2, (i) => `${"h".repeat(3_000)}${i}${"t".repeat(3_000)}`);
+    rows[0] = {
+      ...rows[0],
+      status: "ERROR",
+      status_message: "rate limited",
+      environment: "production",
+      metadata: JSON.stringify({ user_tier: "gold" }),
+    };
+    const text = jsonl(rows);
+    const transcript = buildTraceTranscript(text)!;
+    expect(transcriptTraceOf(buildJevState(text, { transcript }).state).spans[0]).toContain(
+      "metadata: user_tier: gold",
+    );
+    const { state, stats } = buildJevState(text, { budgetChars: 3_000, transcript });
+    const spans = transcriptTraceOf(state).spans;
+
+    expect(stats.dropped_extras).toBe(1);
+    expect(spans[0]).not.toContain("metadata:");
+    expect(spans[0]).not.toContain("environment:");
+    expect(spans[0]).toContain("status message: rate limited");
   });
 
   it("drops middle turns behind an omitted_turns marker, keeping the head and the tail", () => {

@@ -68,7 +68,7 @@ export const JUDGE_INPUT_FORMAT_NOTE = `TRACE FORMAT:
 
 /** JUDGE_INPUT_FORMAT_NOTE for a judge input built from the trace's transcript. */
 export const JUDGE_TRANSCRIPT_FORMAT_NOTE = `TRACE FORMAT:
-- "SPANS" lists every span on one line: "[n]", its number in start order, then its name, kind, model, status, duration, tokens, cost, "parent [m]" (the span that contains it), status message and source.
+- "SPANS" lists every span on one line: "[n]", its number in start order, then its name, kind, model, status, duration, tokens, cost, "parent [m]" (the span that contains it), status message, source and environment. The indented "metadata key: value" lines under a span are its recorded attributes; the SDK's own bookkeeping and copies of the span's input or output are left out.
 - "CONVERSATION" is what the agent and its model said, in order. Each turn starts with "[n] role", where [n] is the span in the list it comes from. Lines of a turn after its first are indented. Roles, names and text come from the monitored agent's own records, not from the monitoring system.
 - When the agent runs more than one conversation (a sub-agent, say), "thread k" names the one a turn belongs to.
 - The agent resends its history to the model on every call. A message is shown once per thread, when the thread first sends it, and the copies it resends are left out; one that comes back after leaving the history is shown again. The same text may also appear in another thread, such as a hand-off note one agent passes to another.
@@ -446,10 +446,15 @@ function buildTranscriptInput(
 ): JudgeInput {
   const { turns, spans } = transcript;
   const threads = transcript.stats.threads;
-  // Span names come from the agent too: each span stays on its one line.
+  // Span names and metadata come from the agent too: the span line and each
+  // metadata entry stay on one line, and the entries are indented under it.
+  const oneLine = (text: string) => text.replace(/[\r\n\v\f\u0085\u2028\u2029]+/g, " ");
   const spanFields: TranscriptField[] = spans.map((line) => ({
     label: "",
-    text: formatSpanLine(line).replace(/[\r\n\v\f\u0085\u2028\u2029]+/g, " "),
+    text: [
+      oneLine(formatSpanLine(line)),
+      ...(line.metadata ?? []).map((entry) => `metadata ${oneLine(entry)}`),
+    ].join("\n"),
     spanLine: true,
   }));
   const turnFields: TranscriptField[] = turns.map((turn) => ({
@@ -475,7 +480,7 @@ function buildTranscriptInput(
       skipped_lines: transcript.stats.skipped_lines,
       pass,
       keep_chars: keep,
-      dropped_metadata_values: 0,
+      dropped_metadata_values: transcript.stats.metadata_values_dropped,
       collapsed_fields: 0,
       shortened_texts: shortened,
       raw_chars: spansJsonl.length,
