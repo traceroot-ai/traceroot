@@ -22,7 +22,10 @@ export function TraceShareButton({ projectId, traceId }: { projectId: string; tr
     setBusy(true);
     setMessage("");
     try {
-      const res = await fetch(endpoint, { method, cache: "no-store" });
+      const res = await fetch(
+        endpoint,
+        method === "GET" ? { method, cache: "no-store" } : { method },
+      );
       if (!res.ok)
         throw new Error("Could not update sharing. Check your project access and retry.");
       const data = await res.json();
@@ -64,8 +67,8 @@ export function TraceShareButton({ projectId, traceId }: { projectId: string; tr
           <DialogTitle>Share trace snapshot</DialogTitle>
         </DialogHeader>
         <p className="text-sm text-muted-foreground">
-          Anyone with the link can view span timing, types and error status for seven days. Names,
-          input, output and metadata are excluded.
+          Anyone with the link can view span timing, types and error status for up to seven days,
+          subject to trace retention. Names, input, output and metadata are excluded.
         </p>
         <Button disabled={busy} onClick={() => void request("POST")}>
           Create read-only link

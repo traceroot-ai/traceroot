@@ -274,6 +274,7 @@ class TestGetTrace:
         assert response.status_code == 200
         data = response.json()
         assert data["trace_id"] == "abc123"
+        assert response.headers["X-Trace-Retention-Expires-At"] == "unlimited"
         assert len(data["spans"]) == 1
         assert data["spans"][0]["span_id"] == "span-1"
 
@@ -547,6 +548,15 @@ def free_plan_client(mock_trace_reader, mock_trace_discovery):
 
     traces_mod.get_trace_reader_service = original
     traces_mod.get_trace_discovery_service = original_discovery
+
+
+def test_trace_response_exposes_plan_retention_deadline(free_plan_client, mock_trace_reader):
+    start = _now_naive() - timedelta(days=14)
+    mock_trace_reader.get_trace.return_value = {**TRACE_DETAIL, "trace_start_time": start}
+    response = free_plan_client.get("/api/v1/projects/test-project/traces/abc123")
+    assert response.status_code == 200
+    expected = (start + timedelta(days=15, hours=1)).replace(tzinfo=UTC)
+    assert datetime.fromisoformat(response.headers["X-Trace-Retention-Expires-At"]) == expected
 
 
 def _now_naive():

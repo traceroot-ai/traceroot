@@ -3,7 +3,7 @@
 import asyncio
 import logging
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import partial
 from typing import Annotated, Literal
 
@@ -26,7 +26,11 @@ from rest.rate_limit import (
     limiter,
     resolve_limit,
 )
-from rest.retention import clamp_retention_window, enforce_retention_by_time
+from rest.retention import (
+    clamp_retention_window,
+    enforce_retention_by_time,
+    get_trace_retention_expiration,
+)
 from rest.routers.deps import RateLimitedProjectAccess
 from rest.routers.labels_common import MAX_LABEL_LENGTH, resolve_labeled_trace_ids
 from rest.schemas.traces import (
@@ -428,6 +432,13 @@ async def get_trace(
         )
 
     enforce_retention_by_time(_access.billing_plan, trace.get("trace_start_time"))
+    # Share-link callers need the same access deadline used by this endpoint.
+    trace_start = trace.get("trace_start_time")
+    if isinstance(trace_start, datetime):
+        expires_at = get_trace_retention_expiration(_access.billing_plan, trace_start)
+        response.headers["X-Trace-Retention-Expires-At"] = (
+            expires_at.replace(tzinfo=UTC).isoformat() if expires_at else "unlimited"
+        )
 
     await asyncio.to_thread(
         hydrate_span_io, service, trace, project_id=project_id, trace_id=trace_id, groups=groups

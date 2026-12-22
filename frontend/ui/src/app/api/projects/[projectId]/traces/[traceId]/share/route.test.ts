@@ -52,14 +52,57 @@ describe("share management", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
-        Response.json({
-          project_id: "p1",
-          trace_id: "t1",
-          spans: [],
-        }),
+        Response.json(
+          {
+            project_id: "p1",
+            trace_id: "t1",
+            spans: [],
+          },
+          { headers: { "X-Trace-Retention-Expires-At": "unlimited" } },
+        ),
       ),
     );
   }
+
+  it.each([
+    { deadline: "soon", status: 201 },
+    { deadline: "expired", status: 403 },
+    { deadline: "missing", status: 502 },
+    { deadline: "invalid", status: 502 },
+  ])("enforces the $deadline retention deadline", async ({ deadline, status }) => {
+    const soon = new Date(Date.now() + 3600000).toISOString();
+    const value =
+      deadline === "soon"
+        ? soon
+        : deadline === "expired"
+          ? new Date(0).toISOString()
+          : deadline === "invalid"
+            ? "bad"
+            : null;
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          Response.json(
+            { project_id: "p1", trace_id: "t1", spans: [] },
+            { headers: value ? { "X-Trace-Retention-Expires-At": value } : {} },
+          ),
+        ),
+    );
+    try {
+      const response = await POST(request("POST"), context);
+      expect(response.status).toBe(status);
+      if (status === 201) {
+        expect((await response.json()).expiresAt).toBe(soon);
+        expect(mocks.create.mock.calls[0][0].data.expiresAt.toISOString()).toBe(soon);
+      } else {
+        expect(mocks.create).not.toHaveBeenCalled();
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 
   it("prunes expired rows for this trace before creating a link", async () => {
     mockTrace();
@@ -95,12 +138,15 @@ describe("share management", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
-        Response.json({
-          project_id: "p1",
-          trace_id: "t1",
-          trace_start_time: "2026-01-01T00:00:00Z",
-          spans: [{ span_id: "s1", span_kind: "LLM", input: "secret" }],
-        }),
+        Response.json(
+          {
+            project_id: "p1",
+            trace_id: "t1",
+            trace_start_time: "2026-01-01T00:00:00Z",
+            spans: [{ span_id: "s1", span_kind: "LLM", input: "secret" }],
+          },
+          { headers: { "X-Trace-Retention-Expires-At": "unlimited" } },
+        ),
       ),
     );
     try {

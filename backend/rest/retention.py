@@ -28,16 +28,27 @@ def _to_naive_utc(dt: datetime) -> datetime:
     return dt
 
 
+def _retention_duration(billing_plan: str) -> timedelta | None:
+    days = _PLAN_RETENTION_DAYS.get(billing_plan, _FAIL_CLOSED_DAYS)
+    return None if days is None else timedelta(days=days, hours=1)
+
+
+def get_trace_retention_expiration(billing_plan: str, timestamp: datetime) -> datetime | None:
+    """Return the UTC expiry corresponding to the same read-access cutoff."""
+    duration = _retention_duration(billing_plan)
+    return None if duration is None else _to_naive_utc(timestamp) + duration
+
+
 def get_retention_cutoff(billing_plan: str) -> datetime | None:
     """Return the cutoff datetime (naive UTC) for a plan, or None if unlimited.
 
     Adds a 1-hour buffer so "Last N days" filters don't race against the
     server clock and falsely 403 at the exact boundary.
     """
-    days = _PLAN_RETENTION_DAYS.get(billing_plan, _FAIL_CLOSED_DAYS)
-    if days is None:
+    duration = _retention_duration(billing_plan)
+    if duration is None:
         return None
-    return datetime.now(UTC).replace(tzinfo=None) - timedelta(days=days, hours=1)
+    return datetime.now(UTC).replace(tzinfo=None) - duration
 
 
 def _retention_403(billing_plan: str, cutoff: datetime) -> HTTPException:

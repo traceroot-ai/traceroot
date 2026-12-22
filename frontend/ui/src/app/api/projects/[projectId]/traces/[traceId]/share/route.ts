@@ -46,6 +46,17 @@ async function post(req: NextRequest, context: Context) {
   if (!response.ok) {
     return NextResponse.json({ error: "Trace unavailable" }, { status: response.status });
   }
+  // The trace service supplies its authoritative plan retention deadline.
+  // Missing or malformed deadlines must never produce an unbounded snapshot.
+  const retention = response.headers.get("X-Trace-Retention-Expires-At");
+  const retentionExpiresAt = retention === "unlimited" ? Infinity : Date.parse(retention ?? "");
+  const now = Date.now();
+  if (!Number.isFinite(retentionExpiresAt) && retention !== "unlimited") {
+    return NextResponse.json({ error: "Trace retention unavailable" }, { status: 502 });
+  }
+  if (retentionExpiresAt <= now) {
+    return NextResponse.json({ error: "Trace is outside the retention window" }, { status: 403 });
+  }
   let snapshot: ReturnType<typeof sanitizeSnapshot>;
   try {
     const trace = await response.json();
@@ -57,7 +68,7 @@ async function post(req: NextRequest, context: Context) {
     return NextResponse.json({ error: "Invalid or oversized trace" }, { status: 422 });
   }
   const token = snapshotToken();
-  const expiresAt = new Date(Date.now() + 7 * 86400000);
+  const expiresAt = new Date(Math.min(now + 7 * 86400000, retentionExpiresAt));
   const created = await prisma.$transaction(async (tx) => {
     // Serialize concurrent creates for this project before counting active links.
     const project = await tx.$queryRaw<{ id: string }[]>`
@@ -65,6 +76,7 @@ async function post(req: NextRequest, context: Context) {
     `;
     if (!project.length) return "missing";
     const now = new Date();
+    if (expiresAt <= now) return "expired";
     await tx.traceSnapshot.deleteMany({ where: { projectId, traceId, expiresAt: { lte: now } } });
     const active = await tx.traceSnapshot.count({
       where: { projectId, traceId, expiresAt: { gt: now } },
@@ -84,6 +96,9 @@ async function post(req: NextRequest, context: Context) {
   });
   if (created === "missing")
     return NextResponse.json({ error: "Project not found" }, { status: 404 });
+  if (created === "expired") {
+    return NextResponse.json({ error: "Trace is outside the retention window" }, { status: 403 });
+  }
   if (created === "limit") {
     return NextResponse.json(
       {
