@@ -2039,7 +2039,20 @@
   {
     "id": "tr-grok-4-6",
     "modelName": "grok-4.6",
-    "matchPattern": "(?i)^(xai\\/|x-ai\\/|(global\\.|us\\.)xai\\.)?grok-4[.-]6(-[\\d-]+|-latest)?$",
+    "matchPattern": "(?i)^(xai\\/|x-ai\\/)?grok-4[.-]6(-[\\d-]+|-latest)?$",
+    "provider": "xai",
+    "regionalPremium": 1.1,
+    "prices": {
+      "input": 0.000002,
+      "output": 0.000006,
+      "cacheRead": 0.0000005,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-global-xai-grok-4-6",
+    "modelName": "global.xai.grok-4.6",
+    "matchPattern": "(?i)^(global\\.|us\\.)xai\\.grok-4[.-]6(-[\\d-]+|-latest)?$",
     "provider": "xai",
     "regionalPremium": 1.1,
     "prices": {
@@ -2052,7 +2065,20 @@
   {
     "id": "tr-grok-4-7",
     "modelName": "grok-4.7",
-    "matchPattern": "(?i)^(xai\\/|x-ai\\/|(global\\.|us\\.)xai\\.)?grok-4[.-]7(-[\\d-]+|-latest)?$",
+    "matchPattern": "(?i)^(xai\\/|x-ai\\/)?grok-4[.-]7(-[\\d-]+|-latest)?$",
+    "provider": "xai",
+    "regionalPremium": 1.1,
+    "prices": {
+      "input": 0.000002,
+      "output": 0.000006,
+      "cacheRead": 0.0000005,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-global-xai-grok-4-7",
+    "modelName": "global.xai.grok-4.7",
+    "matchPattern": "(?i)^(global\\.|us\\.)xai\\.grok-4[.-]7(-[\\d-]+|-latest)?$",
     "provider": "xai",
     "regionalPremium": 1.1,
     "prices": {
