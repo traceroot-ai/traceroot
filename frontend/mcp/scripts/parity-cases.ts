@@ -1,9 +1,10 @@
 /**
- * The parity mapping: for each of the 24 exposed tools, the MCP arguments, and
+ * The parity mapping: for each of the 24 exposed reads, the MCP arguments, and
  * the baseline it is compared with. 20 tools are compared with a `traceroot-cli`
  * command (`traceroot ... --json`); 4 have no CLI command and are compared with
  * a plain HTTP request to the public API, written here without `dispatch()` so
- * the registry engine is never compared with itself.
+ * the registry engine is never compared with itself. The 3 writes, in
+ * WRITE_CASES, are compared with plain HTTP too.
  *
  * Only the normalisations in NORMALISE may differ between the two sides; any
  * other difference is a FAIL.
@@ -28,19 +29,23 @@ export interface Seeds extends Window {
   datasetId?: string;
   versionId?: string;
   runId?: string;
+  /** A signal of the first finding; set_signal_status changes it. */
+  signalId?: string;
+  /** The credential's project, from the credential check; seeded only for a run with writes. */
+  projectId?: string;
 }
 
 export type SeedId = Exclude<keyof Seeds, keyof Window>;
 
 export interface HttpBaseline {
-  method: "GET" | "POST";
+  method: "GET" | "POST" | "PATCH";
   path: string;
   query?: Record<string, string>;
   body?: unknown;
 }
 
-/** Built from the case's seed value (`""` for a case with no seed) and the window. */
-type Build<T> = (id: string, w: Window) => T;
+/** Built from the case's seed value (`""` for a case with no seed) and the run's seeds, the window among them. */
+type Build<T> = (id: string, seeds: Seeds) => T;
 
 export interface ParityCase {
   /** Row label; `get_trace` appears twice (default and fields=full). */
@@ -275,6 +280,59 @@ const WIDGET_SPEC = {
   breakdown: "model_name",
   display: { type: "bar" },
 };
+
+const RESOLVE = { status: "resolved", reason: "fixed_elsewhere" };
+const DETECTOR = { name: "Parity check", template: "failure" };
+const WIDGET = { title: "Cost by model", type: "query", spec: WIDGET_SPEC };
+
+/**
+ * The writes, each compared with a plain HTTP request that names the project
+ * itself while the MCP call names none, so a pass means the server sent the
+ * credential's project. The pinned CLI has no write commands. They change
+ * data, so a run makes them only when asked to (`writes`), on a connection that
+ * can write: the mock, or a throwaway project.
+ */
+export const WRITE_CASES: ParityCase[] = [
+  {
+    label: "set_signal_status",
+    tool: "set_signal_status",
+    seed: "signalId",
+    args: (id) => ({ signal_id: id, ...RESOLVE }),
+    baseline: {
+      http: (id, s) => ({
+        method: "PATCH",
+        path: `/signals/${id}/status`,
+        body: { project_id: s.projectId, ...RESOLVE },
+      }),
+    },
+  },
+  {
+    label: "create_detector",
+    tool: "create_detector",
+    seed: "projectId",
+    args: () => DETECTOR,
+    baseline: {
+      http: (projectId) => ({
+        method: "POST",
+        path: "/detectors",
+        body: { project_id: projectId, ...DETECTOR },
+      }),
+    },
+  },
+  {
+    label: "create_widget",
+    tool: "create_widget",
+    seed: "dashboardId",
+    args: (id) => ({ dashboard_id: id, ...WIDGET }),
+    baseline: {
+      http: (id, s) => ({
+        method: "POST",
+        path: "/widgets",
+        body: { project_id: s.projectId, dashboard_id: id, ...WIDGET },
+      }),
+    },
+  },
+];
 
 /**
  * What a full run leaves uncovered: an exposed tool no case judged, and a case

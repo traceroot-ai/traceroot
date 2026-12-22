@@ -163,7 +163,7 @@ says it was reached.
 
 ## Parity check
 
-`scripts/parity.ts` calls each of the 24 tools over MCP and compares the result
+`scripts/parity.ts` calls each of the 24 reads over MCP and compares the result
 with a baseline: the pinned `traceroot-cli` (`--json`) for 20 tools, and a plain
 HTTP request to the public API for the 4 the CLI has no command for
 (`list_sessions`, `get_session`, `get_dashboard_data`, `run_widget_query`). The
@@ -172,11 +172,18 @@ mapping and the short allow-list of expected differences are in
 compares the result text, and passes the baseline through the same credential
 redaction the server applies, so redaction is the only other difference allowed.
 
+The three writes have cases too, each compared with a plain HTTP request that
+names the project while the MCP call names none, so a pass means the server
+sent the credential's project. They change data, so only the fixture run makes
+them, with `--writes`, against a stand-in whose credential check answers
+`can_write: true` and which refuses a write that names another project. A live
+run never makes them.
+
 ```sh
 # Fast loop on fixtures (fake data; says the harness and service agree, not that the API does)
-pnpm parity:mock
+pnpm parity:mock [--writes]
 
-# Against a live stack
+# Against a live stack (reads only)
 pnpm parity --url http://localhost:8200/mcp --key tr-… --host http://localhost:8000 \
   [--only get_trace] [--run-id <evaluation run id>]
 ```
