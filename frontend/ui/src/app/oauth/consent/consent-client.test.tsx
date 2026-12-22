@@ -29,13 +29,16 @@ const SELF_REGISTERED = { name: "Acme Helper", verifiedHost: null, localOnly: fa
 const QUERY = {
   client_id: "https://claude.ai/oauth/mcp-oauth-client-metadata",
   redirect_uri: "https://claude.ai/api/mcp/auth_callback",
+  scope: "mcp:read offline_access",
   sig: "signed",
 };
+const WRITE_SCOPE = "mcp:read mcp:write offline_access";
 
 const SELECTION: ProjectSelection = {
   projectId: "p1",
   projectName: "mcp-e2e",
   workspaceName: null,
+  role: "MEMBER",
 };
 const ACME: ProjectSelection = { ...SELECTION, workspaceName: "Acme" };
 
@@ -120,7 +123,7 @@ describe("ConsentClient", () => {
     );
   });
 
-  it("names the action on the primary button and approves with it", async () => {
+  it("names the action on the primary button and approves with it, naming the scopes", async () => {
     mocks.consent.mockResolvedValue({ data: { url: "https://claude.ai/cb?code=x" }, error: null });
     renderConsent({ client: CLAUDE });
 
@@ -128,10 +131,12 @@ describe("ConsentClient", () => {
     expect(screen.getByText("Returns to").nextElementSibling?.textContent).toBe(
       "https://claude.ai",
     );
+    // Not asked for, so not offered.
+    expect(screen.queryByRole("switch")).toBeNull();
     fireEvent.click(allow);
 
     await waitFor(() => expect(location.href).toBe("https://claude.ai/cb?code=x"));
-    expect(mocks.consent).toHaveBeenCalledWith({ accept: true });
+    expect(mocks.consent).toHaveBeenCalledWith({ accept: true, scope: "mcp:read offline_access" });
     expect(screen.getByRole("status").textContent).toContain(
       "Taking you back to https://claude.ai",
     );
@@ -139,7 +144,7 @@ describe("ConsentClient", () => {
 
   it("does not grant a project another tab chose after this page loaded", async () => {
     renderConsent({ client: CLAUDE });
-    stubRecheck({ projectId: "p2", projectName: "other", workspaceName: null });
+    stubRecheck({ ...SELECTION, projectId: "p2", projectName: "other" });
 
     fireEvent.click(await screen.findByRole("button", { name: "Allow Claude to read mcp-e2e" }));
 
@@ -188,6 +193,118 @@ describe("ConsentClient", () => {
     renderConsent({ client: CLAUDE, selection: null });
     expect(screen.getByText(/No project is chosen for this connection/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Allow/ })).toBeNull();
+  });
+
+  describe("when the assistant asks to make changes", () => {
+    beforeEach(() => {
+      searchParams = new URLSearchParams({ ...QUERY, scope: WRITE_SCOPE });
+      mocks.consent.mockResolvedValue({
+        data: { url: "https://claude.ai/cb?code=x" },
+        error: null,
+      });
+    });
+
+    it("offers the toggle, off, and connects read-only unless it is turned on", async () => {
+      renderConsent({ client: CLAUDE });
+
+      const toggle = await screen.findByRole("switch", { name: "Allow changes in mcp-e2e" });
+      expect(toggle.getAttribute("aria-checked")).toBe("false");
+      expect(screen.getByText("Access").nextElementSibling?.textContent).toContain("Read-only.");
+      expect(screen.queryByText("Can change")).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: "Allow Claude to read mcp-e2e" }));
+      await waitFor(() =>
+        expect(mocks.consent).toHaveBeenCalledWith({
+          accept: true,
+          scope: "mcp:read offline_access",
+        }),
+      );
+      expect((await screen.findByRole("status")).textContent).toContain(
+        "Claude can now read mcp-e2e.",
+      );
+    });
+
+    it("with the toggle on, says what it can and can't change, and grants changes", async () => {
+      renderConsent({ client: CLAUDE });
+
+      fireEvent.click(await screen.findByRole("switch", { name: "Allow changes in mcp-e2e" }));
+      expect(screen.getByText("Can change").nextElementSibling?.textContent).toBe(
+        "Create detectors, add charts to dashboards, and resolve or reopen signals",
+      );
+      expect(screen.getByText("Access").nextElementSibling?.textContent).toBe(
+        "Can make changes. Can't delete or edit anything else, or see other projects.",
+      );
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Allow Claude to read and change mcp-e2e" }),
+      );
+      await waitFor(() =>
+        expect(mocks.consent).toHaveBeenCalledWith({ accept: true, scope: WRITE_SCOPE }),
+      );
+      expect((await screen.findByRole("status")).textContent).toContain(
+        "Claude can now read and make changes in mcp-e2e.",
+      );
+    });
+
+    it("grants read-only again once the toggle is turned back off", async () => {
+      renderConsent({ client: CLAUDE });
+
+      const toggle = await screen.findByRole("switch", { name: "Allow changes in mcp-e2e" });
+      fireEvent.click(toggle);
+      fireEvent.click(toggle);
+      fireEvent.click(screen.getByRole("button", { name: "Allow Claude to read mcp-e2e" }));
+
+      await waitFor(() =>
+        expect(mocks.consent).toHaveBeenCalledWith({
+          accept: true,
+          scope: "mcp:read offline_access",
+        }),
+      );
+    });
+
+    it("cannot be turned on below MEMBER, and says why", async () => {
+      renderConsent({ client: CLAUDE, selection: { ...SELECTION, role: "VIEWER" } });
+
+      const toggle = await screen.findByRole("switch", { name: "Allow changes in mcp-e2e" });
+      expect((toggle as HTMLButtonElement).disabled).toBe(true);
+      expect(screen.getByText("Only workspace members and admins can allow changes.")).toBeTruthy();
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute("aria-checked")).toBe("false");
+
+      fireEvent.click(screen.getByRole("button", { name: "Allow Claude to read mcp-e2e" }));
+      await waitFor(() =>
+        expect(mocks.consent).toHaveBeenCalledWith({
+          accept: true,
+          scope: "mcp:read offline_access",
+        }),
+      );
+    });
+
+    it("keeps Allow off until the toggle is on when changes are all it asked for", async () => {
+      searchParams = new URLSearchParams({ ...QUERY, scope: "mcp:write" });
+      renderConsent({ client: CLAUDE });
+
+      const allow = await screen.findByRole("button", { name: "Allow Claude to read mcp-e2e" });
+      expect((allow as HTMLButtonElement).disabled).toBe(true);
+      expect(screen.getByText(/asked only to make changes/)).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("switch", { name: "Allow changes in mcp-e2e" }));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Allow Claude to read and change mcp-e2e" }),
+      );
+      await waitFor(() =>
+        expect(mocks.consent).toHaveBeenCalledWith({ accept: true, scope: "mcp:write" }),
+      );
+    });
+
+    it("refuses with Cancel, as without the toggle", async () => {
+      renderConsent({ client: CLAUDE });
+
+      fireEvent.click(await screen.findByRole("switch", { name: "Allow changes in mcp-e2e" }));
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+      await waitFor(() => expect(mocks.consent).toHaveBeenCalledWith({ accept: false }));
+    });
   });
 
   it("tells the user they can close the tab when the assistant is a desktop app", async () => {
