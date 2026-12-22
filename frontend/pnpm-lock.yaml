@@ -225,8 +225,8 @@ importers:
         specifier: ^11.0.0
         version: 11.0.0
       traceroot-cli:
-        specifier: 0.6.1
-        version: 0.6.1
+        specifier: 0.11.0
+        version: 0.11.0
       typescript:
         specifier: ^5.7.0
         version: 5.9.3
@@ -3122,9 +3122,9 @@ packages:
   '@tootallnate/quickjs-emscripten@0.23.0':
     resolution: {integrity: sha512-C5Mc6rdnsaJDjO3UpGW/CQTHtCKaYlScZTly4JIu97Jxo/odCiH0ITnDXSJPTOrEKk/ycSZ0AOgTmkDtkOsvIA==}
 
-  '@traceroot-ai/tools@0.5.0':
-    resolution: {integrity: sha512-LCSDEC4IC5AR4GwBWiyhtuFoll9xNCfTLnUTrLvpZ4S77cAJq6a4r+Ybq3N20YQJPyM2FQm8vjRXbSf8iDP8Ag==}
-    engines: {node: '>=24'}
+  '@traceroot-ai/tools@0.8.0':
+    resolution: {integrity: sha512-Qpjpj7WLW3qUBE+stD92f7MgiqTgSXVPltO9icWJo4KrMpWSIpDdG8GPCstojyrXEPfe2N6pLlnEP0ZASM/uug==}
+    engines: {node: '>=20.3'}
 
   '@traceroot-ai/traceroot@0.2.0':
     resolution: {integrity: sha512-O/qI8tcfn+Na3ENygUdmllPJV60Ris29M8usWxITI/b+qrfbzKxS/JwUuVZr8e8DZsNQjGpTpM46fOEpqCZLeA==}
@@ -5751,8 +5751,8 @@ packages:
     resolution: {integrity: sha512-bLVMLPtstlZ4iMQHpFHTR7GAGj2jxi8Dg0s2h2MafAE4uSWF98FC/3MomU51iQAMf8/qDUbKWf5GxuvvVcXEhw==}
     engines: {node: '>=20'}
 
-  traceroot-cli@0.6.1:
-    resolution: {integrity: sha512-vjfAF5RIfoKLRZpzhNFLUFRo/Mdsj2zYeYc7YwJZ1dq7ap5kS4suull149FKbezfZJpXuwmVGwQR8Zmur27Ilw==}
+  traceroot-cli@0.11.0:
+    resolution: {integrity: sha512-hKSJGyt1TwUJaMR1JhqOipj8dmLZytDv5gnX9m4cOtFUqprNlSOfqwEztfm1DNcFVEdc/WEz7wIJlRW7jF8LIQ==}
     engines: {node: '>=20.3'}
     hasBin: true
 
@@ -9142,7 +9142,7 @@ snapshots:
 
   '@tootallnate/quickjs-emscripten@0.23.0': {}
 
-  '@traceroot-ai/tools@0.5.0': {}
+  '@traceroot-ai/tools@0.8.0': {}
 
   '@traceroot-ai/traceroot@0.2.0(@anthropic-ai/sdk@0.91.1(zod@4.6.7))(@aws-sdk/client-bedrock-runtime@3.1048.0)(@langchain/core@1.2.3(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.26.0(ws@8.23.1)(zod@4.6.7))(ws@8.23.1))(openai@6.26.0(ws@8.23.1)(zod@4.6.7))':
     dependencies:
@@ -12030,10 +12030,10 @@ snapshots:
     dependencies:
       punycode: 2.3.1
 
-  traceroot-cli@0.6.1:
+  traceroot-cli@0.11.0:
     dependencies:
       '@clack/prompts': 1.9.0
-      '@traceroot-ai/tools': 0.5.0
+      '@traceroot-ai/tools': 0.8.0
       commander: 12.1.0
       picocolors: 1.1.1
 
