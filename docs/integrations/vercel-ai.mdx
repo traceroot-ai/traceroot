@@ -145,6 +145,7 @@ Every span also records its start and end time, so the latency of each step show
 
 - AI SDK 7 requires Node >= 22.
 - On AI SDK 6 (legacy), each model call must explicitly set `experimental_telemetry: { isEnabled: true }`.
+- traceroot reads the 1-hour part of a Claude cache write from the AI SDK's provider metadata. AI SDK 7's `OpenTelemetry` integration sends it only when registered with `new OpenTelemetry({ usage: true, providerMetadata: true })`. `LegacyOpenTelemetry` and AI SDK 6 need no option. On every version, `recordOutputs: false` leaves it out. Without it, 1-hour cache writes are priced at the 5-minute rate.
 
 ## Embedding usage
 
