@@ -31,7 +31,7 @@
     "@traceroot/github": "workspace:*",
     "@traceroot/slack": "workspace:*",
     "bcryptjs": "^3.0.3",
-    "better-auth": "1.7.15",
+    "better-auth": "1.7.16",
     "class-variance-authority": "^0.7.0",
     "clsx": "^2.1.1",
     "date-fns": "^4.1.0",
