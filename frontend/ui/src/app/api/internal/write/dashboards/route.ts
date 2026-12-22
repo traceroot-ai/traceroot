@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { verifyInternalSecret } from "@/lib/auth-helpers";
+import { parseInternalWrite } from "@/lib/internal-write-route";
 import { createDashboard } from "@/lib/write-services/dashboards";
 
 // Shape-level checks only: the deep field validation (length caps, exact
@@ -21,19 +21,8 @@ const bodySchema = z.object({
 // actor; trust is the X-Internal-Secret plus that verified identity. The
 // role/validation decision itself lives in the write service. Never log ids.
 export async function POST(request: NextRequest) {
-  if (!verifyInternalSecret(request)) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
-  }
-  const parsed = bodySchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ error: parsed.error.issues[0].message }, { status: 400 });
-  }
+  const parsed = await parseInternalWrite(request, bodySchema);
+  if (!parsed.ok) return parsed.response;
   const { transport, agentSessionId, ...fields } = parsed.data;
   const result = await createDashboard({
     ...fields,
