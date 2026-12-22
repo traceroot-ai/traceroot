@@ -326,6 +326,25 @@ def _live_hosted(hosted: dict[str, dict], today: datetime) -> list[tuple[str, di
     ]
 
 
+def _hosted_model(model_id: str) -> str:
+    """The model a host ID serves: the ID without the host's region, vendor, version or
+    date, as grok-4.6 for us.xai.grok-4.6."""
+    return HOST_SUFFIX.sub("", HOST_PREFIX.sub("", model_id.rsplit("/", 1)[-1]))
+
+
+def _host_row(priced_by: dict, model_id: str, hosted: dict[str, dict]) -> bool:
+    """Whether priced_by is the host's own row for host ID model_id: named that ID, or
+    another ID the same host serves the same model under, as a global.xai.grok-4.6 row
+    prices us.xai.grok-4.6."""
+    name = priced_by["modelName"]
+    other = hosted.get(name)
+    return name == model_id or (
+        other is not None
+        and other["host"] == hosted[model_id]["host"]
+        and _family(_hosted_model(name)) == _family(_hosted_model(model_id))
+    )
+
+
 def _variant_ids(
     rows: list[dict], catalogs: dict[str, dict], hosted: dict[str, dict], today: datetime
 ) -> list[tuple[str, str, dict]]:
@@ -335,8 +354,7 @@ def _variant_ids(
     by_family = {_family(row["modelName"]): row for row in rows}
     variants = []
     for model_id, entry in _live_hosted(hosted, today):
-        base = HOST_SUFFIX.sub("", HOST_PREFIX.sub("", model_id.rsplit("/", 1)[-1]))
-        row = by_family.get(_family(base))
+        row = by_family.get(_family(_hosted_model(model_id)))
         if row is not None and model_id != row["modelName"]:
             variants.append((model_id, entry["host"], row))
     for row in rows:
@@ -355,15 +373,16 @@ def find_unpriced_ids(
 ) -> list[dict]:
     """IDs a row should price that no row matches, so their spans record no cost, or that
     another row billed at different rates matches, so they get the wrong price. A row named
-    exactly a host ID prices it on purpose, so the ID counts as priced: mispriced_host_ids
-    compares that row's rates with the host's. No catalog lists a [1m] ID, so a row named
-    one prices it right only at the model's own rates. The two rows are compared on all
-    they bill the ID, long-context rates included (see billing_for)."""
+    exactly a host ID prices it on purpose, and so do the host's other IDs of the model it
+    matches (see _host_row), so each counts as priced: mispriced_host_ids compares that
+    row's rates with the host's. No catalog lists a [1m] ID, so a row named one prices it
+    right only at the model's own rates. The two rows are compared on all they bill the
+    ID, long-context rates included (see billing_for)."""
     found = []
     checked = {model_id for model_id, _ in _live_hosted(hosted, today)}
     for model_id, source, row in _variant_ids(rows, catalogs, hosted, today):
         priced_by = lookup(rows, model_id)
-        if model_id in checked and priced_by is not None and priced_by["modelName"] == model_id:
+        if model_id in checked and priced_by is not None and _host_row(priced_by, model_id, hosted):
             continue
         if priced_by is None or billing_for(priced_by, model_id) != billing_for(row, model_id):
             found.append(
