@@ -122,6 +122,8 @@ export async function runOpenAIDecisionDetection(params: {
       input: {
         questions,
         state_preview: boundedJson(preview),
+        // Both modes record transcript_input (0 for spans), so spans-mode
+        // stats carry one key more than before the transcript.
         state_stats: { ...jevState.stats, json_collapsed_containers: fitted.collapsedContainers },
       },
       attributes: {
