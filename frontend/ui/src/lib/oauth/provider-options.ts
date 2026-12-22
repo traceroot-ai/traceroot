@@ -1,7 +1,7 @@
 import type { OAuthOptions, Scope } from "@better-auth/oauth-provider";
 import { APIError } from "better-auth/api";
 import { assertNotImpersonating } from "@/lib/oauth/impersonation-guard";
-import { MCP_OAUTH_SCOPES } from "@traceroot/core/oauth-scopes";
+import { MCP_GRANTABLE_SCOPES, MCP_OAUTH_SCOPES } from "@traceroot/core/oauth-scopes";
 import { clearProjectSelection, readProjectSelection } from "@/lib/oauth/project-selection";
 import { CONTINUE_PATH as OAUTH_CONTINUE_PAGE } from "@/lib/oauth/client-display";
 
@@ -20,16 +20,26 @@ export function mcpOAuthProviderOptions(resource: string) {
   return {
     loginPage: OAUTH_CONTINUE_PAGE,
     consentPage: OAUTH_CONSENT_PAGE,
-    scopes: MCP_OAUTH_SCOPES,
-    resources: [{ identifier: resource, name: "TraceRoot MCP", allowedScopes: MCP_OAUTH_SCOPES }],
+    // An assistant may ask for write access (mcp:write); the consent page grants
+    // it only when the user turns on "Allow changes". The resource's scopes cap
+    // what a token can carry. Both are also stored in the database: the resource
+    // row is seeded once and never updated from here, and a dynamic registration
+    // keeps the scopes it registered with, so widening them needs a migration as
+    // well (20261222000100_mcp_write_scope).
+    scopes: MCP_GRANTABLE_SCOPES,
+    resources: [
+      { identifier: resource, name: "TraceRoot MCP", allowedScopes: MCP_GRANTABLE_SCOPES },
+    ],
+    // Metadata keeps advertising read access only.
+    advertisedMetadata: { scopes_supported: MCP_OAUTH_SCOPES },
     // Assistants cannot be pre-registered one by one: each registers itself the
     // first time a user adds the server. Registered clients are public (PKCE, no
     // secret) and can only ask for the scopes and resource above. Registration is
     // rate limited in auth.ts.
     allowDynamicClientRegistration: true,
     allowUnauthenticatedClientRegistration: true,
-    clientRegistrationDefaultScopes: MCP_OAUTH_SCOPES,
-    clientRegistrationAllowedScopes: MCP_OAUTH_SCOPES,
+    clientRegistrationDefaultScopes: MCP_GRANTABLE_SCOPES,
+    clientRegistrationAllowedScopes: MCP_GRANTABLE_SCOPES,
     clientRegistrationDefaultResources: [resource],
     // Command-line and desktop assistants register a loopback (http://localhost,
     // http://127.0.0.1, http://[::1]) or custom-scheme callback and often leave

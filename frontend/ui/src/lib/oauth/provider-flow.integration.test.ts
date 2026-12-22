@@ -501,7 +501,10 @@ describe("the scopes a consent grants", () => {
     const cookie = await signUp();
     const clientId = await registerClient();
     const page = await toConsentPage(clientId, cookie, pkce().challenge, { scope: "" });
-    expect(page.searchParams.get("scope")).toBe(SCOPE);
+    const registered = tables.oauthClient.find((row) => row.clientId === clientId)?.scopes;
+    // Every scope the provider registers clients for, mcp:write included.
+    expect(page.searchParams.get("scope")).toBe((registered as string[]).join(" "));
+    expect(registered).toContain("mcp:write");
   });
 
   it("are only those the consent names, in the stored consent and the token", async () => {
@@ -529,6 +532,39 @@ describe("the scopes a consent grants", () => {
       error_description: "Scope not originally requested",
     });
     expect(tables.oauthConsent).toEqual([]);
+  });
+});
+
+describe("write access", () => {
+  const WRITE_SCOPE = "mcp:read mcp:write offline_access";
+
+  it("is not advertised in the authorization server's metadata", async () => {
+    const response = await call("/.well-known/oauth-authorization-server", {});
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as { scopes_supported: string[] }).scopes_supported).toEqual([
+      "mcp:read",
+      "offline_access",
+    ]);
+  });
+
+  it("can be asked for by any registered assistant, and is offered to the consent page", async () => {
+    const cookie = await signUp();
+    const clientId = await registerClient();
+    expect(tables.oauthClient.find((row) => row.clientId === clientId)?.scopes).toEqual(
+      WRITE_SCOPE.split(" "),
+    );
+    const page = await toConsentPage(clientId, cookie, pkce().challenge, { scope: WRITE_SCOPE });
+    expect(page.searchParams.get("scope")).toBe(WRITE_SCOPE);
+  });
+
+  // What the consent page sends with Allow changes on or off is what the token carries.
+  it.each([
+    ["on", WRITE_SCOPE],
+    ["off", "mcp:read offline_access"],
+  ])("with Allow changes %s, gives a token scoped %s", async (_, scope) => {
+    const { exchanged } = await connect({ authorize: { scope: WRITE_SCOPE }, consent: { scope } });
+    expect(exchanged.status).toBe(200);
+    expect(decodeJwt((exchanged.body as TokenResponse).access_token).scope).toBe(scope);
   });
 });
 
