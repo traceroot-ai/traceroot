@@ -274,6 +274,16 @@ def test_reported_usage_json_comes_before_the_metadata():
     assert (stored(record)["read"], stored(record)["write"]) == (50, 100)
 
 
+def test_write_from_the_usage_json_gets_its_one_hour_part():
+    attrs = {
+        **AI_SDK_6_GENERATE,
+        "traceroot.llm.usage": json.dumps({"cache_read_tokens": 100, "cache_write_tokens": 200}),
+        "traceroot.llm.usage.input_is_net": False,
+    }
+    (record,) = ingest(model_call(attrs, anthropic(50, 150)), scope="ai")
+    assert (stored(record)["write_1h"], stored(record)["cost"]) == (150, 0.0048675)
+
+
 def test_metadata_that_adds_nothing_is_not_logged(caplog):
     # generateObject's agent span repeats the metadata and is never priced.
     agent = {**OBJECT, "openinference.span.kind": "AGENT"}

@@ -462,10 +462,17 @@ def add_vercel_cache_totals(
         input_is_net (bool): Whether the span declares an input count without the cache.
 
     Returns:
-        ReportedUsage: ``counts`` with the missing counts added, or unchanged when the
-            span reports its write or the parts do not add up to its input.
+        ReportedUsage: ``counts`` with the missing counts added. When the write is
+            known, only its 1-hour part is. Unchanged when the parts do not add up to the
+            input.
     """
-    if counts.input_tokens is None or counts.cache_write_tokens is not None:
+    if counts.cache_write_tokens is not None:
+        # A write from traceroot.llm.usage can come without its 1-hour part.
+        if counts.cache_write_tokens and counts.cache_write_1h_tokens is None:
+            one_hour = provider.cache_write_1h_tokens
+            return dataclasses.replace(counts, cache_write_1h_tokens=one_hour)
+        return counts
+    if counts.input_tokens is None:
         return counts
     read = counts.cache_read_tokens
     if read is None:
