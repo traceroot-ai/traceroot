@@ -3,7 +3,7 @@ import { betterAuth } from "better-auth";
 import { memoryAdapter } from "better-auth/adapters/memory";
 import { admin } from "better-auth/plugins";
 import { NextRequest } from "next/server";
-import { proxy } from "@/proxy";
+import { middleware } from "@/middleware";
 import { ATTRIBUTION_COOKIE, ATTRIBUTION_MAX_AGE_SECONDS } from "@/lib/marketing-attribution";
 import { signupAttributionProperties } from "./attribution";
 import { signupEmailPolicyHook } from "./email-policy-hook";
@@ -93,7 +93,7 @@ beforeEach(() => {
   vi.stubEnv("NEXT_PUBLIC_POSTHOG_KEY", "phc_test");
   vi.stubEnv("NEXT_PUBLIC_POSTHOG_HOST", "https://analytics.example.com");
   vi.spyOn(Date, "now").mockReturnValue(capturedAt);
-  const landing = proxy(new NextRequest(`${baseURL}/?${new URLSearchParams(utm)}`));
+  const landing = middleware(new NextRequest(`${baseURL}/?${new URLSearchParams(utm)}`));
   // Carry the actual HTTP Set-Cookie value, including Next.js serialization,
   // through both registration paths rather than constructing a cookie fixture.
   campaignCookie = responseCookies(landing).join("; ");
@@ -111,7 +111,7 @@ describe("signup through real Better Auth handlers", () => {
     const day = 24 * 60 * 60 * 1000;
     const returnedAt = capturedAt + 29 * day;
     vi.mocked(Date.now).mockReturnValue(returnedAt);
-    const returning = proxy(
+    const returning = middleware(
       new NextRequest(`${baseURL}/?${new URLSearchParams(utm)}`, {
         headers: { cookie: campaignCookie },
       }),
@@ -120,7 +120,7 @@ describe("signup through real Better Auth handlers", () => {
     expect(renewed).toBeDefined();
     expect(renewed?.maxAge).toBe(ATTRIBUTION_MAX_AGE_SECONDS);
     expect(JSON.parse(renewed!.value)).toEqual({ v: 1, capturedAt: returnedAt, utm });
-    const redirected = proxy(
+    const redirected = middleware(
       new NextRequest(returning.headers.get("location")!, {
         headers: { cookie: responseCookies(returning).join("; ") },
       }),

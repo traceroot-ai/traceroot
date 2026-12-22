@@ -7,7 +7,7 @@ import {
   ATTRIBUTION_MAX_COOKIE_LENGTH,
   readAttributionCookie,
 } from "@/lib/marketing-attribution";
-import { config, proxy } from "./proxy";
+import { config, middleware } from "./middleware";
 
 /**
  * API-key routes and auth callbacks own their authentication. Auth pages run
@@ -91,7 +91,7 @@ describe("proxy middleware", () => {
   it("lets the device page through without a token so it can keep its ?user_code", () => {
     // The bug this guards: redirecting here would drop the query (pathname-only
     // callbackUrl), losing the device code across the sign-in round-trip.
-    const res = proxy(request("/device?user_code=ABCD1234"));
+    const res = middleware(request("/device?user_code=ABCD1234"));
     expect(res.headers.get("location")).toBeNull();
   });
 
@@ -108,17 +108,17 @@ describe("proxy middleware", () => {
     // from `config.matcher` would make the page public with this redirect still
     // in place.
     expect(matchesProxy("/onboarding")).toBe(true);
-    const res = proxy(request("/onboarding?callbackUrl=%2Fdevice"));
+    const res = middleware(request("/onboarding?callbackUrl=%2Fdevice"));
     expect(res.headers.get("location")).toContain("/auth/sign-in");
   });
 
   it("lets auth pages through without a token", () => {
-    const res = proxy(request("/auth/sign-in"));
+    const res = middleware(request("/auth/sign-in"));
     expect(res.headers.get("location")).toBeNull();
   });
 
   it("redirects a protected route to sign-in when unauthenticated", () => {
-    const res = proxy(request("/projects/p1/traces"));
+    const res = middleware(request("/projects/p1/traces"));
     const location = res.headers.get("location");
     expect(location).toContain("/auth/sign-in");
     expect(location).toContain("callbackUrl=");
@@ -134,7 +134,7 @@ describe("proxy middleware", () => {
       token: "private-token",
       callbackUrl: "https://evil.example.com",
     });
-    const res = proxy(request(`/projects/p1/traces?${params}`));
+    const res = middleware(request(`/projects/p1/traces?${params}`));
     const location = new URL(res.headers.get("location")!);
 
     expect(location.pathname).toBe("/auth/sign-in");
@@ -149,7 +149,7 @@ describe("proxy middleware", () => {
   });
 
   it("allows a protected route when a session token is present", () => {
-    const res = proxy(request("/projects/p1/traces", { token: true }));
+    const res = middleware(request("/projects/p1/traces", { token: true }));
     expect(res.headers.get("location")).toBeNull();
   });
 
@@ -157,17 +157,17 @@ describe("proxy middleware", () => {
     // /onboarding carries the pointer back to a blocked `traceroot setup` run in
     // its own ?callbackUrl. A pathname-only value drops it, and the visitor
     // finishes onboarding with nothing on screen leading back to the terminal.
-    const res = proxy(request("/onboarding?callbackUrl=%2Fdevice%3Fuser_code%3DABCD1234"));
+    const res = middleware(request("/onboarding?callbackUrl=%2Fdevice%3Fuser_code%3DABCD1234"));
     expect(callback(res)).toBe("/onboarding?callbackUrl=%2Fdevice%3Fuser_code%3DABCD1234");
   });
 
   it("keeps the query string for any protected page, not just onboarding", () => {
-    const res = proxy(request("/projects/p1/traces?traceId=t1&tab=spans"));
+    const res = middleware(request("/projects/p1/traces?traceId=t1&tab=spans"));
     expect(callback(res)).toBe("/projects/p1/traces?traceId=t1&tab=spans");
   });
 
   it("still sends a bare path when the request has no query", () => {
-    const res = proxy(request("/projects/p1/traces"));
+    const res = middleware(request("/projects/p1/traces"));
     expect(callback(res)).toBe("/projects/p1/traces");
   });
 
@@ -178,8 +178,8 @@ describe("proxy middleware", () => {
       "http://localhost:3000//evil.example/onboarding?callbackUrl=%2Fdevice",
     );
     const dotSegment = new NextRequest("http://localhost:3000/..//evil.example?user_code=ABCD1234");
-    expect(callback(proxy(doubleSlash))).toBe("/");
-    expect(callback(proxy(dotSegment))).toBe("/");
+    expect(callback(middleware(doubleSlash))).toBe("/");
+    expect(callback(middleware(dotSegment))).toBe("/");
   });
 });
 
@@ -208,7 +208,7 @@ describe("campaign attribution at the proxy entry", () => {
   it.each(["/auth/sign-in", "/auth/sign-up"])(
     "captures all five campaign fields on a direct visit to %s",
     (path) => {
-      const res = proxy(
+      const res = middleware(
         request(`${path}?${new URLSearchParams(utm)}`, { origin: "https://cloud.example.com" }),
       );
       const cookie = res.cookies.get(ATTRIBUTION_COOKIE)!;
@@ -237,7 +237,7 @@ describe("campaign attribution at the proxy entry", () => {
   );
 
   it("refreshes a tagged redirect but preserves attribution on untagged sign-up navigation", () => {
-    const landing = proxy(
+    const landing = middleware(
       request(`/projects/p1/traces?${new URLSearchParams({ ...utm, token: "private-token" })}`),
     );
     const location = new URL(landing.headers.get("location")!);
@@ -258,7 +258,7 @@ describe("campaign attribution at the proxy entry", () => {
     expect(expires).toBe(capturedAt + ATTRIBUTION_MAX_AGE_SECONDS * 1000);
 
     vi.setSystemTime(capturedAt + 1000);
-    const signIn = proxy(request(location.toString(), { cookies: cookieHeader }));
+    const signIn = middleware(request(location.toString(), { cookies: cookieHeader }));
     expect(signIn.headers.get("location")).toBeNull();
     expect(signIn.headers.get("content-security-policy")).toContain("'strict-dynamic'");
     const updatedCookieHeader = signIn.headers.get("set-cookie")!.split(";")[0];
@@ -268,7 +268,7 @@ describe("campaign attribution at the proxy entry", () => {
     });
 
     vi.setSystemTime(capturedAt + 120_000);
-    const signUp = proxy(request("/auth/sign-up", { cookies: updatedCookieHeader }));
+    const signUp = middleware(request("/auth/sign-up", { cookies: updatedCookieHeader }));
     expect(signUp.headers.get("location")).toBeNull();
     expect(signUp.headers.get("set-cookie")).toBeNull();
     expect(readAttributionCookie(updatedCookieHeader, capturedAt + 120_000)).toEqual({
@@ -280,12 +280,12 @@ describe("campaign attribution at the proxy entry", () => {
   it.each(["/projects/p1/traces", "/auth/sign-in", "/auth/sign-up"])(
     "refreshes the same campaign on a return visit to %s after 29 days",
     (path) => {
-      const first = proxy(request(`${path}?${new URLSearchParams(utm)}`));
+      const first = middleware(request(`${path}?${new URLSearchParams(utm)}`));
       const cookieHeader = first.headers.get("set-cookie")!.split(";")[0];
       const returnedAt = capturedAt + 29 * 24 * 60 * 60 * 1000;
       vi.setSystemTime(returnedAt);
 
-      const second = proxy(
+      const second = middleware(
         request(`${path}?${new URLSearchParams(utm)}`, {
           cookies: cookieHeader,
         }),
@@ -302,11 +302,11 @@ describe("campaign attribution at the proxy entry", () => {
   );
 
   it("replaces attribution for a changed campaign without retaining fields from the old one", () => {
-    const first = proxy(request(`/auth/sign-in?${new URLSearchParams(utm)}`));
+    const first = middleware(request(`/auth/sign-in?${new URLSearchParams(utm)}`));
     const cookieHeader = first.headers.get("set-cookie")!.split(";")[0];
     vi.setSystemTime(capturedAt + 60_000);
 
-    const second = proxy(
+    const second = middleware(
       request("/auth/sign-in?utm_source=newsletter&utm_campaign=product-update", {
         cookies: cookieHeader,
       }),
@@ -320,7 +320,7 @@ describe("campaign attribution at the proxy entry", () => {
   });
 
   it("ignores empty or invalid tags without deleting a prior campaign", () => {
-    const first = proxy(request(`/auth/sign-in?${new URLSearchParams(utm)}`));
+    const first = middleware(request(`/auth/sign-in?${new URLSearchParams(utm)}`));
     const cookieHeader = first.headers.get("set-cookie")!.split(";")[0];
     const params = new URLSearchParams({
       utm_source: "  ",
@@ -328,7 +328,7 @@ describe("campaign attribution at the proxy entry", () => {
       utm_campaign: "bad\nvalue",
     });
 
-    const second = proxy(request(`/auth/sign-up?${params}`, { cookies: cookieHeader }));
+    const second = middleware(request(`/auth/sign-up?${params}`, { cookies: cookieHeader }));
 
     expect(second.headers.get("set-cookie")).toBeNull();
   });
@@ -336,7 +336,7 @@ describe("campaign attribution at the proxy entry", () => {
   it.each(["better-auth.session_token", "__Secure-better-auth.session_token"])(
     "does not capture a campaign for an existing session using %s",
     (name) => {
-      const res = proxy(
+      const res = middleware(
         request(`/projects/p1/traces?${new URLSearchParams(utm)}`, {
           cookies: `${name}=a-token`,
         }),
@@ -347,7 +347,7 @@ describe("campaign attribution at the proxy entry", () => {
   );
 
   it("does not write attribution on POST requests", () => {
-    const res = proxy(request(`/auth/sign-up?${new URLSearchParams(utm)}`, { method: "POST" }));
+    const res = middleware(request(`/auth/sign-up?${new URLSearchParams(utm)}`, { method: "POST" }));
     expect(res.headers.get("set-cookie")).toBeNull();
   });
 
@@ -355,13 +355,13 @@ describe("campaign attribution at the proxy entry", () => {
     "does not write attribution when %s is missing",
     (name) => {
       vi.stubEnv(name, "");
-      const res = proxy(request(`/auth/sign-in?${new URLSearchParams(utm)}`));
+      const res = middleware(request(`/auth/sign-in?${new URLSearchParams(utm)}`));
       expect(res.headers.get("set-cookie")).toBeNull();
     },
   );
 
   it("allows local HTTP cookies without the Secure attribute", () => {
-    const res = proxy(request("/auth/sign-in?utm_source=github"));
+    const res = middleware(request("/auth/sign-in?utm_source=github"));
     expect(res.cookies.get(ATTRIBUTION_COOKIE)?.secure).toBe(false);
     expect(res.headers.get("set-cookie")).not.toMatch(/; Secure/i);
   });
@@ -369,12 +369,12 @@ describe("campaign attribution at the proxy entry", () => {
   it("round-trips percent signs, separators and Unicode through the actual cookie header", () => {
     const campaign = { utm_source: "newsletter", utm_campaign: "50% launch; 测试" };
     const url = `/auth/sign-in?${new URLSearchParams(campaign)}`;
-    const first = proxy(request(url));
+    const first = middleware(request(url));
     const cookieHeader = first.headers.get("set-cookie")!.split(";")[0];
 
     expect(readAttributionCookie(cookieHeader, capturedAt)).toEqual({ capturedAt, utm: campaign });
     vi.setSystemTime(capturedAt + 60_000);
-    const second = proxy(request(url, { cookies: cookieHeader }));
+    const second = middleware(request(url, { cookies: cookieHeader }));
     expect(readAttributionCookie(second.headers.get("set-cookie"), capturedAt + 60_000)).toEqual({
       capturedAt: capturedAt + 60_000,
       utm: campaign,
@@ -389,7 +389,7 @@ describe("campaign attribution at the proxy entry", () => {
       ATTRIBUTION_MAX_COOKIE_LENGTH,
     );
 
-    const res = proxy(request(`/auth/sign-in?${params}`));
+    const res = middleware(request(`/auth/sign-in?${params}`));
     expect(res.headers.get("set-cookie")).toBeNull();
   });
 });
@@ -406,7 +406,7 @@ describe("proxy Content-Security-Policy", () => {
   });
 
   it("gives the sign-in page a policy and hands its nonce to rendering", () => {
-    const res = proxy(request("/auth/sign-in"));
+    const res = middleware(request("/auth/sign-in"));
     const policy = res.headers.get("content-security-policy");
     const nonce = forwarded(res, "x-nonce");
 
@@ -417,37 +417,37 @@ describe("proxy Content-Security-Policy", () => {
   });
 
   it("names the endpoint the policy's report-to sends reports to on a page served over HTTPS", () => {
-    const res = proxy(request("/auth/sign-in", { origin: "https://localhost:3000" }));
+    const res = middleware(request("/auth/sign-in", { origin: "https://localhost:3000" }));
     expect(res.headers.get("content-security-policy")).toContain("report-to csp-endpoint");
     expect(res.headers.get("reporting-endpoints")).toBe('csp-endpoint="/api/csp-report"');
   });
 
   it("leaves report-to and its endpoint out of a page served over plain HTTP, whatever the app URL", () => {
     vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://app.example.com");
-    const res = proxy(request("/auth/sign-in"));
+    const res = middleware(request("/auth/sign-in"));
     expect(res.headers.get("content-security-policy")).toContain("report-uri /api/csp-report");
     expect(res.headers.get("content-security-policy")).not.toContain("report-to");
     expect(res.headers.get("reporting-endpoints")).toBeNull();
   });
 
   it("uses a new nonce for every request", () => {
-    const first = forwarded(proxy(request("/auth/sign-in")), "x-nonce");
-    const second = forwarded(proxy(request("/auth/sign-in")), "x-nonce");
+    const first = forwarded(middleware(request("/auth/sign-in")), "x-nonce");
+    const second = forwarded(middleware(request("/auth/sign-in")), "x-nonce");
     expect(first).not.toBe(second);
   });
 
   it("adds the policy to the device page and to pages for a signed-in visitor", () => {
     expect(
-      proxy(request("/device?user_code=ABCD1234")).headers.get("content-security-policy"),
+      middleware(request("/device?user_code=ABCD1234")).headers.get("content-security-policy"),
     ).toContain("'strict-dynamic'");
     expect(
-      proxy(request("/projects/p1/traces", { token: true })).headers.get("content-security-policy"),
+      middleware(request("/projects/p1/traces", { token: true })).headers.get("content-security-policy"),
     ).toContain("frame-ancestors 'none'");
   });
 
   it("sends no policy with the sign-in redirect or with API responses", () => {
-    expect(proxy(request("/projects/p1/traces")).headers.get("content-security-policy")).toBeNull();
-    const api = proxy(request("/api/projects/p1/datasets", { token: true }));
+    expect(middleware(request("/projects/p1/traces")).headers.get("content-security-policy")).toBeNull();
+    const api = middleware(request("/api/projects/p1/datasets", { token: true }));
     expect(api.headers.get("content-security-policy")).toBeNull();
     expect(api.headers.get("reporting-endpoints")).toBeNull();
     expect(forwarded(api, "x-nonce")).toBeNull();
@@ -455,7 +455,7 @@ describe("proxy Content-Security-Policy", () => {
 
   it("only reports violations when CSP_MODE=report-only", () => {
     vi.stubEnv("CSP_MODE", "report-only");
-    const res = proxy(request("/auth/sign-in"));
+    const res = middleware(request("/auth/sign-in"));
     expect(res.headers.get("content-security-policy")).toBeNull();
     expect(res.headers.get("content-security-policy-report-only")).toContain("'strict-dynamic'");
     expect(forwarded(res, "content-security-policy-report-only")).toBeTruthy();
@@ -476,5 +476,5 @@ describe("proxy Content-Security-Policy", () => {
 });
 
 function policyFor(): string {
-  return proxy(request("/auth/sign-in")).headers.get("content-security-policy") ?? "";
+  return middleware(request("/auth/sign-in")).headers.get("content-security-policy") ?? "";
 }

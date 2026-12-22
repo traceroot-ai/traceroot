@@ -8,7 +8,7 @@ import { NextResponse } from "next/server";
 // would take the whole web tier out of rotation when, say, Postgres blips,
 // which is the opposite of what a liveness probe is for.
 //
-// Exempt from the session middleware in proxy.ts; without that, the probe
+// Exempt from the session middleware in middleware.ts; without that, the probe
 // gets a 307 to /auth/sign-in, which the ALB counts as unhealthy.
 export function GET() {
   return NextResponse.json({ status: "ok" }, { headers: { "Cache-Control": "no-store" } });

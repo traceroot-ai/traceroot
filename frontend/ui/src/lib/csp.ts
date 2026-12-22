@@ -1,5 +1,5 @@
 // Content-Security-Policy for every page the app renders, built per request by
-// proxy.ts. A fresh nonce lets Next.js mark its own inline scripts (the RSC
+// middleware.ts. A fresh nonce lets Next.js mark its own inline scripts (the RSC
 // payload and bootstrap) as trusted, and 'strict-dynamic' extends that trust to
 // the chunks and SDK scripts those load, so script-src needs no host list.
 //
