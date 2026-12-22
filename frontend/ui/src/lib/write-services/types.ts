@@ -1,10 +1,12 @@
 import type { AuditEntry } from "./audit";
 
 /** Where a write originated: the public REST API, an agent acting for a user,
- *  or the web app's own cookie-session routes. */
+ *  the web app's own cookie-session routes, or an assistant over MCP. */
 export interface Provenance {
-  transport: "public-api" | "agent" | "ui";
+  transport: "public-api" | "agent" | "ui" | "mcp";
   agentSessionId?: string | null;
+  /** The assistant's OAuth client, from its verified token; set on `mcp` writes only. */
+  oauthClientId?: string | null;
 }
 
 export type ServiceResult<T> =

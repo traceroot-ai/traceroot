@@ -1,6 +1,7 @@
 import { DETECTOR_SYSTEM_DEFAULT_MODEL_ID } from "@traceroot/core/llm-providers";
 import { getTemplate } from "@/features/detectors/templates";
 import { captureServerEvent } from "@/lib/posthog-server";
+import type { Provenance } from "@/lib/write-services/types";
 
 /** The settings of a newly created detector. */
 export interface CreatedDetector {
@@ -20,7 +21,7 @@ export interface CreatedDetector {
 /** Sends `detector_created`; both creation paths call it after a new detector is saved. */
 export function captureDetectorCreated(
   actorUserId: string,
-  transport: "ui" | "public-api" | "agent",
+  transport: Provenance["transport"],
   detector: CreatedDetector,
 ): void {
   // Only built-in template ids are sent.
