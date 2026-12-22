@@ -126,12 +126,12 @@ export function CaseInspector({
   const candidateTag = tagOf(candidateId);
 
   // The baseline's trace may still arrive, or load the next time; the plan's retention window
-  // is final. Offered through a retry too, which clears the error, so focus stays on it.
+  // is final.
   const retryBaseline =
     baselineTrace.kind === "missing" ||
     (baselineTrace.kind === "reported" &&
       !baselineTrace.trace &&
-      baselineFetch.errorUpdateCount > 0 &&
+      !!baselineTrace.error &&
       !isRetentionError(baselineTrace.error));
 
   // With no trace of the candidate's to show, the panel says why in its place.
@@ -236,7 +236,11 @@ export function CaseInspector({
           diffToolbar={
             <>
               {retryBaseline && (
-                <TryTraceAgain trace={baselineFetch} name={`${baselineTag}'s trace`} />
+                <TryTraceAgain
+                  trace={baselineFetch}
+                  name={`${baselineTag}'s trace`}
+                  focusAfter={contentRef}
+                />
               )}
               <PairPicker
                 runs={model.runs}
@@ -250,7 +254,7 @@ export function CaseInspector({
           // A missing trace can be checked for again, as on run detail.
           spanHeaderAction={
             candidateTrace.kind === "missing"
-              ? () => <TryTraceAgain trace={candidateFetch} />
+              ? () => <TryTraceAgain trace={candidateFetch} focusAfter={contentRef} />
               : undefined
           }
           spanExtraTags={() =>

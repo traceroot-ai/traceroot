@@ -44,11 +44,31 @@ export function caseTrace(
 export function useCaseTrace(projectId: string, result: ResultRow | undefined, run: RunDetail) {
   const fetch = useTrace(projectId, result?.traceId ?? "", !!result?.traceId);
   const missing = useTraceMissing(result?.traceId, fetch);
-  const { data, error } = fetch;
+  const error = useLastError(result?.traceId, fetch);
+  const { data } = fetch;
   // Kept from render to render, so the panel's union of the two isn't rebuilt for nothing.
   const trace = React.useMemo(
     () => caseTrace(result, run, { data, error, missing }),
     [result, run, data, error, missing],
   );
   return { fetch, trace };
+}
+
+/**
+ * The trace's fetch error, kept while it is fetched again. A trace that never loaded loses
+ * its error when the fetch starts over (on Try again, or on coming back to the tab), so for
+ * that second it would read as loading, and a trace outside the retention window as one
+ * that can be tried again. As `useTraceMissing` keeps a missing trace missing.
+ */
+function useLastError(
+  traceId: string | null | undefined,
+  query: { error: unknown; isPending: boolean },
+): unknown {
+  const { error, isPending } = query;
+  const [last, setLast] = React.useState<{ traceId: string; error: unknown } | null>(null);
+  React.useEffect(() => {
+    if (traceId && !isPending) setLast(error ? { traceId, error } : null);
+  }, [traceId, isPending, error]);
+  if (error) return error;
+  return isPending && traceId && last?.traceId === traceId ? last.error : null;
 }
