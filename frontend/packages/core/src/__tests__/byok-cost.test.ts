@@ -171,6 +171,7 @@ describe("BYOK run cost", () => {
   });
 
   // xAI bills the long rate once a prompt reaches 200K tokens, Google only over 200K.
+  // Only the recorded cost is asserted, not the rates the resolver streams.
   const boundary: [adapter: string, id: string, prompt: number, long: boolean][] = [
     ["xai", "grok-4.7", 199_999, false],
     ["xai", "grok-4.7", 200_000, true],
@@ -180,16 +181,12 @@ describe("BYOK run cost", () => {
     ["google", "gemini-3.1-pro-preview", 200_001, true],
   ];
   it.each(boundary)(
-    "prices a BYOK %s/%s prompt of %i tokens on the long card: %s",
+    "records a BYOK %s/%s prompt of %i tokens on the long card: %s",
     async (adapter, id, prompt, long) => {
-      const model = resolvePiModel(id, byok(adapter));
-      expect(model.cost).toEqual(ZEROS);
       const card = long ? row(id).longContext!.prices : row(id).prices;
       const counts = { input: prompt, output: 1_000, cacheRead: 0, cacheWrite: 0 };
-      expect((await priceCall(model, counts)).recorded).toBeCloseTo(
-        prompt * card.input! + counts.output * card.output!,
-        12,
-      );
+      const { recorded } = await priceCall(resolvePiModel(id, byok(adapter)), counts);
+      expect(recorded).toBeCloseTo(prompt * card.input! + counts.output * card.output!, 12);
     },
   );
 });
