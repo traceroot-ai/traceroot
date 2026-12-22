@@ -248,6 +248,34 @@ def test_a_non_json_request_body_is_rejected_before_any_write():
     assert not internal.called
 
 
+@respx.mock
+@pytest.mark.parametrize(
+    "raw_body",
+    [
+        b'{"name": "ci", "expires_in_days": 1e999}',
+        b'{"name": "ci", "expires_in_days": NaN}',
+        b'{"name": "ci", "expires_in_days": -Infinity}',
+        b'{"name": "\\ud800"}',
+    ],
+    ids=["1e999", "nan", "-infinity", "lone-surrogate"],
+)
+def test_a_body_httpx_cannot_encode_is_rejected_before_any_write(raw_body):
+    # json.loads accepts all four; httpx's JSON encoder can't round-trip any of them
+    # (a ValueError for a non-finite float, a UnicodeEncodeError for a lone
+    # surrogate), which would otherwise surface as an uncaught 500 once forwarded.
+    _mock_account_auth()
+    internal = _mock_internal("user-create-project-key", CREATED_KEY)
+
+    resp = TestClient(app).post(
+        "/api/v1/public/projects/proj-1/api-keys",
+        content=raw_body,
+        headers={**USER_HEADER, "Content-Type": "application/json"},
+    )
+
+    assert resp.status_code == 400
+    assert not internal.called
+
+
 # ── CLI access JWT: the minting write is gated on session liveness ──────
 
 
