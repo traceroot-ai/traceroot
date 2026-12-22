@@ -7,7 +7,7 @@ import { CrossTabQuerySync } from "@/components/cross-tab-query-sync";
 
 interface ProvidersProps {
   children: ReactNode;
-  // The page's Content-Security-Policy nonce (see proxy.ts).
+  // The page's Content-Security-Policy nonce (see middleware.ts).
   nonce?: string;
 }
 
