@@ -33,6 +33,9 @@ export const INTERNAL_BINDINGS: Readonly<Record<string, string>> = {
   get_dataset: "/api/v1/internal/projects/{project_id}/datasets/{dataset_id}",
   list_dataset_versions: "/api/v1/internal/projects/{project_id}/datasets/{dataset_id}/versions",
   get_dataset_version: "/api/v1/internal/projects/{project_id}/dataset-versions/{version_id}",
+  // Bound for the Loop agent; the chat agent does not offer them.
+  run_sql: "/api/v1/internal/projects/{project_id}/sql",
+  get_sql_schema: "/api/v1/internal/projects/{project_id}/sql/schema",
 };
 
 /**

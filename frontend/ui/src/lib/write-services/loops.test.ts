@@ -17,7 +17,8 @@ const { tx, root, listWorkspaceModels, billing } = vi.hoisted(() => ({
   billing: { enabled: true },
 }));
 vi.mock("@traceroot/core", async (importOriginal) => {
-  const { detectorModelProblem } = await importOriginal<typeof import("@traceroot/core")>();
+  const { detectorModelProblem, LOOP_MODEL_FIELDS } =
+    await importOriginal<typeof import("@traceroot/core")>();
   return {
     prisma: {
       $transaction: (fn: (t: unknown) => unknown) => fn(tx),
@@ -33,16 +34,19 @@ vi.mock("@traceroot/core", async (importOriginal) => {
     isLoopRunBlocked: (plan: string, runsUsed: number) =>
       billing.enabled && plan === "free" && runsUsed >= 30,
     detectorModelProblem,
+    LOOP_MODEL_FIELDS,
     listWorkspaceModels,
   };
 });
 import { createLoop, deleteLoop, requestLoopRun, setLoopStatus, updateLoop } from "./loops";
 import {
   LOOP_INSTRUCTIONS_REQUIRED,
+  LOOP_LIMITS,
   LOOP_NAME_TAKEN,
   LOOP_RUN_IN_PROGRESS,
   LOOP_RUN_PAUSED,
   LOOP_RUN_PLAN_BLOCKED,
+  LOOP_TEMPLATES,
 } from "@traceroot/core/loops/pure";
 
 const provenance = { transport: "ui" as const };
@@ -74,9 +78,13 @@ function loopRow(over: Record<string, unknown> = {}) {
     createdBy: "u1",
     createTime: at,
     updateTime: at,
+    detector: { enableRca: false },
     ...over,
   };
 }
+
+/** The hidden detector's RCA setting, read with every Loop the service answers. */
+const withDetector = { detector: { select: { enableRca: true } } };
 
 function mockAccess(role = "MEMBER") {
   tx.project.findUnique.mockResolvedValue({ workspaceId: "w1", deleteTime: null });
@@ -135,6 +143,7 @@ describe("createLoop", () => {
         timezone: "UTC",
         dryRun: false,
       }),
+      include: withDetector,
     });
     expect(root.auditLog.create).toHaveBeenCalledTimes(1);
     expect(root.auditLog.create.mock.calls[0][0].data).toMatchObject({
@@ -145,22 +154,56 @@ describe("createLoop", () => {
     });
   });
 
-  it("takes the template's lookback when a template is chosen", async () => {
+  it("writes enableRca to the hidden detector and answers it", async () => {
+    tx.loop.create.mockImplementationOnce(async ({ data }: { data: Record<string, unknown> }) =>
+      loopRow({ ...data, id: "l1", detector: { enableRca: true } }),
+    );
+    const result = await createLoop({ ...base, body: { ...newLoop, enableRca: true } });
+    expect(result).toMatchObject({ ok: true, data: { enableRca: true } });
+    expect(tx.detector.create.mock.calls[0][0].data.enableRca).toBe(true);
+    expect(root.auditLog.create.mock.calls[0][0].data.summary).toMatchObject({ enableRca: true });
+  });
+
+  it("gives a Loop without a template the 30-day default lookback", async () => {
+    expect(LOOP_LIMITS.defaultLookbackHours).toBe(720);
+    await createLoop({ ...base, body: newLoop });
+    expect(tx.loop.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ template: null, lookbackHours: 720 }),
+      include: withDetector,
+    });
+  });
+
+  it.each(LOOP_TEMPLATES.map((t) => t.id))(
+    "gives a %s Loop the 30-day default lookback",
+    async (template) => {
+      await createLoop({
+        ...base,
+        body: {
+          name: "T",
+          template,
+          instructions: "the template's prompt",
+          schedule: newLoop.schedule,
+        },
+      });
+      expect(tx.loop.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          template,
+          instructions: "the template's prompt",
+          lookbackHours: 720,
+        }),
+        include: withDetector,
+      });
+    },
+  );
+
+  it("stores a lookback given on create as given", async () => {
     await createLoop({
       ...base,
-      body: {
-        name: "T",
-        template: "coding-agents",
-        instructions: "the template's prompt",
-        schedule: newLoop.schedule,
-      },
+      body: { ...newLoop, template: "coding-agents", lookbackHours: 36 },
     });
     expect(tx.loop.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        template: "coding-agents",
-        instructions: "the template's prompt",
-        lookbackHours: 24,
-      }),
+      data: expect.objectContaining({ template: "coding-agents", lookbackHours: 36 }),
+      include: withDetector,
     });
   });
 
@@ -211,7 +254,11 @@ describe("createLoop", () => {
       ...base,
       body: { ...newLoop, source: "byok", provider: "gone", model: "m" },
     });
-    expect(result).toMatchObject({ ok: false, status: 400 });
+    expect(result).toMatchObject({
+      ok: false,
+      status: 400,
+      error: expect.stringMatching(/^provider "gone" is not an enabled model provider/),
+    });
     expect(listWorkspaceModels).toHaveBeenCalledWith("w1", { db: tx });
     expect(tx.loop.create).not.toHaveBeenCalled();
   });
@@ -304,6 +351,40 @@ describe("updateLoop", () => {
     expect(tx.detector.update).not.toHaveBeenCalled();
   });
 
+  it("writes a changed enableRca to the hidden detector through the Loop update", async () => {
+    tx.loop.update.mockImplementationOnce(async ({ data }: { data: Record<string, unknown> }) =>
+      loopRow({ ...data, detector: { enableRca: true } }),
+    );
+    const result = await updateLoop({
+      ...base,
+      loopId: "l1",
+      patch: { enableRca: true },
+      provenance,
+    });
+    expect(result).toMatchObject({ ok: true, changed: ["enable_rca"], data: { enableRca: true } });
+    expect(tx.detector.update).not.toHaveBeenCalled();
+    const update = tx.loop.update.mock.calls[0][0];
+    expect(update.data.detector).toEqual({ update: { enableRca: true } });
+    expect(update.data).not.toHaveProperty("enableRca");
+    expect(update.include).toEqual(withDetector);
+    expect(tx.loop.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ include: withDetector }),
+    );
+  });
+
+  it("writes nothing when enableRca is unchanged", async () => {
+    tx.loop.findFirst.mockResolvedValue(loopRow({ detector: { enableRca: true } }));
+    const result = await updateLoop({
+      ...base,
+      loopId: "l1",
+      patch: { enableRca: true },
+      provenance,
+    });
+    expect(result).toMatchObject({ ok: true, changed: [], data: { enableRca: true } });
+    expect(tx.detector.update).not.toHaveBeenCalled();
+    expect(tx.loop.update).not.toHaveBeenCalled();
+  });
+
   it("will not blank a templated Loop's instructions", async () => {
     tx.loop.findFirst.mockResolvedValue(loopRow({ template: "coding-agents" }));
     expect(
@@ -331,7 +412,7 @@ describe("updateLoop", () => {
     ).toMatchObject({
       ok: false,
       status: 400,
-      error: expect.stringContaining("not a system model"),
+      error: expect.stringMatching(/^model "m" is not a system model/),
     });
     expect(tx.loop.update).not.toHaveBeenCalled();
   });
@@ -365,6 +446,8 @@ describe("setLoopStatus", () => {
       data: { status: "paused" },
     });
     expect(tx.loop.update.mock.calls[0][0].data).not.toHaveProperty("nextRunAt");
+    expect(tx.loop.update.mock.calls[0][0].include).toEqual(withDetector);
+    expect(result).toMatchObject({ data: { enableRca: false } });
     expect(root.auditLog.create.mock.calls[0][0].data).toMatchObject({
       actorUserId: "u1",
       operation: "pause_loop",
@@ -403,13 +486,16 @@ describe("deleteLoop", () => {
     expect(tx.loop.delete).not.toHaveBeenCalled();
   });
 
-  it("deletes the Loop, keeps its detector as it is, then audits", async () => {
+  it("deletes the Loop, keeps its detector with its RCA off, then audits", async () => {
     tx.loop.findFirst.mockResolvedValue(loopRow());
     const result = await deleteLoop({ ...base, loopId: "l1", reason: "No longer needed" });
     expect(result).toMatchObject({ ok: true, data: { id: "l1", name: "Daily review" } });
     expect(tx.loop.delete).toHaveBeenCalledWith({ where: { id: "l1" } });
     expect(tx.detector.delete).not.toHaveBeenCalled();
-    expect(tx.detector.update).not.toHaveBeenCalled();
+    expect(tx.detector.update).toHaveBeenCalledWith({
+      where: { id: "d1" },
+      data: { enableRca: false },
+    });
     expect(root.auditLog.create.mock.calls[0][0].data).toMatchObject({ operation: "delete_loop" });
   });
 });

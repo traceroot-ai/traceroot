@@ -4,6 +4,7 @@ import {
   describeNextRun,
   describeSchedule,
   formatInZone,
+  formatLookback,
   nextRunLabel,
   nextRunTitle,
   shortZoneName,
@@ -100,5 +101,18 @@ describe("status and outcome wording", () => {
     expect(runStatusShort("skipped_paused")).toBe("Skipped");
     expect(runOutcomeLabel("skipped_no_traces", 0)).toBe("Skipped (no new traces)");
     expect(runStatusShort("skipped_no_traces")).toBe("Skipped");
+  });
+});
+
+describe("formatLookback", () => {
+  it("reads whole days from 2 days up, hours otherwise", () => {
+    expect(formatLookback(1)).toBe("1 hour");
+    expect(formatLookback(5)).toBe("5 hours");
+    expect(formatLookback(24)).toBe("24 hours");
+    expect(formatLookback(36)).toBe("36 hours");
+    expect(formatLookback(48)).toBe("2 days");
+    expect(formatLookback(167)).toBe("167 hours");
+    expect(formatLookback(168)).toBe("7 days");
+    expect(formatLookback(720)).toBe("30 days");
   });
 });

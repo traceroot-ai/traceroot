@@ -271,6 +271,10 @@ class ClickHouseClient:
                 "environment",
                 "is_evaluation",
             ],
+            # usage_log_mv (migration 019) copies each span's ids into the usage log. If
+            # that view ever fails, ClickHouse logs a warning and the span still lands:
+            # a lost log row is caught by the ledger's checks, a failed insert is lost ingest.
+            settings={"materialized_views_ignore_errors": 1},
         )
 
     def query(
@@ -278,6 +282,8 @@ class ClickHouseClient:
         query: str,
         parameters: dict[str, Any] | None = None,
         settings: dict[str, Any] | None = None,
+        *,
+        query_id: str | None = None,
     ) -> QueryResult:
         """Execute a query and return the result.
 
@@ -302,6 +308,12 @@ class ClickHouseClient:
                 apply per-query settings at all: the server rejects the query
                 rather than ignoring the setting, so the SQL gateway's
                 read-only caps come from its settings profile instead.
+            query_id (str | None): The id the server records for this query and
+                exposes to it as ``initialQueryID()``. Not a ClickHouse setting:
+                the driver sends it as the HTTP ``query_id`` parameter, so a
+                ``readonly = 1`` user may set it and the SQL itself cannot. The
+                public views' tenant check reads the tenant from it. ``None`` lets
+                the server generate one.
 
         Returns:
             QueryResult: The clickhouse-connect query result.
@@ -312,7 +324,24 @@ class ClickHouseClient:
         # which ClickHouse reads as unlimited. A caller wanting a stricter limit should
         # lower the configured cap rather than pass a per-query override.
         merged = {**(settings or {}), **self._default_settings}
+        if query_id is not None:
+            # clickhouse-connect has no query_id argument; it lifts this key out of
+            # ``settings`` into the request's URL as a transport parameter, which is
+            # why readonly = 1 does not refuse it. Added after the merge and never
+            # held in the defaults, so each query carries only the id it was given.
+            merged["query_id"] = query_id
         return self._client.query(query, parameters=parameters, settings=merged or None)
+
+    def command(self, sql: str, parameters: dict[str, Any] | None = None) -> None:
+        """Run a statement that returns no rows, such as ``ALTER TABLE ... DELETE``.
+
+        Args:
+            sql (str): SQL text, optionally with ``{name:Type}`` server-side
+                parameter bindings.
+            parameters (dict[str, Any] | None): Values for the server-side
+                bindings.
+        """
+        self._client.command(sql, parameters=parameters)
 
     def close(self) -> None:
         """Close the client connection."""
@@ -357,7 +386,10 @@ def get_readonly_clickhouse_client() -> ClickHouseClient:
       log a loud warning.
 
     Tenant isolation still depends on the application binding the authenticated
-    project_id into the view call; DB grants do not enforce the tenant choice.
+    project_id into the view call; DB grants do not enforce the tenant choice. The
+    views' tenant check (migration ``020_check_tenant_in_public_sql_views.sql``) also
+    limits reads through them, on either path, to the project in the query id; that
+    migration has the threat model and what it does not cover.
     """
     global _ro_client
     if _ro_client is not None:
@@ -395,6 +427,10 @@ def get_readonly_clickhouse_client() -> ClickHouseClient:
             "max_result_rows": ch.sql_max_result_rows,
             "max_result_bytes": ch.sql_max_result_bytes,
             "max_memory_usage": ch.sql_max_memory_usage,
+            # The read-only profile pins this off (CONST). The cache keys on SQL text and
+            # settings, not on the query id, so it would serve one tenant's cached view
+            # answer to another past the views' tenant check (migration 020).
+            "use_query_cache": 0,
         }
     )
     return _ro_client

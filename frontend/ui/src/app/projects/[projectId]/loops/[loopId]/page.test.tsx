@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, cleanup, screen, fireEvent, within } from "@testing-library/react";
 import type { Loop } from "@/features/loops/hooks/use-loops";
-import type { LoopRunDto } from "@traceroot/core/loops/pure";
+import { FIRST_LOOK_NOTICE, type LoopRunDto } from "@traceroot/core/loops/pure";
 
 const mocks = vi.hoisted(() => ({
   loop: { data: undefined as unknown, isLoading: false, error: null as Error | null },
@@ -76,6 +76,7 @@ const loop = (over: Partial<Loop> = {}): Loop =>
     status: "active",
     failureStreak: 0,
     dryRun: false,
+    lookbackHours: 720,
     model: null,
     provider: null,
     source: null,
@@ -262,6 +263,34 @@ describe("Loop detail", () => {
     const bar = screen.getByText(/loop runs are used up/).parentElement!;
     expect(bar.className).toContain("bg-warning-soft");
     expect(within(bar).queryByText(/Dry run|^Paused\./)).toBeNull();
+  });
+
+  it("notes that TraceRoot set up its own loop, as a muted line", () => {
+    mocks.loop = {
+      data: loop({ createdBy: "system:first-look" }),
+      isLoading: false,
+      error: null,
+    };
+    render(<LoopDetailPage />);
+    const note = screen.getByText(FIRST_LOOK_NOTICE);
+    expect(note.className).toContain("text-muted-foreground");
+  });
+
+  it("says nothing of TraceRoot setting up a loop a user created", () => {
+    render(<LoopDetailPage />);
+    expect(screen.queryByText(/TraceRoot set up this loop/)).toBeNull();
+  });
+
+  it.each([
+    [168, "Each run looks at traces from the last 7 days."],
+    [720, "Each run looks at traces from the last 30 days."],
+    [36, "Each run looks at traces from the last 36 hours."],
+  ])("notes a %ih lookback as a muted line", (lookbackHours, text) => {
+    mocks.loop = { data: loop({ lookbackHours }), isLoading: false, error: null };
+    render(<LoopDetailPage />);
+    const note = screen.getByText(text);
+    expect(note.className).toContain("text-muted-foreground");
+    expect(note.className).not.toContain("warning");
   });
 
   it("Run now queues a run, and is replaced by a disabled Run queued while one is active", () => {

@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   createLoopSchema,
@@ -7,8 +10,18 @@ import {
   updateLoopSchema,
   LOOP_INSTRUCTIONS_REQUIRED,
   LOOP_LIMITS,
+  LOOP_RUN_TRIGGER_POLICY,
+  LOOP_RUN_TRIGGERS,
+  loopRunPolicy,
+  parseLoopRunTrigger,
 } from "../contracts.ts";
-import { getLoopTemplate, LOOP_TEMPLATES, templateLoopInput } from "../templates.ts";
+import {
+  FIRST_LOOK_TEMPLATE,
+  getLoopTemplate,
+  LOOP_TEMPLATES,
+  templateLoopInput,
+} from "../templates.ts";
+import { firstLookReady, type FirstLookStats } from "../first-look.ts";
 
 const schedule = { kind: "daily", hour: 9, timezone: "UTC" } as const;
 const firstIssue = (r: { success: boolean; error?: { issues: { message: string }[] } }) =>
@@ -74,8 +87,29 @@ describe("createLoopSchema", () => {
 
   it("bounds the lookback window", () => {
     const base = { name: "x", schedule, instructions: "a" };
-    expect(createLoopSchema.safeParse({ ...base, lookbackHours: 169 }).success).toBe(false);
-    expect(createLoopSchema.safeParse({ ...base, lookbackHours: 168 }).success).toBe(true);
+    expect(createLoopSchema.safeParse({ ...base, lookbackHours: 721 }).success).toBe(false);
+    expect(createLoopSchema.safeParse({ ...base, lookbackHours: 720 }).success).toBe(true);
+  });
+
+  it("takes an optional boolean enableRca", () => {
+    const base = { name: "x", schedule, instructions: "a" };
+    expect(createLoopSchema.parse(base).enableRca).toBeUndefined();
+    expect(createLoopSchema.parse({ ...base, enableRca: true }).enableRca).toBe(true);
+    expect(firstIssue(createLoopSchema.safeParse({ ...base, enableRca: "yes" }))).toBe(
+      "enableRca must be a boolean",
+    );
+  });
+});
+
+describe("LOOP_LIMITS.defaultLookbackHours", () => {
+  it("matches the Prisma column default, which cannot import the constant", () => {
+    const schemaPath = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "../../../prisma/schema.prisma",
+    );
+    const match = readFileSync(schemaPath, "utf8").match(/lookbackHours\s+Int\s+@default\((\d+)\)/);
+    expect(match).not.toBeNull();
+    expect(Number(match![1])).toBe(LOOP_LIMITS.defaultLookbackHours);
   });
 });
 
@@ -83,6 +117,8 @@ describe("updateLoopSchema", () => {
   it("accepts any subset, including none", () => {
     expect(updateLoopSchema.safeParse({}).success).toBe(true);
     expect(updateLoopSchema.safeParse({ dryRun: true }).success).toBe(true);
+    expect(updateLoopSchema.parse({ enableRca: false })).toEqual({ enableRca: false });
+    expect(updateLoopSchema.safeParse({ enableRca: 1 }).success).toBe(false);
   });
 
   it("does not let a patch blank the instructions, templated or not", () => {
@@ -120,6 +156,63 @@ describe("loopStatusActionSchema and templates", () => {
     });
     expect(createLoopSchema.safeParse(input).success).toBe(true);
     expect(templateLoopInput(null, "UTC")).toBeNull();
+  });
+
+  it("keeps the system-only First look out of the picker", () => {
+    expect(LOOP_TEMPLATES.map((t) => t.name)).not.toContain(FIRST_LOOK_TEMPLATE.name);
+    const { name, defaultInstructions } = FIRST_LOOK_TEMPLATE;
+    for (const text of [name, defaultInstructions]) {
+      expect(text).not.toContain("`");
+      expect(text).not.toContain("${");
+    }
+  });
+});
+
+describe("loop run triggers", () => {
+  it("caps a First look run at one new finding key, runs it when paused, and does not meter it", () => {
+    expect(LOOP_RUN_TRIGGER_POLICY.first_look).toMatchObject({
+      runsOnPaused: true,
+      metered: false,
+      maxNewFindingKeys: 1,
+    });
+    for (const trigger of ["schedule", "manual"] as const) {
+      expect(LOOP_RUN_TRIGGER_POLICY[trigger]).toMatchObject({
+        runsOnPaused: false,
+        metered: true,
+      });
+      expect(LOOP_RUN_TRIGGER_POLICY[trigger].maxNewFindingKeys).toBe(
+        LOOP_LIMITS.newFindingKeysPerRun,
+      );
+    }
+  });
+
+  it("reads a stored trigger, and an unknown one as scheduled", () => {
+    for (const trigger of LOOP_RUN_TRIGGERS) expect(parseLoopRunTrigger(trigger)).toBe(trigger);
+    expect(parseLoopRunTrigger("webhook")).toBe("schedule");
+    expect(loopRunPolicy("webhook")).toBe(LOOP_RUN_TRIGGER_POLICY.schedule);
+  });
+});
+
+describe("firstLookReady", () => {
+  const now = new Date("2026-12-09T12:00:00Z");
+  const hoursAgo = (h: number) => new Date(now.getTime() - h * 3_600_000);
+  const stats = (traces: number, modelOrToolTraces = traces): FirstLookStats => ({
+    traces,
+    modelOrToolTraces,
+  });
+  const ready = (firstHoursAgo: number, s: FirstLookStats) =>
+    firstLookReady(hoursAgo(firstHoursAgo), s, now);
+
+  it("is ready a day after the first trace, or sooner with 200 traces", () => {
+    expect(ready(25, stats(30))).toBe(true);
+    expect(ready(2, stats(200))).toBe(true);
+  });
+
+  it("waits for 30 traces with a model or tool call, and a day or 200 traces", () => {
+    expect(ready(25, stats(29))).toBe(false);
+    expect(ready(25, stats(100, 29))).toBe(false);
+    expect(ready(2, stats(199))).toBe(false);
+    expect(ready(2, stats(200, 30))).toBe(true);
   });
 });
 

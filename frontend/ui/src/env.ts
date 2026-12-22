@@ -29,6 +29,11 @@ const serverSchema = z.object({
   // audience of the tokens issued, so it must match what the MCP server serves.
   // A blank value (what compose passes when it is unset) means off, like unset.
   MCP_RESOURCE_URL: z.preprocess((v) => (v === "" ? undefined : v), z.string().url().optional()),
+  // "true" registers the listed assistants' metadata documents as public clients
+  // (PKCE, no signature) when the document declares private_key_jwt but also
+  // lists "none"; see lib/oauth/client-metadata-documents.ts. Anything else,
+  // blank included, keeps the method each document declares.
+  MCP_OAUTH_UNSIGNED_CLIENTS: z.string().default("false"),
   // Comma-separated CIDRs of proxies in front of this app, used to resolve the
   // real client address from x-forwarded-for. Blank means no trusted proxies
   // (better-auth's own default): only a single-entry header is trusted. See

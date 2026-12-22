@@ -10,6 +10,23 @@
  * Every test gets a workspace and project of its own, so no other run counts
  * toward its daily cap, and its Loops have no nextRunAt, so no tick claims them.
  */
+vi.mock("../loop-run-transport.js", () => ({
+  postLoopRun: async (
+    url: string,
+    headers: Record<string, string>,
+    body: string,
+    timeoutMs: number,
+  ) => {
+    const response = await fetch(url, {
+      method: "POST",
+      headers,
+      body,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    return { status: response.status, body: await response.text() };
+  },
+}));
+
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@traceroot/core";
 import {
@@ -21,6 +38,7 @@ import {
   deleteLoopKeepingDetector,
   type LoopAgentResult,
   type LoopRunStatus,
+  type LoopRunTrigger,
 } from "@traceroot/core/loops";
 import {
   LOOP_DAILY_CAP_SKIP,
@@ -192,7 +210,7 @@ type Ids = Awaited<ReturnType<typeof setup>>;
 async function addRun(
   ids: Ids,
   options: {
-    trigger?: "manual" | "schedule";
+    trigger?: LoopRunTrigger;
     status?: LoopRunStatus;
     /** The agent started the run's turn: a session with its Loop kickoff row. */
     withTurn?: boolean;
@@ -416,6 +434,51 @@ describe.skipIf(!url)("processLoopRun on Postgres", () => {
       expect(statuses.sort()).toEqual(["running", "skipped_blocked"]);
     });
 
+    it("starts a First look run on a paused loop, and leaves the loop paused", async () => {
+      const ids = await setup();
+      await prisma.loop.update({ where: { id: ids.loopId }, data: { status: "paused" } });
+      const run = await addRun(ids, { trigger: "first_look" });
+      await runJob(run.id);
+      expect((await runRow(run.id)).status).toBe("quiet");
+      expect((await loopRow(ids.loopId)).status).toBe("paused");
+    });
+
+    it("starts a First look run in a Free workspace that used all its loop runs", async () => {
+      vi.stubEnv("ENABLE_BILLING", "true");
+      const ids = await setup({ plan: "free" });
+      await useRuns(ids, 30);
+      const run = await addRun(ids, { trigger: "first_look" });
+      await runJob(run.id);
+      expect((await runRow(run.id)).status).toBe("quiet");
+    });
+
+    it("still skips a manual run on a paused loop", async () => {
+      const ids = await setup();
+      await prisma.loop.update({ where: { id: ids.loopId }, data: { status: "paused" } });
+      const run = await addRun(ids, { trigger: "manual" });
+      await runJob(run.id);
+      expect(await runRow(run.id)).toMatchObject({
+        status: "skipped_paused",
+        error: LOOP_PAUSED_SKIP,
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("skips a First look run on a loop the system paused", async () => {
+      const ids = await setup();
+      await prisma.loop.update({
+        where: { id: ids.loopId },
+        data: { status: "paused_by_system" },
+      });
+      const run = await addRun(ids, { trigger: "first_look" });
+      await runJob(run.id);
+      expect(await runRow(run.id)).toMatchObject({
+        status: "skipped_paused",
+        error: LOOP_PAUSED_SKIP,
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
     it("skips as blocked when the project hit its daily run cap", async () => {
       const ids = await setup();
       for (let i = 0; i < LOOP_LIMITS.runsPerProjectPerDay; i++) {
@@ -428,6 +491,16 @@ describe.skipIf(!url)("processLoopRun on Postgres", () => {
         error: LOOP_DAILY_CAP_SKIP,
       });
       expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("starts a First look run in a project that hit its daily run cap", async () => {
+      const ids = await setup();
+      for (let i = 0; i < LOOP_LIMITS.runsPerProjectPerDay; i++) {
+        await addRun(ids, { status: "quiet", withTurn: true });
+      }
+      const run = await addRun(ids, { trigger: "first_look" });
+      await runJob(run.id);
+      expect((await runRow(run.id)).status).toBe("quiet");
     });
 
     it("still counts a deleted loop's runs toward the project's daily cap", async () => {
@@ -619,6 +692,21 @@ describe.skipIf(!url)("processLoopRun on Postgres", () => {
       expect((await loopRow(ids.loopId)).lastRunAt).toBeInstanceOf(Date);
     });
 
+    it("marks a First look run's session unmetered, and not a manual run's", async () => {
+      const ids = await setup();
+      const firstLook = await addRun(ids, { trigger: "first_look" });
+      await runJob(firstLook.id);
+      const firstSession = (await runRow(firstLook.id)).sessionId!;
+      const manual = await addRun(ids, { trigger: "manual" });
+      await runJob(manual.id);
+      const manualSession = (await runRow(manual.id)).sessionId!;
+
+      const metered = async (id: string) =>
+        (await prisma.aISession.findUniqueOrThrow({ where: { id } })).metered;
+      expect(await metered(firstSession)).toBe(false);
+      expect(await metered(manualSession)).toBe(true);
+    });
+
     it("retries a reclaimed run in its first try's session, so the run counts once", async () => {
       vi.stubEnv("ENABLE_BILLING", "true");
       const ids = await setup({ plan: "free" });
@@ -721,6 +809,56 @@ describe.skipIf(!url)("processLoopRun on Postgres", () => {
         sessionId: null,
       });
     });
+
+    it.each([
+      ["direct", "false"],
+      ["durable", "true"],
+    ])(
+      "does not link a session once the run moved to another attempt (%s)",
+      async (_mode, durable) => {
+        vi.stubEnv("LOOP_DURABLE_EXECUTION", durable);
+        const ids = await setup();
+        // First look: a session it links is marked unmetered, so an unguarded link would show.
+        const run = await addRun(ids, { trigger: "first_look" });
+        const answer = fetchMock.getMockImplementation()!;
+        // A reclaim moves the run to its next attempt while the session is created.
+        fetchMock.mockImplementation(async (target: string, init: RequestInit) => {
+          const res = await answer(target, init);
+          if (target.endsWith("/sessions")) {
+            await prisma.loopRun.update({
+              where: { id: run.id },
+              data: { attempts: { increment: 1 } },
+            });
+          }
+          return res;
+        });
+        const errors = vi.mocked(console.error);
+
+        try {
+          await runJob(run.id);
+        } finally {
+          vi.stubEnv("LOOP_DURABLE_EXECUTION", undefined);
+        }
+
+        expect(errors).toHaveBeenCalledWith(
+          `[Loops] run=${run.id} failed:`,
+          expect.objectContaining({ message: "Loop attempt is no longer current" }),
+        );
+        expect(await runRow(run.id)).toMatchObject({
+          status: "running",
+          attempts: 2,
+          sessionId: null,
+          finishedAt: null,
+          error: null,
+        });
+        const session = await prisma.aISession.findUniqueOrThrow({ where: { id: lastSessionId! } });
+        expect(session.metered).toBe(true);
+        expect(await prisma.loopRunAttempt.findUnique({ where: { runId: run.id } })).toBeNull();
+        expect(fetchMock.mock.calls.map(([target]) => String(target))).not.toContainEqual(
+          expect.stringContaining("/loop-runs/"),
+        );
+      },
+    );
 
     it("records the agent's outcome: a failed answer fails the run", async () => {
       const ids = await setup();

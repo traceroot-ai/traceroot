@@ -31,6 +31,8 @@ export const KNOWN_ASSISTANT_HOSTS = new Set([
   "chatgpt.com",
   "cursor.com",
   "antigravity.google",
+  "api.paradev.com",
+  "api.superset.sh",
 ]);
 
 export function isKnownAssistant(client: OAuthClientDisplay | null): boolean {

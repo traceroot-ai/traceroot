@@ -78,6 +78,31 @@ vi.mock("./schedule-section", async (importOriginal) => {
   };
 });
 
+// Radix Select renders through a portal; a native <select> drives onValueChange.
+vi.mock("@/components/ui/select", () => ({
+  Select: ({
+    value,
+    onValueChange,
+    disabled,
+    children,
+  }: {
+    value: string;
+    onValueChange: (v: string) => void;
+    disabled?: boolean;
+    children: React.ReactNode;
+  }) => (
+    <select value={value} disabled={disabled} onChange={(e) => onValueChange(e.target.value)}>
+      {children}
+    </select>
+  ),
+  SelectTrigger: () => null,
+  SelectValue: () => null,
+  SelectContent: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  SelectItem: ({ value, children }: { value: string; children: React.ReactNode }) => (
+    <option value={value}>{children}</option>
+  ),
+}));
+
 import { LOOP_INSTRUCTIONS_REQUIRED, LOOP_NAME_TAKEN } from "@traceroot/core/loops/pure";
 import { LoopForm, type LoopFormValues } from "./loop-form";
 import { loopModelDefaults } from "../hooks/use-loops";
@@ -113,6 +138,12 @@ function setup(props: Partial<React.ComponentProps<typeof LoopForm>> = {}) {
 const submit = () =>
   fireEvent.click(screen.getByRole("button", { name: /^(Create loop|Save loop)$/ }));
 
+/** The Root cause analysis select: "automatic" or "manual". */
+const rcaMode = () =>
+  [...document.querySelectorAll("select")].find((s) =>
+    [...s.options].some((o) => o.value === "automatic"),
+  ) as HTMLSelectElement;
+
 const loop = (over: Partial<Loop> = {}): Loop =>
   ({
     id: "l1",
@@ -121,6 +152,8 @@ const loop = (over: Partial<Loop> = {}): Loop =>
     instructions: "compare releases",
     schedule: { kind: "weekly", weekday: 2, hour: 7, timezone: "UTC" },
     dryRun: true,
+    lookbackHours: 36,
+    enableRca: false,
     model: null,
     provider: null,
     source: null,
@@ -154,7 +187,7 @@ describe("create", () => {
         provider: "OpenAI",
         source: "system",
         template: "coding-agents",
-        lookbackHours: 24,
+        lookbackHours: 720,
       }),
     );
   });
@@ -248,7 +281,7 @@ describe("create", () => {
     expect(box().value).toBe("my own");
   });
 
-  it("offers a second template with its own instructions and lookback", () => {
+  it("offers a second template with its own instructions", () => {
     const onSubmit = setup();
     fireEvent.click(screen.getByRole("button", { name: "Cost drivers" }));
     expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Cost drivers");
@@ -257,7 +290,7 @@ describe("create", () => {
     );
     submit();
     expect(onSubmit).toHaveBeenCalledWith(
-      expect.objectContaining({ template: "cost-drivers", lookbackHours: 168 }),
+      expect.objectContaining({ template: "cost-drivers", lookbackHours: 720 }),
     );
   });
 
@@ -385,6 +418,41 @@ describe("create", () => {
   });
 });
 
+describe("root cause analysis", () => {
+  it("starts a new Loop on Manual and sends it", () => {
+    const onSubmit = setup();
+    expect(rcaMode().value).toBe("manual");
+    expect(rcaMode().disabled).toBe(false);
+    expect(screen.getByText("Run the agent from a signal when you need it.")).toBeTruthy();
+    submit();
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ enableRca: false });
+  });
+
+  it("sends Automatic when chosen", () => {
+    const onSubmit = setup();
+    fireEvent.change(rcaMode(), { target: { value: "automatic" } });
+    expect(screen.getByText("Run the agent when a signal is created or reopened.")).toBeTruthy();
+    submit();
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ enableRca: true });
+  });
+
+  it("starts an edit from the Loop's setting", () => {
+    const onSubmit = setup({ loop: loop({ dryRun: false, enableRca: true }) });
+    expect(rcaMode().value).toBe("automatic");
+    submit();
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ enableRca: true });
+  });
+
+  it("is disabled while Dry run is on, which writes no findings", () => {
+    setup();
+    fireEvent.click(screen.getByRole("switch"));
+    expect(rcaMode().disabled).toBe(true);
+    expect(
+      screen.getByText("A dry run writes no findings, so no signals to analyse."),
+    ).toBeTruthy();
+  });
+});
+
 describe("edit", () => {
   it("fills the form from the Loop and leaves the model fields out when the picker was not touched", () => {
     const onSubmit = setup({ loop: loop() });
@@ -477,8 +545,11 @@ describe("edit", () => {
     expect(screen.queryByText("Template", { selector: "span" })).toBeNull();
     submit();
     const values = onSubmit.mock.calls[0][0];
-    expect(values).toMatchObject({ template: "coding-agents", instructions: "mine" });
-    expect(values).not.toHaveProperty("lookbackHours");
+    expect(values).toMatchObject({
+      template: "coding-agents",
+      instructions: "mine",
+      lookbackHours: 36,
+    });
   });
 
   it("labels the save button for an edit", () => {
@@ -523,5 +594,73 @@ describe("loopModelDefaults", () => {
     expect(d.loopDefault).toBeNull();
     expect(d.agentDefault).toMatchObject({ model: "gpt-5.5" });
     expect(loopModelDefaults(undefined)).toEqual({ loopDefault: null, agentDefault: null });
+  });
+});
+
+describe("lookback", () => {
+  const LOOKBACK_RULE = "Lookback must be a whole number of hours from 1 to 720";
+  const field = () => screen.getByLabelText("Lookback hours") as HTMLInputElement;
+  const type = (value: string) => fireEvent.change(field(), { target: { value } });
+
+  it("starts a new loop on 30 days and says what it reads", () => {
+    setup();
+    expect(field().value).toBe("720");
+    expect(screen.getByText("How far back each run looks for traces, up to 30 days.")).toBeTruthy();
+  });
+
+  it("sends the hours typed", () => {
+    const onSubmit = setup();
+    type("36");
+    submit();
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ lookbackHours: 36 });
+  });
+
+  it.each(["0", "721", "1.5"])("refuses %s in the route's words and blocks Save", (value) => {
+    const onSubmit = setup({ loop: loop() });
+    type(value);
+    expect(screen.getByText(LOOKBACK_RULE).className).toContain("text-destructive");
+    const save = screen.getByRole("button", { name: "Save loop" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    submit();
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("keeps a typed lookback when the template changes", () => {
+    const onSubmit = setup();
+    type("48");
+    for (const name of ["Cost drivers", "Custom", "Coding agents"]) {
+      fireEvent.click(screen.getByRole("button", { name }));
+      expect(field().value).toBe("48");
+    }
+    submit();
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({
+      template: "coding-agents",
+      lookbackHours: 48,
+    });
+  });
+
+  it("sends the 30-day default for a Custom loop", () => {
+    const onSubmit = setup();
+    fireEvent.click(screen.getByRole("button", { name: "Custom" }));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Timeouts" } });
+    fireEvent.change(screen.getByLabelText("Instructions"), { target: { value: "Find timeouts" } });
+    submit();
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ template: null, lookbackHours: 720 });
+  });
+
+  it("starts an edit from the stored lookback and saves a change", () => {
+    const onSubmit = setup({ loop: loop({ lookbackHours: 24 }) });
+    expect(field().value).toBe("24");
+    type("72");
+    submit();
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ lookbackHours: 72 });
+  });
+
+  it("points the field at its error", () => {
+    setup();
+    type("721");
+    expect(field().getAttribute("aria-invalid")).toBe("true");
+    const id = field().getAttribute("aria-describedby");
+    expect(document.getElementById(id!)?.textContent).toBe(LOOKBACK_RULE);
   });
 });
