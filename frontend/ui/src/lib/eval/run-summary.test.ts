@@ -130,6 +130,37 @@ describe("summarizeRun — scores", () => {
     });
   });
 
+  it("does not report a pass rate from numbers stored under a boolean scorer", () => {
+    const scorers = [meta("passed", { valueType: "boolean", direction: "lower_is_better" })];
+    const { scores } = summarizeRun(scorers, [
+      result({ scores: [score("passed", { numericValue: 2 })] }),
+      result({ scores: [score("passed", { numericValue: 4 })] }),
+    ]);
+    const totals = new ScoreSummarizer(scorers);
+    totals.addTotals("passed", { sum: 6, numeric: 2, booleans: 0, labels: 0 });
+
+    expect(scores[0]).toMatchObject({
+      valueType: "boolean",
+      direction: "lower_is_better",
+      value: null,
+      observedCount: 2,
+    });
+    expect(totals.items()).toEqual(scores);
+  });
+
+  it("does not report a numeric mean from booleans stored under a numeric scorer", () => {
+    const scorers = [meta("grade", { valueType: "numeric" })];
+    const { scores } = summarizeRun(scorers, [
+      result({ scores: [score("grade", { boolValue: true })] }),
+      result({ scores: [score("grade", { boolValue: false })] }),
+    ]);
+    const totals = new ScoreSummarizer(scorers);
+    totals.addTotals("grade", { sum: 1, numeric: 2, booleans: 2, labels: 0 });
+
+    expect(scores[0]).toMatchObject({ valueType: "numeric", value: null, observedCount: 2 });
+    expect(totals.items()).toEqual(scores);
+  });
+
   it("carries a declared direction instead of the default", () => {
     const { scores } = summarizeRun(
       [meta("hallucination", { direction: "lower_is_better" })],

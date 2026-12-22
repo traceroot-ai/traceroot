@@ -939,16 +939,15 @@ function resultsText(run: any): string {
 }
 
 /**
- * One score or metric: its mean and the number of cases it is over. The server leaves the
- * mean empty when the stored values are not all numbers (labels, or labels mixed with
- * numbers); that is said in words rather than left looking unreported. A mean nothing
- * reported prints as —, never 0.
+ * One score or metric: its mean and the number of cases it is over. When there are
+ * observations but no mean, say so without guessing why. A mean with no observations
+ * prints as —, never 0.
  */
 function meanText(item: any, unit: unknown): string {
   const n = item.observed_count;
   const over = typeof n === "number" ? ` · over ${n} case${n === 1 ? "" : "s"}` : "";
   if (typeof item.value !== "number" && typeof n === "number" && n > 0) {
-    return `not averaged (its stored values are not all numbers)${over}`;
+    return `not averaged${over}`;
   }
   return `${withUnit(item.value, unit)}${over}`;
 }

@@ -808,9 +808,9 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
             "or not_scored; passed and failed are older statuses, so passed_count and "
             "failed_count are usually 0. Each score and metric carries "
             "observed_count, the number of results it was taken over. A numeric score's "
-            "value is its mean and a boolean score's is its pass rate. A categorical or "
-            "mixed-type score, or one no result reported, has a null value: it has no "
-            "mean, and is not a score of 0."
+            "value is its mean and a boolean score's is its pass rate. A categorical score, "
+            "a score with mixed or mismatched observation types, or one no result reported "
+            "has a null value: it has no mean, and is not a score of 0."
         ),
         "enabled": True,
     },
