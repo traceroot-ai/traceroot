@@ -8,7 +8,8 @@ const buildDigestAlertBlocks = vi.fn((..._a: unknown[]) => [
 const findUnique = vi.fn();
 const hasEntitlement = vi.fn();
 
-vi.mock("@traceroot/slack", () => ({
+vi.mock("@traceroot/slack", async (importOriginal) => ({
+  escapeMrkdwn: (await importOriginal<typeof import("@traceroot/slack")>()).escapeMrkdwn,
   createSlackClient: (token: string) => createSlackClient(token),
   buildDigestAlertBlocks: (...a: unknown[]) => buildDigestAlertBlocks(...(a as [])),
 }));
@@ -58,6 +59,19 @@ describe("sendDigestAlertSlack", () => {
     expect(arg.text).toContain("2 findings");
     expect(arg.unfurl_links).toBe(false);
     expect(Array.isArray(arg.blocks)).toBe(true);
+  });
+
+  it("escapes the project name in the fallback text", async () => {
+    findUnique.mockResolvedValue({ billingPlan: "starter" });
+    hasEntitlement.mockReturnValue(true);
+    postMessage.mockResolvedValue({ ok: true });
+
+    const { sendDigestAlertSlack } = await import("../slack.js");
+    await sendDigestAlertSlack({ ...baseParams, projectName: "<!channel> R&D" });
+
+    expect(postMessage.mock.calls[0][0].text).toBe(
+      "Alert digest: 2 findings on &lt;!channel&gt; R&amp;D",
+    );
   });
 
   it("treats a missing workspace row as free plan", async () => {
