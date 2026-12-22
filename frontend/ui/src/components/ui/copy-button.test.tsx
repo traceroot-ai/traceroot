@@ -156,3 +156,19 @@ it("ignores the prior value's pending copy after the displayed value changes", a
   await waitFor(() => expect(onCopy).toHaveBeenCalledTimes(1));
   expect(writeText).toHaveBeenNthCalledWith(2, "second");
 });
+
+it("ignores a clipboard rejection after the displayed value changes", async () => {
+  let rejectCopy!: (reason: Error) => void;
+  const pending = new Promise<void>((_, reject) => {
+    rejectCopy = reject;
+  });
+  const writeText = vi.fn().mockReturnValueOnce(pending);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  const { rerender } = render(<CopyButton aria-label="Copy" value="first" />);
+  fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+  expect(writeText).toHaveBeenCalledWith("first");
+
+  rerender(<CopyButton aria-label="Copy" value="second" />);
+  await act(async () => rejectCopy(new Error("Permission denied")));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
