@@ -3,12 +3,17 @@
 Each row is named exactly the ID and holds the on-demand rates AWS's public price list
 gives for it (2026-12-22), USD per 1M tokens:
 https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrockFoundationModels/current/region_index.json
-for Anthropic, and .../AmazonBedrock/current/region_index.json for OpenAI and xAI.
+for Anthropic, and .../AmazonBedrock/current/region_index.json for OpenAI, xAI and Kimi.
 
 A GovCloud ID (us-gov.) bills the standard tier of us-gov-west-1 and us-gov-east-1,
 which list the same rates wherever both list the model. AWS sets those rates per model,
 20% to 32% over the global card, so no single multiplier gives them: the rows carry
 AWS's rates as they are and no regionalPremium, and us-gov. is not a regional profile.
+
+Kimi K3's Bedrock profiles bill a 30-minute cache write at 3.75 per 1M on the global
+tier, where Moonshot's own API, the kimi-k3 row, charges 3. Their rows hold AWS's
+global card, and the us. and in. rows take the 1.1 regionalPremium that gives AWS's
+regional standard rate, as every other regional Bedrock ID does.
 """
 
 import re
@@ -183,3 +188,66 @@ class TestTheModelsOtherIdsAreUnchanged:
         for key in ("input", "output", "cacheRead", "cacheWrite"):
             rate = base["prices"].get(key)
             assert _billed(price, key) == _approx(None if rate is None else rate * scale), key
+
+
+# AWS's Kimi K3 rates per 1M tokens: input, output, cache read, cache write (30-minute
+# TTL; AWS lists no 1-hour write). Global standard in every commercial region; regional
+# standard in us-east-1, us-east-2, us-west-1 and us-west-2 (us.) and ap-south-1 and
+# ap-south-2 (in.).
+KIMI_K3_RATES = {
+    "global.moonshotai.kimi-k3": (3, 15, 0.30, 3.75, None),
+    "us.moonshotai.kimi-k3": (3.3, 16.5, 0.33, 4.125, None),
+    "in.moonshotai.kimi-k3": (3.3, 16.5, 0.33, 4.125, None),
+}
+
+
+class TestKimiK3BedrockRows:
+    @pytest.mark.parametrize("model_id", KIMI_K3_RATES)
+    def test_lookup_bills_awss_rates(self, real_prices, model_id):
+        price = get_model_price(model_id)
+        assert price is not None
+        for key, rate in _per_token(KIMI_K3_RATES[model_id]).items():
+            assert _billed(price, key) == _approx(rate), key
+
+    @pytest.mark.parametrize("model_id", KIMI_K3_RATES)
+    def test_rows_hold_the_global_card(self, model_id):
+        entry = _entry(model_id)
+        stored = {key: rate for key, rate in entry["prices"].items() if rate is not None}
+        expected = _per_token(KIMI_K3_RATES["global.moonshotai.kimi-k3"])
+        assert stored == pytest.approx({key: rate for key, rate in expected.items() if rate})
+        premium = None if model_id.startswith("global.") else 1.1
+        assert entry.get("regionalPremium") == premium
+
+    @pytest.mark.parametrize("model_id", KIMI_K3_RATES)
+    def test_no_other_row_matches(self, model_id):
+        matching = [
+            entry["modelName"]
+            for entry in catalog_entries()
+            if re.search(entry["matchPattern"], model_id, re.IGNORECASE)
+        ]
+        assert matching == [model_id]
+
+    @pytest.mark.parametrize("model_id", KIMI_K3_RATES)
+    @pytest.mark.parametrize("suffix", [".1", "-0905", "-thinking", "[1m]"])
+    def test_a_kimi_row_takes_no_other_model(self, model_id, suffix):
+        assert not re.search(_entry(model_id)["matchPattern"], model_id + suffix, re.IGNORECASE)
+
+    @pytest.mark.parametrize(
+        "model_id",
+        [
+            # In-region: AWS bills it 3.30 / 16.50 / 0.33 / 4.125 in commercial regions
+            # and 3.96 / 19.80 / 0.396 / 4.95 in GovCloud, so no one rate is its price.
+            "moonshotai.kimi-k3",
+            "us-gov.moonshotai.kimi-k3",
+        ],
+    )
+    def test_other_bedrock_kimi_ids_stay_unpriced(self, real_prices, model_id):
+        assert get_model_price(model_id) is None
+
+    @pytest.mark.parametrize("model_id", ["kimi-k3", "moonshot/kimi-k3"])
+    def test_moonshots_own_kimi_k3_keeps_its_rates(self, real_prices, model_id):
+        price = get_model_price(model_id)
+        own = _entry("kimi-k3")["prices"]
+        assert own["cacheWrite"] == pytest.approx(3e-6)
+        for key in _KEYS:
+            assert price[key] == pytest.approx(own[key]), key

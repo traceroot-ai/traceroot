@@ -44,7 +44,7 @@ async function lookupWithRealCatalogue() {
 
 const PER_M = 1e-6;
 
-describe("getModelPricing — Bedrock GovCloud rows", () => {
+describe("getModelPricing — Bedrock rows named after their ID", () => {
   it("bills a GovCloud ID at AWS's GovCloud rates, with no regional premium", async () => {
     const { getModelPricing } = await lookupWithRealCatalogue();
     const opus = await getModelPricing("us-gov.anthropic.claude-opus-5-5");
@@ -77,6 +77,25 @@ describe("getModelPricing — Bedrock GovCloud rows", () => {
     const { getModelPricing } = await lookupWithRealCatalogue();
     expect(await getModelPricing("us-gov.openai.gpt-5.6-cyber")).toBeNull();
     expect(await getModelPricing("us-gov.anthropic.claude-opus-5-5-v1:0")).toBeNull();
+  });
+
+  it("bills Kimi K3's Bedrock cache writes at AWS's rate", async () => {
+    const { getModelPricing } = await lookupWithRealCatalogue();
+    const global = await getModelPricing("global.moonshotai.kimi-k3");
+    expect(global?.input).toBeCloseTo(3 * PER_M, 12);
+    expect(global?.cacheWrite).toBeCloseTo(3.75 * PER_M, 12);
+    expect(global?.cacheWrite1h).toBeNull();
+    // us. and in. take the 1.1 regional premium over the row's global card.
+    for (const id of ["us.moonshotai.kimi-k3", "in.moonshotai.kimi-k3"]) {
+      const regional = await getModelPricing(id);
+      expect(regional?.input).toBeCloseTo(3.3 * PER_M, 12);
+      expect(regional?.output).toBeCloseTo(16.5 * PER_M, 12);
+      expect(regional?.cacheRead).toBeCloseTo(0.33 * PER_M, 12);
+      expect(regional?.cacheWrite).toBeCloseTo(4.125 * PER_M, 12);
+    }
+    const moonshot = await getModelPricing("kimi-k3");
+    expect(moonshot?.cacheWrite).toBeCloseTo(3 * PER_M, 12);
+    expect(await getModelPricing("moonshotai.kimi-k3")).toBeNull();
   });
 
   it("prices the model's other Bedrock IDs as before", async () => {

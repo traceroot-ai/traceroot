@@ -1,4 +1,4 @@
-"""Bedrock GovCloud spans priced at AWS's GovCloud rates, end to end.
+"""Bedrock GovCloud and Kimi K3 spans priced at AWS's own rates, end to end.
 
 Each span runs through the real ingest transform with the worker's price cache built
 from the real standard-model-prices.json, the way the TS sync writes it (see
@@ -125,6 +125,35 @@ def test_an_unlisted_govcloud_id_records_tokens_with_no_cost():
     # AWS's GovCloud price list has no rate for gpt-5.6-cyber; the model's own row
     # must not price it.
     record = _ingest("us-gov.openai.gpt-5.6-cyber", **COUNTS)
+
+    assert record["input_tokens"] == COUNTS["prompt"]
+    assert record.get("cost") is None
+
+
+@pytest.mark.parametrize(
+    "model_id,rates",
+    [
+        # AWS's Kimi K3 rates per 1M: the global tier's cache write is 3.75, not the 3
+        # Moonshot's own API charges, and us. and in. bill AWS's regional standard rate.
+        ("global.moonshotai.kimi-k3", (3, 15, 0.30, 3.75)),
+        ("us.moonshotai.kimi-k3", (3.3, 16.5, 0.33, 4.125)),
+        ("in.moonshotai.kimi-k3", (3.3, 16.5, 0.33, 4.125)),
+        # Moonshot's own API, unchanged.
+        ("kimi-k3", (3, 15, 0.30, 3)),
+    ],
+)
+def test_a_kimi_k3_span_bills_its_hosts_cache_writes(model_id, rates):
+    record = _ingest(model_id, **COUNTS)
+    expected = _expected(*rates)
+
+    assert record["cost"] == pytest.approx(sum(expected.values()))
+    assert _breakdown(record) == pytest.approx(expected)
+
+
+def test_an_in_region_kimi_k3_span_records_tokens_with_no_cost():
+    # AWS bills moonshotai.kimi-k3 at one rate in commercial regions and another in
+    # GovCloud, and the ID does not say which region served it.
+    record = _ingest("moonshotai.kimi-k3", **COUNTS)
 
     assert record["input_tokens"] == COUNTS["prompt"]
     assert record.get("cost") is None

@@ -218,6 +218,44 @@
     }
   },
   {
+    "id": "tr-global-moonshotai-kimi-k3",
+    "modelName": "global.moonshotai.kimi-k3",
+    "matchPattern": "(?i)^global\\.moonshotai\\.kimi-k3$",
+    "provider": "moonshot",
+    "prices": {
+      "input": 0.000003,
+      "output": 0.000015,
+      "cacheRead": 0.0000003,
+      "cacheWrite": 0.00000375
+    }
+  },
+  {
+    "id": "tr-us-moonshotai-kimi-k3",
+    "modelName": "us.moonshotai.kimi-k3",
+    "matchPattern": "(?i)^us\\.moonshotai\\.kimi-k3$",
+    "provider": "moonshot",
+    "regionalPremium": 1.1,
+    "prices": {
+      "input": 0.000003,
+      "output": 0.000015,
+      "cacheRead": 0.0000003,
+      "cacheWrite": 0.00000375
+    }
+  },
+  {
+    "id": "tr-in-moonshotai-kimi-k3",
+    "modelName": "in.moonshotai.kimi-k3",
+    "matchPattern": "(?i)^in\\.moonshotai\\.kimi-k3$",
+    "provider": "moonshot",
+    "regionalPremium": 1.1,
+    "prices": {
+      "input": 0.000003,
+      "output": 0.000015,
+      "cacheRead": 0.0000003,
+      "cacheWrite": 0.00000375
+    }
+  },
+  {
     "id": "tr-claude-fable-5-2",
     "modelName": "claude-fable-5-2",
     "matchPattern": "(?i)^(anthropic[/.]|(global\\.|us\\.|eu\\.)anthropic\\.)?claude-fable-5[.-]2(\\[1m\\])?$",
