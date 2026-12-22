@@ -39,6 +39,19 @@
     }
   },
   {
+    "id": "tr-us-gov-anthropic-claude-opus-5-6",
+    "modelName": "us-gov.anthropic.claude-opus-5-6",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-opus-5-6$",
+    "provider": "anthropic",
+    "prices": {
+      "input": 0.0000048,
+      "output": 0.000024,
+      "cacheRead": 0.00000024,
+      "cacheWrite": 0.000006,
+      "cacheWrite1h": 0.0000096
+    }
+  },
+  {
     "id": "tr-us-gov-anthropic-claude-opus-5-5",
     "modelName": "us-gov.anthropic.claude-opus-5-5",
     "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-opus-5-5$",
@@ -75,6 +88,19 @@
       "cacheRead": 0.0000006,
       "cacheWrite": 0.0000075,
       "cacheWrite1h": 0.000012
+    }
+  },
+  {
+    "id": "tr-us-gov-anthropic-claude-sonnet-5-6",
+    "modelName": "us-gov.anthropic.claude-sonnet-5-6",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-sonnet-5-6$",
+    "provider": "anthropic",
+    "prices": {
+      "input": 0.0000024,
+      "output": 0.000012,
+      "cacheRead": 0.00000012,
+      "cacheWrite": 0.000003,
+      "cacheWrite1h": 0.0000048
     }
   },
   {

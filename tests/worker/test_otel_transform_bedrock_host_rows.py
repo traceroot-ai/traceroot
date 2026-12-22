@@ -76,6 +76,7 @@ def _expected(input_, output, cache_read, cache_write):
         # AWS GovCloud standard: input, output, cache read, cache write per 1M.
         ("us-gov.anthropic.claude-opus-5-5", (4.8, 24, 0.24, 6)),
         ("us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0", (3.6, 18, 0.36, 4.5)),
+        ("us-gov.anthropic.claude-sonnet-5-6", (2.4, 12, 0.12, 3)),
         ("us-gov.openai.gpt-5.6-terra", (2.64, 15.84, 0.264, 3.3)),
         ("us-gov.xai.grok-4.7", (2.64, 7.92, 0.66, 0)),
     ],
