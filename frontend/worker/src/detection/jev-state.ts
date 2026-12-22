@@ -159,16 +159,25 @@ function wrap(traceId: string | null, spanCount: number, spans: JsonValue[]): { 
  * is built here from spansJsonl, because a transcript's text is already
  * flattened and redacting it afterwards would miss credential-shaped keys. A
  * caller can therefore pass the shared, unredacted transcript either way.
+ * `redactedTranscript`, built from the same spansJsonl with `redact: true`,
+ * saves that build: used only with `redact`, null meaning spans mode.
  */
 export function buildJevState(
   spansJsonl: string,
-  opts?: { budgetChars?: number; redact?: boolean; transcript?: TraceTranscript | null },
+  opts?: {
+    budgetChars?: number;
+    redact?: boolean;
+    transcript?: TraceTranscript | null;
+    redactedTranscript?: TraceTranscript | null;
+  },
 ): JevState {
   const budget = opts?.budgetChars ?? JEV_STATE_BUDGET_CHARS;
   const redact = opts?.redact ?? false;
   if (opts?.transcript) {
     const transcript = redact
-      ? buildTraceTranscript(spansJsonl, { redact: true })
+      ? opts.redactedTranscript !== undefined
+        ? opts.redactedTranscript
+        : buildTraceTranscript(spansJsonl, { redact: true })
       : opts.transcript;
     // Redaction does not change what parses, so this is the same mode; spans
     // mode stays the fallback rather than an unredacted transcript.

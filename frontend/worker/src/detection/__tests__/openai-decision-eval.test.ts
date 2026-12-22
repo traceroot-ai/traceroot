@@ -431,6 +431,56 @@ describe("runOpenAIDecisionDetection with a transcript", () => {
     });
   });
 
+  it("previews the shared redacted transcript, never the unredacted one", async () => {
+    const transcript = buildTraceTranscript(SPANS_WITH_KEY);
+    const redacted = buildTraceTranscript(SPANS_WITH_KEY, { redact: true })!;
+    // A marker only the given redacted transcript carries, so the preview is shown to read it.
+    redacted.turns[0].text = "shared redacted copy";
+    const getRedactedTranscript = vi.fn(() => redacted);
+    mockScope.mockReturnValueOnce({ projectId: "proj-1" });
+    mockCallDecisions.mockResolvedValueOnce(result(0.2, FAILURE_PROBS));
+
+    await run({ spansJsonl: SPANS_WITH_KEY, transcript, getRedactedTranscript });
+
+    expect(getRedactedTranscript).toHaveBeenCalledTimes(1);
+    const preview = String(meta().input.state_preview);
+    expect(preview).toContain("shared redacted copy");
+    expect(preview).not.toContain(FAKE_KEY);
+    // The request still reads the unredacted transcript.
+    expect(JSON.stringify(sentOptions().input[0].content[0].data)).toContain(FAKE_KEY);
+  });
+
+  it("previews redacted spans when the shared redacted transcript is null", async () => {
+    mockScope.mockReturnValueOnce({ projectId: "proj-1" });
+    mockCallDecisions.mockResolvedValueOnce(result(0.2, FAILURE_PROBS));
+
+    await run({
+      spansJsonl: SPANS_WITH_KEY,
+      transcript: buildTraceTranscript(SPANS_WITH_KEY),
+      getRedactedTranscript: () => null,
+    });
+
+    const preview = String(meta().input.state_preview);
+    expect(preview).not.toContain("turns");
+    expect(preview).not.toContain(FAKE_KEY);
+  });
+
+  it("does not ask for the redacted transcript without a preview or a transcript", async () => {
+    const getRedactedTranscript = vi.fn(() => null);
+    mockCallDecisions.mockResolvedValueOnce(result(0.2, FAILURE_PROBS));
+    await run({
+      spansJsonl: SPANS_WITH_KEY,
+      transcript: buildTraceTranscript(SPANS_WITH_KEY),
+      getRedactedTranscript,
+    });
+
+    mockScope.mockReturnValueOnce({ projectId: "proj-1" });
+    mockCallDecisions.mockResolvedValueOnce(result(0.2, FAILURE_PROBS));
+    await run({ spansJsonl: SPANS_WITH_KEY, transcript: null, getRedactedTranscript });
+
+    expect(getRedactedTranscript).not.toHaveBeenCalled();
+  });
+
   it("reads the spans when no transcript is given", async () => {
     mockCallDecisions.mockResolvedValueOnce(result(0.2, FAILURE_PROBS));
 

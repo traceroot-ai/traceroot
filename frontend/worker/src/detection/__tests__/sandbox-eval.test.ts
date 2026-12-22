@@ -705,6 +705,39 @@ describe("runDetectionForTrace", () => {
       expect(getTranscript).toHaveBeenCalledTimes(2);
       expect(mockComplete).not.toHaveBeenCalled();
     });
+
+    it("hands the Decisions API the redacted transcript getter, uncalled", async () => {
+      const getRedactedTranscript = vi.fn(() => transcript);
+      mockFetchProviderConfig.mockResolvedValueOnce({
+        adapter: "openai",
+        key: "sk-key",
+        baseUrl: null,
+        config: null,
+      });
+      mockRunOpenAIDecisionDetection.mockResolvedValueOnce({
+        identified: false,
+        summary: "",
+        data: {},
+      });
+      await runDetectionForTrace({
+        traceId: "trace-abc",
+        spansJsonl: "{}",
+        getTranscript: () => transcript,
+        getRedactedTranscript,
+        detector: {
+          ...DETECTOR,
+          detectionSource: "byok",
+          detectionProvider: "p",
+          detectionModel: "gpt-6-luna-decisions",
+        },
+        workspaceId: "ws-1",
+      });
+      expect(mockRunOpenAIDecisionDetection).toHaveBeenCalledWith(
+        expect.objectContaining({ transcript, getRedactedTranscript }),
+      );
+      // Only the preview, when a self-trace records one, builds it.
+      expect(getRedactedTranscript).not.toHaveBeenCalled();
+    });
   });
 
   it("always passes toolChoice='auto' regardless of protocol", async () => {

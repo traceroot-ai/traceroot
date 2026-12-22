@@ -84,6 +84,11 @@ export async function runOpenAIDecisionDetection(params: {
   timeoutMs: number;
   /** The trace's transcript, read instead of its spans; null or absent means spans mode. */
   transcript?: TraceTranscript | null;
+  /**
+   * Returns the same transcript built with redaction, shared by the trace's
+   * detectors, for the recorded preview; built here when absent.
+   */
+  getRedactedTranscript?: () => TraceTranscript | null;
 }): Promise<EvalResult> {
   const { spansJsonl, detector, providerConfig, timeoutMs, transcript } = params;
   const model = openAIDecisionModel(detector.detectionModel);
@@ -103,13 +108,16 @@ export async function runOpenAIDecisionDetection(params: {
   // Jev's does. Redaction can lengthen a value, so a trace right at the budget
   // may not fit twice; the preview is then left out rather than failing the run.
   // Only built when a self-trace will record it: the span is the only reader,
-  // and redacting the full trace is not free. In transcript mode buildJevState
-  // assembles its own redacted transcript from the spans, so the preview is
-  // the same mode as the request but never the shared, unredacted text.
+  // and redacting the full trace is not free. In transcript mode the preview
+  // reads the redacted transcript (the shared one, or one buildJevState
+  // assembles from the spans), so it is the same mode as the request but
+  // never the shared, unredacted text.
   let preview: unknown = null;
   if (currentSelfTraceScope()) {
     try {
-      preview = buildJevState(spansJsonl, { redact: true, transcript }).state;
+      const redactedTranscript =
+        transcript && params.getRedactedTranscript ? params.getRedactedTranscript() : undefined;
+      preview = buildJevState(spansJsonl, { redact: true, transcript, redactedTranscript }).state;
     } catch {
       /* no preview */
     }

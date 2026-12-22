@@ -180,6 +180,11 @@ export async function runDetectionForTrace(params: {
    * switch is off or the trace has no LLM messages. Absent means spans mode.
    */
   getTranscript?: () => TraceTranscript | null;
+  /**
+   * Returns the same transcript built with redaction, shared by its
+   * detectors, for a decision detector's recorded preview; built there when absent.
+   */
+  getRedactedTranscript?: () => TraceTranscript | null;
   detector: DetectorConfig;
   workspaceId: string;
 }): Promise<EvalResult> {
@@ -259,6 +264,7 @@ export async function runDetectionForTrace(params: {
           providerConfig,
           timeoutMs: parseDetectorEvalTimeoutMs(process.env.DETECTOR_EVAL_TIMEOUT_MS),
           transcript: params.getTranscript?.() ?? null,
+          getRedactedTranscript: params.getRedactedTranscript,
         });
       } catch (err) {
         // A refusal or rejected answer is still billed; keep its usage, and

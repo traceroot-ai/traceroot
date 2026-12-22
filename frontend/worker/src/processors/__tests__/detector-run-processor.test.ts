@@ -1340,6 +1340,56 @@ describe("processTrace — shared transcript", () => {
     expect(modes).toEqual(["spans", "spans"]);
   });
 
+  it("builds the redacted transcript once, apart from the shared one", async () => {
+    const REDACTED = { ...TRANSCRIPT, trace_id: "t1-redacted" };
+    mockTranscriptEnabled.mockReturnValue(true);
+    mockBuildTranscript.mockImplementation((_: string, opts?: { redact?: boolean }) =>
+      opts?.redact ? REDACTED : TRANSCRIPT,
+    );
+    mockRunDetection.mockImplementation(
+      async (params: { getTranscript?: () => unknown; getRedactedTranscript?: () => unknown }) => {
+        seen.push(params.getRedactedTranscript?.(), params.getRedactedTranscript?.());
+        seen.push(params.getTranscript?.());
+        return CLEAN;
+      },
+    );
+
+    await processTrace("t1", "p1", ["d1", "d2"]);
+
+    expect(seen).toEqual([REDACTED, REDACTED, TRANSCRIPT, REDACTED, REDACTED, TRANSCRIPT]);
+    expect(mockBuildTranscript).toHaveBeenCalledTimes(2);
+    expect(mockBuildTranscript).toHaveBeenCalledWith('{"span":1}\n', { redact: true });
+    expect(mockBuildTranscript).toHaveBeenCalledWith('{"span":1}\n');
+  });
+
+  it("caches a null redacted transcript when the switch is off or the build throws", async () => {
+    mockRunDetection.mockImplementation(
+      async (params: { getRedactedTranscript?: () => unknown }) => {
+        seen.push(params.getRedactedTranscript?.());
+        return CLEAN;
+      },
+    );
+    mockTranscriptEnabled.mockReturnValue(false);
+    await processTrace("t1", "p1", ["d1", "d2"]);
+    expect(seen).toEqual([null, null]);
+    expect(mockBuildTranscript).not.toHaveBeenCalled();
+
+    seen = [];
+    mockTranscriptEnabled.mockReturnValue(true);
+    mockBuildTranscript.mockImplementation(() => {
+      throw new Error("bad trace");
+    });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    await processTrace("t1", "p1", ["d1", "d2"]);
+    expect(seen).toEqual([null, null]);
+    expect(mockBuildTranscript).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining("Failed to build the redacted transcript for trace t1"),
+      expect.any(Error),
+    );
+    error.mockRestore();
+  });
+
   it("caches null after a build that throws, so every detector falls back to spans", async () => {
     mockTranscriptEnabled.mockReturnValue(true);
     mockBuildTranscript.mockImplementation(() => {

@@ -172,10 +172,19 @@ async function runSingleDetector(params: {
   spansJsonl: string;
   getJudgeInput: () => JudgeInput;
   getTranscript?: () => TraceTranscript | null;
+  getRedactedTranscript?: () => TraceTranscript | null;
   workspaceId: string;
 }): Promise<SingleDetectorOutcome> {
-  const { detector, traceId, projectId, spansJsonl, getJudgeInput, getTranscript, workspaceId } =
-    params;
+  const {
+    detector,
+    traceId,
+    projectId,
+    spansJsonl,
+    getJudgeInput,
+    getTranscript,
+    getRedactedTranscript,
+    workspaceId,
+  } = params;
   const runId = deterministicRunId(projectId, traceId, detector.id);
 
   // The eval runs inside the self-trace: the detector-run root span is live
@@ -203,6 +212,7 @@ async function runSingleDetector(params: {
         spansJsonl,
         getJudgeInput,
         getTranscript,
+        getRedactedTranscript,
         detector: {
           id: detector.id,
           name: detector.name,
@@ -394,6 +404,24 @@ async function evaluateTrace(
     }
     return transcript;
   };
+  // Same, built with redaction, for decision detectors' recorded previews,
+  // which must never read the unredacted transcript.
+  let redactedTranscript: TraceTranscript | null = null;
+  let redactedTranscriptBuilt = false;
+  const getRedactedTranscript = () => {
+    if (redactedTranscriptBuilt) return redactedTranscript;
+    redactedTranscriptBuilt = true;
+    if (!isDetectorTranscriptEnabled()) return null;
+    try {
+      redactedTranscript = buildTraceTranscript(spansJsonl, { redact: true });
+    } catch (err) {
+      console.error(
+        `[Detector] Failed to build the redacted transcript for trace ${traceId}:`,
+        err,
+      );
+    }
+    return redactedTranscript;
+  };
   // Same, for the judge input: the transcript when there is one, else the spans.
   let judgeInput: JudgeInput | undefined;
   const getJudgeInput = () =>
@@ -423,6 +451,7 @@ async function evaluateTrace(
         spansJsonl,
         getJudgeInput,
         getTranscript,
+        getRedactedTranscript,
         workspaceId,
       });
     }),
