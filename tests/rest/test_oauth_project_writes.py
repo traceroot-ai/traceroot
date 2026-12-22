@@ -416,3 +416,34 @@ def test_a_user_session_writes_as_public_api_without_a_client(
     assert sent["transport"] == "public-api"
     assert "oauthClientId" not in sent
 
+
+# ── whoami/check reports what the connection can do ─────────────────────
+
+
+@pytest.mark.parametrize(
+    "token_scope,consent,role,can_write",
+    [
+        (WRITE_SCOPE, WRITE_CONSENT, "MEMBER", True),
+        ("mcp:write", ["mcp:write"], "ADMIN", True),  # write alone also reads
+        (READ_SCOPE, WRITE_CONSENT, "MEMBER", False),
+        (WRITE_SCOPE, READ_CONSENT, "MEMBER", False),
+        (WRITE_SCOPE, None, "MEMBER", False),
+        (WRITE_SCOPE, WRITE_CONSENT, "VIEWER", False),
+    ],
+    ids=["granted", "write-only-admin", "read-token", "read-consent", "no-field", "viewer"],
+)
+def test_the_credential_check_reports_can_write(
+    signer, respx_mock, monkeypatch, token_scope, consent, role, can_write
+):
+    monkeypatch.setattr(settings, "traceroot_public_ui_url", BASE_URL)
+    _grant(respx_mock, role=role, consent=consent)
+    respx_mock.post(f"{BASE_URL}/api/internal/user-identity").mock(
+        return_value=Response(200, json={"valid": True, "name": None, "email": None})
+    )
+
+    resp = _send("GET", "/api/v1/public/whoami/check", None, _mint(signer, scope=token_scope))
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["kind"] == "oauth"
+    assert resp.json()["project_id"] == "proj-123"
+    assert resp.json()["can_write"] is can_write

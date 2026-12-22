@@ -35,6 +35,7 @@ from rest.routers.public.key_scope import parse_scope
 from rest.schemas.public import WhoamiResponse
 from rest.url_utils import build_project_url, build_workspace_integrations_url
 from shared.config import settings
+from shared.enums import MemberRole
 
 router = APIRouter(prefix="/public/whoami", tags=["Whoami"])
 
@@ -89,7 +90,10 @@ class CredentialCheckResponse(BaseModel):
     """An accepted credential's class, the project it resolved to and its holder.
 
     ``project_name`` is null when the backend could not learn it; ``project_url``
-    is the project's page in the app, for a person to open.
+    is the project's page in the app, for a person to open. ``can_write`` is
+    whether an MCP connection may make the changes the server offers: an OAuth
+    token whose scope and every live consent allow it, held by a MEMBER or
+    higher. It is false for every other credential.
     """
 
     kind: Literal["api_key", "user", "oauth"]
@@ -97,6 +101,11 @@ class CredentialCheckResponse(BaseModel):
     project_name: str | None
     project_url: str
     identity: CredentialIdentity
+    can_write: bool
+
+
+# The roles the write services let make the changes an MCP connection offers.
+_WRITER_ROLES = frozenset({MemberRole.MEMBER.value, MemberRole.ADMIN.value})
 
 
 # Not in the public spec: a contract with the MCP server, not a tool.
@@ -115,7 +124,8 @@ async def check_credential(
     no ``project_id``. For a person's credential, their name and email are
     looked up here, not carried in every access answer, together with the
     project's name (an API key's answer already carries it); a person who no
-    longer exists is 401.
+    longer exists is 401. ``can_write`` tells the MCP server whether to offer
+    its writes on this connection.
 
     Args:
         request (Request): The incoming request (rate-limit bookkeeping).
@@ -123,7 +133,8 @@ async def check_credential(
         auth (DualStampedAuth): The resolved credential.
 
     Returns:
-        CredentialCheckResponse: The credential's class, project and holder.
+        CredentialCheckResponse: The credential's class, project, holder and
+            whether an MCP connection can write.
     """
     person: dict = {}
     if auth.user_id:
@@ -144,4 +155,5 @@ async def check_credential(
             email=person.get("email"),
             api_key_name=auth.key_name,
         ),
+        can_write=auth.kind == "oauth" and auth.write_granted and auth.role in _WRITER_ROLES,
     )

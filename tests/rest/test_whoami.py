@@ -342,6 +342,7 @@ class TestCredentialCheck:
             "project_name": "Checkout agent",
             "project_url": "http://localhost:3000/projects/proj-123/home",
             "identity": {"user_id": None, "name": None, "email": None, "api_key_name": "CI key"},
+            "can_write": False,
         }
 
     @respx.mock
@@ -396,6 +397,7 @@ class TestCredentialCheck:
                 "email": "ada@example.com",
                 "api_key_name": None,
             },
+            "can_write": False,
         }
         assert json.loads(identity.calls.last.request.content) == {
             "userId": "user-1",
@@ -465,7 +467,59 @@ class TestCredentialCheck:
                 "email": "ada@example.com",
                 "api_key_name": None,
             },
+            "can_write": False,
         }
+
+    @respx.mock
+    @pytest.mark.parametrize(
+        "write_granted,role,can_write",
+        [
+            (True, "MEMBER", True),
+            (True, "ADMIN", True),
+            (True, "VIEWER", False),
+            (True, None, False),
+            (False, "MEMBER", False),
+            (False, "ADMIN", False),
+        ],
+    )
+    def test_an_oauth_connection_can_write_with_a_write_grant_and_member_role(
+        self, write_granted, role, can_write
+    ):
+        app.dependency_overrides[authenticate_public_caller] = lambda: AuthResult(
+            kind="oauth",
+            project_id="proj-123",
+            workspace_id="ws-456",
+            billing_plan="pro",
+            ingestion_blocked=True,
+            user_id="user-1",
+            role=role,
+            oauth_client_id="client-1",
+            write_granted=write_granted,
+        )
+        respx.post(f"{BASE_URL}/api/internal/user-identity").mock(
+            return_value=Response(200, json={"valid": True, "name": None, "email": None})
+        )
+        resp = TestClient(app).get(self.PATH, headers={"Authorization": "Bearer x"})
+        assert resp.status_code == 200
+        assert resp.json()["can_write"] is can_write
+
+    @respx.mock
+    def test_a_user_session_never_reports_can_write_even_as_admin(self):
+        # can_write describes an MCP connection; a person's own login writes
+        # through the CLI and the web app, and the MCP server lists no writes for it.
+        respx.post(f"{BASE_URL}/api/internal/validate-user-token").mock(
+            return_value=Response(200, json={**USER_ACCESS, "role": "ADMIN"})
+        )
+        respx.post(f"{BASE_URL}/api/internal/user-identity").mock(
+            return_value=Response(200, json={"valid": True, "name": "Ada", "email": None})
+        )
+        resp = TestClient(app).get(
+            self.PATH,
+            params={"project_id": "proj-123"},
+            headers={"Authorization": "Bearer session-token"},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["can_write"] is False
 
     @respx.mock
     def test_a_refused_credential_is_401(self):
