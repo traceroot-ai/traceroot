@@ -24,6 +24,7 @@ import {
   runOpenAIDecisionDetection,
 } from "../openai-decision-eval.js";
 import type { DetectorConfig } from "../sandbox-eval.js";
+import { buildJevState } from "../jev-state.js";
 import { buildTraceTranscript } from "../trace-transcript.js";
 
 const DETECTOR: DetectorConfig = {
@@ -463,6 +464,17 @@ describe("runOpenAIDecisionDetection with a transcript", () => {
     const preview = String(meta().input.state_preview);
     expect(preview).not.toContain("turns");
     expect(preview).not.toContain(FAKE_KEY);
+  });
+
+  it("ignores a redacted transcript in buildJevState without redact", () => {
+    const transcript = buildTraceTranscript(SPANS_WITH_KEY);
+    const redacted = buildTraceTranscript(SPANS_WITH_KEY, { redact: true })!;
+    redacted.turns[0].text = "shared redacted copy";
+    const state = JSON.stringify(
+      buildJevState(SPANS_WITH_KEY, { transcript, redactedTranscript: redacted }).state,
+    );
+    expect(state).not.toContain("shared redacted copy");
+    expect(state).toContain(FAKE_KEY);
   });
 
   it("does not ask for the redacted transcript without a preview or a transcript", async () => {

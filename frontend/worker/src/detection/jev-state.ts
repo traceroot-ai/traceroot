@@ -159,8 +159,10 @@ function wrap(traceId: string | null, spanCount: number, spans: JsonValue[]): { 
  * is built here from spansJsonl, because a transcript's text is already
  * flattened and redacting it afterwards would miss credential-shaped keys. A
  * caller can therefore pass the shared, unredacted transcript either way.
- * `redactedTranscript`, built from the same spansJsonl with `redact: true`,
- * saves that build: used only with `redact`, null meaning spans mode.
+ * `redactedTranscript` saves that build. It must come from
+ * buildTraceTranscript(spansJsonl, { redact: true }) on the same spansJsonl;
+ * the text patterns still run over it here. It is ignored without `redact`,
+ * and null means spans mode.
  */
 export function buildJevState(
   spansJsonl: string,
