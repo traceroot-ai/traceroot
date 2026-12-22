@@ -111,6 +111,8 @@ RUN apk upgrade --no-cache && apk add --no-cache openssl && \
 COPY --from=builder /app/ui/.next/standalone ./
 COPY --from=builder /app/ui/.next/static ./ui/.next/static
 COPY --from=builder /app/ui/public ./ui/public
+COPY --from=builder /app/packages/core/email-assets ./packages/core/email-assets
+ENV TRACEROOT_EMAIL_ASSETS=/app/packages/core/email-assets
 
 # Copy Prisma engine binary to paths the bundled client searches at runtime.
 # pnpm symlinks break Next.js output file tracing, so we copy explicitly.
@@ -125,6 +127,11 @@ COPY --from=builder /app/node_modules/.pnpm/@prisma+client*/node_modules/@prisma
 COPY --from=builder /app/packages/core/prisma ./packages/core/prisma
 
 USER nextjs
+# Exercise the native module and bundled fonts as the standalone server user.
+RUN node -e 'const {GlobalFonts,createCanvas}=require("@napi-rs/canvas"); \
+  for (const file of ["GeistMono.woff2","NotoSansSC-Medium.woff2"]) \
+    if (!GlobalFonts.registerFromPath(process.env.TRACEROOT_EMAIL_ASSETS+"/"+file, file)) throw Error(file); \
+  createCanvas(1120,336).toBuffer("image/png");'
 
 EXPOSE 3000
 

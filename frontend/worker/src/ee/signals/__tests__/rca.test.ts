@@ -61,11 +61,16 @@ function fakeDb(opts: {
   openings?: {
     signalId: string;
     reopenSeq: number;
-    signal: { title: string; detectorId: string };
+    signal: { title: string; criteriaCovers?: string; detectorId: string };
   }[];
   hits?: { detectorId: string; traceId: string; seenAt: Date }[];
   project?: { workspaceId: string } | null;
-  detectors?: { id: string; name: string }[];
+  detectors?: {
+    id: string;
+    name: string;
+    owner?: string;
+    loop?: { id: string; name: string; createdBy: string } | null;
+  }[];
 }) {
   return {
     signalRca: { findMany: vi.fn(async () => opts.openings ?? []) },
@@ -181,6 +186,62 @@ describe("loadSignalRcaContext", () => {
     );
     expect(ctx?.findings.map((f) => f.detectorId)).toEqual(["d1", "d2"]);
     expect(ctx?.covered).toEqual(["s1:0", "s2:3"]);
+  });
+
+  it("names a Loop's hit by its Loop and summarizes it by what its signal covers", async () => {
+    const loopOpenings = [
+      {
+        signalId: "s1",
+        reopenSeq: 0,
+        signal: {
+          title: "Tool calls time out",
+          criteriaCovers: "Traces where a tool hangs",
+          detectorId: "d1",
+        },
+      },
+      {
+        signalId: "s2",
+        reopenSeq: 0,
+        signal: {
+          title: "Wrong city",
+          criteriaCovers: "Bookings for the wrong city",
+          detectorId: "d2",
+        },
+      },
+    ];
+    const db = fakeDb({
+      openings: loopOpenings,
+      hits,
+      detectors: [
+        {
+          id: "d1",
+          name: "loop:d1",
+          owner: "loop",
+          loop: { id: "l1", name: "Watch", createdBy: "u1" },
+        },
+        { id: "d2", name: "loop:d2", owner: "loop", loop: null },
+      ],
+    });
+    const ctx = await loadSignalRcaContext(
+      db as never,
+      { traceFindings: vi.fn(async () => []) },
+      "f1",
+      "p1",
+    );
+    expect(ctx?.findings).toEqual([
+      {
+        detectorId: "d1",
+        detectorName: "Loop Watch",
+        summary: "Traces where a tool hangs",
+        signalTitle: "Tool calls time out",
+      },
+      {
+        detectorId: "d2",
+        detectorName: "Deleted loop",
+        summary: "Bookings for the wrong city",
+        signalTitle: "Wrong city",
+      },
+    ]);
   });
 
   it("falls back to signal titles when the finding payload is malformed", async () => {

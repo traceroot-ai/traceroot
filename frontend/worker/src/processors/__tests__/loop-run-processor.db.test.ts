@@ -10,6 +10,23 @@
  * Every test gets a workspace and project of its own, so no other run counts
  * toward its daily cap, and its Loops have no nextRunAt, so no tick claims them.
  */
+vi.mock("../loop-run-transport.js", () => ({
+  postLoopRun: async (
+    url: string,
+    headers: Record<string, string>,
+    body: string,
+    timeoutMs: number,
+  ) => {
+    const response = await fetch(url, {
+      method: "POST",
+      headers,
+      body,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    return { status: response.status, body: await response.text() };
+  },
+}));
+
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@traceroot/core";
 import {
@@ -792,6 +809,56 @@ describe.skipIf(!url)("processLoopRun on Postgres", () => {
         sessionId: null,
       });
     });
+
+    it.each([
+      ["direct", "false"],
+      ["durable", "true"],
+    ])(
+      "does not link a session once the run moved to another attempt (%s)",
+      async (_mode, durable) => {
+        vi.stubEnv("LOOP_DURABLE_EXECUTION", durable);
+        const ids = await setup();
+        // First look: a session it links is marked unmetered, so an unguarded link would show.
+        const run = await addRun(ids, { trigger: "first_look" });
+        const answer = fetchMock.getMockImplementation()!;
+        // A reclaim moves the run to its next attempt while the session is created.
+        fetchMock.mockImplementation(async (target: string, init: RequestInit) => {
+          const res = await answer(target, init);
+          if (target.endsWith("/sessions")) {
+            await prisma.loopRun.update({
+              where: { id: run.id },
+              data: { attempts: { increment: 1 } },
+            });
+          }
+          return res;
+        });
+        const errors = vi.mocked(console.error);
+
+        try {
+          await runJob(run.id);
+        } finally {
+          vi.stubEnv("LOOP_DURABLE_EXECUTION", undefined);
+        }
+
+        expect(errors).toHaveBeenCalledWith(
+          `[Loops] run=${run.id} failed:`,
+          expect.objectContaining({ message: "Loop attempt is no longer current" }),
+        );
+        expect(await runRow(run.id)).toMatchObject({
+          status: "running",
+          attempts: 2,
+          sessionId: null,
+          finishedAt: null,
+          error: null,
+        });
+        const session = await prisma.aISession.findUniqueOrThrow({ where: { id: lastSessionId! } });
+        expect(session.metered).toBe(true);
+        expect(await prisma.loopRunAttempt.findUnique({ where: { runId: run.id } })).toBeNull();
+        expect(fetchMock.mock.calls.map(([target]) => String(target))).not.toContainEqual(
+          expect.stringContaining("/loop-runs/"),
+        );
+      },
+    );
 
     it("records the agent's outcome: a failed answer fails the run", async () => {
       const ids = await setup();
