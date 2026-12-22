@@ -1,6 +1,6 @@
 /**
- * Calls each of the 26 exposed tools over MCP and compares the result with a
- * baseline: the pinned `traceroot-cli --json` for 22 tools, a plain HTTP request
+ * Calls each of the 28 exposed tools over MCP and compares the result with a
+ * baseline: the pinned `traceroot-cli --json` for 24 tools, a plain HTTP request
  * to the public API for the 4 the CLI does not cover. Exits non-zero on any
  * difference outside the allow-list in parity-cases.ts. Only the result text is
  * compared (structuredContent carries the same object), and the baseline is
@@ -163,6 +163,7 @@ async function seeds(src: Sources, runId: string | undefined): Promise<Seeds> {
     sessionId: first(await read("list_sessions", { limit: 1 }), "data", "session_id"),
     findingId: first(findings, "data", "finding_id"),
     findingTraceId: first(findings, "data", "trace_id"),
+    signalId: first(await read("list_signals", { limit: 1 }), "data", "signal_id"),
     detectorId: first(await read("list_detectors", { limit: 1 }), "data", "detector_id"),
     alertId: first(await read("list_alerts", { limit: 1 }), "data", "id"),
     dashboardId: first(await read("list_dashboards"), "data", "id"),
