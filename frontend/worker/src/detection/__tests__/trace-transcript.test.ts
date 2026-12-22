@@ -1010,6 +1010,21 @@ describe("buildTraceTranscript — span metadata", () => {
     expect(formatSpanLine(t.spans[0])).toContain(" · environment: production");
   });
 
+  it("shows a metadata entry an earlier span already shows only there", () => {
+    const meta = (temperature: number) =>
+      JSON.stringify({ "llm.provider": "openai", "llm.temperature": temperature });
+    const t = build([
+      llm("l1", 0, [user("Hi")], "Hello", { metadata: meta(0) }),
+      llm("l2", 2, [user("Hi"), { role: "assistant", content: "Hello" }, user("More")], "Sure", {
+        metadata: meta(1),
+      }),
+    ]);
+
+    expect(t.spans[0].metadata).toEqual(["llm.provider: openai", "llm.temperature: 0"]);
+    expect(t.spans[1].metadata).toEqual(["llm.temperature: 1"]);
+    expect(t.stats.metadata_values_repeated).toBe(1);
+  });
+
   it("redacts a credential-shaped metadata key before it becomes text", () => {
     const rows = [
       llm("l1", 0, [user("Hi")], "Hello", {

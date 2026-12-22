@@ -339,6 +339,7 @@ const STATS: TranscriptStats = {
   tool_results_deduped_against_replay: 0,
   spans_rendered_as_turns: 0,
   metadata_values_dropped: 0,
+  metadata_values_repeated: 0,
 };
 
 /** A transcript built by hand, so a test controls every turn's size. */

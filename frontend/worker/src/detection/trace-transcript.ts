@@ -126,6 +126,8 @@ export interface TranscriptStats {
   spans_rendered_as_turns: number;
   /** Metadata values left out: copies of the input or output, and SDK bookkeeping. */
   metadata_values_dropped: number;
+  /** Metadata entries left out because an earlier span shows the same key and value. */
+  metadata_values_repeated: number;
 }
 
 export interface TraceTranscript {
@@ -160,16 +162,20 @@ function metadataValue(value: JsonValue): string {
 
 /**
  * The metadata entries a span shows: what spans mode shows, less the SDK's
- * bookkeeping. The input and output copies are what the turns already show.
+ * bookkeeping. The input and output copies are what the turns already show,
+ * and an entry an earlier span already shows (the tool schemas and parameters
+ * every model call records) is shown there only, as replayed history is.
  */
 function metadataEntries(
   metadata: Record<string, JsonValue>,
   input: JsonValue | undefined,
   output: JsonValue | undefined,
-): { entries: string[]; dropped: number } {
+  shown: Set<string>,
+): { entries: string[]; dropped: number; repeated: number } {
   const copies = new Set([input, output].filter((v) => v !== undefined).map((v) => canonical(v!)));
   const entries: string[] = [];
   let dropped = 0;
+  let repeated = 0;
   for (const [key, raw] of Object.entries(metadata)) {
     if (raw === null || raw === "") continue;
     const value = parsed(raw);
@@ -177,9 +183,15 @@ function metadataEntries(
       dropped++;
       continue;
     }
-    entries.push(`${key.replace(/\s+/g, " ")}: ${metadataValue(value)}`);
+    const entry = `${key.replace(/\s+/g, " ")}: ${metadataValue(value)}`;
+    if (shown.has(entry)) {
+      repeated++;
+      continue;
+    }
+    shown.add(entry);
+    entries.push(entry);
   }
-  return { entries, dropped };
+  return { entries, dropped, repeated };
 }
 
 const TOOL_ID_KEYS = ["ai.toolCall.id", "tool_call_id", "toolCallId", "tool_use_id", "call_id"];
@@ -301,7 +313,13 @@ function changedPart(text: string, previous: string): { was: string; now: string
 function readSpans(
   spansJsonl: string,
   redact: boolean,
-): { spans: SpanData[]; traceId: string | null; skippedLines: number; droppedMetadata: number } {
+): {
+  spans: SpanData[];
+  traceId: string | null;
+  skippedLines: number;
+  droppedMetadata: number;
+  repeatedMetadata: number;
+} {
   const rows: Record<string, unknown>[] = [];
   let skippedLines = 0;
   for (const line of spansJsonl.split("\n")) {
@@ -322,6 +340,8 @@ function readSpans(
   });
   const spans: SpanData[] = [];
   let droppedMetadata = 0;
+  let repeatedMetadata = 0;
+  const shownMetadata = new Set<string>();
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
     const line = spanLine(row, i + 1, indexById);
@@ -337,9 +357,15 @@ function readSpans(
       line.environment = redact ? String(redactValue(environment)) : environment;
     }
     if (isObject(metadata)) {
-      const { entries, dropped } = metadataEntries(metadata, input, output);
+      const { entries, dropped, repeated } = metadataEntries(
+        metadata,
+        input,
+        output,
+        shownMetadata,
+      );
       if (entries.length) line.metadata = entries;
       droppedMetadata += dropped;
+      repeatedMetadata += repeated;
     }
     spans.push({
       line,
@@ -356,6 +382,7 @@ function readSpans(
     traceId: typeof traceId === "string" ? traceId : null,
     skippedLines,
     droppedMetadata,
+    repeatedMetadata,
   };
 }
 
@@ -378,6 +405,7 @@ function emptyStats(spanCount: number, skippedLines: number): TranscriptStats {
     tool_results_deduped_against_replay: 0,
     spans_rendered_as_turns: 0,
     metadata_values_dropped: 0,
+    metadata_values_repeated: 0,
   };
 }
 
@@ -989,12 +1017,13 @@ export function buildTraceTranscript(
   spansJsonl: string,
   opts?: { redact?: boolean },
 ): TraceTranscript | null {
-  const { spans, traceId, skippedLines, droppedMetadata } = readSpans(
+  const { spans, traceId, skippedLines, droppedMetadata, repeatedMetadata } = readSpans(
     spansJsonl,
     opts?.redact ?? false,
   );
   const stats = emptyStats(spans.length, skippedLines);
   stats.metadata_values_dropped = droppedMetadata;
+  stats.metadata_values_repeated = repeatedMetadata;
 
   const llm = new Map<number, LlmMessages>();
   for (const span of spans) {
