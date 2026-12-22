@@ -270,6 +270,59 @@ describe("ScoreSummarizer — totals summed elsewhere", () => {
   });
 });
 
+describe("ScoreSummarizer — declared type disagrees with what was stored", () => {
+  it("returns a null mean, not a numeric average, for a Boolean scorer that stored numbers", () => {
+    const { scores } = summarizeRun(
+      [meta("quality", { valueType: "boolean" })],
+      [
+        result({ scores: [score("quality", { numericValue: 2 })] }),
+        result({ scores: [score("quality", { numericValue: 4 })] }),
+      ],
+    );
+    const item = byName(scores)["quality"];
+    expect(item.valueType).toBe("boolean");
+    expect(item.observedCount).toBe(2);
+    expect(item.value).toBeNull();
+  });
+
+  it("returns a null mean, not a pass rate, for a Numeric scorer that stored booleans", () => {
+    const { scores } = summarizeRun(
+      [meta("quality", { valueType: "numeric" })],
+      [
+        result({ scores: [score("quality", { boolValue: true })] }),
+        result({ scores: [score("quality", { boolValue: false })] }),
+        result({ scores: [score("quality", { boolValue: true })] }),
+      ],
+    );
+    const item = byName(scores)["quality"];
+    expect(item.valueType).toBe("numeric");
+    expect(item.observedCount).toBe(3);
+    expect(item.value).toBeNull();
+  });
+
+  it("still averages when the declared type agrees with what was stored", () => {
+    const { scores } = summarizeRun(
+      [meta("quality", { valueType: "boolean" })],
+      [
+        result({ scores: [score("quality", { boolValue: true })] }),
+        result({ scores: [score("quality", { boolValue: false })] }),
+      ],
+    );
+    expect(byName(scores)["quality"].value).toBe(0.5);
+  });
+
+  it("still infers and averages when nothing is declared", () => {
+    const { scores } = summarizeRun(
+      [meta("quality")],
+      [
+        result({ scores: [score("quality", { numericValue: 2 })] }),
+        result({ scores: [score("quality", { numericValue: 4 })] }),
+      ],
+    );
+    expect(byName(scores)["quality"].value).toBe(3);
+  });
+});
+
 describe("summarizeRun — derived metrics", () => {
   it("averages each metric over the results that reported it, with its unit", () => {
     const { metrics } = summarizeRun(
