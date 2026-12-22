@@ -1,16 +1,18 @@
 ---
 title: "traceroot MCP Server: Investigate AI Agent Failures"
 sidebarTitle: MCP server
-description: "Connect the traceroot MCP server to Claude, ChatGPT, Cursor or Gemini to read your traces, findings, alerts, datasets and eval runs, plus read-only SQL."
+description: "Connect the traceroot MCP server to Claude, ChatGPT, Cursor or Gemini to read your traces, findings, alerts, datasets, eval runs and SQL, and, if you allow it, make a few changes."
 ---
 
 The traceroot MCP server lets an AI assistant read your project's data while you talk to it: "what were my slowest traces today?", "what did the hallucination detector flag this week?", "which datasets do I have, and what changed in the latest version?". It uses the same data and the same answers as the [CLI](/cli/get-started), in the assistant you already use.
 
-It is **read-only** for your data, and each connection can read **one project**. You choose which when you connect, and you can disconnect at any time under **Account settings → Connected assistants**.
+Each connection works with **one project**, and it is **read-only** unless you turn on [Allow changes](#allow-changes) when you connect. You choose the project when you connect, and you can disconnect at any time under **Account settings → Connected assistants**.
 
 ## What it can do
 
 It offers 25 tools: list and read traces, sessions, findings, detectors, alerts, dashboards (and their widgets), datasets and their versions, and evaluation runs, run read-only SQL against your project's data, and [send feedback](#sending-feedback) to the traceroot team. Large fields, such as a trace's input and output, are left out unless the assistant asks for them.
+
+A connection with [Allow changes](#allow-changes) on also gets three tools that make changes: create a detector, add a chart to a dashboard, and resolve or reopen a signal.
 
 ## Connect
 
@@ -22,7 +24,7 @@ https://mcp.traceroot.ai/mcp
 
 The steps below use it. If you self-host, use the value you set as `MCP_RESOURCE_URL` instead; see [Self-hosting](#self-hosting).
 
-Connecting asks you to sign in to traceroot, pick the project the assistant may read, and approve. No API key is needed.
+Connecting asks you to sign in to traceroot, pick the project the assistant may use, and approve. To let it make changes, turn on **Allow changes** before you approve. No API key is needed.
 
 <Tabs>
   <Tab title="Claude">
@@ -86,7 +88,7 @@ Connecting asks you to sign in to traceroot, pick the project the assistant may 
 
 ## Use an API key instead
 
-Where sign-in is not possible (a script, CI, or a server with no browser), send a project API key as a bearer token. A key is tied to its project, so there is no project to pick.
+Where sign-in is not possible (a script, CI, or a server with no browser), send a project API key as a bearer token. A key is tied to its project, so there is no project to pick. A connection with a key is always read-only.
 
 <Tabs>
   <Tab title="Claude Code">
@@ -126,6 +128,21 @@ Ask the assistant:
 - "Show me the findings from the last day and what triggered them."
 - "Which alert rules do I have, and what are their thresholds?"
 - "What tables can I query with SQL? Then count my errors by model this week."
+- "Resolve the timeout signal; the fix shipped this morning." (needs [Allow changes](#allow-changes))
+
+## Allow changes
+
+A connection is read-only unless you turn on **Allow changes** for its project on the page where you approve the connection. It is off by default. With it on, the assistant can also:
+
+- create a detector
+- add a chart to a dashboard
+- resolve or reopen a signal
+
+It can't delete anything, edit anything else, or reach other projects. It makes each change as you, so you need the member role or higher in the project's workspace: the switch is off for viewers and can't be turned on, and if your role changes to viewer later, the assistant's changes are refused. The assistant is told to check with you before it makes a change.
+
+To stop an assistant making changes, disconnect it under **Account settings → Connected assistants**, then connect it again and leave **Allow changes** off.
+
+The MCP server asks every assistant to request permission to make changes, so an assistant you connected read-only shows the approval page again the next time it signs in, with **Allow changes** off. Approve it as it is to keep the connection read-only.
 
 ## Sending feedback
 
@@ -135,7 +152,7 @@ To also file it as a public issue, ask for a GitHub issue: the team still receiv
 
 ## Disconnect
 
-**Account settings → Connected assistants** lists every assistant you have connected and the project each can read. Choose **Disconnect** and it loses access on its next request. Removing someone from a workspace also ends their assistants' access to its projects.
+**Account settings → Connected assistants** lists every assistant you have connected, the project each can use, and whether it is **Read-only** or **Can make changes**. Choose **Disconnect** and it loses access on its next request. Removing someone from a workspace also ends their assistants' access to its projects.
 
 ## Self-hosting
 
@@ -156,7 +173,7 @@ Behind a proxy or load balancer, also set `AUTH_TRUSTED_PROXY_CIDRS` on `web` to
 The `web` container also needs outbound HTTPS. Claude, Claude Code and ChatGPT identify themselves by the URL of a small public document that names them and their sign-in callback, and `web` fetches it when they connect. If `web` cannot reach it, the connection fails with `invalid_client`.
 
 <Note>
-  The MCP server never holds your data or a login of its own. It forwards the assistant's credential to the traceroot API, which checks the token, the project it was granted for, and that the connection is still allowed on every request.
+  The MCP server never holds your data or a login of its own. It forwards the assistant's credential to the traceroot API, which checks the token, the project it was granted for, and that the connection is still allowed on every request. For a change, it also checks that you allowed changes and that your role still permits the change.
 </Note>
 
 ## Related guides
