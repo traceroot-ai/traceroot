@@ -1661,8 +1661,8 @@ def test_a_long_and_chain_is_scoped_without_recursing(wrap: str) -> None:
 
     sql, _ = scope_and_render(f"SELECT count() FROM spans WHERE {where}", PID)
 
-    assert "name <> 'n1999'" in sql
-    view = sql.split(" WHERE ")[0]
+    view, rendered_where = sql.split(" WHERE ")
+    assert rendered_where == where.replace("!=", "<>")
     assert "2026-01-01" in view
     assert "'t1'" in view
 
