@@ -7,11 +7,11 @@ import { sanitizeSnapshot, snapshotToken, tokenHash } from "@/lib/trace-snapshot
 type Context = { params: Promise<{ projectId: string; traceId: string }> };
 const headers = { "Cache-Control": "private, no-store" };
 
-async function authorize({ params }: Context) {
+async function authorize({ params }: Context, minRole?: "MEMBER") {
   const auth = await requireAuth();
   if (auth.error) return { error: auth.error };
   const { projectId, traceId } = await params;
-  const access = await requireProjectAccess(auth.user.id, projectId);
+  const access = await requireProjectAccess(auth.user.id, projectId, minRole);
   if (access.error) return { error: access.error };
   if ([projectId, traceId].some((id) => !id || id === "." || id === "..")) {
     return {
@@ -27,7 +27,7 @@ function sameOrigin(req: NextRequest) {
 
 async function post(req: NextRequest, context: Context) {
   if (!sameOrigin(req)) return NextResponse.json({ error: "Invalid origin" }, { status: 403 });
-  const access = await authorize(context);
+  const access = await authorize(context, "MEMBER");
   if (access.error) return access.error;
   const { projectId, traceId, user } = access;
   // Forward the browser session so the trace API also enforces the user's retention plan.
@@ -112,7 +112,7 @@ async function get(_req: NextRequest, context: Context) {
 
 async function del(req: NextRequest, context: Context) {
   if (!sameOrigin(req)) return NextResponse.json({ error: "Invalid origin" }, { status: 403 });
-  const access = await authorize(context);
+  const access = await authorize(context, "MEMBER");
   if (access.error) return access.error;
   await prisma.traceSnapshot.deleteMany({
     where: { projectId: access.projectId, traceId: access.traceId },

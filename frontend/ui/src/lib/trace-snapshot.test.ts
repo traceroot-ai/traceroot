@@ -45,3 +45,15 @@ describe("trace snapshots", () => {
     expect(() => sanitizeSnapshot({ spans: Array(10001).fill({}) })).toThrow();
   });
 });
+
+it("drops invalid timestamps and unknown kinds", () => {
+  expect(
+    sanitizeSnapshot({
+      trace_start_time: "invalid",
+      spans: [{ span_kind: "unknown", span_start_time: 123, span_end_time: "invalid" }],
+    }),
+  ).toEqual({
+    start: null,
+    spans: [{ id: 1, parent: null, kind: "OTHER", start: null, end: null, error: false }],
+  });
+});

@@ -106,7 +106,7 @@ describe("share management", () => {
     try {
       const response = await POST(request("POST"), context);
       expect(response.status).toBe(201);
-      expect(mocks.access).toHaveBeenCalledWith("u1", "p1");
+      expect(mocks.access).toHaveBeenCalledWith("u1", "p1", "MEMBER");
       const data = mocks.create.mock.calls[0][0].data;
       expect(data).toMatchObject({
         projectId: "p1",
@@ -140,6 +140,7 @@ describe("share management", () => {
   });
   it("revokes only the requested project and trace", async () => {
     expect((await DELETE(request("DELETE"), context)).status).toBe(200);
+    expect(mocks.access).toHaveBeenCalledWith("u1", "p1", "MEMBER");
     expect(mocks.remove).toHaveBeenCalledWith({
       where: { projectId: "p1", traceId: "t1" },
     });
