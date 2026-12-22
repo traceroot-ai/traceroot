@@ -129,15 +129,15 @@ This workspace has 3 projects, so setup cannot pick one for you.
 
 **Fix:** open **Account settings → Connected assistants**, choose **Disconnect**, then connect again and pick the project you want. With a key, use the key of that project.
 
-### The assistant says the connection is read-only
+### The assistant can't make changes
 
-**Cause:** the connection was approved with **Allow changes** off, your role in the project's workspace is viewer, or the assistant connects with an API key, which is always read-only. Over MCP an assistant can only create detectors, add charts to dashboards, and resolve or reopen signals; deletes and other edits aren't available.
+**Cause:** the connection is read-only: it was approved with **Allow changes** off, your role in the project's workspace is viewer, or the assistant connects with an API key, which is always read-only. A change it tries anyway is refused with "This connection is read-only". Over MCP an assistant can only create detectors, add charts to dashboards, and resolve or reopen signals; deletes and other edits aren't available.
 
 **Fix:** check **Account settings → Connected assistants**, which shows **Read-only** or **Can make changes** for each connection. To allow changes, choose **Disconnect**, connect again and turn on **Allow changes** before you approve. Viewers can't turn it on; ask a workspace admin for the member role. See [Allow changes](/mcp/get-started#allow-changes).
 
 ### The approval page appears again for an assistant you already connected
 
-**Cause:** the MCP server asks assistants to request permission to make changes, which a read-only connection doesn't have, so the next sign-in shows the approval page again.
+**Cause:** the MCP server asks assistants to request permission to make changes, which a read-only connection doesn't have, so a sign-in can show the approval page again.
 
 **Fix:** approve with **Allow changes** off to keep the connection read-only, or turn it on to let the assistant make changes.
 
