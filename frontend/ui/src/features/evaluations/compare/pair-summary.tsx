@@ -10,7 +10,7 @@ import type {
 } from "@/lib/eval/comparison";
 import { Delta } from "./cells";
 import { formatMetricDelta, formatMetricValue } from "./metric-format";
-import type { Exclusion, PairComparison, ScorerColumn } from "./model";
+import { scorerChanges, type Exclusion, type PairComparison, type ScorerColumn } from "./model";
 
 const casesText = (n: number) => `${n} ${n === 1 ? "case" : "cases"}`;
 
@@ -181,10 +181,7 @@ export function ScorerSummary({
     />
   );
   const cells = counts?.get(column.name);
-  // With no better or worse, a scorer that records numbers and labels counts its changes too.
-  const changed =
-    agg.transitions?.changed ??
-    (agg.mixedValueTypes && agg.direction === "none" ? cells?.changed : undefined);
+  const changed = scorerChanges(agg, cells)?.changed;
   if (changed !== undefined) {
     // Unknown is a dash, as for a mean: "changed 0 of 0" would read as no change.
     const main = n === 0 ? "—" : `changed ${changed} of ${n}`;

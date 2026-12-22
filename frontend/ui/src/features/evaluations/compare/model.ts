@@ -28,6 +28,7 @@ import {
   type ResultComparison,
   type RunComparison,
   type ScorerCellComparison,
+  type ScorerAggregate,
   type ScorerDirection,
   type ScorerValueType,
 } from "@/lib/eval/comparison";
@@ -455,4 +456,17 @@ export function countCellsByScorer(pair: PairComparison): Map<string, CountBlock
     }
   }
   return counts;
+}
+
+/** How many of the cases a scorer has no mean for changed value: a categorical scorer's own
+ *  tally, or, for one that records numbers and labels with no better or worse, its cells'
+ *  (`cells`, from `countCellsByScorer`). Undefined for a scorer with a mean, or with
+ *  improved and regressed counts instead. */
+export function scorerChanges(
+  agg: ScorerAggregate,
+  cells: CountBlock | undefined,
+): { changed: number; unchanged: number } | undefined {
+  if (agg.transitions) return agg.transitions;
+  if (!agg.mixedValueTypes || agg.direction !== "none" || !cells) return undefined;
+  return { changed: cells.changed, unchanged: cells.unchanged };
 }
