@@ -106,9 +106,7 @@ class TestGovCloudRows:
     @pytest.mark.parametrize("model_id", GOVCLOUD_RATES)
     def test_row_holds_awss_govcloud_rates(self, model_id):
         entry = _entry(model_id)
-        expected = {
-            key: rate for key, rate in _per_token(GOVCLOUD_RATES[model_id]).items() if rate
-        }
+        expected = {key: rate for key, rate in _per_token(GOVCLOUD_RATES[model_id]).items() if rate}
         stored = {key: rate for key, rate in entry["prices"].items() if rate is not None}
         assert stored == pytest.approx(expected)
         assert entry.get("regionalPremium") is None
