@@ -38,7 +38,7 @@ traceroot：持续改进你的 AI Agent 的开源平台。
 
 开源 Braintrust 替代方案。找出你的 Agent 在生产环境中各类问题的规律，再与你的编程 Agent 一起交付经过验证的修复。
 
-https://github.com/user-attachments/assets/e6e4bcb9-8415-4dc8-a534-3ed257c98552
+https://github.com/user-attachments/assets/e61e1906-ff03-4440-83b4-fe73928a54aa
 
 ## 核心功能
 

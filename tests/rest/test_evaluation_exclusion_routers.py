@@ -10,7 +10,9 @@ happening on that surface. Asserting the forwarded keyword pins the wiring.
 from unittest.mock import MagicMock
 
 import pytest
+import respx
 from fastapi.testclient import TestClient
+from httpx import Response
 
 from rest.main import app
 from rest.routers.deps import ProjectAccessInfo, get_project_access
@@ -44,6 +46,7 @@ def reader():
 def client(reader):
     """TestClient with project access stubbed and the reader patched into every
     router module under test (each imports the getter by name)."""
+    import rest.routers.public.labels_read as public_labels_mod
     import rest.routers.public.traces_read as public_mod
     import rest.routers.sessions as sessions_mod
     import rest.routers.traces as traces_mod
@@ -73,7 +76,7 @@ def client(reader):
     # it directly so the eval-exclusion assertion reaches the reader.
     app.dependency_overrides[authenticate_public_caller] = mock_auth
 
-    modules = (traces_mod, sessions_mod, users_mod, public_mod)
+    modules = (traces_mod, sessions_mod, users_mod, public_mod, public_labels_mod)
     originals = [m.get_trace_reader_service for m in modules]
     for m in modules:
         m.get_trace_reader_service = lambda: reader
@@ -113,3 +116,32 @@ def test_endpoint_forwards_the_opt_in(client, reader, url, method, payload):
 
     assert resp.status_code == 200, resp.text
     assert getattr(reader, method).call_args.kwargs["include_evaluations"] is True
+
+
+def test_label_feed_always_excludes_evaluations(client, reader):
+    """The label feed has no opt-in: a label on an evaluation trace is never served."""
+    from shared.config import settings
+
+    reader.matching_trace_ids.return_value = []
+    feed = {
+        "labels": [
+            {
+                "id": "l1",
+                "traceId": "t1",
+                "spanId": "",
+                "value": "good",
+                "source": "SDK",
+                "createTime": "2026-12-01T10:00:00.000000",
+            }
+        ],
+        "hasMore": False,
+    }
+    with respx.mock() as router:
+        router.get(f"{settings.traceroot_ui_url.rstrip('/')}/api/internal/labels/feed").mock(
+            return_value=Response(200, json=feed)
+        )
+        resp = client.get("/api/v1/public/labels", params={"include_evaluations": "true"})
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["data"] == []
+    assert reader.matching_trace_ids.call_args.kwargs["include_evaluations"] is False

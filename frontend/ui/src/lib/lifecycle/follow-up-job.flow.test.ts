@@ -542,6 +542,7 @@ it("rechecks destination, consent and competing sends inside the claim", async (
   db.sends.push({ userId: "loop", campaign: "first_loop", sentAt: null, claimedAt: NOW });
   expect(await build()).toMatchObject({
     idempotencyKey: "first_loop/loop",
+    header: { line1: "YOUR FIRST LOOP", line2: "CHECK YOUR TRACES" },
     text: expect.stringContaining(url),
   });
   const project = db.projects.find((p) => p.id === "p_loop")!;

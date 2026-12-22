@@ -14,6 +14,8 @@ export {
   getSignal,
   recentSignalHits,
   readSignalSource,
+  signalSources,
+  type SourceFields,
   type SignalSource,
   signalsForTrace,
   signalIdsForTraces,

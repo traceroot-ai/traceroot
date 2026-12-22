@@ -251,7 +251,7 @@ export async function sendFollowUp(
   const build = () => {
     const { replyTo } = resendConfig();
     const unsubscribeUrl = `${appUrl}${UNSUBSCRIBE_PATH}?t=${signUnsubscribeToken(user.email)}`;
-    const { subject, text, html } = renderFollowUp({
+    const message = renderFollowUp({
       campaign,
       firstName: displayFirstName(user.name),
       links: { ...links, loop: options.loop },
@@ -259,9 +259,7 @@ export async function sendFollowUp(
     });
     return {
       to: user.email,
-      subject,
-      text,
-      html,
+      ...message,
       kind: "product" as const,
       replyTo,
       idempotencyKey: `${campaign}/${user.id}`,
