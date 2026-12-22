@@ -11,7 +11,9 @@ import type { FounderEmailCopy } from "../founder-email";
 export interface FollowUpLinks {
   /** The person's setup page: their earliest project's traces, or onboarding. */
   setupUrl: string;
-  loop?: { kind: "new" | "single" | "list"; url: string };
+  loop?:
+    | { kind: "new" | "single" | "list"; url: string }
+    | { kind: "first_look"; url: string; setupUrl: string };
   /** The demo project, or the app when there is none. */
   demoUrl: string;
   /** Integration settings of the person's own workspace. */
@@ -40,6 +42,18 @@ export function followUpCopy(campaign: FollowUp, links: FollowUpLinks): FollowUp
   switch (campaign) {
     case "first_loop": {
       if (!links.loop) throw new Error("Missing Loop target");
+      if (links.loop.kind === "first_look") {
+        return {
+          subject: "Your First look results are ready",
+          paragraphs: [
+            "traceroot ran a one-time check on your early traces for patterns like the same tool call failing across sessions.",
+          ],
+          button: { label: "View First look results", url: links.loop.url },
+          after: [
+            `[Set up your own Loop](${links.loop.setupUrl}) to choose what to check and how often.`,
+          ],
+        };
+      }
       const { kind, url } = links.loop;
       return {
         subject: "What keeps showing up in your traces?",
