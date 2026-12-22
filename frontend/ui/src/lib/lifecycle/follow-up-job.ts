@@ -234,7 +234,7 @@ async function linksFor(
 export async function sendFollowUp(
   user: { id: string; email: string; name: string | null },
   campaign: FollowUp,
-  options: { fetchImpl?: typeof fetch } = {},
+  options: { fetchImpl?: typeof fetch; loop?: FollowUpLinks["loop"] } = {},
 ): Promise<SendOnceResult> {
   const appUrl = env.NEXT_PUBLIC_APP_URL;
   const links = await linksFor(user.id, appUrl, campaign);
@@ -247,7 +247,7 @@ export async function sendFollowUp(
       const message = renderFollowUp({
         campaign,
         firstName: displayFirstName(user.name),
-        links,
+        links: { ...links, loop: options.loop },
         unsubscribeUrl,
       });
       return {

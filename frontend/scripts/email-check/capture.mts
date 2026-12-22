@@ -334,6 +334,15 @@ for (const campaign of Object.keys(followUps) as (keyof typeof followUps)[]) {
   const [label, url] = followUps[campaign];
   await capture(campaign, () => sendFollowUp(user, campaign, { fetchImpl }), label, url);
 }
+if (!baseline) {
+  const url = app + "/projects/p1/loops/new?from=next-steps";
+  await capture(
+    "first_loop",
+    () => sendFollowUp(user, "first_loop", { fetchImpl, loop: { kind: "new", url } }),
+    "Set up your first loop",
+    url,
+  );
+}
 const resetUrl = app + "/reset/demo";
 await capture(
   "reset",
