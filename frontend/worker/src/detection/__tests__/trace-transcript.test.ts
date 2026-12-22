@@ -446,20 +446,30 @@ describe("buildTraceTranscript — output shapes", () => {
     ]);
   });
 
-  it("reads the tools a request body offers once, and keeps its system prompt", () => {
+  it("reads the tools a request body offers once, with descriptions, and keeps its system prompt", () => {
     const body = (messages: unknown[]) => ({
       model: "gpt-x",
       temperature: 0,
       system: "Be brief.",
       messages,
-      tools: [{ type: "function", function: { name: "weather", parameters: {} } }],
+      tools: [
+        { type: "function", function: { name: "weather", parameters: {} } },
+        {
+          type: "function",
+          function: {
+            name: "issue_refund",
+            description: "Refund an order to the\n original payment method.",
+            parameters: {},
+          },
+        },
+      ],
     });
     const t = build([
       llm("l1", 0, body([user("Hi")]), assistant("Hello")),
       llm("l2", 2, body([user("Hi"), assistant("Hello"), user("Bye")]), assistant("Bye")),
     ]);
     expect(lines(t.turns)).toEqual([
-      "span: weather",
+      "span: weather\nissue_refund: Refund an order to the original payment method.",
       "system: Be brief.",
       "user: Hi",
       "assistant: Hello",

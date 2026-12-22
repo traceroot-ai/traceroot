@@ -266,22 +266,33 @@ function textMsg(role: string, text: string): Msg {
   return toMsg(role, [{ show: text, key: text }], { role });
 }
 
-function toolNames(tools: JsonValue): string[] {
-  const names: string[] = [];
+/**
+ * The tools a request offered, one `name: description` line each. The
+ * description is kept because it can be what grounds the model's answer (a
+ * refund tool that "refunds to the original payment method").
+ */
+function toolLines(tools: JsonValue): string[] {
+  const lines: string[] = [];
+  const seen = new Set<string>();
   const list = parsed(tools);
-  if (!Array.isArray(list)) return names;
+  if (!Array.isArray(list)) return lines;
   for (const raw of list) {
     const tool = parsed(raw);
     if (!isObject(tool)) continue;
-    const name = isObject(tool.function) ? tool.function.name : tool.name;
-    if (typeof name === "string" && name && !names.includes(name)) names.push(name);
+    const spec = isObject(tool.function) ? tool.function : tool;
+    const name = spec.name;
+    if (typeof name !== "string" || !name || seen.has(name)) continue;
+    seen.add(name);
+    const description =
+      typeof spec.description === "string" ? spec.description.replace(/\s+/g, " ").trim() : "";
+    lines.push(description ? `${name}: ${description}` : name);
   }
-  return names;
+  return lines;
 }
 
 /**
  * The messages an LLM span was sent: a messages array, a request body (its
- * system prompt and tool names kept, model and parameters dropped), or the
+ * system prompt and tools kept, model and parameters dropped), or the
  * AI SDK prompt object. Null when the input is none of these.
  */
 export function inputMessages(value: JsonValue): { messages: Msg[]; tools: string[] } | null {
@@ -319,7 +330,7 @@ export function inputMessages(value: JsonValue): { messages: Msg[]; tools: strin
     if (!read) return null;
     for (const msg of read) messages.push(msg);
   }
-  return messages.length > 0 ? { messages, tools: toolNames(value.tools ?? null) } : null;
+  return messages.length > 0 ? { messages, tools: toolLines(value.tools ?? null) } : null;
 }
 
 /**

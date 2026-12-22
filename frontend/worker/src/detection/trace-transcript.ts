@@ -780,7 +780,7 @@ function readInput(a: Assembler, span: SpanData) {
   const keys = input.messages.map((m) => m.key);
   const thread = pickThread(a, input.messages);
   a.threadOf.set(index, thread);
-  const tools = input.tools.join(", ");
+  const tools = input.tools.join("\n");
   if (tools && tools !== thread.tools) {
     thread.tools = tools;
     addTurn(a, {
