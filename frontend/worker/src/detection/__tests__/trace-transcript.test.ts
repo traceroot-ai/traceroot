@@ -261,6 +261,37 @@ describe("buildTraceTranscript — replayed history", () => {
     ]);
   });
 
+  it("keeps a sliding window without a system prompt in one thread", () => {
+    const history: ReturnType<typeof user>[] = [];
+    const spans: string[] = [];
+    for (let i = 1; i <= 20; i++) {
+      history.push(user(`q${i}`));
+      // The agent sends only its last four messages.
+      spans.push(llm(`l${i}`, 2 * i, history.slice(-4), assistant(`a${i}`)));
+      history.push(assistant(`a${i}`));
+    }
+    const t = build(spans);
+    expect(t.stats.threads).toBe(1);
+    expect(lines(t.turns)).toEqual(
+      Array.from({ length: 20 }, (_, i) => [`user: q${i + 1}`, `assistant: a${i + 1}`]).flat(),
+    );
+  });
+
+  it("does not join a thread on one message found inside it", () => {
+    const main = [sys("You plan trips."), user("Plan Rome"), assistant("Handing off")];
+    const t = build([
+      llm("m1", 0, main.slice(0, 2), assistant("Handing off")),
+      // A sub-agent sent only the user's request: new, though the main thread holds it.
+      llm("s1", 2, [user("Plan Rome")], assistant("Booked Hotel A")),
+      llm("m2", 4, [...main, user("thanks")], assistant("Done")),
+    ]);
+    expect(t.stats.threads).toBe(2);
+    expect(t.turns.filter((turn) => turn.text === "Plan Rome").map((turn) => turn.thread)).toEqual([
+      1, 2,
+    ]);
+    expect(lines(t.turns).filter((l) => l === "system: You plan trips.")).toHaveLength(1);
+  });
+
   it("keeps interleaved agents from one prompt template apart, each message once", () => {
     const agent = (topic: string) => sys(`${policy}research ${topic}`);
     const x = [agent("x"), user("Research X")];

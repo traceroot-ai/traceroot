@@ -9,8 +9,10 @@
  * message found there is a replay and dropped, any other is new. So a second
  * "Thanks" is kept, an identical retry is not shown again, and a message
  * shown long ago that comes back (a system prompt switched back) is shown
- * again. A model call joins the thread whose last conversation shares the
- * longest prefix with its input, so a sub-agent's messages are its own.
+ * again. A model call joins the thread whose last conversation holds the
+ * longest run of its input from the input's start, at the conversation's head
+ * or, when a sliding window has dropped the oldest messages, inside it; so a
+ * sub-agent's messages are its own.
  *
  * A TOOL span's result follows the call it answers (by call id, then name and
  * arguments, then name, from model calls that started before it), and the
@@ -345,6 +347,8 @@ interface Thread {
   id: number;
   /** Keys of the thread's last input plus its output: what the next call replays. */
   seq: string[];
+  /** Where each key is in `seq`; built when needed, dropped when `seq` changes. */
+  at?: Map<string, number[]>;
   /** The thread's last system prompt, and the span that sent it. */
   system?: SystemPrompt;
   tools?: string;
@@ -418,6 +422,18 @@ function newThread(a: Assembler): Thread {
   return thread;
 }
 
+function positions(thread: Thread): Map<string, number[]> {
+  if (thread.at) return thread.at;
+  const at = new Map<string, number[]>();
+  thread.seq.forEach((key, i) => {
+    const list = at.get(key);
+    if (list) list.push(i);
+    else at.set(key, [i]);
+  });
+  thread.at = at;
+  return at;
+}
+
 /** How many of `messages` from `from` on equal `seq` from `at` on, one by one. */
 function run(seq: string[], at: number, messages: Msg[], from: number): number {
   let n = 0;
@@ -430,9 +446,32 @@ function run(seq: string[], at: number, messages: Msg[], from: number): number {
   return n;
 }
 
+/** A run that starts inside a conversation, not at its head, needs this many messages. */
+const MIN_INSIDE_RUN = 2;
+/** Places in a conversation tried as the start of a run. */
+const MAX_RUN_STARTS = 32;
+
 /**
- * The thread whose last conversation shares the longest prefix with `messages` (one message at
- * least). A system prompt that only changed a little (a timestamp) still matches when the
+ * The longest run of `messages` from `from` on that the thread's last conversation holds in one
+ * place: at its head (position `from`), or anywhere inside it when the run is MIN_INSIDE_RUN
+ * long, as when a sliding window has dropped the oldest messages. A single message found inside
+ * a conversation is more likely a new one that happens to repeat it (a hand-off note).
+ */
+function alignedRun(thread: Thread, messages: Msg[], from: number): number {
+  if (from >= messages.length) return 0;
+  const starts = positions(thread).get(messages[from].key) ?? [];
+  let best = 0;
+  for (let i = 0; i < starts.length && i < MAX_RUN_STARTS; i++) {
+    const n = run(thread.seq, starts[i], messages, from);
+    if ((starts[i] === from || n >= MIN_INSIDE_RUN) && n > best) best = n;
+    if (from + best === messages.length) break;
+  }
+  return best;
+}
+
+/**
+ * The thread whose last conversation holds the longest run of `messages` from their start (see
+ * alignedRun). A system prompt that only changed a little (a timestamp) still matches when the
  * messages after it are the thread's; a similar prompt alone does not make two calls one thread,
  * since agents built from one template are still separate conversations.
  */
@@ -441,14 +480,9 @@ function pickThread(a: Assembler, messages: Msg[]): Thread {
   let bestLength = 0;
   const first = messages[0];
   for (const thread of a.threads) {
-    let n = run(thread.seq, 0, messages, 0);
-    if (
-      n === 0 &&
-      first.role === "system" &&
-      thread.system !== undefined &&
-      thread.seq[0]?.startsWith("system\u0000")
-    ) {
-      const rest = run(thread.seq, 1, messages, 1);
+    let n = alignedRun(thread, messages, 0);
+    if (n === 0 && first.role === "system" && thread.system !== undefined) {
+      const rest = alignedRun(thread, messages, 1);
       if (rest > 0 && changedPart(first.text, thread.system.text) !== null) n = rest + 1;
     }
     if (n > bestLength) [best, bestLength] = [thread, n];
@@ -553,17 +587,12 @@ function replayedResult(a: Assembler, msg: Msg): "same" | "differs" | "unknown" 
 }
 
 /**
- * Which of `messages` replay `previous` (the keys of the thread's last conversation): each message
+ * Which of `messages` replay the thread's last conversation: each message
  * is looked for in order, after the last one found, so a k-th copy is a replay only when the
  * previous conversation has a k-th copy at or after that place.
  */
-function replays(previous: string[], messages: Msg[]): boolean[] {
-  const at = new Map<string, number[]>();
-  previous.forEach((key, i) => {
-    const list = at.get(key);
-    if (list) list.push(i);
-    else at.set(key, [i]);
-  });
+function replays(thread: Thread, messages: Msg[]): boolean[] {
+  const at = positions(thread);
   // Per key, how far its positions have been used; the place found only moves forward.
   const used = new Map<string, number>();
   let next = 0;
@@ -610,7 +639,7 @@ function readInput(a: Assembler, span: SpanData) {
       kind: "span-context",
     });
   }
-  const replayed = replays(thread.seq, input.messages);
+  const replayed = replays(thread, input.messages);
   input.messages.forEach((msg, i) => {
     if (msg.empty) return;
     const previousSystem = thread.system;
@@ -656,6 +685,7 @@ function readInput(a: Assembler, span: SpanData) {
     addTurn(a, turn);
   });
   thread.seq = keys;
+  thread.at = undefined;
 }
 
 /** An LLM span's output: the model's turn, and the tool calls it makes. */
@@ -672,6 +702,7 @@ function readOutput(a: Assembler, span: SpanData) {
   for (const msg of output) {
     if (msg.empty) continue;
     thread.seq.push(msg.key);
+    thread.at = undefined;
     a.shownKeys.add(msg.key);
     addTurn(a, {
       role: msg.role,
