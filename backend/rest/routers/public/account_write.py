@@ -259,16 +259,43 @@ def _camel(name: str) -> str:
 def _envelope(auth: AuthResult, **fields: Any) -> dict[str, Any]:
     """Build an internal write body: the actor envelope around the given fields.
 
+    An OAuth caller (only the OAuth-writable project writes admit one) is bound
+    to its token's project: a body naming any other project, or none, is
+    refused here, and the write is recorded as ``mcp`` with the assistant's
+    client from the verified token.
+
     Args:
-        auth (AuthResult): The resolved account-scope credential; its
-            ``user_id`` becomes the actor (the raw credential never travels).
+        auth (AuthResult): The resolved credential; its ``user_id`` becomes
+            the actor (the raw credential never travels).
         **fields (Any): The camelCase body fields — the tenancy id where the
             resource has one (``projectId=...``) plus the resource fields.
 
     Returns:
-        dict[str, Any]: ``{"actorUserId", <fields>, "transport": "public-api"}``.
+        dict[str, Any]: ``{"actorUserId", <fields>, "transport": "public-api"}``,
+            or for an OAuth caller ``"transport": "mcp"`` plus ``oauthClientId``.
+
+    Raises:
+        HTTPException: 403 when an OAuth caller's body names another project or none.
     """
-    return {"actorUserId": auth.user_id, **fields, "transport": "public-api"}
+    if auth.kind != "oauth":
+        return {"actorUserId": auth.user_id, **fields, "transport": "public-api"}
+    project_id = fields.get("projectId")
+    if not project_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This endpoint takes a user login, not an OAuth token",
+        )
+    if project_id != auth.project_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"No access to project '{project_id}'",
+        )
+    return {
+        "actorUserId": auth.user_id,
+        **fields,
+        "transport": "mcp",
+        "oauthClientId": auth.oauth_client_id,
+    }
 
 
 def _patch_body(auth: AuthResult, payload: BaseModel) -> dict[str, Any]:

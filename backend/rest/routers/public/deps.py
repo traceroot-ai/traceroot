@@ -1,9 +1,9 @@
 """Shared authentication dependencies for the public API.
 
-Stamped annotations (``KeyStampedAuth``, ``DualStampedAuth``, ``AccountStampedAuth``)
-authenticate the caller, enforce key/OAuth read-only scopes, and stamp rate-limit
-identity onto ``request.state``. Routes needing ``admin`` key scope additionally
-depend on ``require_admin_key_scope``.
+Stamped annotations (``KeyStampedAuth``, ``DualStampedAuth``, ``AccountStampedAuth``,
+``ProjectWriteAuth``) authenticate the caller, enforce key/OAuth scopes, and stamp
+rate-limit identity onto ``request.state``. Routes needing ``admin`` key scope
+additionally depend on ``require_admin_key_scope``.
 """
 
 import hashlib
@@ -34,6 +34,7 @@ from rest.routers.public.oauth_access import (
     is_oauth_token,
     refuse_oauth_token,
     require_oauth_read_only,
+    require_oauth_write,
 )
 from shared.config import settings
 
@@ -44,6 +45,11 @@ _ACCESS_TOKEN_ISSUER = "traceroot"
 _ACCESS_TOKEN_AUDIENCE = "traceroot-api"
 
 BearerKind = Literal["api_key", "oauth", "cli_jwt", "session"]
+
+# Writes are rate-limited per person: every write credential is stamped with no
+# workspace and this plan, so a user's CLI and their assistants share one bucket
+# (see _PLAN_LIMITS_WRITE in shared.config).
+_ACCOUNT_BILLING_PLAN = "free"
 
 
 def _is_api_key_token(token: str) -> bool:
@@ -273,7 +279,7 @@ def _account_result_for_user(user_id: str) -> AuthResult:
         kind="user",
         project_id="",
         workspace_id="",
-        billing_plan="free",
+        billing_plan=_ACCOUNT_BILLING_PLAN,
         ingestion_blocked=True,
         user_id=user_id,
     )
@@ -395,6 +401,41 @@ async def authenticate_and_stamp_account_caller(request: Request, auth: _Account
 
 
 AccountStampedAuth = Annotated[AuthResult, Depends(authenticate_and_stamp_account_caller)]
+
+
+async def authenticate_and_stamp_project_writer(
+    request: Request,
+    authorization: Annotated[str | None, Header()] = None,
+) -> AuthResult:
+    """Authenticate a caller of an OAuth-writable project write and stamp its write identity.
+
+    Takes what :data:`AccountStampedAuth` takes (a CLI access JWT or a web
+    session, resolved to the user; API keys get 403) and also an OAuth token
+    whose scope and every live consent row include ``mcp:write``; any other
+    OAuth token gets the read-only 403. An OAuth caller is bound to its token's
+    project (the body builders refuse any other) and the write service checks
+    the role, as for the CLI. Only the routes in ``OAUTH_WRITE_OPERATIONS`` use
+    this. It takes no ``project_id`` query, so the published spec is unchanged.
+
+    Args:
+        request (Request): Incoming request; the rate-limit identity is stamped on it.
+        authorization (str | None): The ``Authorization`` header.
+
+    Returns:
+        AuthResult: An account-scope user result, or the OAuth project result.
+    """
+    token = _nonempty_bearer_token(authorization)
+    if _classify_bearer(token) == "oauth":
+        auth = await authenticate_oauth_token(token, None, get_jwks_cache())
+        require_oauth_write(auth)
+    else:
+        auth = await authenticate_account_caller(authorization)
+    clear_request_rate_limit_exempt()
+    set_rate_limit_identity(request, "", _ACCOUNT_BILLING_PLAN, auth.user_id)
+    return auth
+
+
+ProjectWriteAuth = Annotated[AuthResult, Depends(authenticate_and_stamp_project_writer)]
 
 
 async def _check_session_live(session_id: str, user_id: str) -> bool:
