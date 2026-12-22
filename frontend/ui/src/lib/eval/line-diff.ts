@@ -190,8 +190,10 @@ export function diffLinesDetailed(before: string, after: string): DetailedDiff {
   return { lines, truncated: false };
 }
 
-/** A word, a run of whitespace, or any other character (punctuation) on its own. */
-const TOKEN = /[\p{L}\p{N}_]+|\s+|[^\p{L}\p{N}_\s]/gu;
+/** A word, a run of whitespace, or any other character (punctuation) on its own. Accents
+ *  and vowel signs (`\p{M}`) stay with the character before them: alone they have no width,
+ *  so a mark on one can't be seen. */
+const TOKEN = /(?:[\p{L}\p{N}_]\p{M}*)+|\s+|[^\p{L}\p{N}_\s]\p{M}*/gu;
 
 /**
  * Comparing two lines word by word is O(m·n) in the tokens between what they share at
