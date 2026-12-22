@@ -4,6 +4,7 @@ import { prisma, PlanType } from "@traceroot/core";
 import { verifyInternalSecret } from "@/lib/auth-helpers";
 import { auth } from "@/lib/auth";
 import { impersonationContext } from "@/lib/support/session";
+import { PROJECT_NOT_FOUND } from "@/lib/api/errors";
 
 const validateAccessSchema = z.object({
   userId: z.string().min(1, "User ID is required").optional(),
@@ -61,7 +62,7 @@ export async function POST(request: NextRequest) {
   if (!project) {
     return NextResponse.json({
       hasAccess: false,
-      error: "Project not found",
+      error: PROJECT_NOT_FOUND,
     });
   }
 
