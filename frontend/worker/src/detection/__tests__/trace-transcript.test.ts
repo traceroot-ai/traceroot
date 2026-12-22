@@ -953,6 +953,18 @@ describe("buildTraceTranscript — fallback and limits", () => {
     expect(t.turns.at(-1)?.text).toBe("(value nested too deep to show)");
   });
 
+  it("adds no turn for a span echoing a message 2,000 turns back", () => {
+    const messages = Array.from({ length: 2_000 }, (_, i) => user(`message ${i}`));
+    const jsonl = [llm("l", 0, messages, assistant("done"))];
+    for (let i = 0; i < 2_000; i++)
+      jsonl.push(
+        row({ span_id: `s${i}`, name: "step", span_kind: "SPAN", output: `"message ${i}"` }, 2 + i),
+      );
+    const t = build(jsonl);
+    expect(t.stats.spans_rendered_as_turns).toBe(0);
+    expect(t.turns).toHaveLength(2_001);
+  });
+
   it("walks 3,000 nested spans without times without overflowing the stack", () => {
     const untimed = { span_start_time: null, span_end_time: null };
     const jsonl = [llm("l", 0, [user("Hi")], assistant("Hello"), untimed)];

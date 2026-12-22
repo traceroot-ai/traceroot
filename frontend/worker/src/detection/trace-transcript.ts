@@ -394,11 +394,15 @@ interface Assembler {
   /** The turns shown so far, which context is checked against, and their squashed text. */
   shown: Turn[];
   shownTexts: string[];
+  /** Every squashed text shown, for an exact match in one lookup. */
+  shownTextSet: Set<string>;
   /** Slot of each span input waiting for its span's end. */
   pendingInputs: Map<number, number>;
   shownKeys: Set<string>;
   contextSpans: Set<number>;
   threads: Thread[];
+  /** The threads whose last conversation holds each key: the only ones a call can join. */
+  threadsWith: Map<string, Set<Thread>>;
   threadOf: Map<number, Thread>;
   calls: OpenCall[];
   /** What each TOOL span returned, by the id of the call it answers (or its own id). */
@@ -410,8 +414,10 @@ interface Assembler {
 }
 
 function show(a: Assembler, turn: Turn) {
+  const text = squash(turn.text);
   a.shown.push(turn);
-  a.shownTexts.push(squash(turn.text));
+  a.shownTexts.push(text);
+  a.shownTextSet.add(text);
 }
 
 function addTurn(a: Assembler, turn: Turn) {
@@ -423,6 +429,22 @@ function newThread(a: Assembler): Thread {
   const thread: Thread = { id: a.threads.length + 1, seq: [] };
   a.threads.push(thread);
   return thread;
+}
+
+/** Sets the thread's last conversation, keeping threadsWith in step. */
+function setSeq(a: Assembler, thread: Thread, seq: string[]) {
+  for (const key of thread.seq) a.threadsWith.get(key)?.delete(thread);
+  thread.seq = [];
+  for (const key of seq) pushSeq(a, thread, key);
+  thread.at = undefined;
+}
+
+function pushSeq(a: Assembler, thread: Thread, key: string) {
+  thread.seq.push(key);
+  thread.at = undefined;
+  const threads = a.threadsWith.get(key);
+  if (threads) threads.add(thread);
+  else a.threadsWith.set(key, new Set([thread]));
 }
 
 function positions(thread: Thread): Map<string, number[]> {
@@ -482,7 +504,12 @@ function pickThread(a: Assembler, messages: Msg[]): Thread {
   let best: Thread | undefined;
   let bestLength = 0;
   const first = messages[0];
-  for (const thread of a.threads) {
+  // Only a thread holding the first message (or, past a changed system prompt, the second) can
+  // hold a run; in thread order, so the first of equal runs wins.
+  const candidates = new Set(a.threadsWith.get(first.key));
+  if (first.role === "system" && messages.length > 1)
+    for (const thread of a.threadsWith.get(messages[1].key) ?? []) candidates.add(thread);
+  for (const thread of [...candidates].sort((x, y) => x.id - y.id)) {
     let n = alignedRun(thread, messages, 0);
     if (n === 0 && first.role === "system" && thread.system !== undefined) {
       const rest = alignedRun(thread, messages, 1);
@@ -526,7 +553,14 @@ function rememberSystem(a: Assembler, prompt: SystemPrompt) {
   }
 }
 
-/** Text of `value` that no turn shows yet, as a context turn; null when every turn of it is shown. */
+/** How many of the latest turns a span's text is checked against for containing, or being in, one. */
+const CONTEXT_SCAN_TURNS = 500;
+
+/**
+ * Text of `value` that no turn shows yet, as a context turn; null when every turn of it is shown.
+ * A text equal to any turn's is shown; one that holds a turn's text (or is held by it) is looked
+ * for among the latest CONTEXT_SCAN_TURNS turns, so a trace of many spans stays linear.
+ */
 function contextTurn(a: Assembler, span: SpanData, value: JsonValue, label: string): Turn | null {
   let text: string;
   const asMessages = typeof value === "string" ? null : inputMessages(value);
@@ -537,8 +571,9 @@ function contextTurn(a: Assembler, span: SpanData, value: JsonValue, label: stri
   } else {
     text = compact(value);
     const flat = squash(text);
-    if (!flat) return null;
-    for (let i = a.shownTexts.length - 1; i >= 0; i--) {
+    if (!flat || a.shownTextSet.has(flat)) return null;
+    const stop = Math.max(0, a.shownTexts.length - CONTEXT_SCAN_TURNS);
+    for (let i = a.shownTexts.length - 1; i >= stop; i--) {
       const rest = leftover(flat, a.shownTexts[i]);
       if (rest === null) continue;
       if (!rest) return null;
@@ -693,8 +728,7 @@ function readInput(a: Assembler, span: SpanData) {
     }
     addTurn(a, turn);
   });
-  thread.seq = keys;
-  thread.at = undefined;
+  setSeq(a, thread, keys);
 }
 
 /** An LLM span's output: the model's turn, and the tool calls it makes. */
@@ -710,8 +744,7 @@ function readOutput(a: Assembler, span: SpanData) {
     newThread(a);
   for (const msg of output) {
     if (msg.empty) continue;
-    thread.seq.push(msg.key);
-    thread.at = undefined;
+    pushSeq(a, thread, msg.key);
     a.shownKeys.add(msg.key);
     addTurn(a, {
       role: msg.role,
@@ -897,10 +930,12 @@ export function buildTraceTranscript(
     slots: [],
     shown: [],
     shownTexts: [],
+    shownTextSet: new Set(),
     pendingInputs: new Map(),
     shownKeys: new Set(),
     contextSpans: new Set(),
     threads: [],
+    threadsWith: new Map(),
     threadOf: new Map(),
     calls: [],
     resultsByCall: new Map(),
