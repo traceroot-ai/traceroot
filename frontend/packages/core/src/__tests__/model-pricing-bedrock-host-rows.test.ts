@@ -1,0 +1,90 @@
+import { describe, expect, it, vi } from "vitest";
+
+import standardModels from "../standard-model-prices.json" with { type: "json" };
+
+// Bedrock IDs AWS bills at rates no model row has get a row named exactly the ID, at
+// AWS's own rates. A GovCloud ID (us-gov.) is not a regional profile: its row carries
+// no regionalPremium, and the lookup must bill it as stored.
+
+// A rate a row leaves out is undefined in the JSON's inferred type.
+type Rates = Record<string, number | null | undefined>;
+type Entry = {
+  modelName: string;
+  matchPattern: string;
+  regionalPremium?: number;
+  longContext?: { thresholdTokens: number; prices: Rates };
+  prices: Rates;
+};
+
+// The real catalogue as syncStandardPrices stores it: one price row per non-null rate.
+function storedRows() {
+  return (standardModels as Entry[]).map((entry) => ({
+    modelName: entry.modelName,
+    matchPattern: entry.matchPattern,
+    regionalPremium: entry.regionalPremium ?? null,
+    longContextThreshold: entry.longContext?.thresholdTokens ?? null,
+    prices: [
+      ...Object.entries(entry.prices),
+      ...Object.entries(entry.longContext?.prices ?? {}).map(
+        ([key, price]) => [`${key}_long`, price] as const,
+      ),
+    ]
+      .filter(([, price]) => price != null)
+      .map(([usageType, price]) => ({ usageType, price })),
+  }));
+}
+
+async function lookupWithRealCatalogue() {
+  vi.resetModules();
+  vi.doMock("../lib/prisma", () => ({
+    prisma: { standardModel: { findMany: vi.fn().mockResolvedValue(storedRows()) } },
+  }));
+  return import("../model-pricing/lookup.ts");
+}
+
+const PER_M = 1e-6;
+
+describe("getModelPricing — Bedrock GovCloud rows", () => {
+  it("bills a GovCloud ID at AWS's GovCloud rates, with no regional premium", async () => {
+    const { getModelPricing } = await lookupWithRealCatalogue();
+    const opus = await getModelPricing("us-gov.anthropic.claude-opus-5-5");
+    expect(opus?.input).toBeCloseTo(4.8 * PER_M, 12);
+    expect(opus?.output).toBeCloseTo(24 * PER_M, 12);
+    expect(opus?.cacheRead).toBeCloseTo(0.24 * PER_M, 12);
+    expect(opus?.cacheWrite).toBeCloseTo(6 * PER_M, 12);
+    expect(opus?.cacheWrite1h).toBeCloseTo(9.6 * PER_M, 12);
+
+    const grok = await getModelPricing("us-gov.xai.grok-4.7");
+    expect(grok?.input).toBeCloseTo(2.64 * PER_M, 12);
+    expect(grok?.output).toBeCloseTo(7.92 * PER_M, 12);
+    expect(grok?.cacheRead).toBeCloseTo(0.66 * PER_M, 12);
+    expect(grok?.cacheWrite).toBeNull();
+  });
+
+  it("keeps AWS's GovCloud long-context card", async () => {
+    const { getModelPricing, calculateCostFromPricing } = await lookupWithRealCatalogue();
+    const haiku = await getModelPricing("us-gov.anthropic.claude-haiku-5-5");
+    expect(haiku?.long?.threshold).toBe(100_000);
+    expect(haiku?.long?.prices.input).toBeCloseTo(0.6 * PER_M, 12);
+    expect(haiku?.long?.prices.output).toBeCloseTo(3 * PER_M, 12);
+    expect(calculateCostFromPricing(haiku!, 150_000, 1_000)).toBeCloseTo(
+      (150_000 * 0.6 + 1_000 * 3) * PER_M,
+      12,
+    );
+  });
+
+  it("leaves a GovCloud ID AWS lists no rate for unpriced", async () => {
+    const { getModelPricing } = await lookupWithRealCatalogue();
+    expect(await getModelPricing("us-gov.openai.gpt-5.6-cyber")).toBeNull();
+    expect(await getModelPricing("us-gov.anthropic.claude-opus-5-5-v1:0")).toBeNull();
+  });
+
+  it("prices the model's other Bedrock IDs as before", async () => {
+    const { getModelPricing } = await lookupWithRealCatalogue();
+    const global = await getModelPricing("global.anthropic.claude-opus-5-5");
+    const regional = await getModelPricing("us.anthropic.claude-opus-5-5");
+    expect(global?.input).toBeCloseTo(4 * PER_M, 12);
+    expect(regional?.input).toBeCloseTo(4.4 * PER_M, 12);
+    expect(regional?.cacheWrite).toBeCloseTo(5.5 * PER_M, 12);
+  });
+});
