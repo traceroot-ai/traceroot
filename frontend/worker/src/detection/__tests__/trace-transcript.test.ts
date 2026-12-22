@@ -770,6 +770,46 @@ describe("buildTraceTranscript — tool results", () => {
     expect(t.turns[3].label).toBe("tool result as sent to model");
     expect(t.stats.tool_results_deduped_against_replay).toBe(0);
   });
+
+  it("checks a replay with a call id only against the result of that call", () => {
+    const first = [user("Refund O-1")];
+    const asked = calling(call("cB", "refund", { order: "O-1" }));
+    const t = build([
+      llm("l1", 0, first, asked),
+      // The agent's own code ran a check that timed out; no model call asked for it.
+      tool("tA", 1, "audit", { order: "O-1" }, "error: timeout"),
+      tool("tB", 2, "refund", { order: "O-1" }, "OK"),
+      llm("l2", 4, [...first, asked, toolMsg("cB", "error: timeout")], assistant("Retrying")),
+    ]);
+    const replay = t.turns.find((turn) => turn.span === 4 && turn.role === "tool");
+    expect(replay?.kind).toBe("tool-replay");
+    expect(replay?.text).toBe("error: timeout");
+    expect(t.stats.tool_results_deduped_against_replay).toBe(0);
+  });
+
+  it("checks a replay without a call id only against its own thread's results", () => {
+    const main = [sys("You plan trips."), user("Book")];
+    const sub = [sys("You book hotels."), user("Find a hotel")];
+    const asked = calling(call("c1", "search", { q: "hotel" }));
+    const t = build([
+      llm("s1", 0, sub, asked),
+      tool("t1", 1, "search", { q: "hotel" }, "no rooms"),
+      llm("m1", 2, main, assistant("Asking")),
+      // The main agent's replay carries no id, and only the sub-agent's tool returned this text.
+      llm(
+        "m2",
+        4,
+        [...main, assistant("Asking"), { role: "tool", content: "no rooms" }],
+        assistant("No rooms"),
+      ),
+      llm("s2", 6, [...sub, asked, { role: "tool", content: "no rooms" }], assistant("None left")),
+    ]);
+    expect(t.stats.threads).toBe(2);
+    expect(t.turns.filter((turn) => turn.text === "no rooms").map((turn) => turn.span)).toEqual([
+      2, 4,
+    ]);
+    expect(t.stats.tool_results_deduped_against_replay).toBe(1);
+  });
 });
 
 describe("buildTraceTranscript — other spans", () => {

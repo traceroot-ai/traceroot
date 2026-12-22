@@ -401,7 +401,10 @@ interface Assembler {
   threads: Thread[];
   threadOf: Map<number, Thread>;
   calls: OpenCall[];
-  toolResults: { callId?: string; key: string }[];
+  /** What each TOOL span returned, by the id of the call it answers (or its own id). */
+  resultsByCall: Map<string, string>;
+  /** What the TOOL spans that answered a thread's calls returned. */
+  resultsByThread: Map<number, Set<string>>;
   parsedInputs: number;
   systems: SystemIndex;
 }
@@ -575,14 +578,20 @@ function readContext(a: Assembler, span: SpanData, end: boolean) {
   if (span.output !== undefined) addContext(a, span, span.output, `${name} · ${kind} output`);
 }
 
-/** A replayed tool result is shown once, at its TOOL span, unless the model was sent other text. */
-function replayedResult(a: Assembler, msg: Msg): "same" | "differs" | "unknown" {
+/**
+ * A replayed tool result is shown once, at its TOOL span, unless the model was sent other text.
+ * A result with a call id is the same only as what the TOOL span answering that call returned;
+ * one without is checked against the results of the thread's own calls. "differs": a TOOL span
+ * answered the call, with other text.
+ */
+function replayedResult(a: Assembler, msg: Msg, thread: Thread): "same" | "differs" | "unknown" {
   const same = msg.results.every((r) =>
-    a.toolResults.some((t) => t.key === r.key && (!r.id || !t.callId || t.callId === r.id)),
+    r.id !== undefined
+      ? a.resultsByCall.get(r.id) === r.key
+      : (a.resultsByThread.get(thread.id)?.has(r.key) ?? false),
   );
   if (same) return "same";
-  if (msg.results.some((r) => a.toolResults.some((t) => r.id !== undefined && t.callId === r.id)))
-    return "differs";
+  if (msg.results.some((r) => r.id !== undefined && a.resultsByCall.has(r.id))) return "differs";
   return "unknown";
 }
 
@@ -672,7 +681,7 @@ function readInput(a: Assembler, span: SpanData) {
         `was: ${change.was}\nnow: ${change.now}`;
     }
     if (msg.resultsOnly) {
-      const replay = replayedResult(a, msg);
+      const replay = replayedResult(a, msg, thread);
       if (replay === "same") {
         stats.tool_results_deduped_against_replay += msg.results.length;
         return;
@@ -778,10 +787,14 @@ function readTool(a: Assembler, span: SpanData) {
         : `${names[0]} result, not requested by a model call` +
           (parent ? `; called by [${parent.index}] ${parent.name}` : "");
   }
-  a.toolResults.push({
-    callId: call?.id ?? id,
-    key: result === undefined ? "" : resultKey(result),
-  });
+  const key = result === undefined ? "" : resultKey(result);
+  const callId = call?.id ?? id;
+  if (callId !== undefined && !a.resultsByCall.has(callId)) a.resultsByCall.set(callId, key);
+  if (call) {
+    const results = a.resultsByThread.get(call.thread);
+    if (results) results.add(key);
+    else a.resultsByThread.set(call.thread, new Set([key]));
+  }
   addTurn(a, turn);
 }
 
@@ -890,7 +903,8 @@ export function buildTraceTranscript(
     threads: [],
     threadOf: new Map(),
     calls: [],
-    toolResults: [],
+    resultsByCall: new Map(),
+    resultsByThread: new Map(),
     parsedInputs: 0,
     systems: { byHead: new Map(), byTail: new Map(), short: [] },
   };
