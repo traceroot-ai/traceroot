@@ -383,14 +383,24 @@ def _extract_time_bounds(
             side.append(_as_bound(_next_millisecond(value) if exclusive else value))
             consumed.add(id(column_node))
 
-    def visit(node: exp.Expression) -> None:
-        if isinstance(node, exp.And):
-            visit(node.this)
-            visit(node.expression)
-            return
-        if isinstance(node, exp.Paren):
-            visit(node.this)
-            return
+    def visit(root: exp.Expression) -> None:
+        # Recursing one call per AND/Paren node, as this used to, limits the chain to
+        # Python's default recursion depth (~1000): a query joining around 1,000
+        # conditions with AND raised a RecursionError here, before the query ever
+        # reached ClickHouse. An explicit stack has no such ceiling.
+        stack = [root]
+        while stack:
+            node = stack.pop()
+            if isinstance(node, exp.And):
+                stack.append(node.expression)
+                stack.append(node.this)
+                continue
+            if isinstance(node, exp.Paren):
+                stack.append(node.this)
+                continue
+            _visit_leaf(node)
+
+    def _visit_leaf(node: exp.Expression) -> None:
         # col >= X, or the mirrored X <= col
         if isinstance(node, exp.GTE) and _is_time_column(node.this, column, aliases, qualified):
             keep(starts, node.expression, node.this)
@@ -490,19 +500,28 @@ def _extract_trace_ids(
             return node.expressions
         return None
 
-    def visit(node: exp.Expression) -> None:
-        if isinstance(node, exp.And):
-            visit(node.this)
-            visit(node.expression)
-            return
-        if isinstance(node, exp.Paren):
-            visit(node.this)
-            return
-        found = values(node) or []
-        literals = [value for value in found if isinstance(value, exp.Literal) and value.is_string]
-        if found and len(literals) == len(found):
-            # Keyed by value: repeats collapse, first-seen order is kept.
-            candidates.append(list({literal.this: literal for literal in literals}.values()))
+    def visit(root: exp.Expression) -> None:
+        # An explicit stack, not one recursive call per AND/Paren node: that limited
+        # the chain to Python's default recursion depth (~1000), and a query joining
+        # around 1,000 conditions with AND raised a RecursionError here, before the
+        # query ever reached ClickHouse.
+        stack = [root]
+        while stack:
+            node = stack.pop()
+            if isinstance(node, exp.And):
+                stack.append(node.expression)
+                stack.append(node.this)
+                continue
+            if isinstance(node, exp.Paren):
+                stack.append(node.this)
+                continue
+            found = values(node) or []
+            literals = [
+                value for value in found if isinstance(value, exp.Literal) and value.is_string
+            ]
+            if found and len(literals) == len(found):
+                # Keyed by value: repeats collapse, first-seen order is kept.
+                candidates.append(list({literal.this: literal for literal in literals}.values()))
 
     visit(where)
     return min(candidates, key=len, default=[])

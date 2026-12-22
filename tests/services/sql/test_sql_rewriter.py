@@ -1744,3 +1744,31 @@ class TestTraceIds:
         rendered, _ = scope_and_render(sql, PID)
         assert _trace_ids(rendered) == {"spans": [written]}
         assert _where(rendered).this.expression.this == written
+
+
+class TestLongAndChain:
+    """_extract_time_bounds and _extract_trace_ids each walk the WHERE clause's AND
+    tree to find the conjuncts they recognise -- one level of nesting per `AND`.
+    Walking it with one recursive call per level, as both used to, limits the
+    chain to Python's default recursion depth (~1000 frames): a query joining
+    around 1,000 plain conditions with AND raised a RecursionError in the
+    rewriter, before the query ever reached ClickHouse.
+    """
+
+    def test_a_long_and_chain_of_unrelated_conditions_does_not_raise(self) -> None:
+        conditions = " AND ".join(f"name != 'n{i}'" for i in range(1200))
+        sql = f"SELECT count() FROM spans WHERE {conditions}"
+        rendered, _ = scope_and_render(sql, PID)
+        assert "spans_public_v1" in rendered
+        # None of the 1,200 conjuncts name a trace id or a time bound, so neither
+        # walk should have found anything to narrow the view call with.
+        assert _trace_ids(rendered) == {"spans": []}
+
+    def test_a_long_and_chain_still_extracts_a_trace_id_and_time_bound(self) -> None:
+        conditions = " AND ".join(f"name != 'n{i}'" for i in range(1200))
+        sql = (
+            f"SELECT count() FROM spans WHERE {conditions}"
+            " AND trace_id = 'abc' AND span_start_time >= '2024-01-01'"
+        )
+        rendered, _ = scope_and_render(sql, PID)
+        assert _trace_ids(rendered) == {"spans": ["abc"]}
