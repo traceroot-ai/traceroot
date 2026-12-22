@@ -1122,6 +1122,10 @@ def transform_otel_to_clickhouse(
                             # Vercel AI SDK raw attrs (aliases of the same value):
                             "ai.usage.outputTokenDetails.reasoningTokens",
                             "ai.usage.reasoningTokens",
+                            # pydantic-ai keeps the provider's own field name
+                            # (Gemini, then Anthropic):
+                            "gen_ai.usage.details.thoughts_tokens",
+                            "gen_ai.usage.details.thinking_tokens",
                         ],
                     )
 

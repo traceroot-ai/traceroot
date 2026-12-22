@@ -302,6 +302,64 @@ def test_reasoning_tokens_do_not_change_cost():
     assert spans_with[0].get("cost") == spans_without[0].get("cost")
 
 
+@pytest.mark.parametrize(
+    ("model", "reasoning_key"),
+    [
+        # Pydantic AI writes the provider's own field name under gen_ai.usage.details.*.
+        ("gemini-2.5-pro", "gen_ai.usage.details.thoughts_tokens"),
+        ("claude-sonnet-4-5", "gen_ai.usage.details.thinking_tokens"),
+    ],
+)
+def test_pydantic_ai_reasoning_aliases_persisted(monkeypatch, model, reasoning_key):
+    """Pydantic AI reports Gemini and Claude reasoning only under provider-specific
+    detail keys. They fill reasoning_tokens without changing output or cost."""
+    monkeypatch.setattr(
+        "worker.tokens.pricing.get_model_price",
+        lambda model: {"input": 0.00000125, "output": 0.00001},
+    )
+    base_attrs = [
+        _attr("gen_ai.request.model", model),
+        _attr("gen_ai.usage.input_tokens", 1000),
+        _attr("gen_ai.usage.output_tokens", 300),
+    ]
+
+    _t1, spans_without = transform_otel_to_clickhouse(
+        _otel_payload(base_attrs), project_id="proj-1"
+    )
+    _t2, spans_with = transform_otel_to_clickhouse(
+        _otel_payload(base_attrs + [_attr(reasoning_key, 120)]), project_id="proj-1"
+    )
+
+    span = spans_with[0]
+    assert span["usage_details"]["reasoning_tokens"] == 120
+    assert span["output_tokens"] == spans_without[0]["output_tokens"] == 300
+    assert span["cost"] is not None
+    assert span["cost"] == spans_without[0]["cost"]
+    meta = json.loads(span["metadata"]) if span.get("metadata") else {}
+    assert reasoning_key not in meta
+
+
+@pytest.mark.parametrize(
+    "alias_key",
+    ["gen_ai.usage.details.thoughts_tokens", "gen_ai.usage.details.thinking_tokens"],
+)
+def test_canonical_reasoning_key_wins_over_pydantic_ai_alias(alias_key):
+    """When a canonical reasoning key is also present, it takes precedence."""
+    payload = _otel_payload(
+        [
+            _attr("llm.model_name", "claude-sonnet-4-5"),
+            _attr("gen_ai.usage.input_tokens", 1000),
+            _attr("gen_ai.usage.output_tokens", 300),
+            _attr("gen_ai.usage.details.reasoning_tokens", 120),
+            _attr(alias_key, 250),
+        ]
+    )
+
+    _traces, spans = transform_otel_to_clickhouse(payload, project_id="proj-1")
+
+    assert spans[0]["usage_details"]["reasoning_tokens"] == 120
+
+
 def test_cache_columns_are_stored_uncapped():
     """Cache is an additive bucket stored uncapped — even when it exceeds the
     reported input. Net/exclusive emitters (e.g. claude-agent-sdk) report a small
