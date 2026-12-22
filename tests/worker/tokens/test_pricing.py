@@ -2305,6 +2305,20 @@ class TestBedrockRegionalPremium:
         with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
             assert get_model_price(model_id) is None
 
+    @pytest.mark.parametrize(
+        "model_id",
+        [
+            "anthropic/anthropic.claude-opus-4-6-v1",
+            "openai/openai.gpt-6-sol",
+            "xai/xai.grok-4.7",
+        ],
+    )
+    def test_a_gateway_prefix_before_an_in_region_id_matches_nothing(self, real_cache, model_id):
+        # Not a form any host sends, and unmatched on main: the in-region alternative
+        # must not sit inside a row's gateway prefix group.
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            assert get_model_price(model_id) is None
+
     def test_a_cleared_premium_of_zero_stays_on_the_card(self):
         from worker.tokens.pricing import _rates_for
 

@@ -208,7 +208,7 @@
   {
     "id": "tr-claude-opus-4-6",
     "modelName": "claude-opus-4-6",
-    "matchPattern": "(?i)^(anthropic\\/)?(claude-opus-4[.-]6(\\[1m\\])?(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.|jp\\.|au\\.|in\\.)?anthropic\\.claude-opus-4-6(-[\\d-]+)?(-v\\d+:\\d+)?|(global\\.|us\\.|eu\\.|au\\.)?anthropic\\.claude-opus-4-6-v1|claude-4-6-opus(@[\\d-]+)?)$",
+    "matchPattern": "(?i)^((anthropic\\/)?(claude-opus-4[.-]6(\\[1m\\])?(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.|jp\\.|au\\.|in\\.)?anthropic\\.claude-opus-4-6(-[\\d-]+)?(-v\\d+:\\d+)?|(global\\.|us\\.|eu\\.|au\\.)anthropic\\.claude-opus-4-6-v1|claude-4-6-opus(@[\\d-]+)?)|anthropic\\.claude-opus-4-6-v1)$",
     "provider": "anthropic",
     "regionalPremium": 1.1,
     "prices": {
