@@ -347,7 +347,9 @@ describe("campaign attribution at the proxy entry", () => {
   );
 
   it("does not write attribution on POST requests", () => {
-    const res = middleware(request(`/auth/sign-up?${new URLSearchParams(utm)}`, { method: "POST" }));
+    const res = middleware(
+      request(`/auth/sign-up?${new URLSearchParams(utm)}`, { method: "POST" }),
+    );
     expect(res.headers.get("set-cookie")).toBeNull();
   });
 
@@ -441,12 +443,16 @@ describe("proxy Content-Security-Policy", () => {
       middleware(request("/device?user_code=ABCD1234")).headers.get("content-security-policy"),
     ).toContain("'strict-dynamic'");
     expect(
-      middleware(request("/projects/p1/traces", { token: true })).headers.get("content-security-policy"),
+      middleware(request("/projects/p1/traces", { token: true })).headers.get(
+        "content-security-policy",
+      ),
     ).toContain("frame-ancestors 'none'");
   });
 
   it("sends no policy with the sign-in redirect or with API responses", () => {
-    expect(middleware(request("/projects/p1/traces")).headers.get("content-security-policy")).toBeNull();
+    expect(
+      middleware(request("/projects/p1/traces")).headers.get("content-security-policy"),
+    ).toBeNull();
     const api = middleware(request("/api/projects/p1/datasets", { token: true }));
     expect(api.headers.get("content-security-policy")).toBeNull();
     expect(api.headers.get("reporting-endpoints")).toBeNull();
