@@ -252,3 +252,15 @@ class TestKimiK3BedrockRows:
         assert own["cacheWrite"] == pytest.approx(3e-6)
         for key in _KEYS:
             assert price[key] == pytest.approx(own[key]), key
+
+
+class TestNewRowPatterns:
+    @pytest.mark.parametrize("model_id", [*GOVCLOUD_RATES, *KIMI_K3_RATES])
+    def test_pattern_is_the_id_anchored_at_both_ends(self, model_id):
+        # Without the ^ or the $, the row would also price longer IDs, such as a -v1:0
+        # spelling or a prefix AWS bills at other rates.
+        pattern = _entry(model_id)["matchPattern"]
+        assert pattern.startswith("(?i)^")
+        assert pattern.endswith("$")
+        assert re.fullmatch(r"[a-z0-9.:-]+", model_id)
+        assert pattern == "(?i)^" + model_id.replace(".", r"\.") + "$"
