@@ -17,11 +17,14 @@ vi.mock("next/server", () => ({
 const consentFindMany = vi.fn();
 const projectFindMany = vi.fn();
 const refreshFindMany = vi.fn();
-vi.mock("@traceroot/core", () => ({
+const memberFindMany = vi.fn();
+vi.mock("@traceroot/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@traceroot/core")>()),
   prisma: {
     oauthConsent: { findMany: (...args: unknown[]) => consentFindMany(...args) },
     oauthRefreshToken: { findMany: (...args: unknown[]) => refreshFindMany(...args) },
     project: { findMany: (...args: unknown[]) => projectFindMany(...args) },
+    workspaceMember: { findMany: (...args: unknown[]) => memberFindMany(...args) },
   },
 }));
 
@@ -37,9 +40,17 @@ const createdAt = new Date("2026-11-01T00:00:00Z");
 beforeEach(() => {
   vi.clearAllMocks();
   requireAuthMock.mockResolvedValue({ user: { id: "u1" } });
-  projectFindMany.mockResolvedValue([{ id: "p1", name: "Checkout agent" }]);
+  projectFindMany.mockResolvedValue([{ id: "p1", name: "Checkout agent", workspaceId: "w1" }]);
   refreshFindMany.mockResolvedValue([]);
+  memberFindMany.mockResolvedValue([{ workspaceId: "w1", role: "MEMBER" }]);
 });
+
+type Listed = { connections: { id: string; canWrite: boolean }[] };
+
+async function list(): Promise<Listed> {
+  const response = await (GET as unknown as () => Promise<{ json: () => Promise<unknown> }>)();
+  return (await response.json()) as Listed;
+}
 
 describe("GET /api/oauth/connections", () => {
   it("says which connected assistants a host vouches for", async () => {
@@ -108,5 +119,65 @@ describe("GET /api/oauth/connections", () => {
     expect(refreshFindMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { userId: "u1" } }),
     );
+  });
+
+  describe("whether a connection can make changes", () => {
+    const consent = (id: string, scopes: string[], referenceId = "p1", clientId = id) => ({
+      id,
+      referenceId,
+      scopes,
+      createdAt,
+      client: { name: id, clientId, clientDiscoveryId: null, redirectUris: [] },
+    });
+
+    beforeEach(() => {
+      projectFindMany.mockResolvedValue([
+        { id: "p1", name: "Checkout agent", workspaceId: "w1" },
+        { id: "p2", name: "Billing", workspaceId: "w2" },
+      ]);
+      memberFindMany.mockResolvedValue([
+        { workspaceId: "w1", role: "MEMBER" },
+        { workspaceId: "w2", role: "VIEWER" },
+      ]);
+    });
+
+    it("needs mcp:write on the consent and the user's role MEMBER or higher in its project", async () => {
+      consentFindMany.mockResolvedValue([
+        consent("write", ["mcp:read", "mcp:write"]),
+        consent("read", ["mcp:read"]),
+        consent("viewer", ["mcp:read", "mcp:write"], "p2"),
+        consent("deleted-project", ["mcp:read", "mcp:write"], "p-gone"),
+      ]);
+      memberFindMany.mockResolvedValue([
+        { workspaceId: "w1", role: "ADMIN" },
+        { workspaceId: "w2", role: "VIEWER" },
+      ]);
+
+      const { connections } = await list();
+
+      expect(connections.map(({ id, canWrite }) => ({ id, canWrite }))).toEqual([
+        { id: "write", canWrite: true },
+        { id: "read", canWrite: false },
+        { id: "viewer", canWrite: false },
+        { id: "deleted-project", canWrite: false },
+      ]);
+      expect(memberFindMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { userId: "u1", workspaceId: { in: ["w1", "w2"] } } }),
+      );
+    });
+
+    it("is read-only for every consent of an assistant and project when one lacks mcp:write", async () => {
+      consentFindMany.mockResolvedValue([
+        consent("a", ["mcp:read", "mcp:write"], "p1", "same-client"),
+        consent("b", ["mcp:read"], "p1", "same-client"),
+      ]);
+
+      const { connections } = await list();
+
+      expect(connections.map(({ id, canWrite }) => ({ id, canWrite }))).toEqual([
+        { id: "a", canWrite: false },
+        { id: "b", canWrite: false },
+      ]);
+    });
   });
 });

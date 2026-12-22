@@ -13,6 +13,9 @@ export interface OAuthConnection {
   projectId: string | null;
   projectName: string | null;
   scopes: string[];
+  // Whether it can make changes in the project: its consent includes mcp:write
+  // and the user's role there is MEMBER or higher.
+  canWrite: boolean;
   createdAt: string;
 }
 

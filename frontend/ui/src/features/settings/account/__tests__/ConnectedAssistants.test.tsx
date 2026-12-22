@@ -19,6 +19,8 @@ const connection = {
   verifiedHost: "claude.ai",
   projectId: "p1",
   projectName: "Checkout agent",
+  scopes: ["mcp:read", "offline_access"],
+  canWrite: false,
   createdAt: "2026-11-01T00:00:00.000Z",
 };
 
@@ -63,9 +65,10 @@ describe("ConnectedAssistants", () => {
     expect(screen.getByRole("link", { name: "Set up the MCP server" }).getAttribute("href")).toBe(
       "https://traceroot.ai/docs/mcp/get-started",
     );
+    expect(screen.getByText(/to connect it to a project\./)).toBeTruthy();
   });
 
-  it("lists each assistant with the project it is limited to", async () => {
+  it("lists each assistant with the project it is limited to and what it can do there", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => json({ connections: [connection] })),
@@ -75,10 +78,27 @@ describe("ConnectedAssistants", () => {
     const row = screen.getByText("Claude").closest("tr");
     expect(
       Array.from(row?.querySelectorAll("td") ?? [])
-        .slice(0, 3)
+        .slice(0, 4)
         .map((cell) => cell.textContent),
-    ).toEqual(["Claude", "Checkout agent", "claude.ai"]);
-    expect(screen.getByText(/read-only access to one of your projects/)).toBeTruthy();
+    ).toEqual(["Claude", "Checkout agent", "Read-only", "claude.ai"]);
+    expect(screen.getByText("Assistants with access to one of your projects.")).toBeTruthy();
+    expect(screen.queryByText(/read-only access/)).toBeNull();
+  });
+
+  it("says when an assistant can make changes", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        json({
+          connections: [
+            { ...connection, scopes: ["mcp:read", "mcp:write", "offline_access"], canWrite: true },
+          ],
+        }),
+      ),
+    );
+    renderComponent();
+    const row = (await screen.findByText("Claude")).closest("tr");
+    expect(row?.querySelectorAll("td")[2].textContent).toBe("Can make changes");
   });
 
   it("says when an assistant registered itself", async () => {
