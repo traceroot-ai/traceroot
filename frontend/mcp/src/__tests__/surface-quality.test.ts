@@ -175,10 +175,9 @@ describe("the server instructions", () => {
     expect(named(WRITE_SERVER_INSTRUCTIONS).filter((name) => !writable.has(name))).toEqual([]);
   });
 
-  it("tell a read-only connection it cannot make changes, and a writing one to ask first", () => {
+  it("tell a read-only connection how to make changes, and a writing one to ask first", () => {
     expect(SERVER_INSTRUCTIONS).toContain("they cannot change anything");
-    // No sign-in shows "Allow changes" until assistants are asked for write access.
-    expect(SERVER_INSTRUCTIONS).not.toContain("Allow changes");
+    expect(SERVER_INSTRUCTIONS).toContain('reconnect, signing in with "Allow changes" turned on');
     for (const name of EXPOSED_WRITE_TOOLS) expect(WRITE_SERVER_INSTRUCTIONS).toContain(name);
     expect(WRITE_SERVER_INSTRUCTIONS).toMatch(/wait for their yes/);
     expect(WRITE_SERVER_INSTRUCTIONS).toMatch(/Nothing can be deleted/);
