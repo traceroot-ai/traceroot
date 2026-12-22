@@ -248,6 +248,30 @@ def test_a_non_json_request_body_is_rejected_before_any_write():
     assert not internal.called
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        '{"name": "ci", "expires_in_days": NaN}',
+        '{"name": "ci", "expires_in_days": -Infinity}',
+        '{"name": "ci", "expires_in_days": 1e999}',
+        '{"name": "\\ud800"}',
+    ],
+)
+@respx.mock
+def test_a_body_that_cannot_be_forwarded_is_a_400_before_any_write(body):
+    _mock_account_auth()
+    internal = _mock_internal("user-create-project-key", CREATED_PROJECT)
+
+    resp = TestClient(app, raise_server_exceptions=False).post(
+        "/api/v1/public/projects/proj-1/api-keys",
+        content=body,
+        headers={**USER_HEADER, "Content-Type": "application/json"},
+    )
+
+    assert resp.status_code == 400
+    assert not internal.called
+
+
 # ── CLI access JWT: the minting write is gated on session liveness ──────
 
 
