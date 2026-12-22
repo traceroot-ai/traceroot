@@ -109,6 +109,23 @@ describe("ScheduleSection", () => {
     expect(scheduleProblem(updated)).toBeNull();
   });
 
+  it("previews a stored weekly offset in its own timezone until a named zone is chosen", () => {
+    const legacy = draftFromSchedule(
+      { kind: "weekly", weekday: 3, hour: 17, timezone: "+05:30" },
+      DEFAULT_SCHEDULE_DRAFT,
+    );
+    const { rerender } = render(<ScheduleSection value={legacy} onChange={() => {}} now={NOW} />);
+
+    // At noon UTC it is already 17:30 there, so this Wednesday's slot has passed.
+    expect(screen.getByTestId("next-run").textContent).toMatch(/^Next run: Wed 18 Nov, 17:00/);
+    expect(screen.getByText("Choose a named timezone before saving.")).toBeTruthy();
+
+    rerender(
+      <ScheduleSection value={{ ...legacy, timezone: "UTC" }} onChange={() => {}} now={NOW} />,
+    );
+    expect(screen.getByTestId("next-run").textContent).toBe("Next run: Wed 11 Nov, 17:00 UTC");
+  });
+
   it("shows an interval's next run in UTC, counted from now", () => {
     render(
       <ScheduleSection
