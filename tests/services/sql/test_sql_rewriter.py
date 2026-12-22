@@ -1650,6 +1650,23 @@ def _without_hoisting(sql: str, monkeypatch: pytest.MonkeyPatch) -> str:
         return scope_and_render(sql, PID)[0]
 
 
+@pytest.mark.parametrize("wrap", ["{}", "({})"], ids=["bare", "parenthesised"])
+def test_a_long_and_chain_is_scoped_without_recursing(wrap: str) -> None:
+    conditions = [
+        "span_start_time >= '2026-01-01'",
+        *(f"name != 'n{i}'" for i in range(2000)),
+        "trace_id = 't1'",
+    ]
+    where = " AND ".join(wrap.format(condition) for condition in conditions)
+
+    sql, _ = scope_and_render(f"SELECT count() FROM spans WHERE {where}", PID)
+
+    assert "name <> 'n1999'" in sql
+    view = sql.split(" WHERE ")[0]
+    assert "2026-01-01" in view
+    assert "'t1'" in view
+
+
 class TestTraceIds:
     def test_a_query_without_a_trace_filter_passes_an_empty_list(self) -> None:
         rendered, _ = scope_and_render("SELECT count() FROM spans", PID)
