@@ -128,11 +128,14 @@ describe("on the cloud service", () => {
       });
       await sendWelcomeEmail(input);
       const { text, html } = core.sendOnce.mock.calls[0][2]();
-      for (const part of [text, html]) {
-        expect(part.includes(settings)).toBe(Boolean(offer));
-        if (offer) expect(part).toContain(offer);
-        expect(part).not.toContain(skip);
+      if (offer) {
+        expect(text).toContain(`${offer} (${settings})`);
+        expect(html).toContain(`href="${settings}"`);
+        expect(html).toContain(offer);
+      } else {
+        expect(text + html).not.toContain("/settings/integrations");
       }
+      expect(text + html).not.toContain(skip);
     },
   );
 
