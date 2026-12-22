@@ -50,7 +50,7 @@ The aggregated value is compared to the threshold with one of six operators. The
 | `=` | = | equal to |
 | `!=` | ≠ | not equal to |
 
-A rule has a single threshold, between `-1e34` and `1e34`. For two levels, such as a warning and a critical level, create two alerts.
+A rule has a single threshold, from `0` to `1e34`. No measure can go below zero, so a negative threshold is rejected, and so is `>=` with `0`, which would breach on every window with data. For two levels, such as a warning and a critical level, create two alerts.
 
 ## Window
 
