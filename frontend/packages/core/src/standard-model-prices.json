@@ -173,17 +173,17 @@
     "longContext": {
       "thresholdTokens": 272000,
       "prices": {
-        "input": 0.00000528,
-        "output": 0.00002376,
-        "cacheRead": 0.000000528,
-        "cacheWrite": 0.0000066
+        "input": 0.0000054,
+        "output": 0.0000243,
+        "cacheRead": 0.00000054,
+        "cacheWrite": 0.00000675
       }
     },
     "prices": {
-      "input": 0.00000264,
-      "output": 0.00001584,
-      "cacheRead": 0.000000264,
-      "cacheWrite": 0.0000033
+      "input": 0.0000027,
+      "output": 0.0000162,
+      "cacheRead": 0.00000027,
+      "cacheWrite": 0.000003375
     }
   },
   {
@@ -194,17 +194,29 @@
     "longContext": {
       "thresholdTokens": 272000,
       "prices": {
-        "input": 0.000000528,
-        "output": 0.000002376,
-        "cacheRead": 0.0000000528,
-        "cacheWrite": 0.00000066
+        "input": 0.00000054,
+        "output": 0.00000243,
+        "cacheRead": 0.000000054,
+        "cacheWrite": 0.000000675
       }
     },
     "prices": {
-      "input": 0.000000264,
-      "output": 0.000001584,
-      "cacheRead": 0.0000000264,
-      "cacheWrite": 0.00000033
+      "input": 0.00000027,
+      "output": 0.00000162,
+      "cacheRead": 0.000000027,
+      "cacheWrite": 0.0000003375
+    }
+  },
+  {
+    "id": "tr-us-gov-openai-gpt-5-6-cyber",
+    "modelName": "us-gov.openai.gpt-5.6-cyber",
+    "matchPattern": "(?i)^us-gov\\.openai\\.gpt-5\\.6-cyber$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.000016875,
+      "output": 0.00010125,
+      "cacheRead": 0.0000016875,
+      "cacheWrite": 0.00002109375
     }
   },
   {
@@ -213,9 +225,9 @@
     "matchPattern": "(?i)^us-gov\\.openai\\.gpt-5\\.4$",
     "provider": "openai",
     "prices": {
-      "input": 0.0000033,
-      "output": 0.0000198,
-      "cacheRead": 0.00000033,
+      "input": 0.000003375,
+      "output": 0.00002025,
+      "cacheRead": 0.0000003375,
       "cacheWrite": null
     }
   },

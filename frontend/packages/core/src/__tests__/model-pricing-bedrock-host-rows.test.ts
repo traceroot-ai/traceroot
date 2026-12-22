@@ -59,6 +59,13 @@ describe("getModelPricing — Bedrock rows named after their ID", () => {
     expect(grok?.output).toBeCloseTo(7.92 * PER_M, 12);
     expect(grok?.cacheRead).toBeCloseTo(0.66 * PER_M, 12);
     expect(grok?.cacheWrite).toBeNull();
+
+    const cyber = await getModelPricing("us-gov.openai.gpt-5.6-cyber");
+    expect(cyber?.input).toBeCloseTo(16.875 * PER_M, 12);
+    expect(cyber?.output).toBeCloseTo(101.25 * PER_M, 12);
+    expect(cyber?.cacheRead).toBeCloseTo(1.6875 * PER_M, 12);
+    expect(cyber?.cacheWrite).toBeCloseTo(21.09375 * PER_M, 12);
+    expect(cyber?.long).toBeNull();
   });
 
   it("keeps AWS's GovCloud long-context card", async () => {
@@ -73,10 +80,10 @@ describe("getModelPricing — Bedrock rows named after their ID", () => {
     );
   });
 
-  it("leaves a GovCloud ID AWS lists no rate for unpriced", async () => {
+  it("leaves GovCloud spellings AWS does not list unpriced", async () => {
     const { getModelPricing } = await lookupWithRealCatalogue();
-    expect(await getModelPricing("us-gov.openai.gpt-5.6-cyber")).toBeNull();
     expect(await getModelPricing("us-gov.anthropic.claude-opus-5-5-v1:0")).toBeNull();
+    expect(await getModelPricing("us-gov.openai.gpt-5-4")).toBeNull();
   });
 
   it("bills Kimi K3's Bedrock cache writes at AWS's rate", async () => {

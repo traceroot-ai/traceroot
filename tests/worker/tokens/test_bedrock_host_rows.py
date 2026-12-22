@@ -3,12 +3,14 @@
 Each row is named exactly the ID and holds the on-demand rates AWS's public price list
 gives for it (2026-12-22), USD per 1M tokens:
 https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrockFoundationModels/current/region_index.json
-for Anthropic, and .../AmazonBedrock/current/region_index.json for OpenAI, xAI and Kimi.
+for Anthropic and OpenAI (offer 20261222103136), and .../AmazonBedrock/current/region_index.json
+for xAI and Kimi (offer 20261222070400).
 
 A GovCloud ID (us-gov.) bills the standard tier of us-gov-west-1 and us-gov-east-1,
-which list the same rates wherever both list the model. AWS sets those rates per model,
-20% to 32% over the global card, so no single multiplier gives them: the rows carry
-AWS's rates as they are and no regionalPremium, and us-gov. is not a regional profile.
+which list the same rates for every model here. AWS sets those rates per model: 1.2x
+the global card for Claude, 1.35x for OpenAI and 1.32x for Grok, so no single multiplier
+gives them. The rows carry AWS's rates as they are and no regionalPremium, and us-gov.
+is not a regional profile.
 
 Kimi K3's Bedrock profiles bill a 30-minute cache write at 3.75 per 1M on the global
 tier, where Moonshot's own API, the kimi-k3 row, charges 3. Their rows hold AWS's
@@ -40,9 +42,10 @@ GOVCLOUD_RATES = {
     "us-gov.anthropic.claude-sonnet-5": (2.4, 12, 0.24, 3, 4.8),
     "us-gov.anthropic.claude-sonnet-5-5": (2.4, 12, 0.12, 3, 4.8),
     "us-gov.anthropic.claude-sonnet-5-6": (2.4, 12, 0.12, 3, 4.8),
-    "us-gov.openai.gpt-5.4": (3.3, 19.8, 0.33, None, None),
-    "us-gov.openai.gpt-5.6-luna": (0.264, 1.584, 0.0264, 0.33, None),
-    "us-gov.openai.gpt-5.6-terra": (2.64, 15.84, 0.264, 3.3, None),
+    "us-gov.openai.gpt-5.4": (3.375, 20.25, 0.3375, None, None),
+    "us-gov.openai.gpt-5.6-cyber": (16.875, 101.25, 1.6875, 21.09375, None),
+    "us-gov.openai.gpt-5.6-luna": (0.27, 1.62, 0.027, 0.3375, None),
+    "us-gov.openai.gpt-5.6-terra": (2.70, 16.20, 0.27, 3.375, None),
     "us-gov.xai.grok-4.6": (2.64, 7.92, 0.66, None, None),
     "us-gov.xai.grok-4.7": (2.64, 7.92, 0.66, None, None),
 }
@@ -52,8 +55,8 @@ GOVCLOUD_RATES = {
 # model's own row already applies to its other Bedrock IDs.
 GOVCLOUD_LONG = {
     "us-gov.anthropic.claude-haiku-5-5": (100_000, (0.60, 3, 0.06, 0.75, 1.2)),
-    "us-gov.openai.gpt-5.6-luna": (272_000, (0.528, 2.376, 0.0528, 0.66, None)),
-    "us-gov.openai.gpt-5.6-terra": (272_000, (5.28, 23.76, 0.528, 6.6, None)),
+    "us-gov.openai.gpt-5.6-luna": (272_000, (0.54, 2.43, 0.054, 0.675, None)),
+    "us-gov.openai.gpt-5.6-terra": (272_000, (5.40, 24.30, 0.54, 6.75, None)),
 }
 
 # The model row each GovCloud ID belongs to: its other IDs must price as before.
@@ -62,11 +65,9 @@ BASE_ROWS = {
     for model_id in GOVCLOUD_RATES
 }
 
-# GovCloud IDs no row prices: AWS's GovCloud price list has no rate for
-# gpt-5.6-cyber, and the others are spellings AWS does not list. None may fall
-# through to the model's own row.
+# GovCloud spellings AWS does not list, which no row prices. None may fall through to
+# the model's own row.
 UNPRICED_GOVCLOUD_IDS = [
-    "us-gov.openai.gpt-5.6-cyber",
     "us-gov.anthropic.claude-opus-5-5-v1:0",
     "us-gov.anthropic.claude-sonnet-4-5",
     "us-gov.anthropic.claude-sonnet-4-5-20250929-v2:0",

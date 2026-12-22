@@ -77,7 +77,8 @@ def _expected(input_, output, cache_read, cache_write):
         ("us-gov.anthropic.claude-opus-5-5", (4.8, 24, 0.24, 6)),
         ("us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0", (3.6, 18, 0.36, 4.5)),
         ("us-gov.anthropic.claude-sonnet-5-6", (2.4, 12, 0.12, 3)),
-        ("us-gov.openai.gpt-5.6-terra", (2.64, 15.84, 0.264, 3.3)),
+        ("us-gov.openai.gpt-5.6-terra", (2.70, 16.20, 0.27, 3.375)),
+        ("us-gov.openai.gpt-5.6-cyber", (16.875, 101.25, 1.6875, 21.09375)),
         ("us-gov.xai.grok-4.7", (2.64, 7.92, 0.66, 0)),
     ],
 )
@@ -123,9 +124,8 @@ def test_the_models_other_ids_keep_their_rates(model_id, rates):
 
 
 def test_an_unlisted_govcloud_id_records_tokens_with_no_cost():
-    # AWS's GovCloud price list has no rate for gpt-5.6-cyber; the model's own row
-    # must not price it.
-    record = _ingest("us-gov.openai.gpt-5.6-cyber", **COUNTS)
+    # A GovCloud spelling AWS does not list; the model's own row must not price it.
+    record = _ingest("us-gov.anthropic.claude-opus-5-5-v1:0", **COUNTS)
 
     assert record["input_tokens"] == COUNTS["prompt"]
     assert record.get("cost") is None
