@@ -98,25 +98,36 @@ def _is_json_safe(value: Any) -> bool:
     ``json.loads`` is lenient in two ways a caller can exploit: it accepts the
     non-standard ``NaN``/``Infinity``/``-Infinity`` literals as floats, and it
     accepts a lone (unpaired) UTF-16 surrogate in a ``\\uXXXX`` escape as a Python
-    str. httpx's JSON encoder is not lenient: it dumps with ``allow_nan=False`` (a
-    ``ValueError`` for a non-finite float) and then encodes the result as UTF-8 (a
-    ``UnicodeEncodeError`` for a lone surrogate, which has no UTF-8 encoding). Both
-    exceptions are raised building the outgoing request, before anything in
-    :func:`_call_internal` can catch them, so they would otherwise surface as an
-    uncaught 500 instead of the 400 any other unreadable body gets.
+    str -- in a dict KEY exactly as in a value, since every JSON object key is a
+    string. httpx's JSON encoder is not lenient: it dumps with ``allow_nan=False``
+    (a ``ValueError`` for a non-finite float) and then encodes the result as UTF-8
+    (a ``UnicodeEncodeError`` for a lone surrogate, which has no UTF-8 encoding,
+    key or value alike). Both exceptions are raised building the outgoing
+    request, before anything in :func:`_call_internal` can catch them, so they
+    would otherwise surface as an uncaught 500 instead of the 400 any other
+    unreadable body gets.
+
+    Walked with an explicit stack, not recursion: a request body under the 64
+    KiB cap in :func:`_read_capped_body` can still nest a few thousand lists
+    deep, which overflows Python's default recursion limit -- the same
+    uncaught-500 failure this function exists to turn into a 400.
     """
-    if isinstance(value, float):
-        return math.isfinite(value)
-    if isinstance(value, str):
-        try:
-            value.encode("utf-8")
-        except UnicodeEncodeError:
-            return False
-        return True
-    if isinstance(value, dict):
-        return all(_is_json_safe(v) for v in value.values())
-    if isinstance(value, list):
-        return all(_is_json_safe(v) for v in value)
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, float):
+            if not math.isfinite(item):
+                return False
+        elif isinstance(item, str):
+            try:
+                item.encode("utf-8")
+            except UnicodeEncodeError:
+                return False
+        elif isinstance(item, dict):
+            stack.extend(item.keys())
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
     return True
 
 

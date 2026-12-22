@@ -256,13 +256,15 @@ def test_a_non_json_request_body_is_rejected_before_any_write():
         b'{"name": "ci", "expires_in_days": NaN}',
         b'{"name": "ci", "expires_in_days": -Infinity}',
         b'{"name": "\\ud800"}',
+        b'{"\\ud800": "ci"}',
     ],
-    ids=["1e999", "nan", "-infinity", "lone-surrogate"],
+    ids=["1e999", "nan", "-infinity", "lone-surrogate", "lone-surrogate-key"],
 )
 def test_a_body_httpx_cannot_encode_is_rejected_before_any_write(raw_body):
-    # json.loads accepts all four; httpx's JSON encoder can't round-trip any of them
+    # json.loads accepts all five; httpx's JSON encoder can't round-trip any of them
     # (a ValueError for a non-finite float, a UnicodeEncodeError for a lone
-    # surrogate), which would otherwise surface as an uncaught 500 once forwarded.
+    # surrogate -- in a dict key exactly as in a value), which would otherwise
+    # surface as an uncaught 500 once forwarded.
     _mock_account_auth()
     internal = _mock_internal("user-create-project-key", CREATED_KEY)
 
@@ -274,6 +276,26 @@ def test_a_body_httpx_cannot_encode_is_rejected_before_any_write(raw_body):
 
     assert resp.status_code == 400
     assert not internal.called
+
+
+def test_is_json_safe_walks_a_deeply_nested_body_without_recursing():
+    """A request body under the 64 KiB cap in _read_capped_body can still nest a
+    few thousand lists deep, which overflows Python's default recursion limit in
+    a recursive walk -- the same uncaught-500 failure this function exists to
+    turn into a 400. _is_json_safe uses an explicit stack, so depth alone must
+    not raise, and it must still correctly read what is actually at the bottom."""
+    from rest.routers.public.projects import _is_json_safe
+
+    depth = 3000
+    safe = []
+    for _ in range(depth):
+        safe = [safe]
+    assert _is_json_safe(safe) is True
+
+    unsafe = [float("nan")]
+    for _ in range(depth):
+        unsafe = [unsafe]
+    assert _is_json_safe(unsafe) is False
 
 
 # ── CLI access JWT: the minting write is gated on session liveness ──────
