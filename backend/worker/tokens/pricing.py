@@ -25,8 +25,11 @@ logger = logging.getLogger(__name__)
 # India and Canada sit with Japan and Australia: same kind of profile, same 10% premium.
 # The catalogue patterns and the TypeScript lookup keep this same list.
 _REGIONAL_PREFIXES = ("us", "eu", "apac", "jp", "au", "in", "ca")
+# Bedrock's in-region ids carry only the vendor, as in openai.gpt-6-sol, and AWS bills
+# them at the same premium as a regional profile. The TypeScript lookup keeps this list.
+_IN_REGION_VENDORS = ("anthropic", "openai", "xai")
 _REGIONAL_PROFILE = re.compile(
-    rf"^(?:{'|'.join(_REGIONAL_PREFIXES)})\.",
+    rf"^(?:{'|'.join(_REGIONAL_PREFIXES + _IN_REGION_VENDORS)})\.",
     re.IGNORECASE,
 )
 

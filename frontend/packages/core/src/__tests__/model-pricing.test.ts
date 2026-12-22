@@ -253,6 +253,79 @@ describe("getModelPricing — Bedrock regional premium", () => {
     expect(regional?.input).toBeCloseTo(0.000003, 12);
     expect(regional?.output).toBeCloseTo(0.000015, 12);
   });
+
+  // Bedrock's in-region ids carry only the vendor, and AWS bills them like a regional
+  // profile. A gateway's anthropic/ id is not Bedrock and stays on the card.
+  const inRegionRow = {
+    ...row,
+    matchPattern: "(?i)^(anthropic[/.]|(us\\.|global\\.)anthropic\\.)?claude-sonnet-4-6$",
+  };
+
+  it("prices a Bedrock in-region id at 1.1x", async () => {
+    const { getModelPricing: lookup } = await loadWithCatalogue([inRegionRow]);
+    const inRegion = await lookup("anthropic.claude-sonnet-4-6");
+    const gateway = await lookup("anthropic/claude-sonnet-4-6");
+    expect(inRegion?.input).toBeCloseTo(0.0000033, 12);
+    expect(inRegion?.output).toBeCloseTo(0.0000165, 12);
+    expect(inRegion?.cacheRead).toBeCloseTo(0.00000033, 12);
+    expect(inRegion?.cacheWrite).toBeCloseTo(0.000004125, 12);
+    expect(inRegion?.cacheWrite1h).toBeCloseTo(0.0000066, 12);
+    expect(gateway?.input).toBeCloseTo(0.000003, 12);
+  });
+
+  it("keeps the card for an in-region id of a row with no premium", async () => {
+    const { getModelPricing: lookup } = await loadWithCatalogue([
+      { ...inRegionRow, regionalPremium: null },
+    ]);
+    const inRegion = await lookup("anthropic.claude-sonnet-4-6");
+    expect(inRegion?.input).toBeCloseTo(0.000003, 12);
+    expect(inRegion?.output).toBeCloseTo(0.000015, 12);
+  });
+});
+
+describe("getModelPricing — Bedrock in-region ids in the real catalogue", () => {
+  type Rates = Record<string, number | null | undefined>;
+  type CatalogueRow = {
+    modelName: string;
+    matchPattern: string;
+    regionalPremium?: number;
+    longContext?: { thresholdTokens: number; prices: Rates } | null;
+    prices: Rates;
+  };
+  const priceRows = (rates: Rates | undefined, suffix = "") =>
+    Object.entries(rates ?? {}).flatMap(([usageType, price]) =>
+      price == null ? [] : [{ usageType: `${usageType}${suffix}`, price }],
+    );
+  const dbRows = (standardModels as CatalogueRow[]).map((r) => ({
+    modelName: r.modelName,
+    matchPattern: r.matchPattern,
+    regionalPremium: r.regionalPremium ?? null,
+    longContextThreshold: r.longContext?.thresholdTokens ?? null,
+    prices: [...priceRows(r.prices), ...priceRows(r.longContext?.prices, "_long")],
+  }));
+
+  // AWS's Bedrock Price List, us-east-1, in-region standard tier, USD per 1M tokens on
+  // 2026-12-22: input, output, cache read, cache write.
+  it.each([
+    ["openai.gpt-6-sol", 2.2, 11.0, 0.22, 2.75],
+    ["anthropic.claude-opus-4-6-v1", 5.5, 27.5, 0.55, 6.875],
+    ["xai.grok-4.7", 2.2, 6.6, 0.55, null],
+  ])("prices %s at AWS's in-region rates", async (modelId, input, output, read, write) => {
+    const { getModelPricing: lookup } = await loadWithCatalogue(dbRows);
+    const pricing = await lookup(modelId);
+    expect(pricing?.input).toBeCloseTo(input / 1e6, 12);
+    expect(pricing?.output).toBeCloseTo(output / 1e6, 12);
+    expect(pricing?.cacheRead).toBeCloseTo(read / 1e6, 12);
+    if (write == null) expect(pricing?.cacheWrite).toBeNull();
+    else expect(pricing?.cacheWrite).toBeCloseTo(write / 1e6, 12);
+  });
+
+  it("keeps global ids on the card and leaves ids AWS does not confirm unpriced", async () => {
+    const { getModelPricing: lookup } = await loadWithCatalogue(dbRows);
+    expect((await lookup("global.openai.gpt-6-sol"))?.input).toBeCloseTo(2e-6, 12);
+    expect(await lookup("openai.gpt-5.6-cyber")).toBeNull();
+    expect(await lookup("xai.grok-4.3")).toBeNull();
+  });
 });
 
 describe("regional prefix list", () => {

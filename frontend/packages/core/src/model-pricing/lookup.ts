@@ -37,7 +37,13 @@ interface CachedModel {
 // Bedrock regional and country profiles. global. is the base endpoint.
 // Same list as _REGIONAL_PREFIXES in the Python worker.
 export const REGIONAL_PREFIXES = ["us", "eu", "apac", "jp", "au", "in", "ca"] as const;
-const REGIONAL_PROFILE = new RegExp(`^(?:${REGIONAL_PREFIXES.join("|")})\\.`, "i");
+// Bedrock in-region ids carry only the vendor (openai.gpt-6-sol), billed at the same
+// premium as a regional profile. Same list as _IN_REGION_VENDORS in the Python worker.
+export const IN_REGION_VENDORS = ["anthropic", "openai", "xai"] as const;
+const REGIONAL_PROFILE = new RegExp(
+  `^(?:${[...REGIONAL_PREFIXES, ...IN_REGION_VENDORS].join("|")})\\.`,
+  "i",
+);
 
 // `matchPattern` values are authored for the Python worker, which accepts the PCRE
 // inline flag `(?i)`. JavaScript's RegExp does not — it throws "Invalid group" — and
