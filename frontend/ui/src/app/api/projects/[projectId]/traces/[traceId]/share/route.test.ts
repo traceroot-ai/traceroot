@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   list: vi.fn(),
   remove: vi.fn(),
+  count: vi.fn(),
+  lock: vi.fn(),
 }));
 vi.mock("@/lib/auth-helpers", () => ({
   requireAuth: mocks.auth,
@@ -17,6 +19,11 @@ vi.mock("@/lib/support/route-guard", () => ({
 }));
 vi.mock("@traceroot/core", () => ({
   prisma: {
+    $transaction: (fn: (tx: unknown) => unknown) =>
+      fn({
+        $queryRaw: mocks.lock,
+        traceSnapshot: { create: mocks.create, deleteMany: mocks.remove, count: mocks.count },
+      }),
     traceSnapshot: {
       create: mocks.create,
       findMany: mocks.list,
@@ -37,8 +44,53 @@ beforeEach(() => {
   vi.resetAllMocks();
   mocks.auth.mockResolvedValue({ user: { id: "u1" } });
   mocks.access.mockResolvedValue({ project: { id: "p1" } });
+  mocks.lock.mockResolvedValue([{ id: "p1" }]);
+  mocks.count.mockResolvedValue(0);
 });
 describe("share management", () => {
+  function mockTrace() {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        Response.json({
+          project_id: "p1",
+          trace_id: "t1",
+          spans: [],
+        }),
+      ),
+    );
+  }
+
+  it("prunes expired rows for this trace before creating a link", async () => {
+    mockTrace();
+    try {
+      expect((await POST(request("POST"), context)).status).toBe(201);
+      expect(mocks.remove).toHaveBeenCalledWith({
+        where: { projectId: "p1", traceId: "t1", expiresAt: { lte: expect.any(Date) } },
+      });
+      expect(mocks.remove.mock.invocationCallOrder[0]).toBeLessThan(
+        mocks.create.mock.invocationCallOrder[0],
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("rejects a sixth active link without storing another snapshot", async () => {
+    mockTrace();
+    mocks.count.mockResolvedValue(5);
+    try {
+      const response = await POST(request("POST"), context);
+      expect(response.status).toBe(429);
+      expect(await response.json()).toMatchObject({ error: expect.stringContaining("5 active") });
+      expect(mocks.count).toHaveBeenCalledWith({
+        where: { projectId: "p1", traceId: "t1", expiresAt: { gt: expect.any(Date) } },
+      });
+      expect(mocks.create).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   it("creates an allowlisted snapshot after checking membership", async () => {
     vi.stubGlobal(
       "fetch",

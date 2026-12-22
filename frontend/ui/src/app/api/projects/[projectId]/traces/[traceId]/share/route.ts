@@ -58,16 +58,41 @@ async function post(req: NextRequest, context: Context) {
   }
   const token = snapshotToken();
   const expiresAt = new Date(Date.now() + 7 * 86400000);
-  await prisma.traceSnapshot.create({
-    data: {
-      tokenHash: tokenHash(token),
-      projectId,
-      traceId,
-      snapshot,
-      createdBy: user.id,
-      expiresAt,
-    },
+  const created = await prisma.$transaction(async (tx) => {
+    // Serialize concurrent creates for this project before counting active links.
+    const project = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM projects WHERE id = ${projectId} AND delete_time IS NULL FOR UPDATE
+    `;
+    if (!project.length) return "missing";
+    const now = new Date();
+    await tx.traceSnapshot.deleteMany({ where: { projectId, traceId, expiresAt: { lte: now } } });
+    const active = await tx.traceSnapshot.count({
+      where: { projectId, traceId, expiresAt: { gt: now } },
+    });
+    if (active >= 5) return "limit";
+    await tx.traceSnapshot.create({
+      data: {
+        tokenHash: tokenHash(token),
+        projectId,
+        traceId,
+        snapshot,
+        createdBy: user.id,
+        expiresAt,
+      },
+    });
+    return "created";
   });
+  if (created === "missing")
+    return NextResponse.json({ error: "Project not found" }, { status: 404 });
+  if (created === "limit") {
+    return NextResponse.json(
+      {
+        error:
+          "This trace already has 5 active share links. Revoke existing links or wait for expiry.",
+      },
+      { status: 429, headers },
+    );
+  }
   return NextResponse.json({ path: `/share/trace/${token}`, expiresAt }, { status: 201, headers });
 }
 
