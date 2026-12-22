@@ -52,10 +52,10 @@ def bedrock(*details):
 
 
 def model_call(attrs, metadata):
-    raw = metadata if isinstance(metadata, str) else json.dumps(metadata)
-    attributes = [
-        make_attr(k, v) for k, v in {**attrs, "ai.response.providerMetadata": raw}.items()
-    ]
+    if metadata is not None:
+        raw = metadata if isinstance(metadata, str) else json.dumps(metadata)
+        attrs = {**attrs, "ai.response.providerMetadata": raw}
+    attributes = [make_attr(k, v) for k, v in attrs.items()]
     return make_span("aa" * 16, "bb" * 8, name="model call", attributes=attributes)
 
 
@@ -87,8 +87,9 @@ def test_one_hour_cache_write_is_priced_at_its_rate(scope, attrs, metadata):
         bedrock((200, "5m")),
         {"bedrock": {"usage": {"cacheWriteInputTokens": 200}}},
         {"openai": {"responseId": "resp_1"}},
+        None,
     ],
-    ids=["anthropic-5m", "bedrock-5m", "bedrock-no-split", "other-provider"],
+    ids=["anthropic-5m", "bedrock-5m", "bedrock-no-split", "other-provider", "no-metadata"],
 )
 def test_cache_write_without_a_one_hour_part_keeps_the_default_rate(scope, attrs, metadata):
     (record,) = ingest(model_call(attrs, metadata), scope=scope)
@@ -114,16 +115,19 @@ def test_unreadable_metadata_keeps_the_reported_counts(metadata):
     assert (stored(record)["write"], stored(record)["cost"]) == (200, 0.00453)
 
 
-def test_metadata_cut_short_is_logged_once(caplog):
-    # An attribute length limit on the sender cuts the JSON string. AI SDK 7 repeats it on
-    # the agent span, which is never priced, so only the model call is worth a warning.
-    cut = json.dumps(anthropic(0, 200))[:-5]
+# An attribute length limit on the sender cuts the JSON string.
+@pytest.mark.parametrize(
+    "metadata", [json.dumps(anthropic(0, 200))[:-5], "[]"], ids=["cut", "list"]
+)
+def test_unreadable_metadata_is_logged_once(metadata, caplog):
+    # AI SDK 7 repeats the metadata on the agent span, which is never priced, so only the
+    # model call is worth a warning.
     agent = {**AI_SDK_7, "gen_ai.operation.name": "invoke_agent"}
     with caplog.at_level(logging.WARNING):
-        ingest(model_call(agent, cut), scope="gen_ai")
-        assert "not valid JSON" not in caplog.text
-        ingest(model_call(AI_SDK_7, cut), scope="gen_ai")
-    assert f"on span {'bb' * 8} in trace {'aa' * 16} is not valid JSON" in caplog.text
+        ingest(model_call(agent, metadata), scope="gen_ai")
+        assert "not a JSON object" not in caplog.text
+        ingest(model_call(AI_SDK_7, metadata), scope="gen_ai")
+    assert f"on span {'bb' * 8} in trace {'aa' * 16} is not a JSON object" in caplog.text
 
 
 def test_split_larger_than_the_cache_write_is_capped():

@@ -35,7 +35,7 @@ traceroot traces the [Vercel AI SDK](https://ai-sdk.dev) in TypeScript through t
     TraceRoot.initialize();
 
     // Required on AI SDK 7 — without it, no spans are emitted.
-    registerTelemetry(new OpenTelemetry({ usage: true }));
+    registerTelemetry(new OpenTelemetry({ usage: true, providerMetadata: true }));
     ```
   </Tab>
   <Tab title="AI SDK 6 (legacy)">
@@ -65,7 +65,7 @@ Once initialized, every `generateText` / `streamText` call, model call, and tool
     import { z } from 'zod';
 
     TraceRoot.initialize();
-    registerTelemetry(new OpenTelemetry({ usage: true }));
+    registerTelemetry(new OpenTelemetry({ usage: true, providerMetadata: true }));
 
     // The agent run, both model calls, and the getWeather tool call are all traced.
     const result = await generateText({
@@ -145,7 +145,7 @@ Every span also records its start and end time, so the latency of each step show
 
 - AI SDK 7 requires Node >= 22.
 - On AI SDK 6 (legacy), each model call must explicitly set `experimental_telemetry: { isEnabled: true }`.
-- traceroot reads the 1-hour part of a Claude cache write from the AI SDK's provider metadata. AI SDK 7's `OpenTelemetry` integration sends it only when registered with `new OpenTelemetry({ usage: true, providerMetadata: true })`. `LegacyOpenTelemetry` and AI SDK 6 need no option. On every version, `recordOutputs: false` leaves it out. Without it, 1-hour cache writes are priced at the 5-minute rate.
+- traceroot reads the 1-hour part of a Claude cache write from the AI SDK's provider metadata. AI SDK 7's `OpenTelemetry` integration sends it only with `providerMetadata: true`, as in [Set up](#set-up). `LegacyOpenTelemetry` and AI SDK 6 need no option. On both versions, `recordOutputs: false` leaves it out. Without it, 1-hour cache writes are priced at the 5-minute rate.
 
 ## Embedding usage
 
@@ -161,7 +161,7 @@ AI SDK 6's built-in telemetry and AI SDK 7's `LegacyOpenTelemetry` integration r
 
 ### No spans at all
 
-On AI SDK 7, call `registerTelemetry(new OpenTelemetry({ usage: true }))` after `TraceRoot.initialize()` and before the first model call. Without it the AI SDK emits no spans. On AI SDK 6 (legacy), every call needs `experimental_telemetry: { isEnabled: true }`; calls without it are not traced.
+On AI SDK 7, call `registerTelemetry(new OpenTelemetry({ usage: true, providerMetadata: true }))` after `TraceRoot.initialize()` and before the first model call. Without it the AI SDK emits no spans. On AI SDK 6 (legacy), every call needs `experimental_telemetry: { isEnabled: true }`; calls without it are not traced.
 
 ### Spans are missing in serverless functions and scripts
 

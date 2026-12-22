@@ -389,11 +389,13 @@ def parse_vercel_cache_write_1h(
     if raw is None:
         return None
     try:
-        metadata = _dict_or_empty(json.loads(raw))
+        metadata = json.loads(raw)
     # RecursionError: deeply-nested JSON, as in parse_manual_usage.
     except (TypeError, ValueError, RecursionError):
+        metadata = None
+    if not isinstance(metadata, dict):
         logger.warning(
-            "AI SDK provider metadata on span %s in trace %s is not valid JSON; "
+            "AI SDK provider metadata on span %s in trace %s is not a JSON object; "
             "a 1-hour cache write on it is priced at the default rate",
             span_id,
             trace_id,
