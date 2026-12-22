@@ -132,7 +132,6 @@ export function DatasetDetailView({
 
   const dataset = data?.dataset ?? null;
   const versions = React.useMemo(() => data?.versions ?? [], [data]);
-  const selectedVersion = data?.selectedVersion ?? null;
   // A freshly created dataset has no versions yet: `isCurrentVersion` computes
   // to `undefined === null` -> false on the server, which would otherwise lock
   // the page read-only before the first row can ever be added.
@@ -263,12 +262,12 @@ export function DatasetDetailView({
                   >
                     {/* The version id IS the time-sortable snowflake (`v.id`); the
                           dropdown pairs each version NUMBER with that id so both the
-                          ordering and the exact id are visible. w-auto hugs the id (no
+                          ordering and the exact id are visible. w-auto hugs the label (no
                           dead gap before the chevron); the dropdown grows to fit its
                           wider "<n>  <snowflake>" rows on its own. */}
                     <SelectTrigger className="h-8 w-auto gap-2 text-[13px]" title="Dataset version">
                       <span className="whitespace-nowrap font-mono text-[12px]">
-                        {selectedVersion ? selectedVersion.id : "Current version"}
+                        {selectedVersionId ?? "Current version"}
                       </span>
                     </SelectTrigger>
                     <SelectContent align="end">

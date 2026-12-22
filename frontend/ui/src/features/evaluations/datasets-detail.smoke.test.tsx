@@ -287,6 +287,7 @@ describe("Dataset detail — versions", () => {
 
     fireEvent.click(screen.getByRole("combobox"));
     fireEvent.click(await screen.findByRole("option", { name: "Current version" }));
+    expect(screen.getByRole("combobox").textContent).toBe("Current version");
 
     await screen.findByText(/charged twice/);
     expect(detailGets().at(-1)!.url).not.toContain("version_id");
@@ -302,6 +303,7 @@ describe("Dataset detail — versions", () => {
     // `v.id`); pick v1 by its id, which also asserts the id is rendered.
     fireEvent.click(await screen.findByRole("option", { name: new RegExp(V1.id) }));
 
+    expect(screen.getByRole("combobox").textContent).toBe(V1.id);
     // The older snapshot's content loads (no read-only banner — that was removed).
     expect(await screen.findByText("seeded ticket")).toBeDefined();
     // Editing branches from the current version, so adding a row is disabled here.
