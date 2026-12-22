@@ -1416,7 +1416,7 @@ def transform_otel_to_clickhouse(
                 if trace_id not in traces:
                     # Shallow trace — minimal placeholder so the trace appears in the
                     # list immediately. The post-loop _trace_name_candidates correction
-                    # always overwrites "name" with the authoritative value, so there
+                    # overwrites "name" when a path or root is available, so there
                     # is no need to compute path[0] here.
                     traces[trace_id] = {
                         "trace_id": trace_id,
@@ -1440,16 +1440,19 @@ def transform_otel_to_clickhouse(
                     _trace_name_candidates[trace_id] = (0, span_name)
                 else:
                     span_path_c = span_attrs.get(SPAN_PATH)
-                    ids_path_c = span_attrs.get(SPAN_IDS_PATH)
-                    candidate_name = (
-                        str_attr(span_path_c[0])
-                        if isinstance(span_path_c, (list, tuple)) and span_path_c
-                        else span_name
-                    )
-                    depth = len(ids_path_c) if isinstance(ids_path_c, (list, tuple)) else 1
-                    existing = _trace_name_candidates.get(trace_id)
-                    if existing is None or depth < existing[0]:
-                        _trace_name_candidates[trace_id] = (depth, candidate_name)
+                    # The eager name is already the fallback. A pathless operation
+                    # (e.g. an HTTP child) tells us nothing about the root name.
+                    if isinstance(span_path_c, (list, tuple)) and span_path_c:
+                        candidate_name = str_attr(span_path_c[0])
+                        ids_path_c = span_attrs.get(SPAN_IDS_PATH)
+                        depth = (
+                            len(ids_path_c)
+                            if isinstance(ids_path_c, (list, tuple)) and ids_path_c
+                            else max(1, len(span_path_c) - 1)
+                        )
+                        existing = _trace_name_candidates.get(trace_id)
+                        if candidate_name.strip() and (existing is None or depth < existing[0]):
+                            _trace_name_candidates[trace_id] = (depth, candidate_name)
 
                 if not parent_span_id:
                     # Root span arrived — upgrade to full trace with rich metadata
