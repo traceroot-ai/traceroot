@@ -263,6 +263,32 @@ describe("markChangedWords", () => {
     ]);
   });
 
+  it("marks a whole word when only its accent or vowel sign changed", () => {
+    // A vowel sign or an accent stored apart has no width of its own, so a mark on it
+    // alone can't be seen.
+    const cases: [string, string, string, string][] = [
+      ["वह आज आ सकते हैं", "वह आज आ सकता है", "सकते हैं", "सकता है"],
+      ["กิน ปู", "กิน ปี", "ปู", "ปี"],
+      ["paye\u0301 now", "paye now", "paye\u0301", "paye"],
+      // A mark with no letter before it stays a piece of its own.
+      ["\u0301x and y", "\u0301x or y", "and", "or"],
+    ];
+    for (const [before, after, removedMark, addedMark] of cases) {
+      const [removed, added] = marked(before, after);
+      expect(removed.segments?.filter((s) => s.changed).map((s) => s.text)).toEqual([removedMark]);
+      expect(added.segments?.filter((s) => s.changed).map((s) => s.text)).toEqual([addedMark]);
+      for (const l of [removed, added]) {
+        expect(l.segments?.map((s) => s.text).join("")).toBe(l.text);
+      }
+    }
+  });
+
+  it("keeps an emoji's variation selector with the emoji, not the word after it", () => {
+    const [removed, added] = marked("\u2714\uFE0FDone today", "\u2714\uFE0FFinished today");
+    expect(removed.segments?.filter((s) => s.changed).map((s) => s.text)).toEqual(["Done"]);
+    expect(added.segments?.filter((s) => s.changed).map((s) => s.text)).toEqual(["Finished"]);
+  });
+
   it("pairs the lines of a changed stretch in order, as the two columns show them", () => {
     const lines = marked("a\nfirst one\nsecond one\nz", "a\nfirst two\nsecond two\nthird two\nz");
     const changedWords = lines.map((l) => l.segments?.filter((s) => s.changed).map((s) => s.text));
