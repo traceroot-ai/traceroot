@@ -113,7 +113,9 @@ def _require_bounded_spec(spec: BaseModel) -> BaseModel:
     Raises:
         ValueError: When the spec serializes past the per-field byte cap.
     """
-    _require_encodable_json(spec.model_dump(mode="json", exclude_none=True))
+    # Match the create and patch bodies, including explicit nulls and omitting
+    # fields the caller never supplied.
+    _require_encodable_json(spec.model_dump(mode="json", exclude_unset=True))
     return spec
 
 
