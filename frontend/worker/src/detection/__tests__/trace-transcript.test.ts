@@ -797,6 +797,32 @@ describe("buildTraceTranscript — other spans", () => {
     expect(t.stats.spans_rendered_as_turns).toBe(1);
   });
 
+  it("puts a parent's answer after its children's work when a span has no times", () => {
+    const untimed = { span_start_time: null, span_end_time: null };
+    const t = build([
+      row({
+        span_id: "a",
+        name: "agent",
+        span_kind: "AGENT",
+        input: '"Refund O-1?"',
+        output: '"Refund issued (ticket 77)"',
+        ...untimed,
+      }),
+      row({ span_id: "s", name: "plan", span_kind: "SPAN", parent_span_id: "a", ...untimed }),
+      llm("l1", 1, [user("Refund O-1?")], calling(call("c1", "refund", { order: "O-1" })), {
+        parent_span_id: "s",
+      }),
+      tool("t1", 2, "refund", { order: "O-1" }, "ok", { parent_span_id: "a" }),
+    ]);
+    expect(t.turns.map((turn) => [turn.span, turn.kind])).toEqual([
+      [3, "message"],
+      [3, "llm-output"],
+      [4, "tool-result"],
+      [1, "span-context"],
+    ]);
+    expect(t.turns[3].text).toBe("Refund issued (ticket 77)");
+  });
+
   it("adds no turn for a span whose text a turn already shows", () => {
     const t = build([
       row(
@@ -885,6 +911,23 @@ describe("buildTraceTranscript — fallback and limits", () => {
     expect(t.stats.span_count).toBe(1_001);
     expect(t.turns.filter((turn) => turn.kind === "message")).toHaveLength(500);
     expect(t.turns.at(-1)?.text).toBe("(value nested too deep to show)");
+  });
+
+  it("walks 3,000 nested spans without times without overflowing the stack", () => {
+    const untimed = { span_start_time: null, span_end_time: null };
+    const jsonl = [llm("l", 0, [user("Hi")], assistant("Hello"), untimed)];
+    for (let i = 0; i < 3_000; i++)
+      jsonl.push(
+        row({
+          span_id: `s${i}`,
+          name: `step ${i}`,
+          span_kind: "SPAN",
+          parent_span_id: i === 0 ? "l" : `s${i - 1}`,
+          ...untimed,
+        }),
+      );
+    const t = build(jsonl);
+    expect(lines(t.turns)).toEqual(["user: Hi", "assistant: Hello"]);
   });
 });
 

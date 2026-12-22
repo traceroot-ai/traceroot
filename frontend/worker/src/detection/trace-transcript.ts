@@ -787,9 +787,6 @@ function readTool(a: Assembler, span: SpanData) {
 
 /** A span's start or end, in the order the assembler reads them. */
 interface SpanEvent {
-  at: number;
-  phase: number;
-  order: number;
   end: boolean;
   span: SpanData;
 }
@@ -798,19 +795,66 @@ interface SpanEvent {
  * Inputs are read at a span's start and outputs at its end, so a parent's
  * answer follows its children's work. At the same instant, spans that end
  * come before spans that start, and a span's own start before its own end.
+ * Without a start and end time on every span, the order is the span tree's
+ * instead (see treeEvents).
  */
 function spanEvents(spans: SpanData[]): SpanEvent[] {
-  const timed = spans.every((s) => Number.isFinite(s.start) && Number.isFinite(s.end));
-  const events: SpanEvent[] = [];
+  if (!spans.every((s) => Number.isFinite(s.start) && Number.isFinite(s.end)))
+    return treeEvents(spans);
+  const events: (SpanEvent & { at: number; phase: number; order: number })[] = [];
   for (const span of spans) {
     const i = span.line.index;
-    const start = timed ? span.start : i;
-    const end = timed ? span.end : i;
-    events.push({ at: start, phase: 1, order: 2 * i, end: false, span });
-    if (end > start) events.push({ at: end, phase: 0, order: -i, end: true, span });
-    else events.push({ at: start, phase: 1, order: 2 * i + 1, end: true, span });
+    events.push({ at: span.start, phase: 1, order: 2 * i, end: false, span });
+    if (span.end > span.start) events.push({ at: span.end, phase: 0, order: -i, end: true, span });
+    else events.push({ at: span.start, phase: 1, order: 2 * i + 1, end: true, span });
   }
   events.sort((x, y) => x.at - y.at || x.phase - y.phase || x.order - y.order);
+  return events;
+}
+
+/**
+ * Starts and ends in span-tree order: a span starts, then its children run in
+ * start order, then it ends, so a parent's answer still follows its
+ * children's work. A loop, not recursion, so deep nesting can't overflow the
+ * stack. A span whose parent chain loops back is read from where the walk
+ * first finds it.
+ */
+function treeEvents(spans: SpanData[]): SpanEvent[] {
+  const children = new Map<number, SpanData[]>();
+  const roots: SpanData[] = [];
+  for (const span of spans) {
+    const parent = span.line.parent;
+    if (parent === undefined || parent === span.line.index) {
+      roots.push(span);
+      continue;
+    }
+    const list = children.get(parent);
+    if (list) list.push(span);
+    else children.set(parent, [span]);
+  }
+  const events: SpanEvent[] = [];
+  const visited = new Set<number>();
+  const walk = (root: SpanData) => {
+    // Each entry is a span and how many of its children have been walked.
+    const stack: [SpanData, number][] = [[root, 0]];
+    visited.add(root.line.index);
+    events.push({ end: false, span: root });
+    while (stack.length > 0) {
+      const top = stack[stack.length - 1];
+      const kids = children.get(top[0].line.index) ?? [];
+      const next = kids[top[1]++];
+      if (next === undefined) {
+        stack.pop();
+        events.push({ end: true, span: top[0] });
+      } else if (!visited.has(next.line.index)) {
+        visited.add(next.line.index);
+        events.push({ end: false, span: next });
+        stack.push([next, 0]);
+      }
+    }
+  };
+  for (const root of roots) walk(root);
+  for (const span of spans) if (!visited.has(span.line.index)) walk(span);
   return events;
 }
 
