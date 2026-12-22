@@ -147,6 +147,22 @@ def test_each_part_of_a_long_context_the_catalogs_disagree_with_is_flagged():
     assert report["long_context"][0]["above"] == 272_000
 
 
+@pytest.mark.parametrize(
+    "threshold,flagged",
+    [
+        (272_000, False),  # billed over 272K, as the catalogs name it
+        (271_999, False),  # billed from 272K itself, as xAI words it
+        (271_998, True),
+        (272_001, True),
+    ],
+)
+def test_a_threshold_one_below_the_catalogs_is_the_same_boundary(threshold, flagged):
+    report = report_for([gpt(threshold)], LITELLM, MODELSDEV)
+
+    expected = [("thresholdTokens", threshold, threshold, 272_000, 272_000)] if flagged else []
+    assert flags(report) == expected
+
+
 def test_a_long_1h_cache_write_the_row_leaves_out_is_billed_at_its_long_cache_write():
     litellm = {
         "claude-h": ll_entry(

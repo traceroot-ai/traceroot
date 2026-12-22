@@ -553,14 +553,18 @@ def _flag_long_context(
     gives another one or none, and one for each long rate, compared as production bills
     it, that every catalog listing that rate disagrees with. Each names the part in
     field (thresholdTokens or a rate) with our value, the value we bill, and each
-    catalog's."""
+    catalog's.
+
+    Production bills the long card above thresholdTokens. A provider that bills it from
+    the size itself, such as xAI's "reaches 200K", has a threshold one below the size the
+    catalogs give, which name only the size, so that threshold agrees with them too."""
     base = {"model": row["modelName"], "provider": row["provider"], "above": above}
     flags = []
     ours = card["thresholdTokens"]
     thresholds = {
         name: entry["long_context"] for name, entry in listed.items() if entry["long_context"]
     }
-    if ours not in thresholds.values():
+    if not any(ours in (theirs, theirs - 1) for theirs in thresholds.values()):
         flags.append(
             {
                 **base,

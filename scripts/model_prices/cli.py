@@ -26,7 +26,8 @@ LiteLLM's model_prices_and_context_window.json and models.dev's api.json, and re
   not a number or is out of range, or an input or output rate missing or below the
   row's own;
 - long-context rates to check: a row's longContext threshold that differs from every
-  catalog's that lists the model, or a long-context rate that differs by more than 3%
+  catalog's that lists the model (one below it is the same: a provider that bills the
+  long rate from that size), or a long-context rate that differs by more than 3%
   from every catalog that lists it, compared as production bills it (a rate the
   longContext leaves out bills the row's own); a longContext on a model the catalogs
   list with no long-context rates is flagged too;
