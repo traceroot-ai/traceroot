@@ -1,10 +1,10 @@
 import { REGISTRY } from "@traceroot-ai/tools";
 import { describe, expect, it } from "vitest";
-import { EXPOSED_TOOLS, SERVER_LOCAL_TOOLS } from "../exposure.js";
+import { EXPOSED_TOOLS, EXPOSED_WRITE_TOOLS, SERVER_LOCAL_TOOLS } from "../exposure.js";
 import { FEEDBACK_TOOL } from "../feedback.js";
-import { SERVER_INSTRUCTIONS } from "../instructions.js";
-import { PARAM_DESCRIPTIONS } from "../param-docs.js";
-import { TOOLS } from "../server.js";
+import { SERVER_INSTRUCTIONS, WRITE_SERVER_INSTRUCTIONS } from "../instructions.js";
+import { PARAM_DESCRIPTIONS, WRITE_PARAM_DESCRIPTIONS } from "../param-docs.js";
+import { TOOLS, WRITE_TOOLS } from "../server.js";
 
 // What an assistant reads decides whether it calls a tool well. These checks
 // hold every exposed tool to the same bar, so adding one cannot quietly lower it.
@@ -14,22 +14,42 @@ import { TOOLS } from "../server.js";
 const MAX_NAME_LENGTH = 50;
 
 // Unions are hard for some clients to render and for some models to fill in.
-// These two are real discriminated unions (a filter per field, a widget spec per
+// These are real discriminated unions (a filter per field, a widget spec per
 // view) that cannot be flattened, so they are named here; any other tool that
 // grows one fails until someone decides it is worth it.
-const ALLOWED_UNIONS = new Set(["list_traces.filters", "run_widget_query.spec"]);
+const ALLOWED_UNIONS = new Set([
+  "list_traces.filters",
+  "run_widget_query.spec",
+  "create_widget.spec",
+]);
 
-// Every listed tool: the registry's, then the ones this server implements.
-const tools = [...TOOLS, FEEDBACK_TOOL];
+// What a read-only connection lists: the reads, then the ones this server implements.
+const readOnlySurface = [...TOOLS, FEEDBACK_TOOL];
+// Every tool some connection lists: a connection that can write also has the writes.
+const tools = [...TOOLS, ...WRITE_TOOLS, FEEDBACK_TOOL];
+const writeNames = new Set<string>(EXPOSED_WRITE_TOOLS);
 
 type Schema = { description?: string } & Record<string, unknown>;
 const properties = (tool: (typeof tools)[number]) =>
   Object.entries(tool.inputSchema.properties as Record<string, Schema>);
 const hasUnion = (value: unknown): boolean => /"(oneOf|anyOf|allOf)"/.test(JSON.stringify(value));
+const surface = (listed: readonly (typeof tools)[number][]) =>
+  listed.map((tool) => ({
+    name: tool.name,
+    title: tool.title,
+    description: tool.description,
+    annotations: tool.annotations,
+    inputSchema: tool.inputSchema,
+  }));
 
 describe("every exposed tool", () => {
   it("is the exposure list, in order, then submit_feedback", () => {
-    expect(tools.map((tool) => tool.name)).toEqual([...EXPOSED_TOOLS, "submit_feedback"]);
+    expect(readOnlySurface.map((tool) => tool.name)).toEqual([...EXPOSED_TOOLS, "submit_feedback"]);
+    expect(tools.map((tool) => tool.name)).toEqual([
+      ...EXPOSED_TOOLS,
+      ...EXPOSED_WRITE_TOOLS,
+      "submit_feedback",
+    ]);
   });
 
   it.each(tools.map((tool) => [tool.name, tool] as const))(
@@ -62,9 +82,13 @@ describe("every exposed tool", () => {
   );
 
   it("never points the model at a tool this server does not offer", () => {
-    const offered = new Set<string>(EXPOSED_TOOLS);
-    const unoffered = REGISTRY.map((entry) => entry.name).filter((name) => !offered.has(name));
+    // A read is listed to read-only connections too, so it may not name a write.
     const references = tools.flatMap((tool) => {
+      const offered = new Set<string>([
+        ...EXPOSED_TOOLS,
+        ...(writeNames.has(tool.name) ? EXPOSED_WRITE_TOOLS : []),
+      ]);
+      const unoffered = REGISTRY.map((entry) => entry.name).filter((name) => !offered.has(name));
       const text = `${tool.description}\n${JSON.stringify(tool.inputSchema)}`;
       return unoffered
         .filter((name) => new RegExp(`\\b${name}\\b`).test(text))
@@ -74,15 +98,44 @@ describe("every exposed tool", () => {
   });
 
   it("is a snapshot of the surface, so a change to it is a decision", () => {
-    expect(
-      tools.map((tool) => ({
-        name: tool.name,
-        title: tool.title,
-        description: tool.description,
-        annotations: tool.annotations,
-        inputSchema: tool.inputSchema,
-      })),
-    ).toMatchSnapshot();
+    expect(surface(readOnlySurface)).toMatchSnapshot();
+  });
+
+  it("is a snapshot of the writes too, which only a connection that can write lists", () => {
+    expect(surface(WRITE_TOOLS)).toMatchSnapshot();
+  });
+});
+
+describe("the write tools", () => {
+  it("say what they change: the status change may undo work, the creates only add", () => {
+    const hints = Object.fromEntries(WRITE_TOOLS.map((tool) => [tool.name, tool.annotations]));
+    expect(hints).toEqual({
+      set_signal_status: {
+        title: "Set signal status",
+        readOnlyHint: false,
+        destructiveHint: true,
+        openWorldHint: false,
+      },
+      create_detector: {
+        title: "Create detector",
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+      create_widget: {
+        title: "Create widget",
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+    });
+  });
+
+  it("take no project argument", () => {
+    for (const tool of WRITE_TOOLS) {
+      expect(Object.keys(tool.inputSchema.properties)).not.toContain("project_id");
+      expect(tool.inputSchema.required).not.toContain("project_id");
+    }
   });
 });
 
@@ -92,18 +145,45 @@ describe("the parameter docs", () => {
     const unused = Object.keys(PARAM_DESCRIPTIONS).filter((name) => !used.has(name));
     expect(unused).toEqual([]);
   });
+
+  it("describe only params a write has and the registry leaves bare", () => {
+    const problems = EXPOSED_WRITE_TOOLS.flatMap((name) => {
+      const params = REGISTRY.find((entry) => entry.name === name)!.inputSchema.properties;
+      return Object.keys(WRITE_PARAM_DESCRIPTIONS[name]).flatMap((param) => {
+        if (!(param in params)) return [`${name}.${param} is not a param of the tool`];
+        if (params[param].description !== undefined) {
+          return [`${name}.${param} is already described by the registry`];
+        }
+        return [];
+      });
+    });
+    expect(problems).toEqual([]);
+  });
 });
 
 describe("the server instructions", () => {
-  it("name only tools that exist here", () => {
-    const names = new Set<string>([...EXPOSED_TOOLS, ...SERVER_LOCAL_TOOLS]);
-    const mentioned = SERVER_INSTRUCTIONS.match(/\b(?:get|list|run|submit)_[a-z_]+/g) ?? [];
+  const named = (text: string) =>
     // list_* in the instructions is a pattern, not a tool name.
-    const unknown = mentioned.filter((name) => !names.has(name) && !name.endsWith("_"));
-    expect(unknown).toEqual([]);
+    (text.match(/\b(?:get|list|run|submit|set|create)_[a-z_]+/g) ?? []).filter(
+      (name) => !name.endsWith("_"),
+    );
+
+  it("name only tools the connection is offered", () => {
+    const readOnly = new Set<string>([...EXPOSED_TOOLS, ...SERVER_LOCAL_TOOLS]);
+    expect(named(SERVER_INSTRUCTIONS).filter((name) => !readOnly.has(name))).toEqual([]);
+    const writable = new Set<string>([...readOnly, ...EXPOSED_WRITE_TOOLS]);
+    expect(named(WRITE_SERVER_INSTRUCTIONS).filter((name) => !writable.has(name))).toEqual([]);
+  });
+
+  it("tell a read-only connection how to make changes, and a writing one to ask first", () => {
+    expect(SERVER_INSTRUCTIONS).toContain('"Allow changes"');
+    for (const name of EXPOSED_WRITE_TOOLS) expect(WRITE_SERVER_INSTRUCTIONS).toContain(name);
+    expect(WRITE_SERVER_INSTRUCTIONS).toMatch(/wait for their yes/);
+    expect(WRITE_SERVER_INSTRUCTIONS).toMatch(/Nothing can be deleted/);
   });
 
   it("are short enough to read on every connection", () => {
     expect(SERVER_INSTRUCTIONS.length).toBeLessThan(2000);
+    expect(WRITE_SERVER_INSTRUCTIONS.length).toBeLessThan(2000);
   });
 });

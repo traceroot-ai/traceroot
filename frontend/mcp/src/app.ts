@@ -4,7 +4,7 @@ import { createMcpHandler } from "@modelcontextprotocol/server";
 import { createMcpHonoApp } from "@modelcontextprotocol/hono";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { CredentialCheck, INVALID_DETAIL } from "./credential-check.js";
+import { CredentialCheck, INVALID_DETAIL, type WriteGrant } from "./credential-check.js";
 import {
   challenge,
   issuerLookup,
@@ -68,15 +68,16 @@ export function createApp(config: AppConfig): Hono {
     fetchImpl: config.fetchImpl,
     ttlMs: config.credentialTtlMs,
   });
-  // Whether the backend answered one of this request's tool calls 401.
-  const toolCallRefused = new AsyncLocalStorage<{ refused: boolean }>();
+  // Per request: what its credential check granted, and whether the backend
+  // answered one of its tool calls 401.
+  const requestState = new AsyncLocalStorage<{ refused: boolean; write?: WriteGrant }>();
   const backendFetch = config.fetchImpl ?? fetch;
   const serverConfig: ServerConfig = {
     ...config,
     fetchImpl: async (input, init) => {
       const response = await backendFetch(input, init);
       if (response.status === 401) {
-        const seen = toolCallRefused.getStore();
+        const seen = requestState.getStore();
         if (seen) seen.refused = true;
       }
       return response;
@@ -89,6 +90,8 @@ export function createApp(config: AppConfig): Hono {
       headers?.get("authorization") ?? "",
       serverConfig,
       headers?.get("user-agent") ?? undefined,
+      // Only this request's own check grants writes; without one, reads only.
+      requestState.getStore()?.write,
     );
   });
   mcp.all("/mcp", (c) => handler.fetch(c.req.raw));
@@ -148,8 +151,12 @@ export function createApp(config: AppConfig): Hono {
     const verdict = await credentials.check(bearer);
     if (verdict.status === "invalid") return unauthorized(verdict.detail);
 
-    const seen = { refused: false };
-    return toolCallRefused.run(seen, async () => {
+    // An unknown verdict grants no writes: the request is served read-only.
+    const seen = {
+      refused: false,
+      write: verdict.status === "accepted" ? verdict.write : undefined,
+    };
+    return requestState.run(seen, async () => {
       const response = await mcp.fetch(c.req.raw);
       if (c.req.method !== "POST" || response.status !== 200) return response;
       // A cached verdict can be stale: a credential revoked since its check

@@ -2,7 +2,9 @@
 
 The hosted MCP server. It serves tools from the shared registry
 (`@traceroot-ai/tools`) to any MCP client over Streamable HTTP, and forwards the
-caller's credential to the public API, which validates it. It stores nothing and
+caller's credential to the public API, which validates it. Every connection can
+read; one the user let make changes can also make three (see
+[Making changes](#making-changes)). It stores nothing and
 never reads `INTERNAL_API_SECRET`, so it cannot call the web app's internal
 routes. The only credentials it holds are optional ones set below: a project
 API key for its own telemetry, and a Slack webhook for its one tool of its own,
@@ -11,8 +13,8 @@ team (see [Feedback](#feedback)).
 
 | File                      | Role                                                                                         |
 | ------------------------- | -------------------------------------------------------------------------------------------- |
-| `src/exposure.ts`         | Which registry tools are exposed (milestone 1: 24 reads), checked against the registry       |
-| `src/server.ts`           | Builds the tools once; one `McpServer` per request, bound to the caller's bearer             |
+| `src/exposure.ts`         | Which registry tools are exposed (24 reads, plus 3 writes where allowed), checked against it |
+| `src/server.ts`           | Builds the tools once; one `McpServer` per request, for the caller's bearer and write grant  |
 | `src/tool.ts`             | A registry entry as an MCP tool: dispatch, per-tool shaping, redaction, fit to the budget    |
 | `src/validate.ts`         | The SDK's argument validator hook: ajv decides, the errors are rewritten for a model         |
 | `src/fit.ts`              | Shrinks an oversized result structurally so it stays valid JSON                              |
@@ -20,7 +22,7 @@ team (see [Feedback](#feedback)).
 | `src/redaction.ts`        | Every result has credentials redacted (by key name, URL parameter and value pattern)         |
 | `src/telemetry.ts`        | One stdout line per tool call, and optionally one OTLP span per call                         |
 | `src/app.ts`              | Hono app: `/mcp` through the SDK's `createMcpHandler`, `/health`, a 401 for a missing bearer |
-| `src/credential-check.ts` | Asks rest whether a bearer is accepted (cached ~30 s by hash) so a refused one gets a 401    |
+| `src/credential-check.ts` | Asks rest if a bearer is valid and can write (cached ~30 s by hash); an invalid one is a 401 |
 | `src/feedback.ts`         | `submit_feedback`: confirms the caller, redacts the feedback, posts it to Slack              |
 
 The endpoint serves both the 2026-07-28 protocol and the earlier one.
@@ -81,6 +83,41 @@ MCP_URL=http://localhost:8200/mcp TRACEROOT_API_KEY=tr-… \
   (`SELECT metadata['api_key'] AS k`) is returned unless its value is a
   credential on its own.
 
+## Making changes
+
+Every connection gets the 24 reads. A connection also gets three writes when
+the credential check answers `can_write: true`, which rest does only for an
+OAuth sign-in the user turned "Allow changes" on for, by someone with the
+MEMBER role or higher in the project:
+
+| Tool                | What it changes              | `destructiveHint` |
+| ------------------- | ---------------------------- | ----------------- |
+| `set_signal_status` | Resolves or reopens a signal | `true`            |
+| `create_detector`   | Creates a detector           | `false`           |
+| `create_widget`     | Adds a chart to a dashboard  | `false`           |
+
+All three are `readOnlyHint: false, openWorldHint: false`. An API key, an
+OAuth sign-in without "Allow changes", an answer without the field and a check
+that did not answer all get the reads only, and their instructions say that
+changes need reconnecting with "Allow changes" turned on. A connection with
+the writes is told to say what a change will do and wait for the user's yes,
+and that nothing can be deleted.
+
+- **The project is the credential's.** As on the reads, `project_id` is hidden;
+  the server sends the project from the credential check's answer with every
+  write, and an argument that names one is refused before anything is sent.
+  rest checks the grant and the project again on every write.
+- **A write refused as read-only says what to do.** When the tools were listed
+  while the connection could write and it has lost "Allow changes" since, rest
+  answers the write 403; the tool error keeps rest's detail and adds that the
+  user has to reconnect with "Allow changes" turned on. Other refusals, such as
+  a missing role, are returned as rest worded them.
+- **Each write is checked at startup.** `exposedWriteEntries` stops the server
+  unless every exposed write is a project write that asks for confirmation and
+  needs MEMBER. Every other registry write is in `NOT_ON_MCP` with the reason
+  it is not offered (deletes fail closed: they need a confirmation step this
+  server does not have), and a test fails on a registry write in neither list.
+
 ## Telemetry
 
 Every tool call logs one JSON line to stdout:
@@ -98,10 +135,10 @@ A failed export is logged and dropped; it never affects a call.
 
 ## Feedback
 
-`submit_feedback` is not a registry tool, and it is the one tool here that is
-not read-only: it changes nothing in TraceRoot, but it posts outside it, so its
-annotations say `readOnlyHint: false, openWorldHint: true`. Its description and
-the server instructions say to call it only when the user asks to send feedback.
+`submit_feedback` is not a registry tool, and every connection has it. It
+changes nothing in TraceRoot, but it posts outside it, so its annotations say
+`readOnlyHint: false, openWorldHint: true`. Its description and the server
+instructions say to call it only when the user asks to send feedback.
 
 It sends nothing unless `GET /api/v1/public/whoami/check` names the caller (a
 kind and a project): when that check fails or names no one, the call is an
