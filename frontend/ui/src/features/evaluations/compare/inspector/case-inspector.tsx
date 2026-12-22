@@ -222,7 +222,7 @@ export function CaseInspector({
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
               <p className="text-[13px] text-destructive">{`Couldn't load ${candidateTag}'s trace`}</p>
-              <TryTraceAgain trace={candidateFetch} />
+              <TryTraceAgain trace={candidateFetch} focusAfter={contentRef} />
             </div>
           )}
         </div>
