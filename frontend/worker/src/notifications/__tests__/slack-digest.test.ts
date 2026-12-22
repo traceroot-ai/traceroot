@@ -11,6 +11,8 @@ const hasEntitlement = vi.fn();
 vi.mock("@traceroot/slack", () => ({
   createSlackClient: (token: string) => createSlackClient(token),
   buildDigestAlertBlocks: (...a: unknown[]) => buildDigestAlertBlocks(...(a as [])),
+  escapeMrkdwn: (text: string) =>
+    text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"),
 }));
 vi.mock("@traceroot/core", () => ({
   decryptKey: (s: string) => `decrypted(${s})`,
@@ -81,5 +83,18 @@ describe("sendDigestAlertSlack", () => {
 
     expect(createSlackClient).not.toHaveBeenCalled();
     expect(postMessage).not.toHaveBeenCalled();
+  });
+
+  it("escapes the project name in the fallback text, not just the blocks", async () => {
+    findUnique.mockResolvedValue({ billingPlan: "starter" });
+    hasEntitlement.mockReturnValue(true);
+    postMessage.mockResolvedValue({ ok: true });
+
+    const { sendDigestAlertSlack } = await import("../slack.js");
+    await sendDigestAlertSlack({ ...baseParams, projectName: "<!channel> R&D" });
+
+    const arg = postMessage.mock.calls[0][0];
+    expect(arg.text).toContain("&lt;!channel&gt; R&amp;D");
+    expect(arg.text).not.toContain("<!channel>");
   });
 });

@@ -1,4 +1,9 @@
-import { createSlackClient, buildDigestAlertBlocks, type DigestEntry } from "@traceroot/slack";
+import {
+  createSlackClient,
+  buildDigestAlertBlocks,
+  escapeMrkdwn,
+  type DigestEntry,
+} from "@traceroot/slack";
 import { decryptKey, hasEntitlement, prisma, type PlanType } from "@traceroot/core";
 
 const APP_BASE_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
@@ -66,6 +71,9 @@ export async function sendDigestAlertSlack(params: SendDigestAlertSlackParams): 
     encryptedBotToken: params.encryptedBotToken,
     channelId: params.channelId,
     blocks,
-    text: `Alert digest: ${params.total} findings on ${params.projectName}`,
+    // Slack parses `text` for mrkdwn mentions like `<!channel>` the same as any
+    // message body, so an unescaped project name here could ping a channel the
+    // caller never authorized -- not just garble the notification preview.
+    text: `Alert digest: ${params.total} findings on ${escapeMrkdwn(params.projectName)}`,
   });
 }
