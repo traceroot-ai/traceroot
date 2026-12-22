@@ -28,9 +28,6 @@ import {
 } from "./trace-transcript.js";
 import type { JsonValue } from "./typesafe-client.js";
 
-// Moved to the shared parsing module; kept here for this module's importers.
-export { parseJsonString };
-
 /** A 60k-char state measured ~14k input tokens against the live API. */
 const JEV_STATE_BUDGET_CHARS = 60_000;
 
