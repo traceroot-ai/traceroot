@@ -27,8 +27,10 @@ import { casesText } from "./coverage";
 import { describeFilter, type CaseAnalysis, type CaseFilter, type CaseSort } from "./filters";
 import {
   comparePairs,
+  countCellsByScorer,
   exclusionOf,
   expectedKeyOf,
+  scorerChanges,
   type AlignmentMode,
   type CaseRow,
   type CompareModel,
@@ -96,8 +98,9 @@ export interface ExportPair {
     direction: ScorerDirection;
     /** Labels, and scorers with no direction, count changes instead of averaging. */
     transitions?: { changed: number; unchanged: number };
-    /** The kinds of value the pair recorded for the scorer, when more than one: numbers and
-     *  labels have no mean or count of changes in common, so it has neither. */
+    /** The kinds of value the pair recorded for the scorer, when more than one. Numbers and
+     *  labels have no mean in common, so it has none; with a direction, each row's change
+     *  counts as improved or regressed. */
     mixedValueTypes?: ScorerValueType[];
   })[];
   latencyMs: PairedMeans;
@@ -231,26 +234,33 @@ export function buildComparisonExport(
     };
   };
 
-  const exportPair = ({ candidateRunId, comparison, cost }: PairComparison): ExportPair => ({
-    baselineRunId,
-    candidateRunId,
-    candidateLabel: labelOf(candidateRunId),
-    scorers: comparison.scorers.map((s) => ({
-      name: s.name,
-      valueType: s.valueType,
-      direction: s.direction,
-      ...pairMeans(s.pairedCount, s.baselineMean, s.candidateMean, s.delta),
-      ...(s.transitions ? { transitions: s.transitions } : {}),
-      ...(s.mixedValueTypes ? { mixedValueTypes: s.mixedValueTypes } : {}),
-    })),
-    latencyMs: pairMeans(
-      comparison.duration.pairedCount,
-      comparison.duration.baselineMeanMs,
-      comparison.duration.candidateMeanMs,
-      comparison.duration.deltaMs,
-    ),
-    cost: pairMeans(cost.pairedCount, cost.baselineMean, cost.candidateMean, cost.delta),
-  });
+  const exportPair = (pair: PairComparison): ExportPair => {
+    const { candidateRunId, comparison, cost } = pair;
+    const cells = countCellsByScorer(pair);
+    return {
+      baselineRunId,
+      candidateRunId,
+      candidateLabel: labelOf(candidateRunId),
+      scorers: comparison.scorers.map((s) => {
+        const transitions = scorerChanges(s, cells.get(s.name));
+        return {
+          name: s.name,
+          valueType: s.valueType,
+          direction: s.direction,
+          ...pairMeans(s.pairedCount, s.baselineMean, s.candidateMean, s.delta),
+          ...(transitions ? { transitions } : {}),
+          ...(s.mixedValueTypes ? { mixedValueTypes: s.mixedValueTypes } : {}),
+        };
+      }),
+      latencyMs: pairMeans(
+        comparison.duration.pairedCount,
+        comparison.duration.baselineMeanMs,
+        comparison.duration.candidateMeanMs,
+        comparison.duration.deltaMs,
+      ),
+      cost: pairMeans(cost.pairedCount, cost.baselineMean, cost.candidateMean, cost.delta),
+    };
+  };
 
   return {
     meta: {

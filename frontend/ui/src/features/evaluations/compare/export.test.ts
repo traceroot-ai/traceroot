@@ -421,7 +421,34 @@ describe("buildComparisonExport — meta", () => {
       delta: null,
       mixedValueTypes: ["numeric", "categorical"],
     });
+    // With a direction it counts improved and regressed instead, on each row.
+    expect(meta.pairs[0].scorers[0].transitions).toBeUndefined();
     expect(rows.map((row) => scoreOf(row, "run-2", QUALITY).change)).toEqual([0.2, "bad → good"]);
+  });
+
+  it("counts the changes of a scorer that mixes numbers and labels with no direction, as the page does", () => {
+    const bundle = (n: number, number: number, label: string) => ({
+      run: fixtureRun(`run-${n}`, n, `v${n}`, `2026-11-0${n}T00:00:00Z`, {
+        scorers: scorerManifest([{ name: QUALITY, version: "1" }]),
+      }),
+      results: [
+        fixtureResult(`run-${n}`, "case-1", "Ticket 1", [fixtureScore(QUALITY, number)]),
+        fixtureResult(`run-${n}`, "case-2", "Ticket 2", [fixtureScore(QUALITY, label)]),
+      ],
+    });
+    const mixed = buildCompareModel([bundle(1, 0.6, "bad"), bundle(2, 0.6, "good")], null);
+    const { meta } = buildComparisonExport(mixed, {
+      projectId: "p1",
+      rows: mixed.cases,
+      analysis: NO_ANALYSIS,
+      generatedAt: GENERATED_AT,
+    });
+    expect(meta.pairs[0].scorers[0]).toMatchObject({
+      direction: "none",
+      pairedCount: 2,
+      mixedValueTypes: ["numeric", "categorical"],
+      transitions: { changed: 1, unchanged: 1 },
+    });
   });
 
   it("gives a scorer the direction each pair compared it in, when runs declare opposite ones", () => {
