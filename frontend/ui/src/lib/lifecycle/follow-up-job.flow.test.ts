@@ -507,6 +507,7 @@ describe("the open-signals line in Slack and GitHub", () => {
 
 vi.mock("@/lib/loops-enabled", () => ({ isLoopsEnabled: vi.fn(() => true) }));
 import { isLoopsEnabled } from "@/lib/loops-enabled";
+import { FIRST_LOOK } from "@traceroot/core/loops";
 vi.mock("@traceroot/core/loops", async (original) => ({
   ...(await original<typeof import("@traceroot/core/loops")>()),
   countProjectLoopRunsSince: async () => 0,
@@ -559,6 +560,43 @@ it("rechecks destination, consent and competing sends inside the claim", async (
   db.onboarding.length = 0;
   db.sends.push({ userId: "loop", campaign: "last_note", sentAt: null, claimedAt: NOW });
   expect(await build()).toBeNull();
+});
+
+it("rechecks a First look result inside the same first_loop claim", async () => {
+  person("loop", 6, { trace: 3 });
+  const project = db.projects.find((p) => p.id === "p_loop")!;
+  const run = { id: "r", projectId: project.id, status: "quiet", sessionId: "s" };
+  const firstLook = {
+    id: "auto",
+    createdBy: FIRST_LOOK.actor,
+    userTouchTime: null,
+    status: "paused",
+    runs: [run],
+  };
+  project.loops = [firstLook];
+  const options = { now: NOW, environment: loopEnvironment };
+  await runFollowUps(options);
+  expect(mail.sendOnce).toHaveBeenCalledTimes(1);
+  const [, key, build] = mail.sendOnce.mock.calls[0];
+  expect(key).toMatchObject({ campaign: "first_loop", userId: "loop" });
+  const base = "https://app.example/projects/p_loop/loops";
+  const message = await build();
+  expect(message).toMatchObject({
+    header: { line1: "FIRST LOOK" },
+    idempotencyKey: "first_loop/loop",
+    text: expect.stringContaining(base + "/auto?run=r"),
+    html: expect.stringContaining('href="' + base + '/new?from=next-steps"'),
+  });
+  run.id = "replaced";
+  expect(await build()).toBeNull();
+  run.id = "r";
+  project.loops.push({ id: "mine", status: "active" });
+  expect(await build()).toBeNull();
+  project.loops = [];
+  expect(await build()).toBeNull();
+  db.sends.push({ userId: "loop", campaign: "first_loop", sentAt: NOW, claimedAt: NOW });
+  await runFollowUps(options);
+  expect(mail.sendOnce).toHaveBeenCalledTimes(1);
 });
 
 it.each([true, false])(

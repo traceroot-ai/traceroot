@@ -356,6 +356,11 @@ export async function runFollowUps(
         return false;
       const target = await firstLoopTarget(person.id, at, env.NEXT_PUBLIC_APP_URL);
       if (!target || target.url !== loop?.url || target.kind !== loop.kind) return false;
+      if (
+        target.kind === "first_look" &&
+        (loop.kind !== "first_look" || target.setupUrl !== loop.setupUrl)
+      )
+        return false;
       const fresh = await followUpFacts(person.id, options.now ?? new Date(), startAt);
       if (!fresh) return false;
       // The unique first_loop row is our own claim.

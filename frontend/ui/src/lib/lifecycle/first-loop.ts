@@ -8,6 +8,7 @@ import {
 } from "@traceroot/core";
 import {
   LOOP_LIMITS,
+  isFirstLookLoop,
   countFreeLoopRunsUsed,
   countProjectLoopRunsSince,
 } from "@traceroot/core/loops";
@@ -32,19 +33,50 @@ export async function firstLoopTarget(
       workspace: {
         select: { billingPlan: true, members: { where: { userId }, select: { role: true } } },
       },
-      loops: { select: { status: true, id: true } },
+      loops: {
+        select: {
+          id: true,
+          status: true,
+          createdBy: true,
+          userTouchTime: true,
+          runs: {
+            where: { trigger: "first_look" },
+            orderBy: { seq: "desc" },
+            take: 1,
+            select: { id: true, projectId: true, status: true, sessionId: true },
+          },
+        },
+      },
     },
   });
   const projectId = { in: projects.map((p) => p.id) };
-  // Sessions outlive deleted Loops, including unmetered First look runs.
+  // Only a live, automatic First look is exempt. Sessions can outlive
+  // deleted Loops, including First look, and still count as prior activity.
   if (
-    (await prisma.loopRun.findFirst({ where: { projectId }, select: { id: true } })) ||
+    (await prisma.loopRun.findFirst({
+      where: { projectId, trigger: { not: "first_look" } },
+      select: { id: true },
+    })) ||
     (await prisma.aISession.findFirst({
-      where: { projectId, messages: { some: { kind: "loop" } } },
+      where: {
+        projectId,
+        messages: { some: { kind: "loop" } },
+        OR: [{ metered: true }, { loopRuns: { none: { trigger: "first_look" } } }],
+      },
       select: { id: true },
     }))
   )
     return;
+  // If First look exists, wait for its result instead of falling back to
+  // "Run now" or suggesting a second setup in an unrelated project.
+  const allLoops = projects.flatMap((project) => project.loops);
+  const hasFirstLook = allLoops.some((loop) => isFirstLookLoop(loop.createdBy));
+  if (
+    hasFirstLook &&
+    allLoops.some((loop) => !isFirstLookLoop(loop.createdBy) || loop.userTouchTime !== null)
+  )
+    return;
+
   let fallback: FollowUpLinks["loop"];
   for (const project of projects) {
     const { workspace, loops, id } = project;
@@ -54,7 +86,18 @@ export async function firstLoopTarget(
     )
       continue;
     const active = loops.filter((l) => l.status === "active");
-    if (loops.length && !active.length) continue;
+    const firstLook = hasFirstLook ? loops[0] : undefined;
+    const run = firstLook?.runs[0];
+    if (hasFirstLook) {
+      if (
+        firstLook?.status !== "paused" ||
+        loops.length >= LOOP_LIMITS.loopsPerProject ||
+        !run?.sessionId ||
+        run.projectId !== id ||
+        (run.status !== "succeeded" && run.status !== "quiet")
+      )
+        continue;
+    } else if (loops.length && !active.length) continue;
     if (
       (await countProjectLoopRunsSince(prisma, id, new Date(+now - 86400000))) >=
       LOOP_LIMITS.runsPerProjectPerDay
@@ -67,10 +110,18 @@ export async function firstLoopTarget(
     )
       continue;
     const url = appUrl + "/projects/" + encodeURIComponent(id) + "/loops";
+    const setupUrl = url + "/new?from=next-steps";
+    if (firstLook && run) {
+      return {
+        kind: "first_look",
+        url: url + "/" + encodeURIComponent(firstLook.id) + "?run=" + encodeURIComponent(run.id),
+        setupUrl,
+      };
+    }
     if (active.length > 1) return { kind: "list", url };
     if (active.length === 1)
       return { kind: "single", url: url + "/" + encodeURIComponent(active[0].id) };
-    fallback ??= { kind: "new", url: url + "/new?from=next-steps" };
+    fallback ??= { kind: "new", url: setupUrl };
   }
   return fallback;
 }
