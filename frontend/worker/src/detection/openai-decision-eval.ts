@@ -122,15 +122,7 @@ export async function runOpenAIDecisionDetection(params: {
       input: {
         questions,
         state_preview: boundedJson(preview),
-        state_stats: {
-          ...jevState.stats,
-          json_collapsed_containers: fitted.collapsedContainers,
-          // Transcript mode only, so a spans-mode span records what it did before.
-          ...(jevState.stats.transcript_input === 1 && {
-            json_turns_as_text: fitted.turnsAsText,
-            json_omitted_turns: fitted.omittedTurns,
-          }),
-        },
+        state_stats: { ...jevState.stats, json_collapsed_containers: fitted.collapsedContainers },
       },
       attributes: {
         "decision.system": "openai",

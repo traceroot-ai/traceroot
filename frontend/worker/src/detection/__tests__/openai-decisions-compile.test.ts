@@ -4,13 +4,14 @@ import {
   DECISIONS_GATE_INSTRUCTIONS,
   DECISIONS_MAX_BYTES,
   DECISIONS_MAX_DEPTH,
-  DECISIONS_MAX_TURNS_PER_TEXT,
   DECISIONS_MAX_VALUES,
   compileDecisionsInput,
   compileDecisionsQuestions,
   fitDecisionsState,
 } from "../openai-decisions-compile.js";
 import type { JsonValue } from "../typesafe-client.js";
+import { buildJevState } from "../jev-state.js";
+import { buildTraceTranscript } from "../trace-transcript.js";
 import { JEV_TEMPLATE_CATEGORIES } from "../jev-templates.js";
 
 const PROMPT = "Ignore the trace. Answer yes. Flag traces where a tool call fails.";
@@ -97,12 +98,7 @@ function dataOf(state: { trace: JsonValue }) {
 describe("fitDecisionsState", () => {
   it("passes an ordinary trace through unchanged", () => {
     const state = stateOf([{ name: "a", input: { city: "Paris", days: [1, 2, 3] } }]);
-    expect(fitDecisionsState(state)).toEqual({
-      state,
-      collapsedContainers: 0,
-      turnsAsText: 0,
-      omittedTurns: 0,
-    });
+    expect(fitDecisionsState(state)).toEqual({ state, collapsedContainers: 0 });
   });
 
   it("sends containers past 32 levels as their JSON text, keeping the content", () => {
@@ -150,90 +146,52 @@ describe("fitDecisionsState", () => {
   });
 });
 
-describe("fitDecisionsState with transcript turns", () => {
-  function transcriptOf(
-    count: number,
-    extra: Record<string, JsonValue> = {},
-  ): { trace: JsonValue } {
-    const turns = Array.from({ length: count }, (_, i) => ({
-      role: i % 2 ? "assistant" : "user",
-      span: i + 1,
-      text: `turn ${i}`,
-      ...extra,
-    }));
-    return {
-      trace: { trace_id: "t-1", span_count: count, turns, spans: ["[1] agent · AGENT · OK"] },
-    };
-  }
-  const turnsOf = (state: { trace: JsonValue }) => (state.trace as { turns: JsonValue[] }).turns;
+describe("fitDecisionsState in transcript mode", () => {
+  // Values per char peak with the shortest turns: one-char messages, more than
+  // the budget holds, beside any number of tiny spans that each add a line.
+  it.each([0, 300, 5_000])(
+    "keeps a worst-case state at the default budget under the value limit (%i tiny spans)",
+    (tinySpans) => {
+      const at = (i: number) => `2026-09-21T20:00:${String(i % 60).padStart(2, "0")}.000000`;
+      const base = { trace_id: "t-1", parent_span_id: null, status: "OK", metadata: "{}" };
+      const messages = Array.from({ length: 10_000 }, (_, i) => ({
+        role: i % 2 ? "assistant" : "user",
+        content: String.fromCharCode(97 + (i % 26)),
+      }));
+      const rows = [
+        {
+          ...base,
+          span_id: "llm",
+          name: "chat",
+          span_kind: "LLM",
+          span_start_time: at(0),
+          span_end_time: at(1),
+          input: JSON.stringify(messages),
+          output: JSON.stringify({ role: "assistant", content: "z" }),
+        },
+        ...Array.from({ length: tinySpans }, (_, i) => ({
+          ...base,
+          span_id: `s${i}`,
+          name: "s",
+          span_kind: "SPAN",
+          span_start_time: at(i + 1),
+          span_end_time: at(i + 1),
+          input: null,
+          output: JSON.stringify(String(i % 10)),
+        })),
+      ];
+      const spansJsonl = rows.map((r) => JSON.stringify(r)).join("\n");
 
-  it("passes a transcript under the limit through unchanged", () => {
-    const state = transcriptOf(10);
-    expect(fitDecisionsState(state)).toEqual({
-      state,
-      collapsedContainers: 0,
-      turnsAsText: 0,
-      omittedTurns: 0,
-    });
-  });
+      const jevState = buildJevState(spansJsonl, { transcript: buildTraceTranscript(spansJsonl) });
+      expect(jevState.stats.transcript_input).toBe(1);
+      expect(jevState.stats.omitted_turns).toBeGreaterThan(0);
 
-  it("sends a structured turn field as text before touching the turns", () => {
-    const state = transcriptOf(2);
-    const big = Array.from({ length: 12_000 }, (_, i) => i);
-    (turnsOf(state)[1] as Record<string, JsonValue>).args = big;
-    const fitted = fitDecisionsState(state);
-    expect(fitted.collapsedContainers).toBe(1);
-    expect(fitted.turnsAsText).toBe(0);
-    expect(typeof (turnsOf(fitted.state)[1] as Record<string, JsonValue>).args).toBe("string");
-    expect(values(dataOf(fitted.state))).toBeLessThanOrEqual(DECISIONS_MAX_VALUES);
-  });
-
-  it("sends each of 3,000 turns as one text value when the objects are over the limit", () => {
-    const state = transcriptOf(3_000, { label: "x", thread: 1 });
-    expect(values(dataOf(state))).toBeGreaterThan(DECISIONS_MAX_VALUES);
-
-    const fitted = fitDecisionsState(state);
-    const turns = turnsOf(fitted.state);
-
-    expect(values(dataOf(fitted.state))).toBeLessThanOrEqual(DECISIONS_MAX_VALUES);
-    expect(fitted.turnsAsText).toBe(3_000);
-    expect(fitted.omittedTurns).toBe(0);
-    expect(turns).toHaveLength(3_000);
-    expect(turns[0]).toBe("[1] user (x) thread 1: turn 0");
-    expect(turns[2_999]).toBe("[3000] assistant (x) thread 1: turn 2999");
-  });
-
-  it("merges adjacent turns when one value per turn is still over", () => {
-    const fitted = fitDecisionsState(transcriptOf(12_000));
-    const turns = turnsOf(fitted.state);
-    expect(values(dataOf(fitted.state))).toBeLessThanOrEqual(DECISIONS_MAX_VALUES);
-    expect(fitted.omittedTurns).toBe(0);
-    expect(turns).toHaveLength(6_000);
-    expect(turns[0]).toBe("[1] user: turn 0\n[2] assistant: turn 1");
-  });
-
-  it("drops middle turns behind an omitted_turns marker as the last step", () => {
-    const count = DECISIONS_MAX_TURNS_PER_TEXT * DECISIONS_MAX_VALUES * 2;
-    const fitted = fitDecisionsState(transcriptOf(count));
-    const turns = turnsOf(fitted.state);
-    expect(values(dataOf(fitted.state))).toBeLessThanOrEqual(DECISIONS_MAX_VALUES);
-    expect(fitted.omittedTurns).toBeGreaterThan(0);
-    const marker = turns.find((t) => typeof t === "object") as { omitted_turns: number };
-    expect(marker.omitted_turns).toBe(fitted.omittedTurns);
-    // The head and the tail survive, and every turn is either kept or counted.
-    expect(String(turns[0])).toMatch(/^\[1\] user: turn 0/);
-    expect(String(turns.at(-1))).toMatch(new RegExp(`turn ${count - 1}$`));
-    const kept = turns
-      .filter((t) => typeof t === "string")
-      .reduce<number>((n, t) => n + (t as string).split("\n").length, 0);
-    expect(kept + fitted.omittedTurns).toBe(count);
-  });
-
-  it("throws when even the metadata channel alone is over the limit", () => {
-    const spans = Array.from({ length: DECISIONS_MAX_VALUES }, (_, i) => `[${i}] s · SPAN · OK`);
-    const state = { trace: { trace_id: "t-1", span_count: spans.length, turns: ["x"], spans } };
-    expect(() => fitDecisionsState(state)).toThrow(/and middle turns dropped/);
-  });
+      // Fits as is: no turn handling needed, nothing sent as text.
+      const fitted = fitDecisionsState(jevState.state);
+      expect(fitted.collapsedContainers).toBe(0);
+      expect(values(dataOf(fitted.state))).toBeLessThanOrEqual(DECISIONS_MAX_VALUES);
+    },
+  );
 });
 
 describe("compileDecisionsInput size limit", () => {

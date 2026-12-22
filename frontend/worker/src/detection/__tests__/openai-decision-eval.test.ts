@@ -427,18 +427,16 @@ describe("runOpenAIDecisionDetection with a transcript", () => {
     expect(preview).not.toContain(FAKE_KEY);
     expect(meta().input.state_stats).toMatchObject({
       transcript_input: 1,
-      json_turns_as_text: 0,
-      json_omitted_turns: 0,
+      json_collapsed_containers: 0,
     });
   });
 
-  it("records no turn stats in spans mode", async () => {
+  it("reads the spans when no transcript is given", async () => {
     mockCallDecisions.mockResolvedValueOnce(result(0.2, FAILURE_PROBS));
 
     await run({ transcript: null });
 
     expect(sentOptions().input[0].content[0].data.trace.turns).toBeUndefined();
     expect(meta().input.state_stats.transcript_input).toBe(0);
-    expect(meta().input.state_stats).not.toHaveProperty("json_turns_as_text");
   });
 });
