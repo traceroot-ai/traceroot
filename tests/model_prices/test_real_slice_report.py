@@ -142,7 +142,8 @@ def test_a_premium_and_long_context_on_the_same_rows_price_what_the_catalogs_lis
 
     report = report_for(rows, LITELLM, MODELSDEV)
 
-    # The plain ID is not a regional profile, so it stays at the row's own rates.
+    # The plain ID is an in-region ID, billed at the premium, 2.20 / 11.00, but LiteLLM
+    # lists it only under a GovCloud route, at 2.40 / 12.00.
     assert list(report["host_rates"]) == ["anthropic.claude-sonnet-5-5"]
     assert [
         (i["model"], i["field"], i["ours"], i["litellm"], i["modelsdev"])
