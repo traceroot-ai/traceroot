@@ -4,7 +4,9 @@ import {
   comparePairs,
   countCellsByScorer,
   pairExclusions,
+  scorerChanges,
   type CompareModel,
+  type PairComparison,
   type RunBundle,
 } from "./model";
 import {
@@ -671,5 +673,54 @@ describe("countCellsByScorer", () => {
       unpaired: 2,
       not_comparable: 2,
     });
+  });
+});
+
+describe("scorerChanges", () => {
+  /** Two runs that record a number for one case and a label for the other. */
+  const mixedPair = (direction?: string) => {
+    const scorers = scorerManifest([
+      { name: QUALITY, version: "1", ...(direction && { direction }) },
+    ]);
+    const bundles: RunBundle[] = [
+      {
+        run: { ...fixtureRun("a", 1, "a", "2026-11-01T00:00:00Z"), scorers },
+        results: [
+          fixtureResult("a", "tc-1", "one", [fixtureScore(QUALITY, 0.6)]),
+          fixtureResult("a", "tc-2", "two", [fixtureScore(QUALITY, "bad")]),
+        ],
+      },
+      {
+        run: { ...fixtureRun("b", 2, "b", "2026-11-02T00:00:00Z"), scorers },
+        results: [
+          fixtureResult("b", "tc-1", "one", [fixtureScore(QUALITY, 0.8)]),
+          fixtureResult("b", "tc-2", "two", [fixtureScore(QUALITY, "good")]),
+        ],
+      },
+    ];
+    return comparePairs(buildCompareModel(bundles, "a")).get("b")!;
+  };
+  const changesOf = (pair: PairComparison, name: string) =>
+    scorerChanges(
+      pair.comparison.scorers.find((s) => s.name === name)!,
+      countCellsByScorer(pair).get(name),
+    );
+
+  it("reads a categorical scorer's changes from its aggregate", () => {
+    const pair = comparePairs(buildCompareModel(PAIRED_FIXTURE, null)).get(CANDIDATE_RUN.id)!;
+    expect(changesOf(pair, ROUTE)).toEqual({ changed: 1, unchanged: 7 });
+  });
+
+  it("has none for a scorer with a mean", () => {
+    const pair = comparePairs(buildCompareModel(PAIRED_FIXTURE, null)).get(CANDIDATE_RUN.id)!;
+    expect(changesOf(pair, QUALITY)).toBeUndefined();
+  });
+
+  it("counts them from the cases for numbers and labels with no direction", () => {
+    expect(changesOf(mixedPair(), QUALITY)).toEqual({ changed: 2, unchanged: 0 });
+  });
+
+  it("has none for numbers and labels with a direction, which count improved and regressed", () => {
+    expect(changesOf(mixedPair("higher_is_better"), QUALITY)).toBeUndefined();
   });
 });
