@@ -30,7 +30,8 @@ export function mcpOAuthProviderOptions(resource: string) {
     resources: [
       { identifier: resource, name: "TraceRoot MCP", allowedScopes: MCP_GRANTABLE_SCOPES },
     ],
-    // Metadata keeps advertising read access only.
+    // Metadata keeps advertising read access only, and a sign-in that names no
+    // scope is given read access (default-scope.ts).
     advertisedMetadata: { scopes_supported: MCP_OAUTH_SCOPES },
     // Assistants cannot be pre-registered one by one: each registers itself the
     // first time a user adds the server. Registered clients are public (PKCE, no

@@ -183,21 +183,24 @@ describe.skipIf(!databaseUrl)("mcp:write on a database seeded before it existed"
     return { client: client?.scopes, resource: row?.allowedScopes };
   }
 
-  // Authorizes `clientId` for write access through the current provider and
-  // consents with `consentScope` (what the consent page sends with Allow
-  // changes on or off). Returns the token response, or the redirect's error.
+  // Authorizes `clientId` through the current provider, asking for `requested`
+  // (write access by default; null asks for no scope), and consents with
+  // `consentScope` (what the consent page sends with Allow changes on or off).
+  // Returns the scopes the consent page was offered and the token's, or the
+  // redirect's error.
   async function connect(
     auth: Auth,
     cookie: string,
     clientId: string,
     consentScope: string,
-  ): Promise<{ error?: string | null; tokenScopes?: string[] }> {
+    requested: string | null = WRITE_SCOPE,
+  ): Promise<{ error?: string | null; offered?: string | null; tokenScopes?: string[] }> {
     const verifier = randomBytes(32).toString("base64url");
     const params = new URLSearchParams({
       response_type: "code",
       client_id: clientId,
       redirect_uri: REDIRECT_URI,
-      scope: WRITE_SCOPE,
+      ...(requested === null ? {} : { scope: requested }),
       state: "s1",
       code_challenge: createHash("sha256").update(verifier).digest("base64url"),
       code_challenge_method: "S256",
@@ -213,7 +216,6 @@ describe.skipIf(!databaseUrl)("mcp:write on a database seeded before it existed"
     });
     const page = new URL(((await continued.json()) as { url: string }).url, baseURL);
     expect(page.pathname).toBe("/oauth/consent");
-    expect(page.searchParams.get("scope")).toBe(WRITE_SCOPE);
     const consented = await call(auth, "/oauth2/consent", {
       cookie,
       body: { accept: true, scope: consentScope, oauth_query: page.search.slice(1) },
@@ -230,7 +232,10 @@ describe.skipIf(!databaseUrl)("mcp:write on a database seeded before it existed"
     });
     expect(exchanged.status).toBe(200);
     const { access_token: accessToken } = (await exchanged.json()) as { access_token: string };
-    return { tokenScopes: String(decodeJwt(accessToken).scope).split(" ") };
+    return {
+      offered: page.searchParams.get("scope"),
+      tokenScopes: String(decodeJwt(accessToken).scope).split(" "),
+    };
   }
 
   it("adds mcp:write wherever mcp:read is allowed, once, and nowhere else", async () => {
@@ -271,8 +276,9 @@ describe.skipIf(!databaseUrl)("mcp:write on a database seeded before it existed"
     await migrate('"oauth_clients"');
     const auth = authWith(mcpOAuthPlugins(resource));
 
-    const { tokenScopes } = await connect(auth, await signUp(auth), clientId, WRITE_SCOPE);
+    const { offered, tokenScopes } = await connect(auth, await signUp(auth), clientId, WRITE_SCOPE);
 
+    expect(offered).toBe(WRITE_SCOPE);
     expect(tokenScopes).not.toContain("mcp:write");
     expect(
       (await state.db.oauthConsent.findFirst({ where: { clientId }, select: { scopes: true } }))
@@ -287,10 +293,33 @@ describe.skipIf(!databaseUrl)("mcp:write on a database seeded before it existed"
     const cookie = await signUp(auth);
 
     const off = await connect(auth, cookie, clientId, "mcp:read offline_access");
-    expect(off.tokenScopes).toEqual(["mcp:read", "offline_access"]);
+    expect(off).toMatchObject({
+      offered: WRITE_SCOPE,
+      tokenScopes: ["mcp:read", "offline_access"],
+    });
 
     // The read-only consent doesn't cover mcp:write, so the consent page is shown again.
     const on = await connect(auth, cookie, clientId, WRITE_SCOPE);
-    expect(on.tokenScopes).toEqual(WRITE_SCOPE.split(" "));
+    expect(on).toMatchObject({ offered: WRITE_SCOPE, tokenScopes: WRITE_SCOPE.split(" ") });
+  });
+
+  // The migration gives the registration mcp:write, which the provider would
+  // offer to an authorization that names no scope.
+  it("after it, keeps an earlier assistant that names no scope read-only", async () => {
+    const clientId = await registerUnderOldConfig();
+    await migrate();
+    expect((await storedScopes(clientId)).client).toContain("mcp:write");
+    const auth = authWith(mcpOAuthPlugins(resource));
+
+    const { offered, tokenScopes } = await connect(
+      auth,
+      await signUp(auth),
+      clientId,
+      "mcp:read offline_access",
+      null,
+    );
+
+    expect(offered).toBe("mcp:read offline_access");
+    expect(tokenScopes).toEqual(["mcp:read", "offline_access"]);
   });
 });

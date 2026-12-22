@@ -5,6 +5,7 @@ import { createAuthMiddleware } from "better-auth/api";
 import { z } from "zod";
 import { mcpCimdOptions } from "@/lib/oauth/client-metadata-documents";
 import { needsDefaultResource, oauthDefaultResource } from "@/lib/oauth/default-resource";
+import { oauthDefaultScope } from "@/lib/oauth/default-scope";
 import { oauthImpersonationGuard } from "@/lib/oauth/impersonation-guard";
 import { mcpOAuthProviderOptions } from "@/lib/oauth/provider-options";
 import { logRefreshTokenReuse } from "@/lib/oauth/refresh-reuse-log";
@@ -64,13 +65,15 @@ export const oauthTokenRequest = (resource: string) =>
  * `resource` with a sign-in, in the order they run. Our hooks come before the
  * provider: the impersonation guard first, so an impersonated session is
  * refused before anything else happens, then the hooks that complete or watch
- * the requests the provider is about to handle. The cimd plugin extends the
- * provider, so it comes after it.
+ * the requests the provider is about to handle (the default scope after the
+ * default resource; see default-scope.ts). The cimd plugin extends the provider,
+ * so it comes after it.
  */
 export function mcpOAuthPlugins(resource: string, options: { unsignedClients?: boolean } = {}) {
   return [
     oauthImpersonationGuard(),
     oauthDefaultResource(resource),
+    oauthDefaultScope(),
     oauthTokenRequest(resource),
     oauthProvider(mcpOAuthProviderOptions(resource)),
     // Accepts a client_id that is the URL of the assistant's metadata

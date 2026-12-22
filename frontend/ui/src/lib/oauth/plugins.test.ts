@@ -33,6 +33,7 @@ describe("mcpOAuthPlugins", () => {
     expect(mcpOAuthPlugins(RESOURCE).map((plugin) => plugin.id)).toEqual([
       "oauth-impersonation-guard",
       "oauth-default-resource",
+      "oauth-default-scope",
       "oauth-token-request",
       "oauth-provider",
       "cimd",

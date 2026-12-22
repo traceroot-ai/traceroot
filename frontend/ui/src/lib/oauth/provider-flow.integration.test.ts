@@ -130,12 +130,12 @@ async function registerClient(): Promise<string> {
 }
 
 // Runs an authorization through the picker and returns the consent page it
-// lands on. A parameter given as "" is left out of the request.
+// lands on. A parameter given as undefined is left out of the request.
 async function toConsentPage(
   clientId: string,
   cookie: string,
   challenge: string,
-  extra: Record<string, string> = {},
+  extra: Record<string, string | undefined> = {},
 ) {
   const params = new URLSearchParams(
     Object.entries({
@@ -147,7 +147,7 @@ async function toConsentPage(
       code_challenge: challenge,
       code_challenge_method: "S256",
       ...extra,
-    }).filter(([, value]) => value !== ""),
+    }).filter((entry): entry is [string, string] => entry[1] !== undefined),
   );
   const first = await call(`/oauth2/authorize?${params}`, { cookie });
   const picker = new URL(first.headers.get("location") ?? "", baseURL);
@@ -169,7 +169,7 @@ async function authorize(
   clientId: string,
   cookie: string,
   challenge: string,
-  extra: Record<string, string> = {},
+  extra: Record<string, string | undefined> = {},
   consent: { scope?: string } = {},
 ) {
   const consentPage = await toConsentPage(clientId, cookie, challenge, extra);
@@ -192,7 +192,7 @@ async function token(form: Record<string, string>) {
 
 async function connect(
   extra: {
-    authorize?: Record<string, string>;
+    authorize?: Record<string, string | undefined>;
     consent?: { scope?: string };
     token?: Record<string, string>;
   } = {},
@@ -497,14 +497,55 @@ describe("the scopes a consent grants", () => {
     expect(page.searchParams.get("scope")).toBe(SCOPE);
   });
 
-  it("are offered as the registered ones when the request names none", async () => {
+  // The registration holds mcp:write, which the provider would offer to a request
+  // that names no scope; such a request is given read access instead, so the
+  // consent page has no "Allow changes" to show. The request names no resource
+  // either, so this also covers the two defaults together.
+  it.each([
+    ["names none", undefined],
+    ["is empty", ""],
+    ["is blank", " "],
+  ])("are read access when the request %s", async (_, scope) => {
     const cookie = await signUp();
     const clientId = await registerClient();
-    const page = await toConsentPage(clientId, cookie, pkce().challenge, { scope: "" });
-    const registered = tables.oauthClient.find((row) => row.clientId === clientId)?.scopes;
-    // Every scope the provider registers clients for, mcp:write included.
-    expect(page.searchParams.get("scope")).toBe((registered as string[]).join(" "));
-    expect(registered).toContain("mcp:write");
+    expect(tables.oauthClient.find((row) => row.clientId === clientId)?.scopes).toContain(
+      "mcp:write",
+    );
+    const page = await toConsentPage(clientId, cookie, pkce().challenge, { scope });
+    expect(page.searchParams.get("scope")).toBe(SCOPE);
+  });
+
+  it.each(["GET", "POST"])(
+    "are read access for an authorization sent by %s that names none",
+    async (method) => {
+      const cookie = await signUp();
+      const clientId = await registerClient();
+      const form = {
+        response_type: "code",
+        client_id: clientId,
+        redirect_uri: REDIRECT_URI,
+        state: "s1",
+        code_challenge: pkce().challenge,
+        code_challenge_method: "S256",
+      };
+      const response =
+        method === "GET"
+          ? await call(`/oauth2/authorize?${new URLSearchParams(form)}`, { cookie })
+          : await call("/oauth2/authorize", { cookie, form });
+      const picker = new URL(response.headers.get("location") ?? "", baseURL);
+      expect(picker.pathname).toBe("/oauth/select-project");
+      expect(picker.searchParams.get("scope")).toBe(SCOPE);
+    },
+  );
+
+  // An Allow that names no scope grants all the request asked for.
+  it("give a read-only token when the request names none", async () => {
+    const { clientId, exchanged } = await connect({ authorize: { scope: undefined } });
+    expect(exchanged.status).toBe(200);
+    expect(decodeJwt((exchanged.body as TokenResponse).access_token).scope).toBe(SCOPE);
+    expect(tables.oauthConsent.filter((row) => row.clientId === clientId)).toMatchObject([
+      { scopes: SCOPE.split(" ") },
+    ]);
   });
 
   it("are only those the consent names, in the stored consent and the token", async () => {
