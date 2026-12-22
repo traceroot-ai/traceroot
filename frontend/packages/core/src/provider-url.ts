@@ -145,6 +145,16 @@ export function withProviderNetworkPolicy<T>(operation: () => T): T {
   return providerScope.run(true, operation);
 }
 
+/**
+ * Remove trailing slashes in one backward pass. `/\/+$/` backtracks quadratically when a long
+ * run of slashes is followed by another character, and Base URLs can come from users.
+ */
+export function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === "/") end--;
+  return value.slice(0, end);
+}
+
 /** Use the guarded transport without changing the caller's redirect or response behavior. */
 export async function providerFetch(url: string, init: RequestInit): Promise<Response> {
   assertPublicProviderUrl(url);
