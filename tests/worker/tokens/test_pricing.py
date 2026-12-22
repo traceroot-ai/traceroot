@@ -2189,6 +2189,8 @@ class TestBedrockRegionalPremium:
             ("us.anthropic.claude-opus-5-6", 4.4e-6, 2.2e-5, 2.2e-7),
             ("au.anthropic.claude-opus-4-6-v1", 5.5e-6, 2.75e-5, 5.5e-7),
             ("apac.anthropic.claude-sonnet-5-5", 2.2e-6, 1.1e-5, 1.1e-7),
+            ("us.anthropic.claude-sonnet-5-6", 2.2e-6, 1.1e-5, 1.1e-7),
+            ("in.anthropic.claude-sonnet-5-6", 2.2e-6, 1.1e-5, 1.1e-7),
             ("us.openai.gpt-5.5", 5.5e-6, 3.3e-5, 5.5e-7),
             ("eu.anthropic.claude-fable-5-2", 8.8e-6, 4.4e-5, 2.2e-7),
             ("in.openai.gpt-5.6-terra", 2.2e-6, 1.32e-5, 2.2e-7),
@@ -2303,6 +2305,15 @@ CLAUDE_FAST_AND_DOT_CASES = [
     ("claude-sonnet-5.5", "claude-sonnet-5-5"),
     ("anthropic/claude-sonnet-5.5", "claude-sonnet-5-5"),
     ("apac.anthropic.claude-sonnet-5-5", "claude-sonnet-5-5"),
+    # Sonnet 5.6 — plain, [1m] variant, dotted and gateway ids, Bedrock global and regional profiles
+    ("claude-sonnet-5-6", "claude-sonnet-5-6"),
+    ("claude-sonnet-5-6[1m]", "claude-sonnet-5-6"),
+    ("claude-sonnet-5.6", "claude-sonnet-5-6"),
+    ("anthropic/claude-sonnet-5-6", "claude-sonnet-5-6"),
+    ("anthropic/claude-sonnet-5.6", "claude-sonnet-5-6"),
+    ("global.anthropic.claude-sonnet-5-6", "claude-sonnet-5-6"),
+    ("us.anthropic.claude-sonnet-5-6", "claude-sonnet-5-6"),
+    ("in.anthropic.claude-sonnet-5-6", "claude-sonnet-5-6"),
     # Fable 5.2 — OpenRouter's dotted slug and Bedrock's global profile
     ("anthropic/claude-fable-5.2", "claude-fable-5-2"),
     ("global.anthropic.claude-fable-5-2", "claude-fable-5-2"),
@@ -2457,6 +2468,44 @@ class TestClaudeOpus56Model:
         )
 
     @pytest.mark.parametrize("owner,model_id", CLAUDE_OPUS_5_6_NON_MATCHES)
+    def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
+# (pattern owner, id it must not absorb): neighbouring versions, a -fast suffix, and the
+# Bedrock ids listed at other rates (in-region, GovCloud) or sold only at the global tier (EU).
+CLAUDE_SONNET_5_6_NON_MATCHES = [
+    ("claude-sonnet-5-6", "claude-sonnet-5-5"),
+    ("claude-sonnet-5-6", "claude-sonnet-5-60"),
+    ("claude-sonnet-5-6", "claude-sonnet-5-6-fast"),
+    ("claude-sonnet-5-6", "anthropic.claude-sonnet-5-6"),
+    ("claude-sonnet-5-6", "us-gov.anthropic.claude-sonnet-5-6"),
+    ("claude-sonnet-5-6", "eu.anthropic.claude-sonnet-5-6"),
+]
+
+
+class TestClaudeSonnet56Model:
+    """Pins the row to Anthropic's published Sonnet 5.6 rates.
+
+    Source: https://platform.claude.com/docs/en/about-claude/pricing
+    """
+
+    def test_published_rates(self):
+        entry = next(e for e in _standard_price_entries() if e["modelName"] == "claude-sonnet-5-6")
+        assert entry["prices"] == pytest.approx(
+            {
+                "input": 2e-6,
+                "output": 1e-5,
+                "cacheRead": 1e-7,
+                "cacheWrite": 2.5e-6,
+                "cacheWrite1h": 4e-6,
+            }
+        )
+
+    @pytest.mark.parametrize("owner,model_id", CLAUDE_SONNET_5_6_NON_MATCHES)
     def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
         entry = next(e for e in real_cache if e["model_name"] == owner)
         assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
