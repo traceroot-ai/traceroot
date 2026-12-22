@@ -7,7 +7,11 @@ from unittest.mock import patch
 
 import pytest
 
-from worker.tokens.pricing import calculate_cost, get_model_price
+from worker.tokens.pricing import (
+    _REGIONAL_PREFIXES,
+    calculate_cost,
+    get_model_price,
+)
 
 MATCHED_MODEL_NAME = "__matched_model_name"
 
@@ -43,21 +47,32 @@ def _standard_price_entries() -> list[dict]:
     return json.loads(PRICES_JSON.read_text())
 
 
+def _cache_entry(entry: dict) -> dict:
+    long = entry.get("longContext") or {}
+    item = {
+        "model_name": entry["modelName"],
+        "match_pattern": entry["matchPattern"],
+        "regional_premium": entry.get("regionalPremium"),
+        "prices": {
+            **entry["prices"],
+            MATCHED_MODEL_NAME: entry["modelName"],
+        },
+    }
+    threshold = long.get("thresholdTokens")
+    if threshold is not None:
+        item["long_context"] = {
+            "threshold": threshold,
+            "prices": {
+                key: value for key, value in long.get("prices", {}).items() if value is not None
+            },
+        }
+    return item
+
+
 @pytest.fixture(scope="module")
 def real_cache() -> list[dict]:
     """Build a pricing cache from the production standard-model-prices.json."""
-    entries = _standard_price_entries()
-    return [
-        {
-            "model_name": entry["modelName"],
-            "match_pattern": entry["matchPattern"],
-            "prices": {
-                **entry["prices"],
-                MATCHED_MODEL_NAME: entry["modelName"],
-            },
-        }
-        for entry in entries
-    ]
+    return [_cache_entry(entry) for entry in _standard_price_entries()]
 
 
 CODEX_MODEL_PRICES = [
@@ -85,6 +100,7 @@ OPENAI_MODEL_CASES = [
     ("openai/gpt-5.6-sol", "gpt-5.6-sol"),
     ("azure/gpt-5.6-sol", "gpt-5.6-sol"),
     ("global.openai.gpt-5.6-sol", "gpt-5.6-sol"),
+    ("us.openai.gpt-5.6-sol", "gpt-5.6-sol"),
     ("gpt-5.6-sol-2026-07-09", "gpt-5.6-sol"),
     # gpt-5.6 is the provider-documented alias for gpt-5.6-sol.
     ("gpt-5.6", "gpt-5.6-sol"),
@@ -92,10 +108,13 @@ OPENAI_MODEL_CASES = [
     ("openai/gpt-5.6-terra", "gpt-5.6-terra"),
     ("azure/gpt-5.6-terra", "gpt-5.6-terra"),
     ("global.openai.gpt-5.6-terra", "gpt-5.6-terra"),
+    ("us.openai.gpt-5.6-terra", "gpt-5.6-terra"),
+    ("in.openai.gpt-5.6-terra", "gpt-5.6-terra"),
     ("gpt-6.1-terra", "gpt-6.1-terra"),
     ("openai/gpt-6.1-terra", "gpt-6.1-terra"),
     ("azure/gpt-6.1-terra", "gpt-6.1-terra"),
     ("global.openai.gpt-6.1-terra", "gpt-6.1-terra"),
+    ("us.openai.gpt-6.1-terra", "gpt-6.1-terra"),
     ("gpt-6-1-terra", "gpt-6.1-terra"),
     ("gpt-6.1-terra-2026-11-01", "gpt-6.1-terra"),
     ("gpt-6.1-terra-healthcare", "gpt-6.1-terra-healthcare"),
@@ -106,18 +125,23 @@ OPENAI_MODEL_CASES = [
     ("openai/gpt-5.6-luna", "gpt-5.6-luna"),
     ("azure/gpt-5.6-luna", "gpt-5.6-luna"),
     ("global.openai.gpt-5.6-luna", "gpt-5.6-luna"),
+    ("us.openai.gpt-5.6-luna", "gpt-5.6-luna"),
+    ("in.openai.gpt-5.6-luna", "gpt-5.6-luna"),
     ("gpt-5.6-cyber", "gpt-5.6-cyber"),
     ("openai/gpt-5.6-cyber", "gpt-5.6-cyber"),
     ("azure/gpt-5.6-cyber", "gpt-5.6-cyber"),
     ("global.openai.gpt-5.6-cyber", "gpt-5.6-cyber"),
+    ("us.openai.gpt-5.6-cyber", "gpt-5.6-cyber"),
     ("gpt-6-cyber", "gpt-6-cyber"),
     ("openai/gpt-6-cyber", "gpt-6-cyber"),
     ("azure/gpt-6-cyber", "gpt-6-cyber"),
     ("global.openai.gpt-6-cyber", "gpt-6-cyber"),
+    ("us.openai.gpt-6-cyber", "gpt-6-cyber"),
     ("gpt-6-astra", "gpt-6-astra"),
     ("openai/gpt-6-astra", "gpt-6-astra"),
     ("azure/gpt-6-astra", "gpt-6-astra"),
     ("global.openai.gpt-6-astra", "gpt-6-astra"),
+    ("us.openai.gpt-6-astra", "gpt-6-astra"),
     ("gpt-6-astra-2026-07-09", "gpt-6-astra"),
     ("gpt-6-rosalind", "gpt-6-rosalind"),
     ("openai/gpt-6-rosalind", "gpt-6-rosalind"),
@@ -138,12 +162,14 @@ OPENAI_MODEL_CASES = [
     ("openai/gpt-6.3-astra", "gpt-6.3-astra"),
     ("azure/gpt-6.3-astra", "gpt-6.3-astra"),
     ("global.openai.gpt-6.3-astra", "gpt-6.3-astra"),
+    ("us.openai.gpt-6.3-astra", "gpt-6.3-astra"),
     ("gpt-6-3-astra", "gpt-6.3-astra"),
     ("gpt-6.3-astra-2026-12-01", "gpt-6.3-astra"),
     ("gpt-6.2-astra", "gpt-6.2-astra"),
     ("openai/gpt-6.2-astra", "gpt-6.2-astra"),
     ("azure/gpt-6.2-astra", "gpt-6.2-astra"),
     ("global.openai.gpt-6.2-astra", "gpt-6.2-astra"),
+    ("us.openai.gpt-6.2-astra", "gpt-6.2-astra"),
     ("gpt-6-2-astra", "gpt-6.2-astra"),
     ("gpt-6.2-astra-2026-11-01", "gpt-6.2-astra"),
     ("gpt-6.2-astra-law", "gpt-6.2-astra-law"),
@@ -162,6 +188,7 @@ OPENAI_MODEL_CASES = [
     ("openai/gpt-6.1-sol", "gpt-6.1-sol"),
     ("azure/gpt-6.1-sol", "gpt-6.1-sol"),
     ("global.openai.gpt-6.1-sol", "gpt-6.1-sol"),
+    ("us.openai.gpt-6.1-sol", "gpt-6.1-sol"),
     ("gpt-6.1-sol-2026-09-29", "gpt-6.1-sol"),
     ("gpt-6.1-sol-healthcare", "gpt-6.1-sol-healthcare"),
     ("openai/gpt-6.1-sol-healthcare", "gpt-6.1-sol-healthcare"),
@@ -171,6 +198,7 @@ OPENAI_MODEL_CASES = [
     ("openai/gpt-6.2-sol", "gpt-6.2-sol"),
     ("azure/gpt-6.2-sol", "gpt-6.2-sol"),
     ("global.openai.gpt-6.2-sol", "gpt-6.2-sol"),
+    ("us.openai.gpt-6.2-sol", "gpt-6.2-sol"),
     ("gpt-6-2-sol", "gpt-6.2-sol"),
     ("gpt-6.2-sol-2026-11-01", "gpt-6.2-sol"),
     ("gpt-6.2-sol-healthcare", "gpt-6.2-sol-healthcare"),
@@ -181,16 +209,19 @@ OPENAI_MODEL_CASES = [
     ("openai/gpt-6-sol", "gpt-6-sol"),
     ("azure/gpt-6-sol", "gpt-6-sol"),
     ("global.openai.gpt-6-sol", "gpt-6-sol"),
+    ("us.openai.gpt-6-sol", "gpt-6-sol"),
     ("gpt-6-sol-2026-09-22", "gpt-6-sol"),
     ("gpt-6-luna", "gpt-6-luna"),
     ("openai/gpt-6-luna", "gpt-6-luna"),
     ("azure/gpt-6-luna", "gpt-6-luna"),
     ("global.openai.gpt-6-luna", "gpt-6-luna"),
+    ("us.openai.gpt-6-luna", "gpt-6-luna"),
     ("gpt-6-luna-2026-09-22", "gpt-6-luna"),
     ("gpt-6-luna-healthcare", "gpt-6-luna-healthcare"),
     ("openai/gpt-6-luna-healthcare", "gpt-6-luna-healthcare"),
     ("azure/gpt-6-luna-healthcare", "gpt-6-luna-healthcare"),
     ("gpt-5.5", "gpt-5.5"),
+    ("us.openai.gpt-5.5", "gpt-5.5"),
     ("openai/gpt-5.5", "gpt-5.5"),
     ("azure/gpt-5.5", "gpt-5.5"),
     ("gpt-5.5-2026-03-15", "gpt-5.5"),
@@ -201,6 +232,7 @@ OPENAI_MODEL_CASES = [
     ("azure/gpt-5.5-cyber-preview", "gpt-5.5-cyber-preview"),
     ("gpt-5-5-cyber-preview", "gpt-5.5-cyber-preview"),
     ("gpt-5.4", "gpt-5.4"),
+    ("us.openai.gpt-5.4", "gpt-5.4"),
     ("gpt-5-4", "gpt-5.4"),
     ("gpt-5-5", "gpt-5.5"),
     ("gpt-5.4-mini", "gpt-5.4-mini"),
@@ -390,6 +422,7 @@ XAI_MODEL_CASES = [
     ("xai/grok-4.6", "grok-4.6"),
     ("x-ai/grok-4.6", "grok-4.6"),
     ("global.xai.grok-4.6", "grok-4.6"),
+    ("us.xai.grok-4.6", "grok-4.6"),
     ("grok-4.6-20260601", "grok-4.6"),
     ("grok-4.6-latest", "grok-4.6"),
     ("grok-4.7", "grok-4.7"),
@@ -397,6 +430,7 @@ XAI_MODEL_CASES = [
     ("xai/grok-4.7", "grok-4.7"),
     ("x-ai/grok-4.7", "grok-4.7"),
     ("global.xai.grok-4.7", "grok-4.7"),
+    ("us.xai.grok-4.7", "grok-4.7"),
     ("grok-4.7-20260921", "grok-4.7"),
     ("grok-4.7-latest", "grok-4.7"),
 ]
@@ -1878,6 +1912,10 @@ CLAUDE_BEDROCK_VERTEX_CASES = [
     ("anthropic/claude-opus-5-5", "claude-opus-5-5"),
     ("anthropic.claude-opus-5-5", "claude-opus-5-5"),
     ("global.anthropic.claude-opus-5-5", "claude-opus-5-5"),
+    ("us.anthropic.claude-opus-5-5", "claude-opus-5-5"),
+    ("eu.anthropic.claude-opus-5-5", "claude-opus-5-5"),
+    ("jp.anthropic.claude-opus-5-5", "claude-opus-5-5"),
+    ("au.anthropic.claude-opus-5-5", "claude-opus-5-5"),
     # Opus 4.8 — plain, [1m] variant, Bedrock, Vertex
     ("claude-opus-4-8", "claude-opus-4-8"),
     ("claude-opus-4-8[1m]", "claude-opus-4-8"),
@@ -1924,6 +1962,12 @@ CLAUDE_BEDROCK_VERTEX_CASES = [
     ("anthropic/claude-sonnet-5-5", "claude-sonnet-5-5"),
     ("anthropic.claude-sonnet-5-5", "claude-sonnet-5-5"),
     ("global.anthropic.claude-sonnet-5-5", "claude-sonnet-5-5"),
+    ("ca.anthropic.claude-sonnet-5-5", "claude-sonnet-5-5"),
+    ("us.anthropic.claude-sonnet-5-5", "claude-sonnet-5-5"),
+    ("eu.anthropic.claude-sonnet-5-5", "claude-sonnet-5-5"),
+    ("jp.anthropic.claude-sonnet-5-5", "claude-sonnet-5-5"),
+    ("au.anthropic.claude-sonnet-5-5", "claude-sonnet-5-5"),
+    ("ca.anthropic.claude-haiku-5-5", "claude-haiku-5-5"),
     # Sonnet 4.6 — [1m] variant (Claude Code's 1M-context model id)
     ("claude-sonnet-4-6[1m]", "claude-sonnet-4-6"),
     ("anthropic/claude-sonnet-4-6[1m]", "claude-sonnet-4-6"),
@@ -1977,7 +2021,15 @@ class TestClaudeBedrockAndVertexIds:
             (prefix + e["modelName"], e["modelName"])
             for e in _standard_price_entries()
             for prefix in (
-                ["", "anthropic/", "anthropic.", "global.anthropic."]
+                [
+                    "",
+                    "anthropic/",
+                    "anthropic.",
+                    "global.anthropic.",
+                    "apac.anthropic.",
+                    "eu.anthropic.",
+                    "us.anthropic.",
+                ]
                 if e["provider"] == "anthropic"
                 else [""]
             )
@@ -2025,12 +2077,11 @@ class TestClaudeBedrockAndVertexIds:
             assert get_model_price("totally-not-a-real-model-2099") is None
 
 
-# (pattern owner, id it must not absorb): neighbouring Mythos IDs and the Bedrock regional forms stay unmatched.
+# (pattern owner, id it must not absorb): neighbouring Mythos IDs and the Bedrock mantle form stay unmatched.
 CLAUDE_MYTHOS_5_NON_MATCHES = [
     ("claude-mythos-5", "claude-mythos-5-1"),
     ("claude-mythos-5", "claude-mythos-5-2"),
     ("claude-mythos-5", "claude-mythos-preview"),
-    ("claude-mythos-5", "us.anthropic.claude-mythos-5"),
     ("claude-mythos-5", "bedrock_mantle/anthropic.claude-mythos-5"),
 ]
 
@@ -2043,12 +2094,154 @@ class TestClaudeMythos5Ids:
             f"the {owner} pattern must not absorb {model_id}"
         )
 
-    @pytest.mark.parametrize(
-        "model_id", ["us.anthropic.claude-mythos-5", "bedrock_mantle/anthropic.claude-mythos-5"]
-    )
-    def test_bedrock_regional_ids_stay_unpriced(self, real_cache, model_id):
+    @pytest.mark.parametrize("model_id", ["bedrock_mantle/anthropic.claude-mythos-5"])
+    def test_bedrock_mantle_ids_stay_unpriced(self, real_cache, model_id):
         with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
             assert get_model_price(model_id) is None
+
+
+# Regional Bedrock profiles (us/eu/apac/jp/au/in) for Claude 4.5 and later are
+# billed at 1.1x the global endpoint. global. and a bare id stay on the card.
+# India is the same kind of profile as Japan and Australia.
+_RATE_KEYS = ("input", "output", "cacheRead", "cacheWrite", "cacheWrite1h")
+# Claude rows that take Bedrock regional ids but bill the global rate. Every
+# other row that takes them is Claude 4.5 or later and must carry the premium.
+_BASE_RATE_MODELS = frozenset(
+    {
+        "claude-3-haiku",
+        "claude-3-sonnet",
+        "claude-3-opus",
+        "claude-3-5-haiku",
+        "claude-3-5-sonnet",
+        "claude-sonnet-4",
+        "claude-opus-4-1",
+    }
+)
+
+
+class TestBedrockRegionalPremium:
+    @pytest.mark.parametrize(
+        "model_id,expected_name",
+        [
+            ("us.anthropic.claude-sonnet-4-6", "claude-sonnet-4-6"),
+            ("us.anthropic.claude-sonnet-4-5-20250929-v1:0", "claude-sonnet-4-5"),
+        ],
+    )
+    def test_later_sonnet_resolves_to_its_own_row_in_name_order(
+        self, real_cache, model_id, expected_name
+    ):
+        # The worker loads rows ORDER BY model_name. claude-sonnet-4 sorts before
+        # 4.5 and 4.6, so a pattern wide enough to match those ids would put
+        # the premium on the wrong card.
+        ordered = sorted(real_cache, key=lambda entry: entry["model_name"])
+        with patch("worker.tokens.pricing._load_cache", lambda: ordered):
+            price = get_model_price(model_id)
+        assert price is not None
+        assert price[MATCHED_MODEL_NAME] == expected_name
+
+    @pytest.mark.parametrize("prefix", _REGIONAL_PREFIXES)
+    def test_regional_profile_is_ten_percent_over_global(self, real_cache, prefix):
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            base = get_model_price("global.anthropic.claude-haiku-5-5")
+            regional = get_model_price(f"{prefix}.anthropic.claude-haiku-5-5")
+        assert base is not None and regional is not None
+        for key in _RATE_KEYS:
+            assert regional[key] == pytest.approx(base[key] * 1.1), key
+
+    def test_global_bare_and_sonnet_4_stay_on_the_card(self, real_cache):
+        sonnet46 = next(e for e in real_cache if e["model_name"] == "claude-sonnet-4-6")
+        sonnet4 = next(e for e in real_cache if e["model_name"] == "claude-sonnet-4")
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            global_price = get_model_price("global.anthropic.claude-sonnet-4-6")
+            bare = get_model_price("claude-sonnet-4-6")
+            old = get_model_price("us.anthropic.claude-sonnet-4-20250514-v1:0")
+        assert global_price["input"] == sonnet46["prices"]["input"]
+        assert bare["input"] == sonnet46["prices"]["input"]
+        assert old["input"] == sonnet4["prices"]["input"]
+
+    def test_us_sonnet_4_6_input_is_the_published_regional_rate(self, real_cache):
+        # $3/MTok global input, plus the 10% regional premium: $3.30/MTok.
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            price = get_model_price("us.anthropic.claude-sonnet-4-6")
+        assert price is not None
+        assert price["input"] == pytest.approx(3.3e-6)
+
+    @pytest.mark.parametrize(
+        "model_id,rates",
+        [
+            ("ca.anthropic.claude-sonnet-5-5", (2.2e-6, 1.1e-5, 1.1e-7, 2.75e-6, 4.4e-6)),
+            ("ca.anthropic.claude-haiku-5-5", (1.1e-7, 5.5e-7, 1.1e-8, 1.375e-7, 2.2e-7)),
+        ],
+    )
+    def test_canada_profiles_bill_the_published_rates(self, real_cache, model_id, rates):
+        # AWS's on-demand price list for ca-central-1, standard tier.
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            price = get_model_price(model_id)
+        assert price is not None
+        keys = ("input", "output", "cacheRead", "cacheWrite", "cacheWrite1h")
+        assert tuple(price[key] for key in keys) == pytest.approx(rates)
+
+    @pytest.mark.parametrize(
+        "model_id,input_rate,output_rate,cache_read_rate",
+        [
+            ("us.anthropic.claude-opus-5-5", 4.4e-6, 2.2e-5, 2.2e-7),
+            ("apac.anthropic.claude-opus-5-5", 4.4e-6, 2.2e-5, 2.2e-7),
+            ("us.anthropic.claude-opus-5-6", 4.4e-6, 2.2e-5, 2.2e-7),
+            ("au.anthropic.claude-opus-4-6-v1", 5.5e-6, 2.75e-5, 5.5e-7),
+            ("apac.anthropic.claude-sonnet-5-5", 2.2e-6, 1.1e-5, 1.1e-7),
+            ("us.anthropic.claude-sonnet-5-6", 2.2e-6, 1.1e-5, 1.1e-7),
+            ("in.anthropic.claude-sonnet-5-6", 2.2e-6, 1.1e-5, 1.1e-7),
+            ("us.openai.gpt-5.5", 5.5e-6, 3.3e-5, 5.5e-7),
+            ("eu.anthropic.claude-fable-5-2", 8.8e-6, 4.4e-5, 2.2e-7),
+            ("in.openai.gpt-5.6-terra", 2.2e-6, 1.32e-5, 2.2e-7),
+            ("eu.anthropic.claude-mythos-5-2", 8.8e-6, 4.4e-5, 2.2e-7),
+            ("us.openai.gpt-6-sol", 2.2e-6, 1.1e-5, 2.2e-7),
+            ("us.anthropic.claude-mythos-5", 1.1e-5, 5.5e-5, 1.1e-6),
+            ("us.xai.grok-4.7", 2.2e-6, 6.6e-6, 5.5e-7),
+        ],
+    )
+    def test_regional_profiles_bill_the_published_rates(
+        self, real_cache, model_id, input_rate, output_rate, cache_read_rate
+    ):
+        # AWS's on-demand price list, regional standard tier.
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            price = get_model_price(model_id)
+        assert price is not None
+        assert price["input"] == pytest.approx(input_rate)
+        assert price["output"] == pytest.approx(output_rate)
+        assert price["cacheRead"] == pytest.approx(cache_read_rate)
+
+    def test_a_cleared_premium_of_zero_stays_on_the_card(self):
+        from worker.tokens.pricing import _rates_for
+
+        card = {"input": 3e-6, "output": 1.5e-5}
+        priced = _rates_for(
+            {"prices": card, "regional_premium": 0},
+            "us.anthropic.claude-sonnet-4-6",
+        )
+        assert priced["input"] == card["input"]
+
+    def test_catalogue_region_prefixes_match_the_premium_constant(self):
+        # A prefix in a pattern that the constant does not list is billed at
+        # the global rate and nothing fails. global. is in the patterns and
+        # must stay off the premium.
+        allowed = set(_REGIONAL_PREFIXES) | {"global"}
+        seen = set()
+        group = re.compile(r"\(((?:[a-z]+\\\.\|)+[a-z]+\\\.)\)")
+        for entry in _standard_price_entries():
+            for match in group.finditer(entry["matchPattern"]):
+                for part in match.group(1).split("|"):
+                    prefix = part.replace("\\.", "")
+                    assert prefix in allowed, (entry["modelName"], prefix)
+                    if prefix != "global":
+                        seen.add(prefix)
+        assert seen == set(_REGIONAL_PREFIXES)
+
+    def test_every_later_regional_claude_row_carries_the_premium(self):
+        for entry in _standard_price_entries():
+            if re.search(r"\bus\\\.", entry["matchPattern"]):
+                expected = None if entry["modelName"] in _BASE_RATE_MODELS else 1.1
+                assert entry.get("regionalPremium") == expected, entry["modelName"]
 
 
 # ---------------------------------------------------------------------------
@@ -2063,6 +2256,7 @@ CLAUDE_FAST_AND_DOT_CASES = [
     ("claude-mythos-5", "claude-mythos-5"),
     ("claude-mythos-5[1m]", "claude-mythos-5"),
     ("anthropic/claude-mythos-5", "claude-mythos-5"),
+    ("us.anthropic.claude-mythos-5", "claude-mythos-5"),
     # Fast mode — gateway slug, bare dot form, dashed canonical form
     ("anthropic/claude-opus-5-fast", "claude-opus-5-fast"),
     ("claude-opus-5-fast", "claude-opus-5-fast"),
@@ -2073,6 +2267,7 @@ CLAUDE_FAST_AND_DOT_CASES = [
     ("claude-mythos-5-1[1m]", "claude-mythos-5-1"),
     ("anthropic/claude-mythos-5-1", "claude-mythos-5-1"),
     ("global.anthropic.claude-mythos-5-1", "claude-mythos-5-1"),
+    ("us.anthropic.claude-mythos-5-1", "claude-mythos-5-1"),
     ("anthropic/claude-opus-4.8-fast", "claude-opus-4-8-fast"),
     ("claude-opus-4.8-fast", "claude-opus-4-8-fast"),
     ("claude-opus-4-8-fast", "claude-opus-4-8-fast"),
@@ -2083,9 +2278,13 @@ CLAUDE_FAST_AND_DOT_CASES = [
     # Fable 5.1 — OpenRouter's dotted slug and Bedrock's global profile
     ("anthropic/claude-fable-5.1", "claude-fable-5-1"),
     ("global.anthropic.claude-fable-5-1", "claude-fable-5-1"),
+    ("us.anthropic.claude-fable-5-1", "claude-fable-5-1"),
     ("claude-opus-4.7", "claude-opus-4-7"),
     ("claude-opus-4.6", "claude-opus-4-6"),
     ("global.anthropic.claude-opus-4-6-v1", "claude-opus-4-6"),
+    ("us.anthropic.claude-opus-4-6-v1", "claude-opus-4-6"),
+    ("eu.anthropic.claude-opus-4-6-v1", "claude-opus-4-6"),
+    ("au.anthropic.claude-opus-4-6-v1", "claude-opus-4-6"),
     ("claude-opus-4.5", "claude-opus-4-5"),
     ("anthropic/claude-sonnet-4.6", "claude-sonnet-4-6"),
     ("claude-sonnet-4.6[1m]", "claude-sonnet-4-6"),
@@ -2094,16 +2293,39 @@ CLAUDE_FAST_AND_DOT_CASES = [
     # OpenRouter 5.5 ids use a dotted version; these must hit only the 5.5 row
     ("claude-opus-5.5", "claude-opus-5-5"),
     ("anthropic/claude-opus-5.5", "claude-opus-5-5"),
+    ("apac.anthropic.claude-opus-5-5", "claude-opus-5-5"),
+    # Opus 5.6 — plain, [1m] variant, dotted and gateway ids, Bedrock global and regional profiles
+    ("claude-opus-5-6", "claude-opus-5-6"),
+    ("claude-opus-5-6[1m]", "claude-opus-5-6"),
+    ("claude-opus-5.6", "claude-opus-5-6"),
+    ("anthropic/claude-opus-5-6", "claude-opus-5-6"),
+    ("anthropic/claude-opus-5.6", "claude-opus-5-6"),
+    ("global.anthropic.claude-opus-5-6", "claude-opus-5-6"),
+    ("us.anthropic.claude-opus-5-6", "claude-opus-5-6"),
     ("claude-sonnet-5.5", "claude-sonnet-5-5"),
     ("anthropic/claude-sonnet-5.5", "claude-sonnet-5-5"),
+    ("apac.anthropic.claude-sonnet-5-5", "claude-sonnet-5-5"),
+    # Sonnet 5.6 — plain, [1m] variant, dotted and gateway ids, Bedrock global and regional profiles
+    ("claude-sonnet-5-6", "claude-sonnet-5-6"),
+    ("claude-sonnet-5-6[1m]", "claude-sonnet-5-6"),
+    ("claude-sonnet-5.6", "claude-sonnet-5-6"),
+    ("anthropic/claude-sonnet-5-6", "claude-sonnet-5-6"),
+    ("anthropic/claude-sonnet-5.6", "claude-sonnet-5-6"),
+    ("global.anthropic.claude-sonnet-5-6", "claude-sonnet-5-6"),
+    ("us.anthropic.claude-sonnet-5-6", "claude-sonnet-5-6"),
+    ("in.anthropic.claude-sonnet-5-6", "claude-sonnet-5-6"),
     # Fable 5.2 — OpenRouter's dotted slug and Bedrock's global profile
     ("anthropic/claude-fable-5.2", "claude-fable-5-2"),
     ("global.anthropic.claude-fable-5-2", "claude-fable-5-2"),
+    ("us.anthropic.claude-fable-5-2", "claude-fable-5-2"),
+    ("eu.anthropic.claude-fable-5-2", "claude-fable-5-2"),
     # Mythos 5.2 — bare, gateway slug and Bedrock global ids
     ("claude-mythos-5-2", "claude-mythos-5-2"),
     ("claude-mythos-5-2[1m]", "claude-mythos-5-2"),
     ("anthropic/claude-mythos-5-2", "claude-mythos-5-2"),
     ("global.anthropic.claude-mythos-5-2", "claude-mythos-5-2"),
+    ("us.anthropic.claude-mythos-5-2", "claude-mythos-5-2"),
+    ("eu.anthropic.claude-mythos-5-2", "claude-mythos-5-2"),
     # Fast mode on Opus 4.7 — separately priced at 6x standard (not 4.8's 2x)
     ("anthropic/claude-opus-4.7-fast", "claude-opus-4-7-fast"),
     ("claude-opus-4-7-fast", "claude-opus-4-7-fast"),
@@ -2196,15 +2418,11 @@ class TestClaudeFastAndDotNotationIds:
         assert all(e["model_name"] != "claude-opus-4-6-fast" for e in real_cache)
 
 
-# (pattern owner, id it must not absorb): Bedrock bills the regional and GovCloud
-# profiles of the 5.5 models above the global rate, and OpenRouter's :batch at half.
+# (pattern owner, id it must not absorb): Bedrock bills the GovCloud profiles of the
+# 5.5 models above the regional rate, and OpenRouter's :batch at half.
 CLAUDE_5_5_NON_MATCHES = [
-    ("claude-opus-5-5", "us.anthropic.claude-opus-5-5"),
-    ("claude-opus-5-5", "eu.anthropic.claude-opus-5-5"),
     ("claude-opus-5-5", "us-gov.anthropic.claude-opus-5-5"),
     ("claude-opus-5-5", "anthropic/claude-opus-5.5:batch"),
-    ("claude-sonnet-5-5", "us.anthropic.claude-sonnet-5-5"),
-    ("claude-sonnet-5-5", "eu.anthropic.claude-sonnet-5-5"),
     ("claude-sonnet-5-5", "us-gov.anthropic.claude-sonnet-5-5"),
     ("claude-sonnet-5-5", "anthropic/claude-sonnet-5.5:batch"),
 ]
@@ -2219,13 +2437,88 @@ class TestClaude55Ids:
         )
 
 
+# (pattern owner, id it must not absorb): neighbouring versions, fast mode (2x), and the
+# Bedrock ids listed at other rates (in-region, GovCloud) or sold only at the global tier (EU).
+CLAUDE_OPUS_5_6_NON_MATCHES = [
+    ("claude-opus-5-6", "claude-opus-5-5"),
+    ("claude-opus-5-6", "claude-opus-5-60"),
+    ("claude-opus-5-6", "claude-opus-5-6-fast"),
+    ("claude-opus-5-6", "anthropic.claude-opus-5-6"),
+    ("claude-opus-5-6", "us-gov.anthropic.claude-opus-5-6"),
+    ("claude-opus-5-6", "eu.anthropic.claude-opus-5-6"),
+]
+
+
+class TestClaudeOpus56Model:
+    """Pins the row to Anthropic's published Opus 5.6 rates.
+
+    Source: https://platform.claude.com/docs/en/about-claude/pricing
+    """
+
+    def test_published_rates(self):
+        entry = next(e for e in _standard_price_entries() if e["modelName"] == "claude-opus-5-6")
+        assert entry["prices"] == pytest.approx(
+            {
+                "input": 4e-6,
+                "output": 2e-5,
+                "cacheRead": 2e-7,
+                "cacheWrite": 5e-6,
+                "cacheWrite1h": 8e-6,
+            }
+        )
+
+    @pytest.mark.parametrize("owner,model_id", CLAUDE_OPUS_5_6_NON_MATCHES)
+    def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
+# (pattern owner, id it must not absorb): neighbouring versions, a -fast suffix, and the
+# Bedrock ids listed at other rates (in-region, GovCloud) or sold only at the global tier (EU).
+CLAUDE_SONNET_5_6_NON_MATCHES = [
+    ("claude-sonnet-5-6", "claude-sonnet-5-5"),
+    ("claude-sonnet-5-6", "claude-sonnet-5-60"),
+    ("claude-sonnet-5-6", "claude-sonnet-5-6-fast"),
+    ("claude-sonnet-5-6", "anthropic.claude-sonnet-5-6"),
+    ("claude-sonnet-5-6", "us-gov.anthropic.claude-sonnet-5-6"),
+    ("claude-sonnet-5-6", "eu.anthropic.claude-sonnet-5-6"),
+]
+
+
+class TestClaudeSonnet56Model:
+    """Pins the row to Anthropic's published Sonnet 5.6 rates.
+
+    Source: https://platform.claude.com/docs/en/about-claude/pricing
+    """
+
+    def test_published_rates(self):
+        entry = next(e for e in _standard_price_entries() if e["modelName"] == "claude-sonnet-5-6")
+        assert entry["prices"] == pytest.approx(
+            {
+                "input": 2e-6,
+                "output": 1e-5,
+                "cacheRead": 1e-7,
+                "cacheWrite": 2.5e-6,
+                "cacheWrite1h": 4e-6,
+            }
+        )
+
+    @pytest.mark.parametrize("owner,model_id", CLAUDE_SONNET_5_6_NON_MATCHES)
+    def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
 # (pattern owner, id it must not absorb): the next Mythos version, and the Bedrock
-# regional profiles AWS bills 10% over the global rate.
+# in-region ID AWS bills 10% over the global rate.
 CLAUDE_MYTHOS_5_1_NON_MATCHES = [
     ("claude-mythos-5-1", "claude-mythos-5"),
     ("claude-mythos-5-1", "claude-mythos-5-2"),
     ("claude-mythos-5-1", "claude-mythos-5-1-fast"),
-    ("claude-mythos-5-1", "us.anthropic.claude-mythos-5-1"),
     ("claude-mythos-5-1", "anthropic.claude-mythos-5-1"),
 ]
 
@@ -2586,3 +2879,180 @@ def test_the_price_check_picks_the_row_the_worker_prices_with(real_cache):
 
     assert script == worker
     assert sum(name is not None for name in worker.values()) > len(ids) // 2
+
+
+def _priced(model: str, **counts: int) -> float:
+    from worker.tokens.buckets import TokenBuckets
+    from worker.tokens.pricing import cost_from_buckets
+
+    cost = cost_from_buckets(get_model_price(model), TokenBuckets(**counts))
+    assert cost is not None
+    return cost
+
+
+class TestLongContextTiers:
+    """Over the prompt threshold the whole request uses the long card.
+
+    The prompt is uncached input plus cache read plus cache write. The boundary
+    itself stays on the short card; one token past it switches.
+    """
+
+    def test_haiku_5_5_over_100k_is_the_published_long_rate(self, real_cache):
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            assert _priced(
+                "claude-haiku-5-5", input_uncached=150_000, output=2_000
+            ) == pytest.approx(0.08)
+
+    def test_haiku_5_5_boundary(self, real_cache):
+        short = 0.0000001
+        long = 0.0000005
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            assert _priced("claude-haiku-5-5", input_uncached=100_000) == pytest.approx(
+                100_000 * short
+            )
+            assert _priced("claude-haiku-5-5", input_uncached=100_001) == pytest.approx(
+                100_001 * long
+            )
+
+    def test_a_regional_haiku_long_prompt_keeps_the_premium(self, real_cache):
+        long = 0.0000005
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            assert _priced(
+                "us.anthropic.claude-haiku-5-5", input_uncached=150_000
+            ) == pytest.approx(150_000 * long * 1.1)
+            assert _priced(
+                "global.anthropic.claude-haiku-5-5", input_uncached=150_000
+            ) == pytest.approx(150_000 * long)
+
+    def test_gpt_5_6_sol_over_272k_is_double_input_and_one_and_a_half_output(self, real_cache):
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            # $10/MTok input and $45/MTok output: 2x and 1.5x the $5/$30 card.
+            assert _priced("gpt-5.6-sol", input_uncached=300_000, output=10_000) == pytest.approx(
+                3.45
+            )
+            assert _priced(
+                "gpt-5.6-sol", input_uncached=300_000, cache_read=1_000, cache_write=1_000
+            ) == pytest.approx(300_000 * 0.00001 + 1_000 * 0.000001 + 1_000 * 0.0000125)
+
+    @pytest.mark.parametrize(
+        "model",
+        ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"],
+    )
+    def test_gpt_5_6_family_boundary(self, real_cache, model):
+        card = next(e for e in real_cache if e["model_name"] == model)["prices"]
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            assert _priced(model, input_uncached=272_000) == pytest.approx(272_000 * card["input"])
+            assert _priced(model, input_uncached=272_001) == pytest.approx(
+                272_001 * card["input"] * 2
+            )
+
+    def test_gpt_5_6_cyber_has_no_long_card(self, real_cache):
+        # OpenAI publishes no long-context rate and caps input at 272K tokens.
+        entry = next(e for e in _standard_price_entries() if e["modelName"] == "gpt-5.6-cyber")
+        assert "longContext" not in entry
+        card = next(e for e in real_cache if e["model_name"] == "gpt-5.6-cyber")["prices"]
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            assert _priced("gpt-5.6-cyber", input_uncached=272_001) == pytest.approx(
+                272_001 * card["input"]
+            )
+
+    def test_prompt_counts_cache_tokens_toward_the_threshold(self, real_cache):
+        # 90k uncached + 10k cache read is the boundary. One more cache read crosses it.
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            at = _priced("claude-haiku-5-5", input_uncached=90_000, cache_read=10_000)
+            over = _priced("claude-haiku-5-5", input_uncached=90_000, cache_read=10_001)
+        assert at == pytest.approx(90_000 * 0.0000001 + 10_000 * 0.00000001)
+        assert over == pytest.approx(90_000 * 0.0000005 + 10_001 * 0.00000005)
+
+    def test_cache_write_crosses_the_threshold(self, real_cache):
+        # 90k uncached + 10k cache write is the boundary. One more write crosses it,
+        # and the write tokens themselves move onto the long card.
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            at = _priced("claude-haiku-5-5", input_uncached=90_000, cache_write=10_000)
+            over = _priced("claude-haiku-5-5", input_uncached=90_000, cache_write=10_001)
+        assert at == pytest.approx(90_000 * 0.0000001 + 10_000 * 0.000000125)
+        assert over == pytest.approx(90_000 * 0.0000005 + 10_001 * 0.000000625)
+
+    def test_load_cache_nests_long_rows_and_keeps_a_zero_rate(self, monkeypatch):
+        from decimal import Decimal
+
+        rows = [
+            (
+                "claude-haiku-5-5",
+                "(?i)^claude-haiku-5-5$",
+                Decimal("1.1"),
+                100_000,
+                "input",
+                Decimal("0.0000001"),
+            ),
+            (
+                "claude-haiku-5-5",
+                "(?i)^claude-haiku-5-5$",
+                Decimal("1.1"),
+                100_000,
+                "input_long",
+                Decimal("0"),
+            ),
+            ("claude-haiku-4-5", "(?i)^claude-haiku-4-5$", None, None, "output", 0.000005),
+        ]
+
+        class _Cursor:
+            def execute(self, *_args, **_kwargs):
+                return None
+
+            def fetchall(self):
+                return rows
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+        class _Conn:
+            def cursor(self):
+                return _Cursor()
+
+            def close(self):
+                return None
+
+        monkeypatch.setattr("worker.tokens.pricing.psycopg2.connect", lambda _url: _Conn())
+        monkeypatch.setattr("worker.tokens.pricing._cache", None)
+        from worker.tokens import pricing
+
+        try:
+            loaded = pricing._load_cache()
+        finally:
+            pricing._cache = None
+        haiku = next(entry for entry in loaded if entry["model_name"] == "claude-haiku-5-5")
+        older = next(entry for entry in loaded if entry["model_name"] == "claude-haiku-4-5")
+        assert haiku["prices"]["input"] == pytest.approx(0.0000001)
+        assert haiku["long_context"] == {"threshold": 100_000, "prices": {"input": 0.0}}
+        assert "input_long" not in haiku["prices"]
+        assert "long_context" not in older
+        assert older["prices"]["output"] == pytest.approx(0.000005)
+
+    def test_a_zero_long_rate_is_used_and_a_zero_threshold_is_real(self):
+        from worker.tokens.buckets import TokenBuckets
+        from worker.tokens.pricing import cost_from_buckets
+
+        prices = {
+            "input": 1e-6,
+            "output": 0,
+            "long": {"threshold": 0, "prices": {"input": 0}},
+        }
+        buckets = TokenBuckets(
+            input_uncached=11,
+            output=0,
+            cache_read=0,
+            cache_write=0,
+            cache_write_1h=0,
+        )
+        assert cost_from_buckets(prices, buckets) == pytest.approx(0)
+
+    def test_a_model_without_a_tier_ignores_length(self, real_cache):
+        card = next(e for e in real_cache if e["model_name"] == "claude-haiku-4-5")["prices"]
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            assert _priced(
+                "claude-haiku-4-5", input_uncached=200_000, output=1_000
+            ) == pytest.approx(200_000 * card["input"] + 1_000 * card["output"])
