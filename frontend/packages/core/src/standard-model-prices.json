@@ -1499,6 +1499,14 @@
     "modelName": "gemini-3.1-pro-preview",
     "matchPattern": "(?i)^(google\\/|models\\/)?gemini-3\\.1-pro-preview(-customtools)?(-[\\d-]+)?$",
     "provider": "google",
+    "longContext": {
+      "thresholdTokens": 200000,
+      "prices": {
+        "input": 0.000004,
+        "output": 0.000018,
+        "cacheRead": 0.0000004
+      }
+    },
     "prices": {
       "input": 0.000002,
       "output": 0.000012,
@@ -2017,6 +2025,14 @@
     "modelName": "grok-4.3",
     "matchPattern": "(?i)^(xai\\/|x-ai\\/)?grok-4[.-]3(-latest)?$",
     "provider": "xai",
+    "longContext": {
+      "thresholdTokens": 199999,
+      "prices": {
+        "input": 0.0000025,
+        "output": 0.000005,
+        "cacheRead": 0.0000004
+      }
+    },
     "prices": {
       "input": 0.00000125,
       "output": 0.0000025,
@@ -2029,6 +2045,14 @@
     "modelName": "grok-4.5",
     "matchPattern": "(?i)^(xai\\/|x-ai\\/)?grok-4[.-]5(-latest)?$",
     "provider": "xai",
+    "longContext": {
+      "thresholdTokens": 199999,
+      "prices": {
+        "input": 0.000004,
+        "output": 0.000012,
+        "cacheRead": 0.0000006
+      }
+    },
     "prices": {
       "input": 0.000002,
       "output": 0.000006,
@@ -2042,6 +2066,14 @@
     "matchPattern": "(?i)^(xai\\/|x-ai\\/)?grok-4[.-]6(-[\\d-]+|-latest)?$",
     "provider": "xai",
     "regionalPremium": 1.1,
+    "longContext": {
+      "thresholdTokens": 199999,
+      "prices": {
+        "input": 0.000004,
+        "output": 0.000012,
+        "cacheRead": 0.000001
+      }
+    },
     "prices": {
       "input": 0.000002,
       "output": 0.000006,
@@ -2068,6 +2100,14 @@
     "matchPattern": "(?i)^(xai\\/|x-ai\\/)?grok-4[.-]7(-[\\d-]+|-latest)?$",
     "provider": "xai",
     "regionalPremium": 1.1,
+    "longContext": {
+      "thresholdTokens": 199999,
+      "prices": {
+        "input": 0.000004,
+        "output": 0.000012,
+        "cacheRead": 0.000001
+      }
+    },
     "prices": {
       "input": 0.000002,
       "output": 0.000006,
@@ -2118,6 +2158,14 @@
     "modelName": "grok-4.20",
     "matchPattern": "(?i)^((xai\\/)?grok-4[.-]20(-[a-z0-9-]+)?|x-ai\\/grok-4\\.20)$",
     "provider": "xai",
+    "longContext": {
+      "thresholdTokens": 199999,
+      "prices": {
+        "input": 0.0000025,
+        "output": 0.000005,
+        "cacheRead": 0.0000004
+      }
+    },
     "prices": {
       "input": 0.00000125,
       "output": 0.0000025,

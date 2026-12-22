@@ -8,7 +8,8 @@ interface StandardModelEntry {
   provider: string;
   // Set on Claude 4.5+ cards. Applied to regional Bedrock ids, not to global.
   regionalPremium?: number;
-  // Present when a prompt over thresholdTokens is billed on a second rate card.
+  // Present when a prompt over thresholdTokens is billed on a second rate card. A
+  // provider that bills it from a size itself ("reaches 200K") sets one below it.
   longContext?: {
     thresholdTokens: number;
     prices: {
