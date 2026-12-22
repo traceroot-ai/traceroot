@@ -176,3 +176,24 @@ it.each([
     for (const value of [label, copy, url, UNSUB, "Run now"]) expect(part).toContain(value);
   }
 });
+
+it("links to the completed First look before offering a personal Loop", () => {
+  const url = "https://example.test/projects/p/loops/l?run=r";
+  const setupUrl = "https://example.test/projects/p/loops/new?from=next-steps";
+  const email = renderFollowUp({
+    campaign: "first_loop",
+    firstName: "Kai",
+    links: { ...LINKS, loop: { kind: "first_look", url, setupUrl } },
+    unsubscribeUrl: UNSUB,
+  });
+  expect(email.subject).toBe("Your First look results are ready");
+  expect(email.header.line1).toBe("FIRST LOOK");
+  for (const part of [email.html, email.text]) {
+    for (const value of ["View First look results", "Set up your own Loop", url, setupUrl, UNSUB])
+      expect(part).toContain(value);
+    expect(part.indexOf(url)).toBeLessThan(part.indexOf(setupUrl));
+    expect(part).not.toMatch(/Run now|Set up your first loop/i);
+  }
+  expect(email.html).toContain(`href="${url}"`);
+  expect(email.html).toContain(`href="${setupUrl}"`);
+});

@@ -120,6 +120,9 @@ export const emailHeaderLines = {
       ? { line1: "HELLO", line2: "EXPLORE THE DEMO PROJECT" }
       : { line1: "HELLO", line2: "SEND YOUR FIRST TRACE" };
   },
+  firstLookResults(): EmailHeader {
+    return { line1: "FIRST LOOK", line2: "YOUR RESULTS ARE READY" };
+  },
   followUp(
     campaign: "setup_help" | "last_note" | "connect_slack_github" | "first_eval" | "first_loop",
   ): EmailHeader {
