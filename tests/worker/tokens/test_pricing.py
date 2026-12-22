@@ -2186,6 +2186,7 @@ class TestBedrockRegionalPremium:
         [
             ("us.anthropic.claude-opus-5-5", 4.4e-6, 2.2e-5, 2.2e-7),
             ("apac.anthropic.claude-opus-5-5", 4.4e-6, 2.2e-5, 2.2e-7),
+            ("us.anthropic.claude-opus-5-6", 4.4e-6, 2.2e-5, 2.2e-7),
             ("au.anthropic.claude-opus-4-6-v1", 5.5e-6, 2.75e-5, 5.5e-7),
             ("apac.anthropic.claude-sonnet-5-5", 2.2e-6, 1.1e-5, 1.1e-7),
             ("us.openai.gpt-5.5", 5.5e-6, 3.3e-5, 5.5e-7),
@@ -2291,6 +2292,14 @@ CLAUDE_FAST_AND_DOT_CASES = [
     ("claude-opus-5.5", "claude-opus-5-5"),
     ("anthropic/claude-opus-5.5", "claude-opus-5-5"),
     ("apac.anthropic.claude-opus-5-5", "claude-opus-5-5"),
+    # Opus 5.6 — plain, [1m] variant, dotted and gateway ids, Bedrock global and regional profiles
+    ("claude-opus-5-6", "claude-opus-5-6"),
+    ("claude-opus-5-6[1m]", "claude-opus-5-6"),
+    ("claude-opus-5.6", "claude-opus-5-6"),
+    ("anthropic/claude-opus-5-6", "claude-opus-5-6"),
+    ("anthropic/claude-opus-5.6", "claude-opus-5-6"),
+    ("global.anthropic.claude-opus-5-6", "claude-opus-5-6"),
+    ("us.anthropic.claude-opus-5-6", "claude-opus-5-6"),
     ("claude-sonnet-5.5", "claude-sonnet-5-5"),
     ("anthropic/claude-sonnet-5.5", "claude-sonnet-5-5"),
     ("apac.anthropic.claude-sonnet-5-5", "claude-sonnet-5-5"),
@@ -2410,6 +2419,44 @@ CLAUDE_5_5_NON_MATCHES = [
 
 class TestClaude55Ids:
     @pytest.mark.parametrize("owner,model_id", CLAUDE_5_5_NON_MATCHES)
+    def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
+# (pattern owner, id it must not absorb): neighbouring versions, fast mode (2x), and the
+# Bedrock ids listed at other rates (in-region, GovCloud) or sold only at the global tier (EU).
+CLAUDE_OPUS_5_6_NON_MATCHES = [
+    ("claude-opus-5-6", "claude-opus-5-5"),
+    ("claude-opus-5-6", "claude-opus-5-60"),
+    ("claude-opus-5-6", "claude-opus-5-6-fast"),
+    ("claude-opus-5-6", "anthropic.claude-opus-5-6"),
+    ("claude-opus-5-6", "us-gov.anthropic.claude-opus-5-6"),
+    ("claude-opus-5-6", "eu.anthropic.claude-opus-5-6"),
+]
+
+
+class TestClaudeOpus56Model:
+    """Pins the row to Anthropic's published Opus 5.6 rates.
+
+    Source: https://platform.claude.com/docs/en/about-claude/pricing
+    """
+
+    def test_published_rates(self):
+        entry = next(e for e in _standard_price_entries() if e["modelName"] == "claude-opus-5-6")
+        assert entry["prices"] == pytest.approx(
+            {
+                "input": 4e-6,
+                "output": 2e-5,
+                "cacheRead": 2e-7,
+                "cacheWrite": 5e-6,
+                "cacheWrite1h": 8e-6,
+            }
+        )
+
+    @pytest.mark.parametrize("owner,model_id", CLAUDE_OPUS_5_6_NON_MATCHES)
     def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
         entry = next(e for e in real_cache if e["model_name"] == owner)
         assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (

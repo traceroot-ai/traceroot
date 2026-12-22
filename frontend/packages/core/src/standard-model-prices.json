@@ -124,6 +124,20 @@
     }
   },
   {
+    "id": "tr-claude-opus-5-6",
+    "modelName": "claude-opus-5-6",
+    "matchPattern": "(?i)^(anthropic\\/|global\\.anthropic\\.|us\\.anthropic\\.)?claude-opus-5[.-]6(\\[1m\\])?$",
+    "provider": "anthropic",
+    "regionalPremium": 1.1,
+    "prices": {
+      "input": 4e-6,
+      "output": 2e-5,
+      "cacheRead": 2e-7,
+      "cacheWrite": 5e-6,
+      "cacheWrite1h": 8e-6
+    }
+  },
+  {
     "id": "tr-claude-opus-5",
     "modelName": "claude-opus-5",
     "matchPattern": "(?i)^(anthropic\\/)?(claude-opus-5(\\[1m\\])?(-(?:\\d{8}|\\d{4}-\\d{2}-\\d{2}))?(@[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.|jp\\.|au\\.|in\\.)?anthropic\\.claude-opus-5(-(?:\\d{8}|\\d{4}-\\d{2}-\\d{2}))?(-v\\d+:\\d+)?|claude-5-opus(@[\\d-]+)?)$",
