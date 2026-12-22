@@ -106,6 +106,13 @@ const TOOL_OPTIONS: Readonly<Partial<Record<ExposedTool, ToolShaping>>> = {
     transformResult: withholdTraceContent,
     describe: (description) => description + GET_TRACE_NOTE,
   },
+  list_evaluation_runs: {
+    paramOverrides: {
+      evaluation_id: {
+        description: "Id of the evaluation whose runs to list, as returned by list_evaluations.",
+      },
+    },
+  },
 };
 
 // Looked up by entry name; the typed map above is what catches a misspelt tool.

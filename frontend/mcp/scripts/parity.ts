@@ -1,6 +1,6 @@
 /**
- * Calls each of the 24 exposed tools over MCP and compares the result with a
- * baseline: the pinned `traceroot-cli --json` for 20 tools, a plain HTTP request
+ * Calls each of the 26 exposed tools over MCP and compares the result with a
+ * baseline: the pinned `traceroot-cli --json` for 22 tools, a plain HTTP request
  * to the public API for the 4 the CLI does not cover. Exits non-zero on any
  * difference outside the allow-list in parity-cases.ts. Only the result text is
  * compared (structuredContent carries the same object), and the baseline is
