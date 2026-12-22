@@ -520,6 +520,7 @@ describe("priceReportedCall — OpenAI service tier of a long-context row", () =
       standardModels as Array<{
         modelName: string;
         matchPattern: string;
+        regionalPremium?: number | null;
         longContext?: { thresholdTokens: number; prices: Rates } | null;
         prices: Rates;
       }>
@@ -531,6 +532,7 @@ describe("priceReportedCall — OpenAI service tier of a long-context row", () =
     return {
       modelName,
       matchPattern: row.matchPattern,
+      regionalPremium: row.regionalPremium ?? null,
       longContextThreshold: row.longContext?.thresholdTokens ?? null,
       prices: [...priced(row.prices, ""), ...priced(row.longContext?.prices, "_long")],
     };
@@ -578,6 +580,28 @@ describe("priceReportedCall — OpenAI service tier of a long-context row", () =
     expect(await priceCall("gpt-5.4", { ...call, cost: shortStandard * 2 })).toBeCloseTo(1.5, 12);
     expect(await priceCall("gpt-5.4", { ...call, cost: shortStandard * 0.5 })).toBeCloseTo(
       0.75,
+      12,
+    );
+  });
+
+  // us.openai.gpt-5.4 is 10% over the gpt-5.4 card. A regional id has no row of its
+  // own, so no tier is read back from its stream; the premium applies on top of a tier
+  // passed in, short and long.
+  it("applies the regional premium on top of the tier's rates", async () => {
+    const { calculateCost: cost, priceReportedCall: priceCall } = await loadShipped("gpt-5.4");
+    const regional = "us.openai.gpt-5.4";
+    expect(await cost(regional, 100_000, 0, 0, 0, 0, "priority")).toBeCloseTo(0.55, 12);
+    expect(await cost(regional, 100_000, 0, 60_000, 0, 0, "flex")).toBeCloseTo(
+      (100_000 * 0.00000125 + 60_000 * 0.00000013) * 1.1,
+      12,
+    );
+    expect(await cost(regional, 300_000, 0, 0, 0, 0, "flex")).toBeCloseTo(0.825, 12);
+    expect(await priceCall(regional, { input: 100_000, output: 0, cost: 0.55 })).toBeCloseTo(
+      0.55,
+      12,
+    );
+    expect(await priceCall(regional, { input: 100_000, output: 0, cost: 0 })).toBeCloseTo(
+      0.275,
       12,
     );
   });

@@ -1,13 +1,16 @@
 /**
  * A run's recorded cost follows the OpenAI service tier that served each call.
  *
- * Each call goes through the real pi-ai Responses transport (fetch stubbed with a
+ * Each call goes through a real pi-ai Responses transport (fetch stubbed with a
  * terminal response.completed event, no network), the real model resolver and the
  * agent's UsageAccumulator, which prices it with the real priceReportedCall. The
- * price table is the shipped catalogue, as syncStandardPrices writes it.
+ * price table is the shipped catalogue, as syncStandardPrices writes it. Two
+ * transports run every case: pi-ai 0.80.3's `stream`, which the worker uses, and
+ * pi-agent-core's Agent with its default stream function, which is how agent runs
+ * call the model: that is pi-agent-core's own pi-ai, 0.74.0.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AgentEvent } from "@earendil-works/pi-agent-core";
+import { Agent, type AgentEvent } from "@earendil-works/pi-agent-core";
 
 const { rows } = vi.hoisted(() => ({ rows: [] as unknown[] }));
 
@@ -52,17 +55,53 @@ for (const row of catalogue as Array<{
 
 afterEach(() => vi.unstubAllGlobals());
 
+type Model = ReturnType<typeof resolvePiModel>;
+type Message = { role?: string; stopReason?: string };
+
+/** Run one call and feed its message_end into `accumulator`; returns the reply. */
+const TRANSPORTS: Record<
+  string,
+  (model: Model, accumulator: UsageAccumulator) => Promise<Message>
+> = {
+  "pi-ai 0.80.3": async (model, accumulator) => {
+    const message = await stream(
+      model,
+      { messages: [{ role: "user", content: "test", timestamp: 1 }] },
+      { apiKey: "test-key" },
+    ).result();
+    accumulator.onEvent({ type: "message_end", message } as unknown as AgentEvent);
+    return message;
+  },
+  "agent loop, pi-ai 0.74.0": async (model, accumulator) => {
+    const agent = new Agent({
+      initialState: { systemPrompt: "", model, thinkingLevel: "off", tools: [] },
+      getApiKey: async () => "test-key",
+    });
+    agent.subscribe((event) => accumulator.onEvent(event));
+    await agent.prompt("test");
+    return agent.state.messages.at(-1) as Message;
+  },
+};
+
+interface Call {
+  input: number;
+  cached?: number;
+  output?: number;
+}
+
 /** One call served on `tier`, recorded the way an agent run records it. */
 async function recordedCost(
+  transport: string,
   modelId: string,
   byok: boolean,
   tier: string,
-  inputTokens: number,
+  call: Call,
 ): Promise<number> {
   const model = resolvePiModel(
     modelId,
     byok ? { adapter: "openai", key: "test-key", baseUrl: null, config: null } : null,
   );
+  const output = call.output ?? 0;
   const completed = {
     type: "response.completed",
     response: {
@@ -71,52 +110,64 @@ async function recordedCost(
       output: [],
       service_tier: tier,
       usage: {
-        input_tokens: inputTokens,
-        output_tokens: 0,
-        total_tokens: inputTokens,
-        input_tokens_details: { cached_tokens: 0 },
+        input_tokens: call.input,
+        output_tokens: output,
+        total_tokens: call.input + output,
+        input_tokens_details: { cached_tokens: call.cached ?? 0 },
         output_tokens_details: { reasoning_tokens: 0 },
       },
     },
   };
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(
-      async () =>
-        new Response(`event: response.completed\ndata: ${JSON.stringify(completed)}\n\n`, {
-          headers: { "Content-Type": "text/event-stream" },
-        }),
-    ),
+  const fetch = vi.fn(
+    async () =>
+      new Response(`event: response.completed\ndata: ${JSON.stringify(completed)}\n\n`, {
+        headers: { "Content-Type": "text/event-stream" },
+      }),
   );
-  const message = await stream(
-    model,
-    { messages: [{ role: "user", content: "test", timestamp: 1 }] },
-    { apiKey: "test-key" },
-  ).result();
-  expect(message.stopReason).not.toBe("error");
+  vi.stubGlobal("fetch", fetch);
 
   const accumulator = new UsageAccumulator();
-  accumulator.onEvent({ type: "message_end", message } as unknown as AgentEvent);
+  const reply = await TRANSPORTS[transport](model, accumulator);
+  expect(reply.role).toBe("assistant");
+  expect(reply.stopReason).not.toBe("error");
+  expect(fetch).toHaveBeenCalledTimes(1);
   return (await accumulator.toTokenUsage(byok))!.cost;
 }
 
 describe("recorded cost by served tier (OpenAI Responses)", () => {
-  // $ per call from the price file: gpt-5.4 is $2.50 / $5 / $1.25 per 1M input on
-  // Standard / Fast / Flex below 272K; past it, long Standard $5 and long Flex $2.50,
-  // and Fast has no long rate listed, so long Standard applies.
-  const CASES: Array<[string, number, Record<string, number>]> = [
-    ["gpt-5.4", 100_000, { default: 0.25, priority: 0.5, flex: 0.125 }],
-    ["gpt-5.4", 300_000, { default: 1.5, priority: 1.5, flex: 0.75 }],
-    // gpt-6-luna (the default detector model): $0.10 / $0.20 / $0.05 per 1M.
-    ["gpt-6-luna", 100_000, { default: 0.01, priority: 0.02, flex: 0.005 }],
+  // $ per call from the price file, Standard / Fast / Flex.
+  const CASES: Array<[string, Call, Record<string, number>]> = [
+    // gpt-5.4: $2.50 / $5 / $1.25 per 1M input below 272K. Past it, long Standard $5
+    // and long Flex $2.50; Fast has no long rate listed, so long Standard applies.
+    ["gpt-5.4", { input: 100_000 }, { default: 0.25, priority: 0.5, flex: 0.125 }],
+    ["gpt-5.4", { input: 300_000 }, { default: 1.5, priority: 1.5, flex: 0.75 }],
+    // 60K of the 100K input tokens cached, and 2K output. Flex cached input is the
+    // listed $0.13 per 1M, not half of Standard's $0.25.
+    [
+      "gpt-5.4",
+      { input: 100_000, cached: 60_000, output: 2_000 },
+      { default: 0.145, priority: 0.29, flex: 0.0728 },
+    ],
+    // gpt-5.5 Fast is 2.5 times Standard; the model library's factor for it is 2.5.
+    ["gpt-5.5", { input: 100_000, output: 2_000 }, { default: 0.56, priority: 1.4, flex: 0.28 }],
+    // gpt-6-luna (the default detector model): $0.10 / $0.20 / $0.05 per 1M. The model
+    // library scales only "priority", so a response that says "fast" is recorded at
+    // Standard today.
+    ["gpt-6-luna", { input: 100_000 }, { default: 0.01, priority: 0.02, flex: 0.005, fast: 0.01 }],
   ];
 
-  for (const [modelId, inputTokens, byTier] of CASES) {
-    for (const [tier, expected] of Object.entries(byTier)) {
-      for (const byok of [true, false]) {
-        it(`${modelId} ${inputTokens} input on ${tier} (${byok ? "BYOK" : "hosted"})`, async () => {
-          expect(await recordedCost(modelId, byok, tier, inputTokens)).toBeCloseTo(expected, 10);
-        });
+  for (const transport of Object.keys(TRANSPORTS)) {
+    for (const [modelId, call, byTier] of CASES) {
+      const shape = `${call.input}${call.cached ? `/${call.cached} cached` : ""}${call.output ? ` +${call.output} out` : ""}`;
+      for (const [tier, expected] of Object.entries(byTier)) {
+        for (const byok of [true, false]) {
+          it(`${transport}: ${modelId} ${shape} on ${tier} (${byok ? "BYOK" : "hosted"})`, async () => {
+            expect(await recordedCost(transport, modelId, byok, tier, call)).toBeCloseTo(
+              expected,
+              10,
+            );
+          });
+        }
       }
     }
   }
