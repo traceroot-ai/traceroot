@@ -654,6 +654,29 @@ describe("createDetector", () => {
     expect(root.auditLog.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ transport: "agent", agentSessionId: "as1" }),
     });
+    expect(root.auditLog.create.mock.calls[0][0].data).not.toHaveProperty("oauthClientId");
+  });
+
+  it("records an mcp write's transport and OAuth client on the audit row and the event", async () => {
+    mockAccess();
+    tx.detector.findFirst.mockResolvedValue(null);
+    tx.detector.create.mockResolvedValue(createdRow);
+    const r = await run({ provenance: { transport: "mcp", oauthClientId: "client-1" } });
+    expect(r).toEqual({ ok: true, created: true, data: createdRow });
+    expect(root.auditLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        operation: "create_detector",
+        resourceId: "d1",
+        transport: "mcp",
+        oauthClientId: "client-1",
+        agentSessionId: null,
+      }),
+    });
+    expect(captureServerEvent).toHaveBeenCalledWith(
+      "u1",
+      "detector_created",
+      expect.objectContaining({ transport: "mcp" }),
+    );
   });
 });
 

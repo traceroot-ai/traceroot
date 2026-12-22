@@ -155,6 +155,24 @@ describe("changeSignalStatus — the write", () => {
     });
   });
 
+  it("records an mcp write's transport and OAuth client on the audit row", async () => {
+    await call({ provenance: { transport: "mcp", oauthClientId: "client-1" } });
+    expect(root.auditLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        operation: "set_signal_status",
+        resourceId: "sig-1",
+        transport: "mcp",
+        oauthClientId: "client-1",
+        agentSessionId: null,
+      }),
+    });
+  });
+
+  it("leaves the client column out of a public-api row", async () => {
+    await call();
+    expect(root.auditLog.create.mock.calls[0][0].data).not.toHaveProperty("oauthClientId");
+  });
+
   it("reopens with no reason", async () => {
     setSignalStatusMock.mockResolvedValue({
       ok: true,
