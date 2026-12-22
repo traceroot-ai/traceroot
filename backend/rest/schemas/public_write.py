@@ -75,15 +75,19 @@ def _require_encodable_json(value: Any) -> Any:
             within the size bound.
 
     Raises:
-        ValueError: When the payload contains NaN or Infinity, or serializes
-            past the per-field byte cap.
+        ValueError: When the payload contains non-finite numbers, invalid
+            Unicode, or exceeds the per-field byte cap.
     """
     try:
         # Match httpx JSON encoding so the limit measures forwarded UTF-8 bytes.
-        encoded = json.dumps(value, allow_nan=False, ensure_ascii=False, separators=(",", ":"))
+        encoded = json.dumps(
+            value, allow_nan=False, ensure_ascii=False, separators=(",", ":")
+        ).encode("utf-8", errors="strict")
+    except UnicodeEncodeError as e:
+        raise ValueError("must contain valid UTF-8 Unicode") from e
     except ValueError as e:
         raise ValueError("must not contain NaN or Infinity") from e
-    if len(encoded.encode("utf-8")) > MAX_JSON_PAYLOAD_BYTES:
+    if len(encoded) > MAX_JSON_PAYLOAD_BYTES:
         raise ValueError(f"must serialize to at most {MAX_JSON_PAYLOAD_BYTES} bytes of JSON")
     return value
 

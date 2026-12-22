@@ -866,6 +866,7 @@ def test_widget_display_config_limit_uses_httpx_utf8_bytes(extra, status):
         assert json.loads(write.calls.last.request.content)["displayConfig"] == config
     else:
         assert not write.called
+        assert "must serialize to at most 32768 bytes" in resp.text
 
 
 # Just over the 32 KiB per-field cap once serialized.
