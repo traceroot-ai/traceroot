@@ -19,6 +19,13 @@ class TestCountTokens:
         tokens = count_tokens(text, "claude-3-5-sonnet")
         assert tokens == 100 // CLAUDE_CHARS_PER_TOKEN
 
+    def test_claude_short_text_is_distinct_from_no_text(self):
+        model = "claude-3-5-sonnet"
+        assert count_tokens(None, model) == count_tokens("", model) == 0
+        for text in ("1", "OK", "yes", "好"):
+            assert count_tokens(text, model) == 1
+        assert count_tokens("hello", model) == 1  # keep the existing estimate above the floor
+
     def test_unknown_model_uses_fallback(self):
         """Unknown models fall back to cl100k_base encoding."""
         tokens = count_tokens("Hello, world!", "some-unknown-model")
