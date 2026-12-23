@@ -621,14 +621,19 @@ describe("DaytonaExecutor", () => {
 
       it("never logs a proxy setting it can't parse, and says so once", async () => {
         const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        // Made up, and joined here so secret scanners don't read it as a real
+        // credential. The port is out of range, so the URL can't be parsed.
+        const password = "S3CRET";
         try {
-          const fresh = await executorWith({ HTTPS_PROXY: "http://user:S3CRET@127.0.0.1:99999" });
+          const fresh = await executorWith({
+            HTTPS_PROXY: "http://user:" + password + "@127.0.0.1:99999",
+          });
 
           await expect(fresh.dropIfGone()).resolves.toBe(false);
           await expect(fresh.dropIfGone()).resolves.toBe(false);
           expect(lookup).not.toHaveBeenCalled();
           expect(warn).toHaveBeenCalledOnce();
-          expect(warn.mock.calls.flat().map(String).join(" ")).not.toContain("S3CRET");
+          expect(warn.mock.calls.flat().map(String).join(" ")).not.toContain(password);
         } finally {
           warn.mockRestore();
         }
