@@ -39,6 +39,11 @@ interface CachedModel {
 export const REGIONAL_PREFIXES = ["us", "eu", "apac", "jp", "au", "in", "ca"] as const;
 const REGIONAL_PROFILE = new RegExp(`^(?:${REGIONAL_PREFIXES.join("|")})\\.`, "i");
 
+/** True for a regional or country Bedrock profile ID (us., eu., in., ...). */
+export function isRegionalProfileId(modelId: string): boolean {
+  return REGIONAL_PROFILE.test(modelId);
+}
+
 // `matchPattern` values are authored for the Python worker, which accepts the PCRE
 // inline flag `(?i)`. JavaScript's RegExp does not — it throws "Invalid group" — and
 // every catalogue pattern carries that prefix. Case-insensitivity is already supplied
@@ -138,7 +143,7 @@ function scaleLong(long: ModelPricing["long"], premium: number): ModelPricing["l
 function ratesFor(modelId: string, model: CachedModel): ModelPricing {
   const premium = model.regionalPremium;
   // 0 is unset, matching Python's `if not premium`. A cleared column must not price at $0.
-  if (!premium || !REGIONAL_PROFILE.test(modelId)) return model.prices;
+  if (!premium || !isRegionalProfileId(modelId)) return model.prices;
   return {
     input: model.prices.input * premium,
     output: model.prices.output * premium,

@@ -45,6 +45,16 @@ async function lookupWithRealCatalogue() {
 const PER_M = 1e-6;
 
 describe("getModelPricing — Bedrock rows named after their ID", () => {
+  it("stores every GovCloud row without a regionalPremium", () => {
+    // us-gov. is not a regional prefix, so the lookup ignores a premium stored on it and
+    // the rate assertions below cannot catch one. Keep the field unset.
+    const govCloud = (standardModels as Entry[]).filter((entry) =>
+      entry.modelName.startsWith("us-gov."),
+    );
+    expect(govCloud.length).toBeGreaterThan(0);
+    expect(govCloud.filter((entry) => entry.regionalPremium != null)).toEqual([]);
+  });
+
   it("bills a GovCloud ID at AWS's GovCloud rates, with no regional premium", async () => {
     const { getModelPricing } = await lookupWithRealCatalogue();
     const opus = await getModelPricing("us-gov.anthropic.claude-opus-5-5");
