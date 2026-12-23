@@ -154,8 +154,9 @@ export async function runAgentStream(
     tokenUsage?: TokenUsageData,
   ) =>
     options.sessionManager.appendMessage(role, content, options.attribution, metadata, tokenUsage);
-  // Accumulates token usage across all message_end events (tool-use loops)
-  const usageAccumulator = new UsageAccumulator();
+  // Accumulates token usage across all message_end events (tool-use loops), priced
+  // against the endpoint the run's model calls.
+  const usageAccumulator = new UsageAccumulator(agent.state?.model?.baseUrl);
   let loggedFirstUpdate = false;
   let modelError: string | null = null;
   let usage: TokenUsageData | undefined;

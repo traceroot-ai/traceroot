@@ -14,7 +14,7 @@ import {
   type ModelPricing,
 } from "../model-pricing/index.ts";
 import { prisma } from "../lib/prisma.ts";
-import { REGIONAL_PREFIXES } from "../model-pricing/lookup.ts";
+import { bedrockEndpointRegion, REGIONAL_PREFIXES } from "../model-pricing/lookup.ts";
 import standardModels from "../standard-model-prices.json" with { type: "json" };
 
 // opus-4.x-shaped rates: cacheWrite is the 5-minute / default rate (1.25x input);
@@ -338,6 +338,127 @@ describe("getModelPricing — Bedrock in-region ids in the real catalogue", () =
   ])("leaves %s unpriced", async (modelId) => {
     const { getModelPricing: lookup } = await loadWithCatalogue(dbRows);
     expect(await lookup(modelId)).toBeNull();
+  });
+});
+
+describe("priceReportedCall — an in-region id served by an AWS GovCloud Bedrock endpoint", () => {
+  type Rates = Record<string, number | null | undefined>;
+  const gpt54 = (
+    standardModels as Array<{
+      modelName: string;
+      matchPattern: string;
+      regionalPremium?: number;
+      prices: Rates;
+    }>
+  ).find((r) => r.modelName === "gpt-5.4")!;
+  const GPT_54 = {
+    modelName: gpt54.modelName,
+    matchPattern: gpt54.matchPattern,
+    regionalPremium: gpt54.regionalPremium ?? null,
+    prices: Object.entries(gpt54.prices).flatMap(([usageType, price]) =>
+      price == null ? [] : [{ usageType, price }],
+    ),
+  };
+  // Shaped like the price file's us-gov. rows. AWS's GPT-5.4 model card lists GovCloud
+  // (US-West) in-region (bedrock-mantle) at 3.375 / 20.25 / 0.3375 per 1M.
+  const GPT_54_GOVCLOUD = {
+    modelName: "us-gov.openai.gpt-5.4",
+    matchPattern: "(?i)^us-gov\\.openai\\.gpt-5\\.4$",
+    regionalPremium: null,
+    prices: [
+      { usageType: "input", price: 3.375e-6 },
+      { usageType: "output", price: 2.025e-5 },
+      { usageType: "cacheRead", price: 3.375e-7 },
+    ],
+  };
+  const CALL = { input: 1_000, output: 100, cacheRead: 200, cost: 0 };
+  const COMMERCIAL = (1_000 * 2.75 + 100 * 16.5 + 200 * 0.275) / 1e6;
+  const GOVCLOUD = (1_000 * 3.375 + 100 * 20.25 + 200 * 0.3375) / 1e6;
+  const GOVCLOUD_MANTLE = "https://bedrock-mantle.us-gov-west-1.api.aws/openai/v1";
+
+  it("prices the call from the id's us-gov. row", async () => {
+    const { priceReportedCall: price } = await loadWithCatalogue([GPT_54, GPT_54_GOVCLOUD]);
+    expect(await price("openai.gpt-5.4", CALL, GOVCLOUD_MANTLE)).toBeCloseTo(GOVCLOUD, 12);
+    const runtime = "https://bedrock-runtime.us-gov-east-1.amazonaws.com/openai/v1";
+    expect(await price("openai.gpt-5.4", CALL, runtime)).toBeCloseTo(GOVCLOUD, 12);
+    // A saved base URL that URL parsing, as the request does, reads as the GovCloud host.
+    const oneSlash = "https:/bedrock-mantle.us-gov-west-1.api.aws/openai/v1";
+    expect(await price("openai.gpt-5.4", CALL, oneSlash)).toBeCloseTo(GOVCLOUD, 12);
+  });
+
+  it("records no cost when the price file has no us-gov. row, never the commercial rate", async () => {
+    const { priceReportedCall: price } = await loadWithCatalogue([GPT_54]);
+    expect(await price("openai.gpt-5.4", CALL, GOVCLOUD_MANTLE)).toBe(0);
+  });
+
+  it.each([
+    undefined,
+    null,
+    "",
+    "https://bedrock-mantle.us-east-1.api.aws/openai/v1",
+    // An API Gateway runs in GovCloud, but its integration picks the backend.
+    "https://example.execute-api.us-gov-west-1.amazonaws.com/v1",
+    "https://llm.us-gov-west-1.example.com/v1",
+  ])("keeps the commercial in-region rate on endpoint %s", async (endpoint) => {
+    const { priceReportedCall: price } = await loadWithCatalogue([GPT_54, GPT_54_GOVCLOUD]);
+    expect(await price("openai.gpt-5.4", CALL, endpoint)).toBeCloseTo(COMMERCIAL, 12);
+  });
+
+  it("prices other ids as sent and keeps a reported cost", async () => {
+    const { priceReportedCall: price } = await loadWithCatalogue([GPT_54, GPT_54_GOVCLOUD]);
+    expect(await price("us-gov.openai.gpt-5.4", CALL, GOVCLOUD_MANTLE)).toBeCloseTo(GOVCLOUD, 12);
+    expect(await price("us.openai.gpt-5.4", CALL, GOVCLOUD_MANTLE)).toBeCloseTo(COMMERCIAL, 12);
+    expect(await price("gpt-5.4", CALL, GOVCLOUD_MANTLE)).toBeCloseTo(COMMERCIAL / 1.1, 12);
+    expect(await price("openai.gpt-5.4", { ...CALL, cost: 0.5 }, GOVCLOUD_MANTLE)).toBe(0.5);
+  });
+});
+
+describe("bedrockEndpointRegion — the region a Bedrock endpoint host names", () => {
+  it.each([
+    ["bedrock-mantle.us-gov-west-1.api.aws", "us-gov-west-1"],
+    ["bedrock-mantle.us-gov-west-1.api.aws:443", "us-gov-west-1"],
+    ["BEDROCK-MANTLE.US-GOV-WEST-1.API.AWS", "us-gov-west-1"],
+    ["bedrock-mantle.us-gov-west-1.api.aws.", "us-gov-west-1"],
+    [" bedrock-mantle.us-gov-west-1.api.aws ", "us-gov-west-1"],
+    ["bedrock-runtime.us-gov-west-1.amazonaws.com", "us-gov-west-1"],
+    ["bedrock-fips.us-gov-west-1.amazonaws.com", "us-gov-west-1"],
+    ["bedrock-runtime-fips.us-gov-west-1.amazonaws.com", "us-gov-west-1"],
+    ["bedrock-mantle.us-gov-east-1.api.aws", "us-gov-east-1"],
+    ["https://bedrock-mantle.us-gov-west-1.api.aws/openai/v1", "us-gov-west-1"],
+    ["bedrock-mantle.us-gov-west-1.api.aws/openai/v1", "us-gov-west-1"],
+    ["https://user:pw@bedrock-mantle.us-gov-west-1.api.aws:8443/openai/v1", "us-gov-west-1"],
+    ["https://bedrock-mantle.us-gov-west-1.api.aws/openai/v1/", "us-gov-west-1"],
+    ["HTTPS://BEDROCK-MANTLE.US-GOV-WEST-1.API.AWS/openai/v1", "us-gov-west-1"],
+    // Spellings that URL parsing reads as the same host, as a request to them does.
+    ["https:/bedrock-mantle.us-gov-west-1.api.aws/openai/v1", "us-gov-west-1"],
+    ["https:bedrock-mantle.us-gov-west-1.api.aws/openai/v1", "us-gov-west-1"],
+    ["https:\\\\bedrock-mantle.us-gov-west-1.api.aws/openai/v1", "us-gov-west-1"],
+    ["https:///bedrock-mantle.us-gov-west-1.api.aws/openai/v1", "us-gov-west-1"],
+    ["https://bedrock-runtime-fips.us-gov-west-1.amazonaws.com/openai/v1", "us-gov-west-1"],
+    ["vpce-0a1b2c3d-e5f6.bedrock-runtime.us-gov-west-1.vpce.amazonaws.com", "us-gov-west-1"],
+    ["https://bedrock-mantle.us-east-1.api.aws/openai/v1", "us-east-1"],
+    ["bedrock-runtime.ap-southeast-2.amazonaws.com", "ap-southeast-2"],
+  ])("reads %s as %s", (endpoint, region) => {
+    expect(bedrockEndpointRegion(endpoint)).toBe(region);
+  });
+
+  it.each([
+    "example.execute-api.us-gov-west-1.amazonaws.com",
+    "https://example.execute-api.us-gov-west-1.amazonaws.com/prod/v1",
+    "us-gov-west-1.proxy.example.com",
+    "https://llm.us-gov-west-1.example.com/v1",
+    "bedrock-mantle.us-gov-west-1.example.com",
+    "bedrock-mantle.us-gov-west-1.api.aws.example.com",
+    "https://proxy.example.com/bedrock-mantle.us-gov-west-1.api.aws/v1",
+    "https://proxy.example.com/?host=bedrock-mantle.us-gov-west-1.api.aws",
+    // A backslash ends the host, so a request goes to proxy.example.com.
+    "https://proxy.example.com\\@bedrock-mantle.us-gov-west-1.api.aws/v1",
+    "bedrock-mantle.us-gov-west-1a.api.aws",
+    "bedrock-mantle.usgov-west-1.api.aws",
+    "http://[bad",
+    "",
+  ])("names no region for %s", (endpoint) => {
+    expect(bedrockEndpointRegion(endpoint)).toBeNull();
   });
 });
 

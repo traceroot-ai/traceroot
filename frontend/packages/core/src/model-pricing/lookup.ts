@@ -259,6 +259,50 @@ export async function calculateCost(
   );
 }
 
+// An AWS GovCloud (US) region, such as us-gov-west-1.
+const GOVCLOUD_REGION = /^us-gov-[a-z]+-\d+$/i;
+// A Bedrock endpoint host, which names the region it serves: bedrock-runtime.<region>.
+// amazonaws.com, bedrock-mantle.<region>.api.aws, the bedrock and -fips forms, and a VPC
+// endpoint's vpce-<id>. name for one. Any other host, such as an API Gateway in front of
+// Bedrock, names where that host runs. Same pattern as _BEDROCK_HOST in the Python worker.
+const BEDROCK_HOST =
+  /^(?:vpce-[a-z0-9-]+\.)?bedrock(?:-runtime|-mantle)?(?:-fips)?\.([a-z]{2}(?:-[a-z]+)+-\d+)\.(?:vpce\.)?(?:amazonaws\.com|api\.aws)$/i;
+const IN_REGION_ID = new RegExp(`^(?:${IN_REGION_VENDORS.join("|")})\\.`, "i");
+
+/** The region a Bedrock endpoint's base URL, host or host:port names, else null. */
+export function bedrockEndpointRegion(endpoint: string | null | undefined): string | null {
+  const value = endpoint?.trim();
+  if (!value) return null;
+  let host: string | undefined;
+  try {
+    // An http(s) URL, read as a request to it is: https:/h, https:h and https:\\h name h.
+    const url = new URL(value);
+    if (url.protocol === "http:" || url.protocol === "https:") host = url.hostname;
+  } catch {
+    // Not an absolute URL.
+  }
+  try {
+    // A bare host or host:port (which parses as a scheme) against a placeholder base URL.
+    host ??= new URL(value.includes("//") ? value : `//${value}`, "https://h.invalid").hostname;
+  } catch {
+    return null; // an unparseable host names no region
+  }
+  return BEDROCK_HOST.exec(host.toLowerCase().replace(/\.+$/, ""))?.[1] ?? null;
+}
+
+/**
+ * The ID a call is priced as. An in-region ID that a Bedrock endpoint in AWS GovCloud
+ * served is billed at its GovCloud rate, so it is priced as its us-gov. ID: from that
+ * row, and not at all when the price file has none. Same rule as the Python worker's
+ * govcloud_model on a span that names a GovCloud Bedrock endpoint.
+ */
+export function pricedModelId(modelId: string, endpoint?: string | null): string {
+  const region = bedrockEndpointRegion(endpoint);
+  return region && GOVCLOUD_REGION.test(region) && IN_REGION_ID.test(modelId)
+    ? `us-gov.${modelId}`
+    : modelId;
+}
+
 export interface ReportedCall {
   input: number;
   output: number;
@@ -269,11 +313,18 @@ export interface ReportedCall {
   cost: number;
 }
 
-/** Keep a positive reported cost. Otherwise price this one call from the catalogue. */
-export async function priceReportedCall(modelId: string, call: ReportedCall): Promise<number> {
+/**
+ * Keep a positive reported cost. Otherwise price this one call from the catalogue, as
+ * the ID `pricedModelId` gives for the endpoint that served it (the provider's base URL).
+ */
+export async function priceReportedCall(
+  modelId: string,
+  call: ReportedCall,
+  endpoint?: string | null,
+): Promise<number> {
   if (call.cost > 0) return call.cost;
   return calculateCost(
-    modelId,
+    pricedModelId(modelId, endpoint),
     call.input,
     call.output,
     call.cacheRead ?? 0,

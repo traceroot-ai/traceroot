@@ -198,6 +198,19 @@ def govcloud_rows():
             "server.address": "bedrock-runtime.us-gov-west-1.amazonaws.com",
         },
         {"cloud.region": "us-gov-east-1"},
+        # AWS's FIPS endpoints, and a VPC endpoint's own name for bedrock-runtime.
+        {"server.address": "bedrock-runtime-fips.us-gov-west-1.amazonaws.com"},
+        {"server.address": "bedrock-fips.us-gov-east-1.amazonaws.com"},
+        {"server.address": "vpce-0a1b2c3d-e5f6.bedrock-runtime.us-gov-west-1.vpce.amazonaws.com"},
+        {"gen_ai.openai.api_base": f"https://{GOVCLOUD_MANTLE}./openai/v1"},
+        # Base URLs that URL parsing, as a JavaScript client's request does, reads as the
+        # GovCloud host: one slash, none, backslashes or three slashes after the scheme.
+        {"gen_ai.openai.api_base": f"https:/{GOVCLOUD_MANTLE}/openai/v1"},
+        {"gen_ai.openai.api_base": f"https:{GOVCLOUD_MANTLE}/openai/v1"},
+        {"gen_ai.openai.api_base": f"https:\\\\{GOVCLOUD_MANTLE}/openai/v1"},
+        {"gen_ai.openai.api_base": f"https:///{GOVCLOUD_MANTLE}/openai/v1"},
+        # The Bedrock endpoint says where the call was served, whatever cloud.region says.
+        {"cloud.region": "us-east-1", "server.address": GOVCLOUD_MANTLE},
     ],
 )
 def test_a_govcloud_span_prices_an_in_region_id_from_its_govcloud_row(govcloud_rows, endpoint):
@@ -225,6 +238,48 @@ def test_a_govcloud_span_prices_an_in_region_id_from_its_govcloud_row(govcloud_r
     ],
 )
 def test_other_spans_keep_the_commercial_in_region_rate(govcloud_rows, endpoint):
+    record = _ingest("openai.gpt-5.4", endpoint)
+    expected = _expected(*GPT_54_COMMERCIAL)
+
+    assert record["cost"] == pytest.approx(sum(expected.values()))
+    assert _breakdown(record) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        # An API Gateway runs in GovCloud, but its integration picks the backend, which
+        # can be commercial bedrock-mantle.
+        {"server.address": "example.execute-api.us-gov-west-1.amazonaws.com"},
+        {"gen_ai.openai.api_base": "https://example.execute-api.us-gov-west-1.amazonaws.com/v1"},
+        # A GovCloud region as a whole label of a host that isn't Bedrock's.
+        {"server.address": "us-gov-west-1.proxy.example.com"},
+        {"gen_ai.openai.api_base": "https://llm.us-gov-west-1.example.com/v1"},
+        {"server.address": "bedrock-mantle.us-gov-west-1.example.com"},
+        # A backslash ends the host, so the request went to proxy.example.com.
+        {"gen_ai.openai.api_base": f"https://proxy.example.com\\@{GOVCLOUD_MANTLE}/v1"},
+    ],
+)
+def test_a_host_that_is_not_bedrocks_names_no_govcloud_region(govcloud_rows, endpoint):
+    record = _ingest("openai.gpt-5.4", endpoint)
+    expected = _expected(*GPT_54_COMMERCIAL)
+
+    assert record["cost"] == pytest.approx(sum(expected.values()))
+    assert _breakdown(record) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        {"cloud.region": "us-gov-west-1", "server.address": "bedrock-mantle.us-east-1.api.aws"},
+        {
+            "cloud.region": "us-gov-east-1",
+            "gen_ai.openai.api_base": "https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1",
+        },
+    ],
+)
+def test_a_commercial_bedrock_endpoint_beats_a_govcloud_cloud_region(govcloud_rows, endpoint):
+    # cloud.region can be the resource's region copied onto the span, not the endpoint's.
     record = _ingest("openai.gpt-5.4", endpoint)
     expected = _expected(*GPT_54_COMMERCIAL)
 

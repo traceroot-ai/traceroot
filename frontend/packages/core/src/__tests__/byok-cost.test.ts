@@ -97,6 +97,74 @@ function catalogueCost(modelName: string, counts: Counts): number {
   );
 }
 
+describe("BYOK run cost on an AWS GovCloud Bedrock endpoint", () => {
+  const at = (adapter: string, baseUrl: string): ProviderModelConfig => ({
+    ...byok(adapter),
+    baseUrl,
+  });
+  const COUNTS = { input: 1_000, output: 100, cacheRead: 0, cacheWrite: 0 };
+  const UNPRICED = { ...COUNTS, cost: 0 };
+
+  /** priceCall, recorded as an agent run records it: against the model's endpoint. */
+  async function priceCallAt(model: Model<Api>, counts: Counts) {
+    const usage = {
+      ...counts,
+      totalTokens: 0,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    };
+    const streamed = calculateCost(model, usage).total;
+    const recorded = await priceReportedCall(
+      model.id,
+      { ...counts, cost: streamed },
+      model.baseUrl,
+    );
+    return { streamed, recorded };
+  }
+
+  it.each([
+    "https://bedrock-mantle.us-gov-west-1.api.aws/openai/v1",
+    // Saved spellings the provider form accepts and a request resolves to that host.
+    "https:/bedrock-mantle.us-gov-west-1.api.aws/openai/v1",
+    "https:bedrock-mantle.us-gov-west-1.api.aws/openai/v1",
+    "https:\\\\bedrock-mantle.us-gov-west-1.api.aws/openai/v1",
+  ])("streams and records an in-region id at %s as its us-gov. id", async (endpoint) => {
+    const model = resolvePiModel("openai.gpt-5.4", at("openai", endpoint));
+    const { streamed, recorded } = await priceCallAt(model, COUNTS);
+    // The us-gov. row's cost, or 0 while the price file has no such row.
+    const govcloud = await priceReportedCall("us-gov.openai.gpt-5.4", UNPRICED);
+    const commercial = await priceReportedCall("openai.gpt-5.4", UNPRICED);
+
+    expect(commercial).toBeGreaterThan(0);
+    expect(recorded).not.toBeCloseTo(commercial, 9);
+    expect(recorded).toBeCloseTo(govcloud, 12);
+    expect(streamed).toBeCloseTo(govcloud, 12);
+  });
+
+  it("records a model with no GovCloud price at no cost there", async () => {
+    // AWS serves Haiku 4.5 in-region on bedrock-mantle in us-gov-west-1 but lists no
+    // GovCloud price for it.
+    const id = "anthropic.claude-haiku-4-5";
+    const mantle = (region: string) => `https://bedrock-mantle.${region}.api.aws/anthropic`;
+    const gov = resolvePiModel(id, at("anthropic", mantle("us-gov-west-1")));
+    const commercial = resolvePiModel(id, at("anthropic", mantle("us-east-1")));
+
+    expect(await priceCallAt(gov, COUNTS)).toEqual({ streamed: 0, recorded: 0 });
+    expect((await priceCallAt(commercial, COUNTS)).recorded).toBeCloseTo(
+      (1_000 * 1.1 + 100 * 5.5) / 1e6,
+      12,
+    );
+  });
+
+  it("keeps the commercial in-region rate behind an API Gateway in GovCloud", async () => {
+    const gateway = "https://example.execute-api.us-gov-west-1.amazonaws.com/v1";
+    const model = resolvePiModel("openai.gpt-5.4", at("openai", gateway));
+    expect((await priceCallAt(model, COUNTS)).recorded).toBeCloseTo(
+      (1_000 * 2.75 + 100 * 16.5) / 1e6,
+      12,
+    );
+  });
+});
+
 describe("BYOK run cost", () => {
   afterEach(() => registryCosts.clear());
 

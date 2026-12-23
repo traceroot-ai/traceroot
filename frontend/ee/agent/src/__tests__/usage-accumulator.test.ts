@@ -3,6 +3,7 @@ import type { AgentEvent } from "@earendil-works/pi-agent-core";
 
 const mocks = vi.hoisted(() => ({
   calculateCost: vi.fn(async () => 0.42),
+  pricedAt: vi.fn(),
 }));
 
 vi.mock("@traceroot/core", () => ({
@@ -17,7 +18,9 @@ vi.mock("@traceroot/core", () => ({
       cacheWrite1h?: number;
       cost: number;
     },
+    endpoint?: string | null,
   ) => {
+    mocks.pricedAt(endpoint);
     if (call.cost > 0) return call.cost;
     return mocks.calculateCost(
       modelId,
@@ -47,6 +50,18 @@ describe("UsageAccumulator", () => {
   beforeEach(() => {
     mocks.calculateCost.mockClear();
     mocks.calculateCost.mockResolvedValue(0.42);
+    mocks.pricedAt.mockClear();
+  });
+
+  it("prices each call against the endpoint the run's model calls", async () => {
+    // An in-region Bedrock ID is billed at its GovCloud rate on a GovCloud endpoint.
+    const endpoint = "https://bedrock-mantle.us-gov-west-1.api.aws/openai/v1";
+    const acc = new UsageAccumulator(endpoint);
+    acc.onEvent(messageEnd({ input: 10, output: 5 }, "openai.gpt-5.4"));
+    acc.onEvent(messageEnd({ input: 20, output: 15, cost: { total: 0.02 } }, "openai.gpt-5.4"));
+
+    await acc.toTokenUsage(true);
+    expect(mocks.pricedAt.mock.calls).toEqual([[endpoint], [endpoint]]);
   });
 
   it("sums usage across message_end events and uses the stream-reported cost", async () => {

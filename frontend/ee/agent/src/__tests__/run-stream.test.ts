@@ -28,6 +28,15 @@ vi.mock("../agent.js", () => ({
   runAgent: vi.fn(),
 }));
 
+// The real price lookup, but a turn's priced calls can be read back.
+const priceReportedCall = vi.hoisted(() =>
+  vi.fn(async (_model: string, call: { cost: number }, _endpoint?: string | null) => call.cost),
+);
+vi.mock("@traceroot/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@traceroot/core")>()),
+  priceReportedCall,
+}));
+
 const mockedRunAgent = vi.mocked(runAgent);
 
 const CONFIRM_ENTRY = {
@@ -486,6 +495,23 @@ describe("runAgentStream — what the run resolves with", () => {
     );
     expect(result.error).toBe("overloaded");
     expect(result.usage?.cost).toBe(0.5);
+  });
+
+  it("prices the turn's usage against the endpoint its model calls", async () => {
+    const baseUrl = "https://bedrock-mantle.us-gov-west-1.api.aws/openai/v1";
+    mockedRunAgent.mockImplementation(async (_agent, _msg, handler: AgentEventHandler) => {
+      handler.onEvent(priced({ model: "openai.gpt-5.4" }));
+      handler.onDone();
+    });
+    await runAgentStream(fakeStream(), {
+      ...options("rs-result-endpoint", new PendingDecisions()),
+      agent: { state: { model: { baseUrl } } } as never,
+    });
+    expect(priceReportedCall).toHaveBeenCalledWith(
+      "openai.gpt-5.4",
+      expect.objectContaining({ input: 3, output: 2 }),
+      baseUrl,
+    );
   });
 
   it("resolves with the run's own error, sanitised as the SSE frame carries it", async () => {

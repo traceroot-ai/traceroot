@@ -22,6 +22,14 @@ export class UsageAccumulator {
   // priced from the catalogue (including long-context rows with no flat rate).
   private calls: ReportedCall[] = [];
 
+  // The base URL the run's model calls. An in-region Bedrock ID that a GovCloud
+  // endpoint serves is priced at its GovCloud rate (pricedModelId in @traceroot/core).
+  private readonly endpoint?: string | null;
+
+  constructor(endpoint?: string | null) {
+    this.endpoint = endpoint;
+  }
+
   onEvent(event: AgentEvent): void {
     if (event.type !== "message_end") return;
     const msg = event.message as {
@@ -78,7 +86,7 @@ export class UsageAccumulator {
     if (this.calls.length > 0) {
       try {
         for (const call of this.calls) {
-          cost += await priceReportedCall(this.model, call);
+          cost += await priceReportedCall(this.model, call, this.endpoint);
         }
       } catch (err) {
         console.error(`[Agent] Pricing lookup failed for "${this.model}":`, err);
