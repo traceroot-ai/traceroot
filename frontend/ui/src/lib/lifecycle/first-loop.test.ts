@@ -12,16 +12,12 @@ vi.mock("@traceroot/core", async (original) => ({
   isBillingEnabled: () => true,
   isLoopRunBlocked: (_: string, n: number) => n >= 999,
 }));
-vi.mock("@traceroot/core/loops", async (original) => ({
-  ...(await original<typeof import("@traceroot/core/loops")>()),
+vi.mock("@traceroot/core/loops", () => ({
+  LOOP_LIMITS: { runsPerProjectPerDay: 24, loopsPerProject: 5 },
   countProjectLoopRunsSince: vi.fn(),
   countFreeLoopRunsUsed: vi.fn(),
 }));
-import {
-  FIRST_LOOK,
-  countProjectLoopRunsSince,
-  countFreeLoopRunsUsed,
-} from "@traceroot/core/loops";
+import { countProjectLoopRunsSince, countFreeLoopRunsUsed } from "@traceroot/core/loops";
 const project = (id: string, ...statuses: string[]) => ({
   id,
   firstTraceReceiveTime: new Date(0),
@@ -47,7 +43,7 @@ it("chooses one actionable destination", async () => {
   db.project.findMany.mockResolvedValue([viewer, project("p", "paused")]);
   expect(await target()).toBeUndefined();
 });
-it("blocks prior user runs or exhausted allowance", async () => {
+it("blocks any run or exhausted allowance", async () => {
   db.loopRun.findFirst.mockResolvedValueOnce({ id: "r" });
   expect(await target()).toBeUndefined();
   vi.mocked(countProjectLoopRunsSince).mockResolvedValueOnce(24);
@@ -56,59 +52,14 @@ it("blocks prior user runs or exhausted allowance", async () => {
   expect(await target()).toBeUndefined();
 });
 
-const automatic = (status: string) => ({
-  ...project("p"),
-  loops: [
-    {
-      id: "look",
-      status: "paused",
-      createdBy: FIRST_LOOK.actor,
-      userTouchTime: null as Date | null,
-      runs: [{ id: "r", status, projectId: "p", sessionId: "s" as string | null }],
-    },
-  ],
-});
-
-it.each(["succeeded", "quiet"])("links the %s First look in the right project", async (status) => {
-  db.project.findMany.mockResolvedValue([project("other"), automatic(status)]);
-  expect(await target()).toEqual({
-    kind: "first_look",
-    url: "https://example.test/projects/p/loops/look?run=r",
-    setupUrl: "https://example.test/projects/p/loops/new?from=next-steps",
+it("counts every trigger and retained session without a metering or live-run filter", async () => {
+  db.project.findMany.mockResolvedValue([project("p"), project("other")]);
+  db.aISession.findFirst.mockResolvedValueOnce({ id: "unmetered" });
+  expect(await target()).toBeUndefined();
+  const projectId = { in: ["p", "other"] };
+  expect(db.loopRun.findFirst).toHaveBeenCalledWith({ where: { projectId }, select: { id: true } });
+  expect(db.aISession.findFirst).toHaveBeenCalledWith({
+    where: { projectId, messages: { some: { kind: "loop" } } },
+    select: { id: true },
   });
-});
-
-it.each(["pending", "running", "skipped_no_traces", "failed", "timed_out"])(
-  "does not send an invitation instead of a %s First look",
-  async (status) => {
-    db.project.findMany.mockResolvedValue([automatic(status), project("other")]);
-    expect(await target()).toBeUndefined();
-  },
-);
-
-it("requires a viewable result, permission and room for a personal Loop", async () => {
-  const p = automatic("quiet");
-  const loop = p.loops[0];
-  const run = loop.runs[0];
-  db.project.findMany.mockResolvedValue([p]);
-  vi.mocked(countFreeLoopRunsUsed).mockResolvedValueOnce(999);
-  expect(await target()).toBeUndefined();
-  p.workspace.members[0].role = "VIEWER";
-  expect(await target()).toBeUndefined();
-  p.workspace.members[0].role = "MEMBER";
-  run.projectId = "other";
-  expect(await target()).toBeUndefined();
-  run.projectId = p.id;
-  run.sessionId = null;
-  expect(await target()).toBeUndefined();
-  run.sessionId = "s";
-  loop.userTouchTime = new Date();
-  expect(await target()).toBeUndefined();
-  loop.userTouchTime = null;
-  loop.status = "active";
-  expect(await target()).toBeUndefined();
-  loop.status = "paused";
-  expect((await target())?.kind).toBe("first_look");
-  db.project.findMany.mockResolvedValue([p, project("other", "paused")]);
-  expect(await target()).toBeUndefined();
 });

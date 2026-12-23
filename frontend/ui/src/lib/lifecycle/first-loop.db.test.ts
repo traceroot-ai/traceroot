@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { expect, it, vi } from "vitest";
 
-// Use the same throwaway, migrated Postgres as email-preference.db.test.ts.
-const databaseUrl = process.env.EMAIL_PREFERENCE_TEST_DATABASE_URL;
+// The Postgres CI job supplies an isolated, migrated database.
+const databaseUrl = process.env.TEST_DATABASE_URL;
 
 it.skipIf(!databaseUrl)(
-  "links a completed First Look retry and respects Loop history",
+  "suppresses a completed First look and its retained history after deletion",
   async () => {
     vi.stubEnv("DATABASE_URL", databaseUrl);
     const { prisma } = await import("@traceroot/core");
@@ -100,12 +100,7 @@ it.skipIf(!databaseUrl)(
           },
         });
       }
-      const base = `https://app.example/projects/project%2F${userId}/loops`;
-      expect(await target()).toEqual({
-        kind: "first_look",
-        url: `${base}/look%2F${userId}?run=run%2F2%2F${userId}`,
-        setupUrl: `${base}/new?from=next-steps`,
-      });
+      expect(await target()).toBeUndefined();
 
       // Only the unmetered sessions and their messages survive deletion.
       await prisma.loop.delete({ where: { id: loopId } });

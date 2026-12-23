@@ -14,7 +14,6 @@ export const fixedHeaders = {
   connect_slack_github: lines.followUp("connect_slack_github"),
   first_eval: lines.followUp("first_eval"),
   first_loop: lines.followUp("first_loop"),
-  first_loop_result: lines.firstLookResults(),
 };
 
 export const emailAssets =
