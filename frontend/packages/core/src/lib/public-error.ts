@@ -8,10 +8,10 @@
  *
  * First line only (a multi-line message is usually a stack trace or a
  * provider dump past the first line), redacted the same way persisted tool
- * I/O is (see capture-policy.ts's boundedText), and capped well short of
- * a UI string.
+ * I/O is (see capture-policy.ts's boundedText) plus the credential names
+ * those patterns miss, and capped well short of a UI string.
  */
-import { boundedText } from "./capture-policy.ts";
+import { boundedText, REDACTED } from "./capture-policy.ts";
 
 /** Bytes of UTF-8, marker included. */
 const PUBLIC_ERROR_CAP = 200;
@@ -20,6 +20,61 @@ const LINE_TERMINATORS = /\r\n|[\n\r\u2028\u2029]/;
 
 /** What a message with no text at all is shown and stored as. */
 const PUBLIC_ERROR_FALLBACK = "unknown error";
+
+// A credential name whose last word nothing sets off. boundedText's text
+// patterns need `_`, `-` or `.` before it (`api_key`, `x-api-key`), and its
+// key walk needs the whole line to be one JSON document. Here the word may
+// also start at a change of case (`apiToken`, `ClientSecret`, `APIKey`) or be
+// glued on in one case (`accesstoken`, `DBPASSWORD`). A glued `key` counts
+// only after a word that makes it a credential (`apikey`, `secretkey`), so
+// `monkey` and `hotkey` stay, and a paging token (`nextPageToken`) stays as
+// CREDENTIAL_KEY leaves it.
+const GLUED_CREDENTIAL_NAME = [
+  String.raw`[A-Za-z0-9](?<![Pp]age)(?:Key|Token|Secret|Passw(?:or)?d|Credentials?)`,
+  String.raw`[a-z0-9](?<!page)(?:token|secret|passw(?:or)?d|credentials?)`,
+  String.raw`[A-Z0-9](?<!PAGE)(?:TOKEN|SECRET|PASSW(?:OR)?D|CREDENTIALS?)`,
+  String.raw`(?:api|access|private|secret|signing|encryption)key`,
+  String.raw`(?:API|ACCESS|PRIVATE|SECRET|SIGNING|ENCRYPTION)KEY`,
+].join("|");
+
+// The value after `name:` or `name=`, with the scheme word in front of it if
+// there is one (`Bearer …`, `Token …`). A quoted value runs to its closing
+// quote, or to the end of the text when a cap cut it off. A bare one ends at
+// a space, a quote, a JSON delimiter or an `&` that starts the next query
+// parameter, and takes an earlier marker (`sk-[REDACTED]`) with it.
+const VALUE = String.raw`(?:[A-Za-z][\w-]*\s+)?(?:"(?:[^"\\]|\\.)*(?:"|\\?$)|'(?:[^'\\]|\\.)*(?:'|\\?$)|(?:[^\s"',{}[\]&]|\[REDACTED\]|&(?![\w.-]+=))+)`;
+
+// JSON (`"apiToken": "…"`), YAML (`apiToken: …`), an assignment
+// (`apiToken='…'`) or a query parameter (`?apiToken=…`).
+const GLUED_CREDENTIAL = new RegExp(
+  String.raw`\b(\w*(?:${GLUED_CREDENTIAL_NAME}))(["']?)(\s*[:=]\s*)(${VALUE})`,
+  "g",
+);
+
+// An `Authorization` header's value. The patterns know only a Bearer or a
+// Basic one, and leave `Authorization: <key>` and `Token <key>` as they are.
+const AUTHORIZATION = new RegExp(String.raw`\b(authorization)(["']?)(\s*[:=]\s*)(${VALUE})`, "gi");
+
+// Nothing left to blank: the marker, quoted or not, behind the Bearer or
+// Basic scheme boundedText keeps.
+const ALREADY_REDACTED = /^(["']?)(?:(?:bearer|basic)\s+)?\[REDACTED\]\1$/i;
+
+function blankValue(
+  match: string,
+  name: string,
+  quote: string,
+  sep: string,
+  value: string,
+): string {
+  if (ALREADY_REDACTED.test(value)) return match;
+  // Keep the value's quotes, or a JSON name's, so a JSON line stays JSON.
+  const q = value[0] === '"' || value[0] === "'" ? value[0] : quote === '"' ? '"' : "";
+  return `${name}${quote}${sep}${q}${REDACTED}${q}`;
+}
+
+function redactNamedCredentials(text: string): string {
+  return text.replace(GLUED_CREDENTIAL, blankValue).replace(AUTHORIZATION, blankValue);
+}
 
 export function publicErrorMessage(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
@@ -34,5 +89,10 @@ export function publicErrorMessage(err: unknown): string {
   // JSON-aware (a provider's JSON error body gets the key walk) and cut on a
   // code-point boundary, so an emoji at the cap does not become a lone
   // surrogate.
-  return boundedText(firstLine, PUBLIC_ERROR_CAP) || PUBLIC_ERROR_FALLBACK;
+  const shown = boundedText(firstLine, PUBLIC_ERROR_CAP);
+  // Then the credential names boundedText misses, in what its cap kept. Its
+  // own patterns (a bearer token, a PEM block) and its key walk have seen the
+  // whole line by then, and a value the cap cut through is blanked whole.
+  // Capped again, since the marker can be longer than the value it replaces.
+  return boundedText(redactNamedCredentials(shown), PUBLIC_ERROR_CAP) || PUBLIC_ERROR_FALLBACK;
 }

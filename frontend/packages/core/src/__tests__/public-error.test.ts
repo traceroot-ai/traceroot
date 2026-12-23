@@ -80,3 +80,128 @@ describe("publicErrorMessage line terminators", () => {
     expect(publicErrorMessage(new Error("  \r\n  first  \r\nsecond"))).toBe("first");
   });
 });
+
+describe("publicErrorMessage credential names with nothing before the last word", () => {
+  const SECRET = "review-dummy-secret";
+
+  it.each([
+    // JSON fragments, a Python dict and YAML.
+    [`"apiToken": "${SECRET}"`, `"apiToken": "[REDACTED]"`],
+    [`"dbPassword": "${SECRET}",`, `"dbPassword": "[REDACTED]",`],
+    [`'clientSecret': '${SECRET}'`, `'clientSecret': '[REDACTED]'`],
+    [`apiToken: ${SECRET}`, "apiToken: [REDACTED]"],
+    [`secretKey: ${SECRET}`, "secretKey: [REDACTED]"],
+    // Assignments, quoted or not.
+    [`accessToken=${SECRET}`, "accessToken=[REDACTED]"],
+    [`apiKey="${SECRET}"`, 'apiKey="[REDACTED]"'],
+    [`export dbPassword='${SECRET}'`, "export dbPassword='[REDACTED]'"],
+    [`dbPassword=${SECRET}&tail`, "dbPassword=[REDACTED]"],
+    // A query string, a status before a body, a body cut short.
+    [
+      `GET https://api.example.test/x?apiToken=${SECRET}&page=2`,
+      "GET https://api.example.test/x?apiToken=[REDACTED]&page=2",
+    ],
+    [
+      `400 {"error":{"message":"bad","apiToken":"${SECRET}"}}`,
+      '400 {"error":{"message":"bad","apiToken":"[REDACTED]"}}',
+    ],
+    [`{"apiToken": "${SECRET}", "x":`, '{"apiToken": "[REDACTED]", "x":'],
+    [`{"apiToken": "${SECRET}`, '{"apiToken": "[REDACTED]"'],
+    // Other names with nothing before the last word.
+    [`ClientSecret: ${SECRET}`, "ClientSecret: [REDACTED]"],
+    [`APIKey=${SECRET}`, "APIKey=[REDACTED]"],
+    [`apikey: ${SECRET}`, "apikey: [REDACTED]"],
+    [`accesstoken=${SECRET}`, "accesstoken=[REDACTED]"],
+    [`DBPASSWORD=${SECRET}`, "DBPASSWORD=[REDACTED]"],
+    // A scheme word in front of the value.
+    [`apiToken: Token ${SECRET}`, "apiToken: [REDACTED]"],
+  ])("redacts %j", (line, expected) => {
+    for (const prefix of ["", "\n", "\r\n"]) {
+      expect(publicErrorMessage(new Error(prefix + line))).toBe(expected);
+    }
+  });
+
+  it.each([
+    [`Authorization: ${SECRET}`, "Authorization: [REDACTED]"],
+    [`Authorization: Token ${SECRET}`, "Authorization: [REDACTED]"],
+    [
+      `401 {"headers":{"authorization":"${SECRET}"}}`,
+      '401 {"headers":{"authorization":"[REDACTED]"}}',
+    ],
+  ])("redacts an Authorization value with no Bearer or Basic scheme: %j", (line, expected) => {
+    expect(publicErrorMessage(new Error(line))).toBe(expected);
+  });
+
+  it.each([
+    [`"api_token": "${SECRET}"`, '"api_token": [REDACTED]'],
+    [`api-token: ${SECRET}`, "api-token: [REDACTED]"],
+    [`API_KEY=${SECRET}`, "API_KEY=[REDACTED]"],
+    [`x-api-key: ${SECRET}`, "x-api-key: [REDACTED]"],
+    [`"X-Api-Key": "${SECRET}"`, '"X-Api-Key": [REDACTED]'],
+    [`Authorization: Bearer ${SECRET}`, "Authorization: Bearer [REDACTED]"],
+    [
+      `{"Authorization": "Bearer ${SECRET}", "x": 1`,
+      '{"Authorization": "Bearer [REDACTED]", "x": 1',
+    ],
+    ["Authorization: Basic dXNlcjpwYXNzd29yZA==", "Authorization: Basic [REDACTED]"],
+    [`accessToken: Bearer ${SECRET}`, "accessToken: Bearer [REDACTED]"],
+    [
+      `GET https://api.example.test/x?api_key=${SECRET}&page=2`,
+      "GET https://api.example.test/x?api_key=[REDACTED]&page=2",
+    ],
+    [
+      `GET https://api.example.test/x?apiKey=${SECRET}&page=2`,
+      "GET https://api.example.test/x?apiKey=[REDACTED]&page=2",
+    ],
+    [
+      `GET https://api.example.test/x?accessToken=${SECRET}`,
+      "GET https://api.example.test/x?accessToken=[REDACTED]",
+    ],
+    [`{"apiToken": "${SECRET}"}`, '{"apiToken":"[REDACTED]"}'],
+  ])("redacts %j as before", (line, expected) => {
+    expect(publicErrorMessage(new Error(line))).toBe(expected);
+  });
+
+  it.each([
+    "tokens: 4096",
+    "maxTokens: 4096",
+    "outputTokens=12",
+    "tokenizer: cl100k_base",
+    "secretary: Alice",
+    "keyboard: us",
+    "monkey=business",
+    "hotkey: ctrl+k",
+    "nextPageToken: c2tpcC0xMDA",
+    "passwordHash: bcrypt",
+    "No API key for provider: anthropic",
+    "Authorization failed for user u1",
+  ])("keeps %j", (raw) => {
+    expect(publicErrorMessage(new Error(raw))).toBe(raw);
+  });
+
+  it("still blanks the other credential keys of a JSON line", () => {
+    for (const body of [
+      { licenseKey: 12345, session: "sess-dummy", ok: "kept" },
+      { apiToken: 'ab"cd', session: "sess-dummy", ok: "kept" },
+    ]) {
+      const out = publicErrorMessage(new Error(JSON.stringify(body)));
+      expect(out).not.toContain("12345");
+      expect(out).not.toContain("cd");
+      expect(out).not.toContain("sess-dummy");
+      expect(out).toContain("kept");
+    }
+  });
+
+  it("blanks a value the cap cut through, and keeps the result under the cap", () => {
+    const pad = (n: number) => "x".repeat(n);
+    for (const [line, expected] of [
+      [`${pad(150)} "apiToken": "${SECRET.repeat(5)}"`, `${pad(150)} "apiToken": "[REDACTED]"`],
+      [`${pad(150)} apiToken=${SECRET.repeat(5)}`, `${pad(150)} apiToken=[REDACTED]`],
+      [`${pad(185)} apiKey=${SECRET}`, `${pad(185)} apiKey=[RED…`],
+    ]) {
+      const out = publicErrorMessage(new Error(line));
+      expect(out).toBe(expected);
+      expect(Buffer.byteLength(out, "utf8")).toBeLessThanOrEqual(200);
+    }
+  });
+});
