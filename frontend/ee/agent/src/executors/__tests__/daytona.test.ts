@@ -589,6 +589,36 @@ describe("DaytonaExecutor", () => {
         }
       });
 
+      // "answer" accepts the tunnel and then never completes the TLS handshake.
+      it.each(["no answer", "answer"])(
+        "lets go of a tunnel the proxy accepts with %s, once the lookup gives up",
+        async (reply) => {
+          let held = 0;
+          const proxy = await loopbackProxy((socket) => {
+            held += 1;
+            // Read what the client sends, or its end would never be seen.
+            socket.on("end", () => (held -= 1)).resume();
+            if (reply === "answer") socket.write("HTTP/1.1 200 Connection established\r\n\r\n");
+          });
+          const timer = new AbortController();
+          const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(timer.signal);
+          try {
+            vi.unstubAllGlobals();
+            const fresh = await executorWith({ HTTPS_PROXY: proxy.url });
+            const dropped = fresh.dropIfGone();
+            await vi.waitFor(() => expect(proxy.tunnels).toHaveLength(1));
+            timer.abort(new DOMException("timed out", "TimeoutError"));
+
+            await expect(dropped).resolves.toBe(false);
+            await vi.waitFor(() => expect(held).toBe(0));
+            expect(proxy.tunnels).toHaveLength(1);
+          } finally {
+            timeout.mockRestore();
+            proxy.close();
+          }
+        },
+      );
+
       it("never logs a proxy setting it can't parse, and says so once", async () => {
         const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
         try {

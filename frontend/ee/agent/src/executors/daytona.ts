@@ -1,7 +1,7 @@
 import { Daytona } from "@daytonaio/sdk";
 import type { Sandbox, SandboxState } from "@daytonaio/sdk";
 import { getProxyForUrl } from "proxy-from-env";
-import { Pool, ProxyAgent } from "undici";
+import { Pool, ProxyAgent, type buildConnector } from "undici";
 import type { Executor, ExecResult, ExecOptions } from "./interface.js";
 
 const API_URL = "https://app.daytona.io/api";
@@ -71,6 +71,8 @@ async function isGone(sandboxId: string): Promise<boolean> {
   if (proxy === null) return false;
   let signal = AbortSignal.timeout(LOOKUP_TIMEOUT_MS);
   let transport: ProxyAgent | undefined;
+  let proxyClient: Pool | undefined;
+  const proxySockets = new Set<{ destroy(): void }>();
   if (proxy) {
     // One tunnel attempt per lookup. When the proxy closes the tunnel, undici
     // otherwise reconnects as fast as it can until the time limit.
@@ -78,6 +80,18 @@ async function isGone(sandboxId: string): Promise<boolean> {
     try {
       transport = new ProxyAgent({
         uri: proxy,
+        clientFactory: (origin, options) => {
+          const { connect } = options as { connect: buildConnector.connector };
+          proxyClient = new Pool(origin, {
+            ...options,
+            connect: (connectOptions, callback) =>
+              connect(connectOptions, (...result) => {
+                if (result[1]) proxySockets.add(result[1]);
+                callback(...result);
+              }),
+          });
+          return proxyClient;
+        },
         factory: (origin, options) =>
           new Pool(origin, options).on("connectionError", () =>
             tunnelFailed.abort(new LookupError("the proxy tunnel to Daytona failed")),
@@ -112,7 +126,11 @@ async function isGone(sandboxId: string): Promise<boolean> {
     );
     return false;
   } finally {
-    // Also closes a tunnel the proxy never answered.
+    // Destroying the agent alone leaves open a tunnel whose TLS handshake hangs.
+    // So first the proxy client, which would otherwise retry its tunnel request,
+    // then the connections it opened, the tunnel among them.
+    void proxyClient?.destroy().catch(() => {});
+    for (const socket of proxySockets) socket.destroy();
     void transport?.destroy().catch(() => {});
   }
 }
