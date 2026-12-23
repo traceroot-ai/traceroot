@@ -76,7 +76,10 @@ it("fails closed when the deletion lookup fails", async () => {
     snapshot: { spans: [] },
   });
   mocks.deletion.mockRejectedValue(new Error("database unavailable"));
-  await expect(read()).rejects.toThrow("database unavailable");
+  const response = await read();
+  expect(response.status).toBe(500);
+  expect(await response.json()).toEqual({ error: "Failed to load snapshot" });
+  expect(response.headers.get("cache-control")).toContain("no-store");
 });
 
 it("hides snapshots when a shorter project TTL has expired", async () => {
@@ -90,3 +93,20 @@ it("hides snapshots when a shorter project TTL has expired", async () => {
   expect((await read()).status).toBe(404);
   expect(mocks.deletion).not.toHaveBeenCalled();
 });
+
+it.each(["snapshot", "project"] as const)(
+  "returns a generic error when the %s lookup fails",
+  async (lookup) => {
+    mocks.find.mockResolvedValue({
+      projectId: "p1",
+      traceId: "t1",
+      expiresAt: new Date(Date.now() + 60000),
+    });
+    (lookup === "snapshot" ? mocks.find : mocks.project).mockRejectedValue(
+      new Error("database unavailable"),
+    );
+    const response = await read();
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: "Failed to load snapshot" });
+  },
+);

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-// Verify the real share control is present in the user trace panel.
+// Smoke test for the real Share control in the user trace panel.
+// trace-viewer-user-snapshot.test.tsx pins the viewer markup with Share mocked out.
 import { expect, it, vi } from "vitest";
 import { render } from "@testing-library/react";
 
