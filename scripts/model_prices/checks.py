@@ -30,6 +30,11 @@ REGIONAL_PROFILE = re.compile(rf"^(?:{'|'.join(REGIONAL_PREFIXES)})\.", re.IGNOR
 # The highest regionalPremium a row may set.
 MAX_PREMIUM = 2
 
+# Providers that bill the long-context card from the listed size itself ("reaches
+# 200K"), not above it: their rows set thresholdTokens one below the size. Every other
+# provider's rows set the size.
+BILLS_LONG_FROM_SIZE = frozenset({"xai"})
+
 # The values of a flag a reviewed entry must copy to settle it.
 REVIEWED_MATCH = ("model", "field", "ours", "billed", "litellm", "modelsdev")
 
@@ -574,16 +579,18 @@ def _flag_long_context(
     field (thresholdTokens or a rate) with our value, the value we bill, and each
     catalog's.
 
-    Production bills the long card above thresholdTokens. A provider that bills it from
-    the size itself, such as xAI's "reaches 200K", has a threshold one below the size the
-    catalogs give, which name only the size, so that threshold agrees with them too."""
+    Production bills the long card above thresholdTokens. A provider in
+    BILLS_LONG_FROM_SIZE bills it from the size itself, so its threshold is one below the
+    size the catalogs give, which name only the size, and only that threshold agrees
+    with them. Any other provider's agrees only at the size."""
     base = {"model": row["modelName"], "provider": row["provider"], "above": above}
     flags = []
     ours = card["thresholdTokens"]
     thresholds = {
         name: entry["long_context"] for name, entry in listed.items() if entry["long_context"]
     }
-    if not any(ours in (theirs, theirs - 1) for theirs in thresholds.values()):
+    below = 1 if row["provider"] in BILLS_LONG_FROM_SIZE else 0
+    if not any(ours == theirs - below for theirs in thresholds.values()):
         flags.append(
             {
                 **base,
