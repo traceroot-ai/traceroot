@@ -45,6 +45,7 @@ overrides:
   "hono@<4.13.16": "^4.13.16"
   "ip-address@<10.7.4": "^10.7.4"
   "js-yaml@>=4.0.0 <4.3.1": "^4.3.1"
+  "kysely@>=0.28.0 <0.28.18": "^0.28.18"
   # typescript-estree uses minimatch 10. The security fix is in 11 (Node 20 or >=22).
   "@typescript-eslint/typescript-estree@8.57.0>minimatch": "^11.0.8"
   "nanoid@<3.3.18": "^3.3.18"
