@@ -15,7 +15,7 @@ import pytest
 from rest.schemas.dashboards import WidgetSpec
 from rest.services.widget_query import compile_widget_query
 
-from .conftest import DATABASE, T0, _insert, _span
+from .conftest import DATABASE, T0, _insert, _span, explain_reads
 
 pytestmark = pytest.mark.integration
 
@@ -86,7 +86,6 @@ def test_error_type_breakdown_uses_projection(gateway):
     """A one-hour window over the large tenant is served by the projection, not the table."""
     start = datetime(2026, 5, 15, 0, 0)
     sql, params = _errors_by_type_sql(PROJECT_VOL, start, start + timedelta(hours=1))
-    plan = gateway.admin.query(f"EXPLAIN indexes = 1 {sql}", parameters=params)
-    lines = [row[0].strip() for row in plan.result_rows]
-    assert f"ReadFromMergeTree ({PROJECTION})" in lines, "\n".join(lines)
-    assert f"ReadFromMergeTree ({DATABASE}.spans)" not in lines
+    reads = [table for table, _ in explain_reads(gateway.admin, sql, params)]
+    assert PROJECTION in reads, reads
+    assert f"{DATABASE}.spans" not in reads, reads

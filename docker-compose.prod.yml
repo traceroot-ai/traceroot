@@ -13,7 +13,7 @@ services:
   # service that holds data or credentials starts, and names the variable to change.
   # The compose `:?` checks above only catch an unset value, not a copied one.
   preflight:
-    image: docker.io/clickhouse/clickhouse-server:${CLICKHOUSE_VERSION:-25.2}
+    image: docker.io/clickhouse/clickhouse-server:${CLICKHOUSE_VERSION:-26.8}
     environment:
       CLICKHOUSE_PASSWORD: "${CLICKHOUSE_PASSWORD:?required, generate with openssl rand -hex 32}"
       MINIO_ROOT_PASSWORD: "${MINIO_ROOT_PASSWORD:?required, generate with openssl rand -hex 32}"
@@ -59,7 +59,7 @@ services:
       retries: 10
 
   clickhouse:
-    image: docker.io/clickhouse/clickhouse-server:${CLICKHOUSE_VERSION:-25.2}
+    image: docker.io/clickhouse/clickhouse-server:${CLICKHOUSE_VERSION:-26.8}
     restart: always
     depends_on:
       preflight:
@@ -80,6 +80,8 @@ services:
       # Defines sql_gateway_bootstrap, the only account holding access management.
       # Kept off the application account, which rest/worker/billing/detector all use.
       - ./backend/db/clickhouse/bootstrap/sql_gateway_bootstrap_user.xml:/etc/clickhouse-server/users.d/zz-sql-gateway-bootstrap.xml:ro
+      - ./backend/db/clickhouse/bootstrap/server_overrides.xml:/etc/clickhouse-server/config.d/zz-traceroot.xml:ro
+      - ./backend/db/clickhouse/bootstrap/default_profile.xml:/etc/clickhouse-server/users.d/zz-traceroot.xml:ro
     healthcheck:
       test: wget --no-verbose --tries=1 --spider http://localhost:8123/ping || exit 1
       interval: 5s
@@ -170,7 +172,7 @@ services:
   # because the writer can read the raw spans and traces tables. The bootstrap password
   # stays required: migrate-clickhouse authenticates as that account.
   clickhouse-init:
-    image: docker.io/clickhouse/clickhouse-server:${CLICKHOUSE_VERSION:-25.2}
+    image: docker.io/clickhouse/clickhouse-server:${CLICKHOUSE_VERSION:-26.8}
     depends_on:
       clickhouse:
         condition: service_healthy
