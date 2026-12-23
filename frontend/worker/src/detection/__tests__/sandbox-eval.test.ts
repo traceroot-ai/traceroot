@@ -383,6 +383,17 @@ describe("runDetectionForTrace", () => {
       detectionModel: "openai.gpt-5.4",
     };
 
+    // Stored keys are refused while the process sets either token; a shell or
+    // runner that exports temporary AWS credentials must not change the result.
+    beforeEach(() => {
+      vi.stubEnv("AWS_SESSION_TOKEN", "");
+      vi.stubEnv("AWS_BEARER_TOKEN_BEDROCK", "");
+    });
+
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
     it("sends the provider's own AWS keys and region, not an API key", async () => {
       mockFetchProviderConfig.mockResolvedValueOnce({
         adapter: "amazon-bedrock",
