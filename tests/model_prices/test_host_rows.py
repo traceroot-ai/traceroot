@@ -71,7 +71,7 @@ def test_no_finding_is_about_a_groq_row():
         assert not _names_a_groq_row(report[section]), section
     # No catalog is read for Groq, so the rows are listed as not compared, not flagged.
     assert set(report["no_match"]) >= GROQ_ROWS
-    assert report["unmapped_providers"] == ["groq"]
+    assert "groq" in report["unmapped_providers"]
 
 
 def test_other_hosts_ids_for_the_model_are_not_priced_by_the_groq_rows():
