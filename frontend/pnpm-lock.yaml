@@ -249,8 +249,8 @@ importers:
         specifier: ^5.22.0
         version: 5.22.0(prisma@5.22.0)
       nodemailer:
-        specifier: ^10.1.4
-        version: 10.2.1
+        specifier: ^10.6.8
+        version: 10.6.8
       undici:
         specifier: ^7.30.1
         version: 7.30.1
@@ -423,8 +423,8 @@ importers:
         specifier: ^0.4.6
         version: 0.4.6(react-dom@19.0.0(react@19.0.0))(react@19.0.0)
       nodemailer:
-        specifier: ^10.1.4
-        version: 10.2.1
+        specifier: ^10.6.8
+        version: 10.6.8
       posthog-js:
         specifier: ^1.362.0
         version: 1.362.0
@@ -547,8 +547,8 @@ importers:
         specifier: ^4.6.0
         version: 4.6.0
       nodemailer:
-        specifier: ^10.1.4
-        version: 10.2.1
+        specifier: ^10.6.8
+        version: 10.6.8
       stripe:
         specifier: 14.25.0
         version: 14.25.0
@@ -5004,8 +5004,8 @@ packages:
     resolution: {integrity: sha512-YHs7BmmcsdAI5Ozuf8JZo6PT0mv2GIWC9vMfvUC3dp65M8hn7Ux8CPL+2oBI7juNuj9d0ndhTcznq2ODBps9cQ==}
     engines: {node: '>=18'}
 
-  nodemailer@10.2.1:
-    resolution: {integrity: sha512-ZrDNsPFoDMwefNs7sJwrYiEJ/CG4ClJWDZv05iNJsEBWa8GRDry1QJHTJxsuTAY9eDDKjX4k+q3SxslXJOao7w==}
+  nodemailer@10.6.8:
+    resolution: {integrity: sha512-Z4WeCSM29G73P3h4ootS2M78AmFIqj5Th4mPT4oiJCZQr+UARQjS41qrqVGvdnt6roD341TXliqT0tuqD1Gg1A==}
     engines: {node: '>=20.0.0'}
 
   normalize-path@3.0.0:
@@ -11302,7 +11302,7 @@ snapshots:
 
   node-releases@2.0.54: {}
 
-  nodemailer@10.2.1: {}
+  nodemailer@10.6.8: {}
 
   normalize-path@3.0.0: {}
 
