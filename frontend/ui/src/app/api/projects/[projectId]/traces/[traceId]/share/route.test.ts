@@ -202,6 +202,8 @@ describe("share management", () => {
   });
 
   it.each([1, 0])("caps expiry at the project TTL of %i days when enabled", async (ttl) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-01-15T12:00:00Z"));
     const now = Date.now();
     const start = new Date(now - 23 * 3600000);
     mocks.lock.mockResolvedValue([{ id: "p1", trace_ttl_days: ttl }]);
@@ -226,6 +228,7 @@ describe("share management", () => {
       expect((await response.json()).expiresAt).toBe(new Date(expected).toISOString());
     } finally {
       vi.unstubAllGlobals();
+      vi.useRealTimers();
     }
   });
   it("does not recreate a snapshot for a trace covered by a deletion", async () => {
