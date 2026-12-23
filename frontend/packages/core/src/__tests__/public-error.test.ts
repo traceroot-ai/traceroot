@@ -79,6 +79,19 @@ describe("publicErrorMessage line terminators", () => {
   it("trims the line it keeps", () => {
     expect(publicErrorMessage(new Error("  \r\n  first  \r\nsecond"))).toBe("first");
   });
+
+  it("skips lines with only whitespace on them, whatever ends them", () => {
+    expect(publicErrorMessage(new Error("\uFEFF\u00A0\t\v\f\u3000\n  text \u00A0\r\nnext"))).toBe(
+      "text",
+    );
+    expect(publicErrorMessage(new Error("\r\r\n\u2028 \u2029\ttext\u2029next"))).toBe("text");
+    expect(publicErrorMessage(new Error("\u2028 \u2029 \r\v"))).toBe("unknown error");
+  });
+
+  it("finds the first line with text in a long message", () => {
+    const raw = `${"\n \r\n".repeat(1_000)}Retry failed\n${"    at frame (file.js:1:1)\n".repeat(10_000)}`;
+    expect(publicErrorMessage(new Error(raw))).toBe("Retry failed");
+  });
 });
 
 describe("publicErrorMessage credential names with nothing before the last word", () => {

@@ -16,7 +16,8 @@ import { boundedText, REDACTED } from "./capture-policy.ts";
 /** Bytes of UTF-8, marker included. */
 const PUBLIC_ERROR_CAP = 200;
 
-const LINE_TERMINATORS = /\r\n|[\n\r\u2028\u2029]/;
+/** CR, LF, U+2028, U+2029; a CRLF starts with CR. */
+const LINE_TERMINATOR = /[\n\r\u2028\u2029]/;
 
 /** What a message with no text at all is shown and stored as. */
 const PUBLIC_ERROR_FALLBACK = "unknown error";
@@ -76,6 +77,17 @@ function redactNamedCredentials(text: string): string {
   return text.replace(GLUED_CREDENTIAL, blankValue).replace(AUTHORIZATION, blankValue);
 }
 
+// From the first character that is not whitespace to the next line
+// terminator, so the rest of the message is never read. `\s` and `trim()`
+// count the same characters, so this is the first line `trim()` leaves text on.
+function firstLineWithText(raw: string): string {
+  const start = raw.search(/\S/);
+  if (start < 0) return "";
+  const rest = raw.slice(start);
+  const end = rest.search(LINE_TERMINATOR);
+  return (end < 0 ? rest : rest.slice(0, end)).trimEnd();
+}
+
 export function publicErrorMessage(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
   // The first line with something on it: a message that opens with a newline
@@ -85,7 +97,7 @@ export function publicErrorMessage(err: unknown): string {
   // the same non-empty text.
   // Every line terminator counts (CRLF, a lone CR, U+2028, U+2029), and the
   // line kept is trimmed.
-  const firstLine = (raw.split(LINE_TERMINATORS).find((line) => line.trim() !== "") ?? "").trim();
+  const firstLine = firstLineWithText(raw);
   // JSON-aware (a provider's JSON error body gets the key walk) and cut on a
   // code-point boundary, so an emoji at the cap does not become a lone
   // surrogate.
