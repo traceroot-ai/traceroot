@@ -1357,8 +1357,8 @@ class TraceReaderService:
                 sum(sa.trace_input_tokens) as total_input_tokens,
                 sum(sa.trace_output_tokens) as total_output_tokens,
                 sum(sa.trace_cost) as total_cost,
-                argMin(td.trace_input, td.trace_start_time) as trace_input,
-                argMax(td.trace_output, td.trace_start_time) as trace_output
+                argMin(td.trace_input, (td.trace_start_time, td.trace_id)) as trace_input,
+                argMax(td.trace_output, (td.trace_start_time, td.trace_id)) as trace_output
             FROM traces_dedup AS td
             LEFT JOIN span_agg AS sa ON td.trace_id = sa.trace_id
             GROUP BY td.session_id
@@ -1547,7 +1547,7 @@ class TraceReaderService:
             FROM traces_dedup AS t
             LEFT JOIN spans_dedup AS s ON t.trace_id = s.trace_id AND t.project_id = s.project_id
             GROUP BY t.trace_id, t.name, t.trace_start_time, t.user_id, t.input, t.output
-            ORDER BY t.trace_start_time ASC
+            ORDER BY t.trace_start_time ASC, t.trace_id ASC
         """
         traces_result = self._client.query(traces_query, parameters=params)
 
