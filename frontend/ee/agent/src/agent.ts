@@ -174,6 +174,11 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
   }
 
   const reusable = cached && cached.modelKey === cacheKeyModel && !expired;
+  // An invalidation that lands while this call awaits the database or history
+  // means what it read may predate the update; keep the entry marked for renewal.
+  const generation = providerGeneration(config.workspaceId, config.providerName);
+  const changedSinceRead = () =>
+    providerGeneration(config.workspaceId, config.providerName) !== generation;
   let providerConfig: ProviderModelConfig | null = null;
   let providerCheckedAt = cached?.providerCheckedAt ?? now;
   if (config.source === ModelSource.BYOK && config.providerName) {
@@ -203,7 +208,7 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
   if (reusable && isDeepStrictEqual(cached.providerConfig, providerConfig)) {
     cached.lastUsedAt = now;
     cached.providerCheckedAt = providerCheckedAt;
-    cached.invalidated = false;
+    cached.invalidated = changedSinceRead();
     cached.agent.state.tools = config.tools;
     cached.agent.state.systemPrompt = config.systemPrompt;
     return { agent: cached.agent, sessionManager: cached.sessionManager };
@@ -269,7 +274,7 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
     providerConfig,
     providerCheckedAt: now,
     lastUsedAt: Date.now(),
-    invalidated: false,
+    invalidated: changedSinceRead(),
   });
   startCacheSweep();
   return { agent, sessionManager };
@@ -326,12 +331,23 @@ export function removeAgent(sessionId: string): void {
   }
 }
 
+/** Bumped by each provider invalidation, so a read in flight can tell it may be stale. */
+const providerGenerations = new Map<string, number>();
+function providerGenerationKey(workspaceId: string, providerName?: string): string {
+  return `${workspaceId}:${providerName ?? ""}`;
+}
+function providerGeneration(workspaceId: string, providerName?: string): number {
+  return providerGenerations.get(providerGenerationKey(workspaceId, providerName)) ?? 0;
+}
+
 /**
  * Invalidate cached provider config when a provider is updated or deleted.
  * Also evicts any session agents that used this provider so they re-fetch on next message.
  */
 export function invalidateProviderCache(workspaceId: string, providerName: string): void {
   invalidateProviderConfigCache(workspaceId, providerName);
+  const key = providerGenerationKey(workspaceId, providerName);
+  providerGenerations.set(key, (providerGenerations.get(key) ?? 0) + 1);
   // Evict session agents that may hold a stale key in their closure
   for (const [sessionId, entry] of sessionAgents) {
     if (entry.workspaceId !== workspaceId || entry.providerName !== providerName) continue;

@@ -303,6 +303,9 @@ export function byokProviderMissingMessage(providerName: string): string {
 
 const configCache = new Map<string, { config: ProviderModelConfig; expiresAt: number }>();
 const CONFIG_CACHE_TTL_MS = 60_000;
+// Bumped by each invalidation. A read that started before one must not refill
+// the cache with what it saw, or the update waits out the full TTL.
+const configGenerations = new Map<string, number>();
 
 /**
  * Resolve full BYOK provider config (decrypted key + adapter + baseUrl + config).
@@ -313,6 +316,7 @@ export async function fetchProviderConfig(
   providerName: string,
 ): Promise<ProviderModelConfig | null> {
   const cacheKey = `${workspaceId}:${providerName}`;
+  const generation = configGenerations.get(cacheKey) ?? 0;
   const cached = configCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     if (cached.config.baseUrl) assertPublicProviderUrl(cached.config.baseUrl);
@@ -348,10 +352,12 @@ export async function fetchProviderConfig(
         baseUrl: row.baseUrl,
         config: row.config as Record<string, unknown> | null,
       };
-      configCache.set(cacheKey, {
-        config: providerConfig,
-        expiresAt: Date.now() + CONFIG_CACHE_TTL_MS,
-      });
+      if ((configGenerations.get(cacheKey) ?? 0) === generation) {
+        configCache.set(cacheKey, {
+          config: providerConfig,
+          expiresAt: Date.now() + CONFIG_CACHE_TTL_MS,
+        });
+      }
       return providerConfig;
     }
   } catch (err) {
@@ -364,7 +370,9 @@ export async function fetchProviderConfig(
 
 /** Invalidate cached BYOK config (call from provider create/update/delete handlers). */
 export function invalidateProviderConfigCache(workspaceId: string, providerName: string): void {
-  configCache.delete(`${workspaceId}:${providerName}`);
+  const cacheKey = `${workspaceId}:${providerName}`;
+  configCache.delete(cacheKey);
+  configGenerations.set(cacheKey, (configGenerations.get(cacheKey) ?? 0) + 1);
 }
 
 /**

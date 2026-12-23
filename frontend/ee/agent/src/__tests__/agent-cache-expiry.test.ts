@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { claimRun, releaseRun } from "../run-stream.js";
 import { ModelSource } from "@traceroot/core";
+import { fetchProviderConfig } from "@traceroot/core/model-resolver";
 import {
   getOrCreateAgent,
   removeAgent,
@@ -231,6 +232,50 @@ describe("session agent cache expiry", () => {
     );
     expect(first.agent.state.systemPrompt).toBe("test");
     first.agent.state.isStreaming = false;
+  });
+
+  // The update is saved, then invalidated, while an earlier read is still pending.
+  function holdNextRead() {
+    const before = { ...mocks.provider! };
+    let answer!: () => void;
+    vi.mocked(fetchProviderConfig).mockImplementationOnce(
+      () => new Promise((resolve) => (answer = () => resolve(before))) as never,
+    );
+    return { answer: () => answer() };
+  }
+  function updateProvider(key: string) {
+    mocks.provider = { ...mocks.provider!, key };
+    invalidateProviderCache("w", "custom-provider");
+  }
+
+  it("keeps an invalidation that lands while a recheck is reading", async () => {
+    const c = config("update-during-recheck", true);
+    const first = await getOrCreateAgent(c);
+    vi.advanceTimersByTime(60_000);
+    expect(claimRun(c.sessionId)).toBe(true);
+    const read = holdNextRead();
+    const turn = getOrCreateAgent(c);
+    updateProvider("key-b");
+    read.answer();
+    expect((await turn).agent).toBe(first.agent);
+    releaseRun(c.sessionId);
+
+    const next = await getOrCreateAgent(c);
+    expect(await next.agent.getApiKey!("anthropic")).toBe("key-b");
+  });
+
+  it("renews a new agent built from a read that an update overtook", async () => {
+    const c = config("update-during-first-read", true);
+    expect(claimRun(c.sessionId)).toBe(true);
+    const read = holdNextRead();
+    const turn = getOrCreateAgent(c);
+    updateProvider("key-b");
+    read.answer();
+    expect(await (await turn).agent.getApiKey!("anthropic")).toBe("key-a");
+    releaseRun(c.sessionId);
+
+    const next = await getOrCreateAgent(c);
+    expect(await next.agent.getApiKey!("anthropic")).toBe("key-b");
   });
 
   it("preserves active agents for abort, including on provider invalidation", async () => {
