@@ -16,6 +16,8 @@ import { boundedText } from "./capture-policy.ts";
 /** Bytes of UTF-8, marker included. */
 const PUBLIC_ERROR_CAP = 200;
 
+const LINE_TERMINATORS = /\r\n|[\n\r\u2028\u2029]/;
+
 /** What a message with no text at all is shown and stored as. */
 const PUBLIC_ERROR_FALLBACK = "unknown error";
 
@@ -26,7 +28,9 @@ export function publicErrorMessage(err: unknown): string {
   // whitespace falls back to PUBLIC_ERROR_FALLBACK, so every surface that
   // shows or stores the result (live reply, saved row, returned result) gets
   // the same non-empty text.
-  const firstLine = raw.split("\n").find((line) => line.trim() !== "") ?? "";
+  // Every line terminator counts (CRLF, a lone CR, U+2028, U+2029), and the
+  // line kept is trimmed.
+  const firstLine = (raw.split(LINE_TERMINATORS).find((line) => line.trim() !== "") ?? "").trim();
   // JSON-aware (a provider's JSON error body gets the key walk) and cut on a
   // code-point boundary, so an emoji at the cap does not become a lone
   // surrogate.

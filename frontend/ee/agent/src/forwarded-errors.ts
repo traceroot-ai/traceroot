@@ -6,16 +6,20 @@ import { publicErrorMessage } from "@traceroot/core/public-error";
  * errorMessage is the provider's raw text (multi-line, with request detail).
  * pi-agent-core carries that message on several events, not only message_end,
  * so the browser-bound copy of every event is cleaned here, in one place.
+ *
+ * Any assistant message that carries error text is cleaned, whatever its
+ * stopReason: an aborted run's message gets the raw text of the error that
+ * interrupted it too. A failed message with no text, or an empty one, gets
+ * the public fallback, so the chat shows the same non-empty text a reload and
+ * the run's result carry. An aborted or finished message with no text is left
+ * alone: it is not an error and has nothing to show.
  */
 function publicAssistantError<T>(value: T): T {
   const message = value as { role?: string; stopReason?: string; errorMessage?: unknown } | null;
-  if (
-    message?.role === "assistant" &&
-    message.stopReason === "error" &&
-    typeof message.errorMessage === "string" &&
-    message.errorMessage
-  ) {
-    return { ...message, errorMessage: publicErrorMessage(message.errorMessage) } as T;
+  if (message?.role !== "assistant") return value;
+  const text = typeof message.errorMessage === "string" ? message.errorMessage : "";
+  if (text || message.stopReason === "error") {
+    return { ...message, errorMessage: publicErrorMessage(text) } as T;
   }
   return value;
 }

@@ -114,7 +114,7 @@ export class StreamPersister {
       const message = (event as { message?: { stopReason?: string; errorMessage?: string } })
         .message;
       if (message?.stopReason === "error") {
-        this.recordError(message.errorMessage || "unknown error");
+        this.recordError(message.errorMessage ?? "");
       }
       return;
     }
@@ -163,7 +163,7 @@ export class StreamPersister {
    * it verbatim, so the raw provider or agent message must not reach it.
    */
   recordError(message: string): void {
-    this.runError ??= publicErrorMessage(message || "unknown error");
+    this.runError ??= publicErrorMessage(message);
   }
 
   /** Flush the trailing text segment (with the run's usage and trace outcome) and wait for all inserts. */

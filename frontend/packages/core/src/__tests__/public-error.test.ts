@@ -64,3 +64,19 @@ describe("publicErrorMessage with a blank first line", () => {
     expect(publicErrorMessage("")).toBe("unknown error");
   });
 });
+
+describe("publicErrorMessage line terminators", () => {
+  it.each([
+    ["\r", "first\rsecond"],
+    ["\r\n", "first\r\nsecond"],
+    ["U+2028", "first\u2028second"],
+    ["U+2029", "first\u2029second"],
+    ["\n", "first\nsecond"],
+  ])("keeps only the first line when lines are separated by %s", (_name, raw) => {
+    expect(publicErrorMessage(new Error(raw))).toBe("first");
+  });
+
+  it("trims the line it keeps", () => {
+    expect(publicErrorMessage(new Error("  \r\n  first  \r\nsecond"))).toBe("first");
+  });
+});

@@ -4,6 +4,7 @@ import { createAssistantMessageEventStream, type AssistantMessage } from "@earen
 import { PendingDecisions } from "../pending-decisions.js";
 import { runAgentStream, type AgentRunStream } from "../run-stream.js";
 import { sanitizeEventErrors } from "../forwarded-errors.js";
+import { publicErrorMessage } from "@traceroot/core/public-error";
 
 vi.mock("../self-trace.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../self-trace.js")>()),
@@ -194,17 +195,132 @@ describe("sanitizeEventErrors", () => {
 
   it("returns the same event when there is nothing to clean", () => {
     const ok = { ...failed, stopReason: "stop", errorMessage: undefined } as AssistantMessage;
-    const aborted = { ...failed, stopReason: "aborted" } as AssistantMessage;
+    const abortedNoText = {
+      ...failed,
+      stopReason: "aborted",
+      errorMessage: "",
+    } as AssistantMessage;
     const events = [
       { type: "agent_start" },
       { type: "message_end", message: ok },
-      { type: "message_end", message: aborted },
-      { type: "message_end", message: { ...failed, errorMessage: "" } },
+      { type: "message_end", message: abortedNoText },
       { type: "message_end", message: { role: "user", content: "hi", timestamp: 0 } },
       { type: "agent_end", messages: [ok] },
       { type: "tool_execution_end", toolCallId: "t", toolName: "x", result: {}, isError: false },
     ] as AgentEvent[];
     for (const event of events) expect(sanitizeEventErrors(event)).toBe(event);
+  });
+
+  it("cleans an aborted message's error text the same way", () => {
+    // pi-agent-core also sets errorMessage on an aborted run's message.
+    const aborted = { ...failed, stopReason: "aborted" } as AssistantMessage;
+    const events = [
+      { type: "message_start", message: aborted },
+      { type: "message_end", message: aborted },
+      { type: "turn_end", message: aborted, toolResults: [] },
+      { type: "agent_end", messages: [aborted] },
+    ] as AgentEvent[];
+    for (const event of events) {
+      const out = JSON.stringify(sanitizeEventErrors(event));
+      expect(out).not.toContain("request headers");
+      expect(out).toContain(FIRST_LINE);
+    }
+  });
+
+  it("gives a failed message with an empty or missing error text the fallback", () => {
+    for (const errorMessage of ["", undefined]) {
+      const event = {
+        type: "message_end",
+        message: { ...failed, errorMessage },
+      } as AgentEvent;
+      const out = sanitizeEventErrors(event) as { message: AssistantMessage };
+      expect(out.message.errorMessage).toBe("unknown error");
+    }
+  });
+});
+
+describe("runAgentStream with an aborted message or an empty error text", () => {
+  it("keeps raw text off the frames of an aborted message", async () => {
+    const aborted = { ...failedMessage(RAW), stopReason: "aborted" as const };
+    const agent = new Agent({
+      initialState: { model },
+      streamFn: () => {
+        const s = createAssistantMessageEventStream();
+        s.push({ type: "error", reason: "aborted", error: aborted });
+        return s;
+      },
+    });
+
+    const { frames } = await run(agent, "fwd-aborted");
+
+    for (const frame of frames) {
+      expect(frame.data, `frame ${frame.event}`).not.toContain("request headers");
+      expect(frame.data, `frame ${frame.event}`).not.toContain(SECRET);
+    }
+  });
+
+  it("keeps raw text off agent_end when the run is aborted and then throws", async () => {
+    const agent: Agent = new Agent({
+      initialState: { model },
+      getApiKey: async () => {
+        agent.abort();
+        throw new Error(RAW);
+      },
+      streamFn: () => {
+        throw new Error("never reached");
+      },
+    });
+
+    const { frames } = await run(agent, "fwd-abort-throw");
+
+    expect(frames.some((f) => f.event === "agent_end")).toBe(true);
+    for (const frame of frames) {
+      expect(frame.data, `frame ${frame.event}`).not.toContain("request headers");
+      expect(frame.data, `frame ${frame.event}`).not.toContain(SECRET);
+    }
+  });
+
+  it("shows, stores and returns one text for a model failure with an empty error text", async () => {
+    for (const errorMessage of ["", undefined]) {
+      const agent = new Agent({
+        initialState: { model },
+        streamFn: () => {
+          const s = createAssistantMessageEventStream();
+          s.push({
+            type: "error",
+            reason: "error",
+            error: { ...failedMessage(""), errorMessage },
+          });
+          return s;
+        },
+      });
+
+      const { frames, result, runErrors } = await run(agent, "fwd-empty-model");
+
+      expect(assistantEnd(frames).message.errorMessage).toBe("unknown error");
+      expect(runErrors).toEqual(["unknown error"]);
+      expect(result.error).toBe("unknown error");
+    }
+  });
+
+  it("shows, stores and returns one text for a loop failure with an empty error text", async () => {
+    const agent = new Agent({
+      initialState: { model },
+      streamFn: () => {
+        throw new Error("");
+      },
+    });
+
+    const { frames, result, runErrors } = await run(agent, "fwd-empty-loop");
+
+    const errorFrames = frames
+      .filter((f) => f.event === "error")
+      .map((f) => (JSON.parse(f.data) as { message: string }).message);
+    const agentEnd = JSON.parse(frames.find((f) => f.event === "agent_end")!.data);
+    expect(errorFrames).toEqual(["unknown error"]);
+    expect(agentEnd.messages.at(-1).errorMessage).toBe("unknown error");
+    expect(runErrors).toEqual(["unknown error"]);
+    expect(result.error).toBe("unknown error");
   });
 });
 
@@ -270,4 +386,75 @@ describe("runAgentStream with a failure message that opens with a blank line", (
       expect(result.error).toBe("unknown error");
     }
   });
+});
+
+describe("runAgentStream shows, stores and returns the same text for any raw error text", () => {
+  const LATER = "later-line-marker";
+  const raws: Record<string, string> = {
+    multiLine: `first line\n${LATER}\n    at x (y.js:1:1)`,
+    leadingNewline: `\nRetry failed: upstream 429\n${LATER}`,
+    blankOnly: "\n\n  \n",
+    whitespaceLines: `  \n \t \nreal text\n${LATER}`,
+    crlf: `first line\r\n${LATER}`,
+    leadingCrlf: `\r\nfirst line\r\n${LATER}`,
+    longFirstLine: `${"x".repeat(5000)}\n${LATER}`,
+    emojiAtCap: `${"😀".repeat(300)}\n${LATER}`,
+    jsonBody: JSON.stringify({ error: "upstream", apiToken: "review-dummy-secret" }),
+    prettyJson: `{\n  "error": "${LATER}"\n}`,
+    empty: "",
+    loneCr: `first line\r${LATER}`,
+    lineSeparator: `first line\u2028${LATER}`,
+  };
+
+  for (const [name, raw] of Object.entries(raws)) {
+    for (const mode of ["model", "loop", "abortedModel"] as const) {
+      it(`${name} (${mode})`, async () => {
+        const agent = new Agent({
+          initialState: { model },
+          streamFn: () => {
+            if (mode === "loop") throw new Error(raw);
+            const s = createAssistantMessageEventStream();
+            const failed = failedMessage(raw);
+            if (mode === "abortedModel") {
+              s.push({
+                type: "error",
+                reason: "aborted",
+                error: { ...failed, stopReason: "aborted" },
+              });
+            } else {
+              s.push({ type: "error", reason: "error", error: failed });
+            }
+            return s;
+          },
+        });
+        const expected = publicErrorMessage(new Error(raw));
+
+        const { frames, result, runErrors } = await run(agent, `matrix-${name}-${mode}`);
+
+        // Nothing past the public line, and no key, reaches the browser.
+        for (const frame of frames) {
+          expect(frame.data, `frame ${frame.event}`).not.toContain(LATER);
+          expect(frame.data, `frame ${frame.event}`).not.toContain("review-dummy-secret");
+        }
+        if (mode === "abortedModel") {
+          // Not a run error: nothing stored or returned, and the frames carry the public text.
+          expect(runErrors).toEqual([]);
+          expect(result.error).toBeNull();
+          return;
+        }
+        const live =
+          mode === "model"
+            ? assistantEnd(frames).message.errorMessage
+            : (
+                JSON.parse(frames.find((f) => f.event === "error")!.data) as {
+                  message: string;
+                }
+              ).message;
+        expect(live).toBe(expected);
+        expect(expected).not.toBe("");
+        expect(runErrors).toEqual([expected]);
+        expect(result.error).toBe(expected);
+      });
+    }
+  }
 });

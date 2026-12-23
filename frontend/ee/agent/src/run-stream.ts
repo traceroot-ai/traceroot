@@ -222,7 +222,7 @@ export async function runAgentStream(
             );
             if (msg?.stopReason === "error") {
               console.error(`[Agent] API error:`, msg.errorMessage || "unknown");
-              modelError = publicErrorMessage(new Error(msg.errorMessage || "model call failed"));
+              modelError = publicErrorMessage(new Error(msg.errorMessage ?? ""));
             }
           }
           // pi-agent-core catches a throw inside its run loop (the model stream
@@ -236,7 +236,7 @@ export async function runAgentStream(
           if (event.type === "agent_end" && modelError === null) {
             const last = event.messages.at(-1);
             if (last && "stopReason" in last && last.stopReason === "error") {
-              loopFailure = new Error(last.errorMessage || "agent run failed");
+              loopFailure = new Error(last.errorMessage ?? "");
             }
           }
           // A declined proposal's blocked result leaves the loop with empty
