@@ -86,7 +86,7 @@ The agent uses `DAYTONA_API_KEY` from `.env` and waits up to 60 seconds for crea
 
 ### The repository clone is gone
 
-Idle expiry deletes the sandbox along with its clone and notes. On v0, the session keeps its old handle; start a new session to get a new sandbox. On v2, a call that discovers a stopped or deleted sandbox clears the handle and reports the loss. The next call creates a new, empty sandbox; download traces or clone repositories again.
+Idle expiry deletes the sandbox along with its clone and notes. On v0, send another message in the same session: the agent creates a new, empty sandbox when it next needs one. On v2, a call that discovers a stopped or deleted sandbox clears the handle and reports the loss, and the next call creates a new, empty sandbox. Either way, download traces or clone repositories again.
 
 ## FAQ
 
