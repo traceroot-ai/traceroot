@@ -2021,7 +2021,15 @@ class TestClaudeBedrockAndVertexIds:
             (prefix + e["modelName"], e["modelName"])
             for e in _standard_price_entries()
             for prefix in (
-                ["", "anthropic/", "anthropic.", "global.anthropic."]
+                [
+                    "",
+                    "anthropic/",
+                    "anthropic.",
+                    "global.anthropic.",
+                    "apac.anthropic.",
+                    "eu.anthropic.",
+                    "us.anthropic.",
+                ]
                 if e["provider"] == "anthropic"
                 else [""]
             )
@@ -2069,12 +2077,11 @@ class TestClaudeBedrockAndVertexIds:
             assert get_model_price("totally-not-a-real-model-2099") is None
 
 
-# (pattern owner, id it must not absorb): neighbouring Mythos IDs and the Bedrock regional forms stay unmatched.
+# (pattern owner, id it must not absorb): neighbouring Mythos IDs and the Bedrock mantle form stay unmatched.
 CLAUDE_MYTHOS_5_NON_MATCHES = [
     ("claude-mythos-5", "claude-mythos-5-1"),
     ("claude-mythos-5", "claude-mythos-5-2"),
     ("claude-mythos-5", "claude-mythos-preview"),
-    ("claude-mythos-5", "us.anthropic.claude-mythos-5"),
     ("claude-mythos-5", "bedrock_mantle/anthropic.claude-mythos-5"),
 ]
 
@@ -2087,10 +2094,8 @@ class TestClaudeMythos5Ids:
             f"the {owner} pattern must not absorb {model_id}"
         )
 
-    @pytest.mark.parametrize(
-        "model_id", ["us.anthropic.claude-mythos-5", "bedrock_mantle/anthropic.claude-mythos-5"]
-    )
-    def test_bedrock_regional_ids_stay_unpriced(self, real_cache, model_id):
+    @pytest.mark.parametrize("model_id", ["bedrock_mantle/anthropic.claude-mythos-5"])
+    def test_bedrock_mantle_ids_stay_unpriced(self, real_cache, model_id):
         with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
             assert get_model_price(model_id) is None
 
@@ -2180,10 +2185,18 @@ class TestBedrockRegionalPremium:
         "model_id,input_rate,output_rate,cache_read_rate",
         [
             ("us.anthropic.claude-opus-5-5", 4.4e-6, 2.2e-5, 2.2e-7),
+            ("apac.anthropic.claude-opus-5-5", 4.4e-6, 2.2e-5, 2.2e-7),
+            ("us.anthropic.claude-opus-5-6", 4.4e-6, 2.2e-5, 2.2e-7),
             ("au.anthropic.claude-opus-4-6-v1", 5.5e-6, 2.75e-5, 5.5e-7),
+            ("apac.anthropic.claude-sonnet-5-5", 2.2e-6, 1.1e-5, 1.1e-7),
+            ("us.anthropic.claude-sonnet-5-6", 2.2e-6, 1.1e-5, 1.1e-7),
+            ("in.anthropic.claude-sonnet-5-6", 2.2e-6, 1.1e-5, 1.1e-7),
             ("us.openai.gpt-5.5", 5.5e-6, 3.3e-5, 5.5e-7),
+            ("eu.anthropic.claude-fable-5-2", 8.8e-6, 4.4e-5, 2.2e-7),
             ("in.openai.gpt-5.6-terra", 2.2e-6, 1.32e-5, 2.2e-7),
+            ("eu.anthropic.claude-mythos-5-2", 8.8e-6, 4.4e-5, 2.2e-7),
             ("us.openai.gpt-6-sol", 2.2e-6, 1.1e-5, 2.2e-7),
+            ("us.anthropic.claude-mythos-5", 1.1e-5, 5.5e-5, 1.1e-6),
             ("us.xai.grok-4.7", 2.2e-6, 6.6e-6, 5.5e-7),
         ],
     )
@@ -2243,6 +2256,7 @@ CLAUDE_FAST_AND_DOT_CASES = [
     ("claude-mythos-5", "claude-mythos-5"),
     ("claude-mythos-5[1m]", "claude-mythos-5"),
     ("anthropic/claude-mythos-5", "claude-mythos-5"),
+    ("us.anthropic.claude-mythos-5", "claude-mythos-5"),
     # Fast mode — gateway slug, bare dot form, dashed canonical form
     ("anthropic/claude-opus-5-fast", "claude-opus-5-fast"),
     ("claude-opus-5-fast", "claude-opus-5-fast"),
@@ -2279,18 +2293,39 @@ CLAUDE_FAST_AND_DOT_CASES = [
     # OpenRouter 5.5 ids use a dotted version; these must hit only the 5.5 row
     ("claude-opus-5.5", "claude-opus-5-5"),
     ("anthropic/claude-opus-5.5", "claude-opus-5-5"),
+    ("apac.anthropic.claude-opus-5-5", "claude-opus-5-5"),
+    # Opus 5.6 — plain, [1m] variant, dotted and gateway ids, Bedrock global and regional profiles
+    ("claude-opus-5-6", "claude-opus-5-6"),
+    ("claude-opus-5-6[1m]", "claude-opus-5-6"),
+    ("claude-opus-5.6", "claude-opus-5-6"),
+    ("anthropic/claude-opus-5-6", "claude-opus-5-6"),
+    ("anthropic/claude-opus-5.6", "claude-opus-5-6"),
+    ("global.anthropic.claude-opus-5-6", "claude-opus-5-6"),
+    ("us.anthropic.claude-opus-5-6", "claude-opus-5-6"),
     ("claude-sonnet-5.5", "claude-sonnet-5-5"),
     ("anthropic/claude-sonnet-5.5", "claude-sonnet-5-5"),
+    ("apac.anthropic.claude-sonnet-5-5", "claude-sonnet-5-5"),
+    # Sonnet 5.6 — plain, [1m] variant, dotted and gateway ids, Bedrock global and regional profiles
+    ("claude-sonnet-5-6", "claude-sonnet-5-6"),
+    ("claude-sonnet-5-6[1m]", "claude-sonnet-5-6"),
+    ("claude-sonnet-5.6", "claude-sonnet-5-6"),
+    ("anthropic/claude-sonnet-5-6", "claude-sonnet-5-6"),
+    ("anthropic/claude-sonnet-5.6", "claude-sonnet-5-6"),
+    ("global.anthropic.claude-sonnet-5-6", "claude-sonnet-5-6"),
+    ("us.anthropic.claude-sonnet-5-6", "claude-sonnet-5-6"),
+    ("in.anthropic.claude-sonnet-5-6", "claude-sonnet-5-6"),
     # Fable 5.2 — OpenRouter's dotted slug and Bedrock's global profile
     ("anthropic/claude-fable-5.2", "claude-fable-5-2"),
     ("global.anthropic.claude-fable-5-2", "claude-fable-5-2"),
     ("us.anthropic.claude-fable-5-2", "claude-fable-5-2"),
+    ("eu.anthropic.claude-fable-5-2", "claude-fable-5-2"),
     # Mythos 5.2 — bare, gateway slug and Bedrock global ids
     ("claude-mythos-5-2", "claude-mythos-5-2"),
     ("claude-mythos-5-2[1m]", "claude-mythos-5-2"),
     ("anthropic/claude-mythos-5-2", "claude-mythos-5-2"),
     ("global.anthropic.claude-mythos-5-2", "claude-mythos-5-2"),
     ("us.anthropic.claude-mythos-5-2", "claude-mythos-5-2"),
+    ("eu.anthropic.claude-mythos-5-2", "claude-mythos-5-2"),
     # Fast mode on Opus 4.7 — separately priced at 6x standard (not 4.8's 2x)
     ("anthropic/claude-opus-4.7-fast", "claude-opus-4-7-fast"),
     ("claude-opus-4-7-fast", "claude-opus-4-7-fast"),
@@ -2395,6 +2430,82 @@ CLAUDE_5_5_NON_MATCHES = [
 
 class TestClaude55Ids:
     @pytest.mark.parametrize("owner,model_id", CLAUDE_5_5_NON_MATCHES)
+    def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
+# (pattern owner, id it must not absorb): neighbouring versions, fast mode (2x), and the
+# Bedrock ids listed at other rates (in-region, GovCloud) or sold only at the global tier (EU).
+CLAUDE_OPUS_5_6_NON_MATCHES = [
+    ("claude-opus-5-6", "claude-opus-5-5"),
+    ("claude-opus-5-6", "claude-opus-5-60"),
+    ("claude-opus-5-6", "claude-opus-5-6-fast"),
+    ("claude-opus-5-6", "anthropic.claude-opus-5-6"),
+    ("claude-opus-5-6", "us-gov.anthropic.claude-opus-5-6"),
+    ("claude-opus-5-6", "eu.anthropic.claude-opus-5-6"),
+]
+
+
+class TestClaudeOpus56Model:
+    """Pins the row to Anthropic's published Opus 5.6 rates.
+
+    Source: https://platform.claude.com/docs/en/about-claude/pricing
+    """
+
+    def test_published_rates(self):
+        entry = next(e for e in _standard_price_entries() if e["modelName"] == "claude-opus-5-6")
+        assert entry["prices"] == pytest.approx(
+            {
+                "input": 4e-6,
+                "output": 2e-5,
+                "cacheRead": 2e-7,
+                "cacheWrite": 5e-6,
+                "cacheWrite1h": 8e-6,
+            }
+        )
+
+    @pytest.mark.parametrize("owner,model_id", CLAUDE_OPUS_5_6_NON_MATCHES)
+    def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
+# (pattern owner, id it must not absorb): neighbouring versions, a -fast suffix, and the
+# Bedrock ids listed at other rates (in-region, GovCloud) or sold only at the global tier (EU).
+CLAUDE_SONNET_5_6_NON_MATCHES = [
+    ("claude-sonnet-5-6", "claude-sonnet-5-5"),
+    ("claude-sonnet-5-6", "claude-sonnet-5-60"),
+    ("claude-sonnet-5-6", "claude-sonnet-5-6-fast"),
+    ("claude-sonnet-5-6", "anthropic.claude-sonnet-5-6"),
+    ("claude-sonnet-5-6", "us-gov.anthropic.claude-sonnet-5-6"),
+    ("claude-sonnet-5-6", "eu.anthropic.claude-sonnet-5-6"),
+]
+
+
+class TestClaudeSonnet56Model:
+    """Pins the row to Anthropic's published Sonnet 5.6 rates.
+
+    Source: https://platform.claude.com/docs/en/about-claude/pricing
+    """
+
+    def test_published_rates(self):
+        entry = next(e for e in _standard_price_entries() if e["modelName"] == "claude-sonnet-5-6")
+        assert entry["prices"] == pytest.approx(
+            {
+                "input": 2e-6,
+                "output": 1e-5,
+                "cacheRead": 1e-7,
+                "cacheWrite": 2.5e-6,
+                "cacheWrite1h": 4e-6,
+            }
+        )
+
+    @pytest.mark.parametrize("owner,model_id", CLAUDE_SONNET_5_6_NON_MATCHES)
     def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
         entry = next(e for e in real_cache if e["model_name"] == owner)
         assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
