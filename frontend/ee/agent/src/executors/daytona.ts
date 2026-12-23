@@ -22,8 +22,10 @@ const LOOKUP_TIMEOUT_MS = 5_000;
 class LookupError extends Error {}
 
 // The SDK's HTTP client picks its proxy with getProxyForUrl, and Node's fetch
-// ignores proxy settings, so the lookup asks the same function. null: the
-// setting can't be used, which has been reported once.
+// ignores proxy settings, so the lookup asks the same function. The client also
+// skips the proxy for NO_PROXY entries written with a trailing dot or brackets,
+// and leaves proxying to Node under NODE_USE_ENV_PROXY; the lookup doesn't.
+// null: the setting can't be used, which has been reported once.
 let lookupProxySetting: string | null | undefined;
 
 function lookupProxy(): string | null {
@@ -78,8 +80,15 @@ async function isGone(sandboxId: string): Promise<boolean> {
     // otherwise reconnects as fast as it can until the time limit.
     const tunnelFailed = new AbortController();
     try {
+      // As the SDK's client: only the proxy's address is used, and the login is
+      // the user name and password as written, sent whenever there is a user name.
+      const url = new URL(proxy);
+      const login = url.username
+        ? `Basic ${Buffer.from(`${url.username}:${url.password}`).toString("base64")}`
+        : undefined;
       transport = new ProxyAgent({
-        uri: proxy,
+        uri: `${url.protocol}//${url.host}`,
+        ...(login ? { token: login } : {}),
         clientFactory: (origin, options) => {
           const { connect } = options as { connect: buildConnector.connector };
           proxyClient = new Pool(origin, {
@@ -94,7 +103,7 @@ async function isGone(sandboxId: string): Promise<boolean> {
         },
         factory: (origin, options) =>
           new Pool(origin, options).on("connectionError", () =>
-            tunnelFailed.abort(new LookupError("the proxy tunnel to Daytona failed")),
+            tunnelFailed.abort(new LookupError("connecting to Daytona through the proxy failed")),
           ),
       });
     } catch {

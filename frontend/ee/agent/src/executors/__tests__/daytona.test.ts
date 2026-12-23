@@ -525,17 +525,20 @@ describe("DaytonaExecutor", () => {
         await fresh.init();
         return fresh;
       }
-      // A loopback proxy that records each tunnel and answers it with `onTunnel`.
+      // A loopback proxy that records each tunnel and its login, and answers it
+      // with `onTunnel`.
       async function loopbackProxy(onTunnel: (socket: Socket) => void) {
         const tunnels: string[] = [];
+        const logins: (string | undefined)[] = [];
         const proxy = createServer();
         proxy.on("connect", (req, socket) => {
           tunnels.push(req.url ?? "");
+          logins.push(req.headers["proxy-authorization"]);
           onTunnel(socket);
         });
         await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
         const url = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
-        return { url, tunnels, close: () => proxy.close() };
+        return { url, tunnels, logins, close: () => proxy.close() };
       }
       const P = "http://proxy.example:3128";
 
@@ -589,6 +592,46 @@ describe("DaytonaExecutor", () => {
         }
       });
 
+      // The SDK's client sends the user name and password as written, and only
+      // needs a user name to send them.
+      it.each([
+        ["user@", "user:"],
+        ["user:@", "user:"],
+        ["user:pw@", "user:pw"],
+        ["us%40er:p%3Aw@", "us%40er:p%3Aw"],
+        ["", undefined],
+      ])("logs in to a proxy given as http://%s… as the SDK does", async (credentials, login) => {
+        const proxy = await loopbackProxy((socket) => socket.end("HTTP/1.1 407 Login\r\n\r\n"));
+        try {
+          vi.unstubAllGlobals();
+          const fresh = await executorWith({
+            HTTPS_PROXY: proxy.url.replace("//", `//${credentials}`),
+          });
+
+          await expect(fresh.dropIfGone()).resolves.toBe(false);
+          expect(proxy.logins).toEqual([login && `Basic ${Buffer.from(login).toString("base64")}`]);
+        } finally {
+          proxy.close();
+        }
+      });
+
+      it("uses a proxy given with a path or a query, as the SDK does", async () => {
+        const proxy = await loopbackProxy((socket) => socket.end("HTTP/1.1 403 Forbidden\r\n\r\n"));
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        try {
+          vi.unstubAllGlobals();
+          const fresh = await executorWith({ HTTPS_PROXY: `${proxy.url}/some/path?x=1` });
+
+          await expect(fresh.dropIfGone()).resolves.toBe(false);
+          await expect(fresh.dropIfGone()).resolves.toBe(false);
+          expect(proxy.tunnels).toEqual(["app.daytona.io:443", "app.daytona.io:443"]);
+          expect(warn.mock.calls.flat().join(" ")).not.toContain("can't be used");
+        } finally {
+          warn.mockRestore();
+          proxy.close();
+        }
+      });
+
       // "answer" accepts the tunnel and then never completes the TLS handshake.
       it.each(["no answer", "answer"])(
         "lets go of a tunnel the proxy accepts with %s, once the lookup gives up",
@@ -633,6 +676,7 @@ describe("DaytonaExecutor", () => {
           await expect(fresh.dropIfGone()).resolves.toBe(false);
           expect(lookup).not.toHaveBeenCalled();
           expect(warn).toHaveBeenCalledOnce();
+          expect(String(warn.mock.calls[0]![0])).toContain("can't be parsed");
           expect(warn.mock.calls.flat().map(String).join(" ")).not.toContain(password);
         } finally {
           warn.mockRestore();
