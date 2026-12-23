@@ -23,8 +23,8 @@ function bedrockRow(
 // Stored keys are refused while the process sets either token; a shell or
 // runner that exports temporary AWS credentials must not change the results.
 beforeEach(() => {
-  vi.stubEnv("AWS_SESSION_TOKEN", "");
-  vi.stubEnv("AWS_BEARER_TOKEN_BEDROCK", "");
+  vi.stubEnv("AWS_SESSION_TOKEN", undefined);
+  vi.stubEnv("AWS_BEARER_TOKEN_BEDROCK", undefined);
 });
 
 afterEach(() => {

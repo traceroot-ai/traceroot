@@ -61,9 +61,9 @@ describe("a chat run on an AWS Bedrock BYOK row", () => {
     vi.stubEnv("AWS_SECRET_ACCESS_KEY", "ambient-secret");
     vi.stubEnv("AWS_REGION", "us-west-2");
     vi.stubEnv("AWS_EC2_METADATA_DISABLED", "true");
-    vi.stubEnv("AWS_SESSION_TOKEN", "");
-    vi.stubEnv("AWS_BEARER_TOKEN_BEDROCK", "");
-    vi.stubEnv("AWS_PROFILE", "");
+    vi.stubEnv("AWS_SESSION_TOKEN", undefined);
+    vi.stubEnv("AWS_BEARER_TOKEN_BEDROCK", undefined);
+    vi.stubEnv("AWS_PROFILE", undefined);
 
     const seen: IncomingHttpHeaders[] = [];
     const server = createServer();
