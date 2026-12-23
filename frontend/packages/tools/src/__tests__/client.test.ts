@@ -63,6 +63,16 @@ describe("ApiClient.request with a body", () => {
     expect(init.headers).not.toHaveProperty("content-type");
   });
 
+  it("appends each item of an array param as its own query key", async () => {
+    const fetchImpl = fakeFetch(200, { data: [] });
+    const client = new ApiClient({ baseUrl: "http://x", headers: {}, fetchImpl });
+    await client.request("get", "/api/v1/public/labels", {
+      params: { trace_id: ["t1", "t2"], value: "good" },
+    });
+    const [url] = fetchImpl.mock.calls[0]! as unknown as [string, RequestInit];
+    expect(new URL(url).search).toBe("?trace_id=t1&trace_id=t2&value=good");
+  });
+
   it("sends a body-less POST exactly like today: no content-type, no body key", async () => {
     const fetchImpl = fakeFetch(200, { data: {} });
     const configuredHeaders = bearerAuth("sk-test");

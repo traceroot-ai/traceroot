@@ -321,6 +321,14 @@ services:
       # audience of the tokens issued), for example https://mcp.example.com/mcp.
       # Blank leaves it off.
       MCP_RESOURCE_URL: ${MCP_RESOURCE_URL:-}
+      # "true" lets the listed assistants connect without signing their token
+      # requests (PKCE only) when their metadata document declares private_key_jwt
+      # but also lists "none". Off unless set to "true".
+      MCP_OAUTH_UNSIGNED_CLIENTS: ${MCP_OAUTH_UNSIGNED_CLIENTS:-false}
+      # --- Content-Security-Policy ---
+      # HTTPS origins the trace viewer may load span image and video previews
+      # from, comma-separated. Read at request time, so no rebuild is needed.
+      CSP_MEDIA_ORIGINS: ${CSP_MEDIA_ORIGINS:-}
       # --- API ---
       # NOTE: NEXT_PUBLIC_* vars are baked at build time in Next.js.
       # For production, rebuild the image with the correct value or use
@@ -332,6 +340,7 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       # --- Model providers ---
       MODEL_PROVIDER_TEST_TIMEOUT_MS: ${MODEL_PROVIDER_TEST_TIMEOUT_MS:-10000}
+      PROVIDER_ALLOWED_PRIVATE_ENDPOINTS: ${PROVIDER_ALLOWED_PRIVATE_ENDPOINTS:-}
       # --- Encryption ---
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?required, generate with openssl rand -hex 32}
       # --- Loops (off unless "true") ---
@@ -495,6 +504,8 @@ services:
     depends_on:
       preflight:
         condition: service_completed_successfully
+      migrate:
+        condition: service_completed_successfully
       migrate-clickhouse:
         condition: service_completed_successfully
       redis:
@@ -527,6 +538,8 @@ services:
       STRIPE_PRICE_ID_DETECTOR_USAGE: ${STRIPE_PRICE_ID_DETECTOR_USAGE:-}
       # --- Worker config ---
       USAGE_METERING_CRON: ${USAGE_METERING_CRON:-"5 * * * *"}
+      # Freezes hourly usage and compares it with metering, in shadow. Off unless "true".
+      USAGE_LEDGER_ENABLED: ${USAGE_LEDGER_ENABLED:-false}
     depends_on:
       preflight:
         condition: service_completed_successfully
@@ -565,6 +578,7 @@ services:
       # --- Secrets ---
       INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:?required, generate with openssl rand -hex 32}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?required, generate with openssl rand -hex 32}
+      PROVIDER_ALLOWED_PRIVATE_ENDPOINTS: ${PROVIDER_ALLOWED_PRIVATE_ENDPOINTS:-}
       # --- AI keys ---
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
@@ -639,11 +653,13 @@ services:
       AGENT_SELF_TRACE: ${AGENT_SELF_TRACE:-1}
       AGENT_SELF_TRACE_KINDS: ${AGENT_SELF_TRACE_KINDS:-}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?required, generate with openssl rand -hex 32}
+      PROVIDER_ALLOWED_PRIVATE_ENDPOINTS: ${PROVIDER_ALLOWED_PRIVATE_ENDPOINTS:-}
       # --- Sandbox ---
       SANDBOX_PROVIDER: ${SANDBOX_PROVIDER:-docker}
       SANDBOX_IDLE_TTL_MINUTES: ${SANDBOX_IDLE_TTL_MINUTES:-30}
       SANDBOX_RECLAIM_ON_START: ${SANDBOX_RECLAIM_ON_START:-true}
       DAYTONA_API_KEY: ${DAYTONA_API_KEY:-}
+      DAYTONA_API_VERSION: ${DAYTONA_API_VERSION:-v0}
       SMOL_CLOUD_TOKEN: ${SMOL_CLOUD_TOKEN:-}
       # --- AI keys ---
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}

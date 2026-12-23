@@ -12,6 +12,7 @@ import {
   type LoopRunStatus,
   type LoopRunTrigger,
 } from "./contracts.ts";
+import { LOOP_DETECTOR_INCLUDE } from "./queries.ts";
 import { nextRunAt, scheduleToColumns, type LoopSchedule } from "./schedule.ts";
 
 type Tx = Prisma.TransactionClient;
@@ -24,12 +25,16 @@ export interface NewLoop {
   instructions: string;
   schedule: LoopSchedule;
   dryRun: boolean;
+  /** Automatic RCA on the Loop's signals; off when unset. */
+  enableRca?: boolean;
   lookbackHours: number;
   model: string | null;
   provider: string | null;
   source: "system" | "byok" | null;
   /** The first run is scheduled after this instant. */
   now: Date;
+  /** "active" when unset. A paused Loop keeps its nextRunAt; resume recomputes it. */
+  status?: "active" | "paused";
 }
 
 /** Create a Loop and its hidden detector, named by its own id so a Loop rename leaves it. */
@@ -46,8 +51,8 @@ export async function createLoopWithDetector(tx: Tx, input: NewLoop) {
       outputSchema: [],
       sampleRate: 0,
       enabled: false,
-      // A Loop finding is a pattern over many traces; RCA explains one trace.
-      enableRca: false,
+      // The Loop's RCA setting lives on its detector, as the signals round reads it.
+      enableRca: input.enableRca ?? false,
       enableSignals: true,
     },
     select: { id: true },
@@ -65,9 +70,11 @@ export async function createLoopWithDetector(tx: Tx, input: NewLoop) {
       model: input.model,
       provider: input.provider,
       source: input.source,
+      status: input.status ?? "active",
       nextRunAt: nextRunAt(input.schedule, input.now),
       createdBy: input.createdBy,
     },
+    include: LOOP_DETECTOR_INCLUDE,
   });
 }
 
@@ -82,23 +89,34 @@ export async function projectAtLoopCap(tx: Tx, projectId: string): Promise<boole
 
 /**
  * Delete the Loop and keep its hidden detector, so the Loop's signals still
- * trace back to a Loop.
+ * trace back to a Loop. Its RCA goes off: hits still being placed start none.
  */
-export async function deleteLoopKeepingDetector(tx: Tx, loop: { id: string }): Promise<void> {
+export async function deleteLoopKeepingDetector(
+  tx: Tx,
+  loop: { id: string; detectorId: string },
+): Promise<void> {
   await tx.loop.delete({ where: { id: loop.id } });
+  await tx.detector.update({ where: { id: loop.detectorId }, data: { enableRca: false } });
+}
+
+interface LockedLoop {
+  id: string;
+  name: string;
+  status: string;
+  userTouchTime: Date | null;
 }
 
 /**
- * The Loop, read under a row lock: a pause, delete or second "Run now"
+ * The Loop, read under a row lock: a pause, edit, delete or second "Run now"
  * committed meanwhile is seen here. Null when the project has no such Loop.
  */
 export async function lockLoop(
   tx: Tx,
   projectId: string,
   loopId: string,
-): Promise<{ id: string; name: string; status: string } | null> {
-  const [loop] = await tx.$queryRaw<{ id: string; name: string; status: string }[]>`
-    SELECT id, name, status FROM loops
+): Promise<LockedLoop | null> {
+  const [loop] = await tx.$queryRaw<LockedLoop[]>`
+    SELECT id, name, status, user_touch_time AS "userTouchTime" FROM loops
     WHERE id = ${loopId} AND project_id = ${projectId}
     FOR NO KEY UPDATE`;
   return loop ?? null;

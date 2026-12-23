@@ -198,10 +198,12 @@ export const PROVIDER_PRIORITY: LLMAdapter[] = [
 // Adapters NOT listed here (azure, amazon-bedrock, openrouter) use free-text input.
 export const ADAPTER_MODELS: Partial<Record<LLMAdapter, LLMModelDef[]>> = {
   openai: [
+    { id: "gpt-6.3-astra", label: "gpt-6.3-astra" },
     { id: "gpt-6.2-sol", label: "gpt-6.2-sol" },
     { id: "gpt-6.2-sol-healthcare", label: "gpt-6.2-sol-healthcare" },
     { id: "gpt-6.2-astra", label: "gpt-6.2-astra" },
     { id: "gpt-6.2-astra-law", label: "gpt-6.2-astra-law" },
+    { id: "gpt-6.3-astra-law", label: "gpt-6.3-astra-law" },
     { id: "gpt-6.2-astra-healthcare", label: "gpt-6.2-astra-healthcare" },
     { id: "gpt-6.1-sol", label: "gpt-6.1-sol" },
     { id: "gpt-6.1-sol-healthcare", label: "gpt-6.1-sol-healthcare" },
@@ -235,12 +237,14 @@ export const ADAPTER_MODELS: Partial<Record<LLMAdapter, LLMModelDef[]>> = {
     { id: "claude-fable-5-1", label: "claude-fable-5-1" },
     { id: "claude-fable-5", label: "claude-fable-5" },
     { id: "claude-opus-5-5", label: "claude-opus-5-5" },
+    { id: "claude-opus-5-6", label: "claude-opus-5-6" },
     { id: "claude-opus-5", label: "claude-opus-5" },
     { id: "claude-opus-4-8", label: "claude-opus-4-8" },
     { id: "claude-opus-4-7", label: "claude-opus-4-7" },
     { id: "claude-opus-4-6", label: "claude-opus-4-6" },
     { id: "claude-opus-4-5", label: "claude-opus-4-5" },
     { id: "claude-sonnet-5-5", label: "claude-sonnet-5-5" },
+    { id: "claude-sonnet-5-6", label: "claude-sonnet-5-6" },
     { id: "claude-sonnet-5", label: "claude-sonnet-5" },
     { id: "claude-sonnet-4-6", label: "claude-sonnet-4-6" },
     { id: "claude-haiku-5-5", label: "claude-haiku-5-5" },
@@ -315,6 +319,7 @@ export const ADAPTER_MODELS: Partial<Record<LLMAdapter, LLMModelDef[]>> = {
 const ADAPTER_DEFAULT_MODELS: Partial<Record<LLMAdapter, string>> = {
   // Fable leads the list as the most capable, but costs more and needs 30-day retention.
   anthropic: "claude-opus-5-5",
+  openai: "gpt-6.2-sol",
 };
 
 /** The model a new BYOK key and "Add Model" start with, picked from `modelIds`. */

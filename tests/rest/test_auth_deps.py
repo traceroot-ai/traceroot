@@ -359,11 +359,13 @@ class TestGetProjectAccess:
     @respx.mock
     async def test_service_down(self):
         respx.post(f"{BASE_URL}/api/internal/validate-project-access").mock(
-            side_effect=httpx.ConnectError("Connection refused")
+            side_effect=httpx.ConnectError("Connection refused to internal-ui:3000")
         )
         with pytest.raises(HTTPException) as exc_info:
             await get_project_access("proj-123", "untrusted-user", session_cookie="signed-cookie")
         assert exc_info.value.status_code == 503
+        # The client sees a fixed message; the connection error stays in the logs.
+        assert exc_info.value.detail == "Authentication service unavailable"
 
     @respx.mock
     async def test_auth_service_401(self):
@@ -688,7 +690,8 @@ class TestAuthenticatePublicCaller:
 class TestAuthenticateAndStampPublicCaller:
     @staticmethod
     def _bare_request() -> Request:
-        return Request({"type": "http", "headers": [], "state": {}})
+        # The wrappers check a key's scope against the method, so a request has one.
+        return Request({"type": "http", "method": "GET", "headers": [], "state": {}})
 
     async def test_key_result_clears_exempt_and_stamps_identity(self):
         """A KEY AuthResult clears the exempt flag and stamps workspace+plan.
@@ -896,7 +899,8 @@ class TestAuthenticateAndStampIdentity:
 
     @staticmethod
     def _bare_request() -> Request:
-        return Request({"type": "http", "headers": [], "state": {}})
+        # The wrappers check a key's scope against the method, so a request has one.
+        return Request({"type": "http", "method": "GET", "headers": [], "state": {}})
 
     async def test_stamps_workspace_plan_and_clears_exempt(self):
         """A key AuthResult clears the exempt flag and stamps workspace+plan.
