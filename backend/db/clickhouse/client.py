@@ -5,12 +5,28 @@ from datetime import UTC, datetime
 from typing import Any
 
 import clickhouse_connect
+from clickhouse_connect.driver.binding import DT64Param
 from clickhouse_connect.driver.client import Client
 from clickhouse_connect.driver.query import QueryResult
 
 from shared.config import settings
 
 logger = logging.getLogger(__name__)
+
+
+def _bind_datetimes(sql: str, parameters: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Preserve fractional seconds on typed DateTime64 parameters.
+
+    clickhouse-connect otherwise formats datetime values to whole seconds, even
+    with a DateTime64 placeholder. Trace readers pass naive UTC bounds.
+    """
+    if not parameters:
+        return parameters
+    bound = parameters.copy()
+    for name, value in parameters.items():
+        if isinstance(value, datetime) and f"{{{name}:DateTime64(" in sql:
+            bound[name] = DT64Param(value if value.tzinfo else value.replace(tzinfo=UTC))
+    return bound
 
 
 class ClickHouseClient:
@@ -330,7 +346,9 @@ class ClickHouseClient:
             # why readonly = 1 does not refuse it. Added after the merge and never
             # held in the defaults, so each query carries only the id it was given.
             merged["query_id"] = query_id
-        return self._client.query(query, parameters=parameters, settings=merged or None)
+        return self._client.query(
+            query, parameters=_bind_datetimes(query, parameters), settings=merged or None
+        )
 
     def command(self, sql: str, parameters: dict[str, Any] | None = None) -> None:
         """Run a statement that returns no rows, such as ``ALTER TABLE ... DELETE``.
@@ -341,7 +359,7 @@ class ClickHouseClient:
             parameters (dict[str, Any] | None): Values for the server-side
                 bindings.
         """
-        self._client.command(sql, parameters=parameters)
+        self._client.command(sql, parameters=_bind_datetimes(sql, parameters))
 
     def close(self) -> None:
         """Close the client connection."""
