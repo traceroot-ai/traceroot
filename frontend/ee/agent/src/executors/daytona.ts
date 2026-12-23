@@ -1,5 +1,6 @@
 import { Daytona } from "@daytonaio/sdk";
 import type { Sandbox, SandboxState } from "@daytonaio/sdk";
+import { EnvHttpProxyAgent } from "undici";
 import type { Executor, ExecResult, ExecOptions } from "./interface.js";
 
 const API_URL = "https://app.daytona.io/api";
@@ -16,6 +17,10 @@ const GONE_STATES: ReadonlySet<SandboxState> = new Set<SandboxState>([
 // A lookup this slow must not hold up a turn.
 const LOOKUP_TIMEOUT_MS = 5_000;
 
+// The SDK reaches Daytona through HTTPS_PROXY when one is set, and Node's fetch
+// ignores it, so the lookup brings a transport that reads the same variables.
+let lookupTransport: EnvHttpProxyAgent | undefined;
+
 /**
  * Whether Daytona has deleted the sandbox, or is about to. "Not found" is taken
  * as deleted, though Daytona can also answer that when its own lookup fails. Any
@@ -29,10 +34,12 @@ async function isGone(sandboxId: string): Promise<boolean> {
   // and quote the whole key in the error logged below.
   const apiKey = (process.env.DAYTONA_API_KEY ?? "").replace(/[^\x20-\x7e]/g, "");
   try {
-    const res = await fetch(`${API_URL}/sandbox/${encodeURIComponent(sandboxId)}`, {
+    const options = {
       headers: { Authorization: `Bearer ${apiKey}` },
       signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
-    });
+      dispatcher: (lookupTransport ??= new EnvHttpProxyAgent()),
+    };
+    const res = await fetch(`${API_URL}/sandbox/${encodeURIComponent(sandboxId)}`, options);
     if (res.status === 404) return true;
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const { state } = (await res.json()) as { state?: SandboxState };

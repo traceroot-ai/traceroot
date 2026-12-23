@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 
 // Mock the Daytona SDK
@@ -506,6 +508,33 @@ describe("DaytonaExecutor", () => {
 
       await expect(dropped).resolves.toBe(false);
       await expect(executor.dropIfGone()).resolves.toBe(false);
+    });
+
+    it("asks through the proxy the SDK reaches Daytona with", async () => {
+      // A loopback proxy that records the tunnel and refuses it, so nothing leaves.
+      const tunnels: string[] = [];
+      const proxy = createServer();
+      proxy.on("connect", (req, socket) => {
+        tunnels.push(req.url ?? "");
+        socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+      });
+      await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+      const url = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+      for (const name of ["HTTPS_PROXY", "https_proxy"]) vi.stubEnv(name, url);
+      for (const name of ["NO_PROXY", "no_proxy"]) vi.stubEnv(name, "");
+      vi.unstubAllGlobals();
+      vi.resetModules();
+      try {
+        // A fresh module, so its transport reads the proxy set above.
+        const { DaytonaExecutor: Fresh } = await import("../daytona.js");
+        const proxied = new Fresh();
+        await proxied.init();
+
+        await expect(proxied.dropIfGone()).resolves.toBe(false);
+        expect(tunnels).toEqual(["app.daytona.io:443"]);
+      } finally {
+        proxy.close();
+      }
     });
   });
 });
