@@ -599,18 +599,26 @@ describe("DaytonaExecutor", () => {
         ["user:@", "user:"],
         ["user:pw@", "user:pw"],
         ["us%40er:p%3Aw@", "us%40er:p%3Aw"],
+        [":pw@", undefined],
         ["", undefined],
       ])("logs in to a proxy given as http://%s… as the SDK does", async (credentials, login) => {
         const proxy = await loopbackProxy((socket) => socket.end("HTTP/1.1 407 Login\r\n\r\n"));
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
         try {
           vi.unstubAllGlobals();
-          const fresh = await executorWith({
-            HTTPS_PROXY: proxy.url.replace("//", `//${credentials}`),
-          });
+          const setting = proxy.url.replace("//", `//${credentials}`);
+          const fresh = await executorWith({ HTTPS_PROXY: setting });
 
           await expect(fresh.dropIfGone()).resolves.toBe(false);
-          expect(proxy.logins).toEqual([login && `Basic ${Buffer.from(login).toString("base64")}`]);
+          const header = login && `Basic ${Buffer.from(login).toString("base64")}`;
+          expect(proxy.logins).toEqual([header]);
+          // The warning says why, and carries neither the setting nor the login.
+          const logged = warn.mock.calls.flat().map(String).join(" ");
+          expect(logged).toContain("connecting to Daytona through the proxy failed");
+          expect(logged).not.toContain(setting);
+          if (header) expect(logged).not.toContain(header.slice("Basic ".length));
         } finally {
+          warn.mockRestore();
           proxy.close();
         }
       });
