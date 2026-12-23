@@ -1,10 +1,10 @@
-"""Claude calls traced by OpenInference's Anthropic instrumentations, with a 1-hour cache write.
+"""Claude calls traced by OpenInference's Anthropic and LangChain instrumentations, with a
+1-hour cache write.
 
-They report one cache-write count and record the whole response message, whose usage has
-the 1-hour part, as output.value. The attributes below are the ones
-openinference-instrumentation-anthropic (Python) and
-@arizeai/openinference-instrumentation-anthropic (JS) set. Each test runs raw OTLP through
-the real transform, buckets and pricing.
+They report one cache-write count and record the response, whose usage has the 1-hour part,
+as output.value. The attributes below are the ones openinference-instrumentation-anthropic,
+openinference-instrumentation-langchain and their JS packages set, the LangChain outputs
+from ChatAnthropic. Each test runs raw OTLP through the real transform, buckets and pricing.
 """
 
 import json
@@ -38,6 +38,22 @@ def message(five_minute, one_hour):
     }
     content = [{"type": "text", "text": "hi"}]
     return {"type": "message", "role": "assistant", "content": content, "usage": usage}
+
+
+LANGCHAIN_SCOPES = [
+    "openinference.instrumentation.langchain",
+    "@arizeai/openinference-instrumentation-langchain",
+]
+
+
+def langchain_result(response_usage=None, llm_output=None, llm_output_key="llm_output"):
+    """A LangChain LLMResult as the LangChain instrumentations record it."""
+    metadata = {"model_provider": "anthropic"}
+    if response_usage is not None:
+        metadata["usage"] = response_usage
+    kwargs = {"content": "hi", "response_metadata": metadata}
+    generation = {"text": "hi", "message": {"lc": 1, "type": "constructor", "kwargs": kwargs}}
+    return {"generations": [[generation]], llm_output_key: llm_output, "type": "LLMResult"}
 
 
 def claude_call(output, scope=SCOPES[0], **attrs):
@@ -129,11 +145,99 @@ def test_agent_span_that_sums_its_calls_is_not_logged(caplog):
         message(0, 50),
         json.dumps(message(200, 0)).replace('_1h_input_tokens": 0', '_1h_input_tokens": Infinity'),
         {"usage": {"cache_creation": {"ephemeral_1h_input_tokens": 200}}},
+        {"ephemeral_1h_input_tokens": 1, "usage": {"cache_creation": {}}},
     ],
-    ids=["larger", "smaller", "infinity", "no-five-minute"],
+    ids=["larger", "smaller", "infinity", "no-five-minute", "empty-split"],
 )
 def test_split_that_does_not_add_up_is_logged_and_not_used(output, caplog):
     with caplog.at_level(logging.WARNING):
         record = claude_call(output)
     assert (stored(record)["write_1h"], stored(record)["cost"]) == (0, 0.00453)
     assert f"span {'bb' * 8} in trace {'aa' * 16} do not add up to its 200" in caplog.text
+
+
+def anthropic_usage(five_minute, one_hour):
+    return message(five_minute, one_hour)["usage"]
+
+
+@pytest.mark.parametrize(
+    "scope,output",
+    [
+        # Python, not streamed: the usage is in llm_output and in the message.
+        (
+            LANGCHAIN_SCOPES[0],
+            langchain_result(anthropic_usage(50, 150), {"usage": anthropic_usage(50, 150)}),
+        ),
+        # JS, not streamed: the same, under llmOutput.
+        (
+            LANGCHAIN_SCOPES[1],
+            langchain_result(
+                anthropic_usage(50, 150), {"usage": anthropic_usage(50, 150)}, "llmOutput"
+            ),
+        ),
+        # JS, streamed: only the message has it, without the input count.
+        (
+            LANGCHAIN_SCOPES[1],
+            langchain_result(
+                {
+                    "cache_read_input_tokens": 100,
+                    "cache_creation_input_tokens": 200,
+                    "cache_creation": anthropic_usage(50, 150)["cache_creation"],
+                },
+                {"tokenUsage": {"promptTokens": 1300}},
+                "llmOutput",
+            ),
+        ),
+        # A usage without the split in llm_output does not hide the message's.
+        (
+            LANGCHAIN_SCOPES[0],
+            langchain_result(anthropic_usage(50, 150), {"usage": {"input_tokens": 1000}}),
+        ),
+    ],
+    ids=["python", "js", "js-stream", "split-only-in-message"],
+)
+def test_langchain_call_prices_its_one_hour_cache_write(scope, output):
+    record = claude_call(output, scope)
+    assert stored(record) == {
+        "input": 1300,
+        "output": 50,
+        "total": 1350,
+        "read": 100,
+        "write": 200,
+        "write_1h": 150,
+        "cost": 0.0048675,
+    }
+    assert read_side_matches(record)
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        # Python streams: LangChain keeps no Anthropic usage at all.
+        langchain_result(None, None),
+        langchain_result(anthropic_usage(200, 0), {"usage": anthropic_usage(200, 0)}),
+        # The split quoted in the model's own text.
+        {
+            **langchain_result(None, None),
+            "generations": [[{"text": json.dumps(message(0, 200))}]],
+        },
+        {"generations": [], "llm_output": None},
+        {"generations": [[]], "llm_output": None},
+        {"generations": [["ephemeral_1h_input_tokens"]], "llm_output": "x"},
+        {"generations": "ephemeral_1h_input_tokens", "llmOutput": [1]},
+    ],
+    ids=[
+        "python-stream",
+        "five-minute",
+        "quoted",
+        "empty",
+        "empty-batch",
+        "strings",
+        "wrong-types",
+    ],
+)
+def test_other_langchain_outputs_keep_the_default_rate(output, caplog):
+    with caplog.at_level(logging.WARNING):
+        record = claude_call(output, LANGCHAIN_SCOPES[0])
+    assert (stored(record)["write_1h"], stored(record)["cost"]) == (0, 0.00453)
+    assert "default rate" not in caplog.text

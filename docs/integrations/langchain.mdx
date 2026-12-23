@@ -155,6 +155,7 @@ Every span also records its start and end time, so the latency of each step show
 ## Limitations
 
 - For TypeScript, `instrumentModules` must be configured with `@langchain/core/callbacks/manager` to enable automatic callback tracing.
+- With `ChatAnthropic` in Python, 1-hour cache writes of a call that LangChain streams are priced at the 5-minute rate. That includes `.stream()`, `streaming=True` and LangGraph's `stream_mode="messages"`. LangChain doesn't keep Claude's split of the cache writes for streams. Calls that aren't streamed are priced at the 1-hour rate.
 
 ## Troubleshooting
 

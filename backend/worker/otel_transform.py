@@ -505,14 +505,40 @@ def parse_manual_usage(raw: Any, *, expected_keys: frozenset[str] = frozenset())
     return usage
 
 
+def _dict_or_empty(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _anthropic_usage(output: Any) -> dict[str, Any]:
+    """Anthropic's ``usage`` in a recorded response, or an empty dict.
+
+    The Anthropic instrumentations record the message itself. LangChain's record an
+    ``LLMResult``: ``llm_output`` (``llmOutput`` in JS) holds the usage of a call that was not
+    streamed, and the message's ``response_metadata`` holds it on JS streams too. The first
+    usage with a ``cache_creation`` is taken.
+    """
+    output = _dict_or_empty(output)
+    llm_output = _dict_or_empty(output.get("llm_output") or output.get("llmOutput"))
+    candidates = [output.get("usage"), llm_output.get("usage")]
+    generations = output.get("generations")
+    if isinstance(generations, list) and generations and isinstance(generations[0], list):
+        first = _dict_or_empty(generations[0][0]) if generations[0] else {}
+        kwargs = _dict_or_empty(_dict_or_empty(first.get("message")).get("kwargs"))
+        candidates.append(_dict_or_empty(kwargs.get("response_metadata")).get("usage"))
+    for usage in candidates:
+        if isinstance(usage, dict) and "cache_creation" in usage:
+            return usage
+    return {}
+
+
 def parse_message_cache_write_1h(
     raw: Any, cache_write_tokens: int, *, trace_id: str | None, span_id: str | None
 ) -> int | None:
-    """Read the 1-hour part of a cache write from a recorded Anthropic message.
+    """Read the 1-hour part of a cache write from a recorded Anthropic response.
 
-    OpenInference's Anthropic instrumentations (Python and JS) report one cache-write
-    count, because their conventions have no name for the TTL split. They also record the
-    whole response message as the span's output, and its ``usage`` has the split.
+    OpenInference's Anthropic and LangChain instrumentations (Python and JS) report one
+    cache-write count, because their conventions have no name for the TTL split. They also
+    record the response as the span's output, and Anthropic's ``usage`` in it has the split.
 
     The split must add up to the span's cache write. On a stream it comes from the first
     event, and a later event can replace the total but not the split.
@@ -540,8 +566,7 @@ def parse_message_cache_write_1h(
             cache_write_tokens,
         )
         return None
-    usage = message.get("usage") if isinstance(message, dict) else None
-    split = usage.get("cache_creation") if isinstance(usage, dict) else None
+    split = _anthropic_usage(message).get("cache_creation")
     if not isinstance(split, dict):
         return None
     five_minute = split.get("ephemeral_5m_input_tokens")
