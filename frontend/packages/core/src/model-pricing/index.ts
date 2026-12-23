@@ -3,6 +3,7 @@ export {
   getModelPricing,
   calculateCost,
   calculateCostFromPricing,
+  callEndpoint,
   priceReportedCall,
 } from "./lookup.ts";
 export type { ReportedCall } from "./lookup.ts";

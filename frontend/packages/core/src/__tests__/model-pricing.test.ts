@@ -14,7 +14,7 @@ import {
   type ModelPricing,
 } from "../model-pricing/index.ts";
 import { prisma } from "../lib/prisma.ts";
-import { bedrockEndpointRegion, REGIONAL_PREFIXES } from "../model-pricing/lookup.ts";
+import { bedrockEndpointRegion, callEndpoint, REGIONAL_PREFIXES } from "../model-pricing/lookup.ts";
 import standardModels from "../standard-model-prices.json" with { type: "json" };
 
 // opus-4.x-shaped rates: cacheWrite is the 5-minute / default rate (1.25x input);
@@ -459,6 +459,79 @@ describe("bedrockEndpointRegion — the region a Bedrock endpoint host names", (
     "",
   ])("names no region for %s", (endpoint) => {
     expect(bedrockEndpointRegion(endpoint)).toBeNull();
+  });
+});
+
+describe("callEndpoint — where pi-ai's Bedrock Converse transport sends a call", () => {
+  const CONVERSE = "bedrock-converse-stream";
+  const GPT_OSS = "openai.gpt-oss-120b-1:0";
+  const runtime = (region: string) => `https://bedrock-runtime.${region}.amazonaws.com`;
+  // The base URL pi-ai's registry gives its amazon-bedrock models.
+  const REGISTRY = runtime("us-east-1");
+  const GOV_VPCE = "https://vpce-0a1b2c3d-e5f6.bedrock-runtime.us-gov-west-1.vpce.amazonaws.com";
+  const GOV_MANTLE = "https://bedrock-mantle.us-gov-west-1.api.aws/openai/v1";
+  const PROXY = "https://bedrock-proxy.example.com/v1";
+  const GOV_ARN =
+    "arn:aws-us-gov:bedrock:us-gov-west-1:123456789012:inference-profile/us-gov.openai.gpt-oss-120b-1:0";
+
+  it.each([
+    // No base URL, or the registry's: the client's region.
+    ["", { AWS_REGION: "us-gov-west-1" }, runtime("us-gov-west-1")],
+    [REGISTRY, { AWS_REGION: "us-gov-west-1" }, runtime("us-gov-west-1")],
+    [REGISTRY, { AWS_REGION: "us-gov-east-1" }, runtime("us-gov-east-1")],
+    ["", { AWS_DEFAULT_REGION: "us-gov-west-1" }, runtime("us-gov-west-1")],
+    ["", { AWS_REGION: "us-east-1", AWS_DEFAULT_REGION: "us-gov-west-1" }, runtime("us-east-1")],
+    [
+      "",
+      { AWS_REGION: "us-gov-west-1", AWS_DEFAULT_REGION: "us-east-1" },
+      runtime("us-gov-west-1"),
+    ],
+    ["", { AWS_REGION: "", AWS_DEFAULT_REGION: "us-gov-west-1" }, runtime("us-gov-west-1")],
+    ["", { AWS_REGION: "us-west-2" }, runtime("us-west-2")],
+    ["", {}, runtime("us-east-1")],
+    // A standard bedrock-runtime host is called only when no region or profile is set.
+    [REGISTRY, {}, REGISTRY],
+    [runtime("us-gov-west-1"), {}, runtime("us-gov-west-1")],
+    [runtime("us-gov-west-1"), { AWS_REGION: "us-east-1" }, runtime("us-east-1")],
+    [
+      "https://bedrock-runtime-fips.us-gov-west-1.amazonaws.com",
+      { AWS_REGION: "us-west-2" },
+      runtime("us-west-2"),
+    ],
+    [
+      "https:/bedrock-runtime.us-gov-west-1.amazonaws.com",
+      { AWS_REGION: "us-east-1" },
+      runtime("us-east-1"),
+    ],
+    // Any other base URL is always the endpoint.
+    [GOV_VPCE, { AWS_REGION: "us-east-1" }, GOV_VPCE],
+    [GOV_MANTLE, { AWS_REGION: "us-east-1" }, GOV_MANTLE],
+    [PROXY, { AWS_REGION: "us-gov-west-1" }, PROXY],
+    [`${runtime("us-gov-west-1")}./`, { AWS_REGION: "us-east-1" }, `${runtime("us-gov-west-1")}./`],
+    // With only AWS_PROFILE, the SDK reads the profile's region: the base URL stands.
+    ["", { AWS_PROFILE: "gov" }, ""],
+    [REGISTRY, { AWS_PROFILE: "gov" }, REGISTRY],
+    [runtime("us-gov-west-1"), { AWS_PROFILE: "commercial" }, runtime("us-gov-west-1")],
+    [REGISTRY, { AWS_PROFILE: "gov", AWS_REGION: "us-gov-west-1" }, runtime("us-gov-west-1")],
+  ])("calls %s with %o at %s", (baseUrl, env, endpoint) => {
+    expect(callEndpoint({ id: GPT_OSS, api: CONVERSE, baseUrl }, env)).toBe(endpoint);
+  });
+
+  it("takes an inference profile ARN's region, as pi-ai 0.80.3 does", () => {
+    const env = { AWS_REGION: "us-east-1" };
+    expect(callEndpoint({ id: GOV_ARN, api: CONVERSE, baseUrl: "" }, env)).toBe(
+      runtime("us-gov-west-1"),
+    );
+    expect(callEndpoint({ id: GOV_ARN, api: CONVERSE, baseUrl: PROXY }, env)).toBe(PROXY);
+  });
+
+  it("keeps the base URL on every other API, whatever the AWS region", () => {
+    const at = (api: string, baseUrl: string, region: string) =>
+      callEndpoint({ id: GPT_OSS, api, baseUrl }, { AWS_REGION: region });
+    expect(at("openai-completions", REGISTRY, "us-gov-west-1")).toBe(REGISTRY);
+    expect(at("openai-responses", GOV_MANTLE, "us-east-1")).toBe(GOV_MANTLE);
+    expect(at("anthropic-messages", "", "us-gov-west-1")).toBe("");
+    expect(callEndpoint(undefined, { AWS_REGION: "us-gov-west-1" })).toBeUndefined();
   });
 });
 

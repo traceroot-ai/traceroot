@@ -17,6 +17,7 @@ vi.mock("@traceroot/core", () => ({
   syncStandardPrices: vi.fn(async () => {}),
   calculateCost: vi.fn(async () => 0),
   priceReportedCall: vi.fn(async (_model: string, call: { cost: number }) => call.cost),
+  callEndpoint: () => undefined,
   ModelSource: { SYSTEM: "system", BYOK: "byok" },
 }));
 vi.mock("../session.js", () => ({

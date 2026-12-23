@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Api, Model } from "@earendil-works/pi-ai";
 
 // The price lookup reads the DB copy of standard-model-prices.json that
@@ -34,8 +34,12 @@ vi.mock("@earendil-works/pi-ai/compat", async (importOriginal) => {
 import { calculateCost } from "@earendil-works/pi-ai";
 import { getModel } from "@earendil-works/pi-ai/compat";
 import { resolvePiModel, type ProviderModelConfig } from "../model-resolver.ts";
-import { ADAPTER_MODELS, isDecisionModelId } from "../llm-providers.ts";
-import { priceReportedCall } from "../model-pricing/lookup.ts";
+import {
+  ADAPTER_MODELS,
+  BEDROCK_USE_DEFAULT_CREDENTIALS,
+  isDecisionModelId,
+} from "../llm-providers.ts";
+import { callEndpoint, priceReportedCall } from "../model-pricing/lookup.ts";
 import standardModels from "../standard-model-prices.json" with { type: "json" };
 
 type Rates = Record<string, number | null | undefined>;
@@ -162,6 +166,162 @@ describe("BYOK run cost on an AWS GovCloud Bedrock endpoint", () => {
       (1_000 * 2.75 + 100 * 16.5) / 1e6,
       12,
     );
+  });
+});
+
+describe("BYOK run cost on the AWS Bedrock adapter, in the region its client calls", () => {
+  const bedrock = (baseUrl: string | null = null): ProviderModelConfig => ({
+    adapter: "amazon-bedrock",
+    key: BEDROCK_USE_DEFAULT_CREDENTIALS,
+    baseUrl,
+    config: null,
+  });
+  const COUNTS = { input: 1_000_000, output: 100_000, cacheRead: 0, cacheWrite: 0 };
+  const GOV_RUNTIME = "https://bedrock-runtime.us-gov-west-1.amazonaws.com";
+  const GOV_MANTLE = "https://bedrock-mantle.us-gov-west-1.api.aws/openai/v1";
+  const GPT_OSS = "openai.gpt-oss-120b-1:0";
+
+  beforeEach(() => {
+    for (const name of ["AWS_REGION", "AWS_DEFAULT_REGION", "AWS_PROFILE"]) {
+      vi.stubEnv(name, undefined);
+    }
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  /** One call as an agent run streams it and records it, at the endpoint its model calls. */
+  async function run(modelId: string, provider: ProviderModelConfig) {
+    const model = resolvePiModel(modelId, provider);
+    const usage = {
+      ...COUNTS,
+      totalTokens: 0,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    };
+    const streamed = calculateCost(model, usage).total;
+    const recorded = await priceReportedCall(
+      model.id,
+      { ...COUNTS, cost: streamed },
+      callEndpoint(model),
+    );
+    return { streamed, recorded };
+  }
+
+  /** The cost of these counts as `modelId`'s row gives it, or 0 without one. */
+  const rowCost = (modelId: string) => priceReportedCall(modelId, { ...COUNTS, cost: 0 });
+
+  async function expectGovCloud(
+    cost: { streamed: number; recorded: number },
+    modelId: string,
+    commercial: number,
+  ) {
+    const govcloud = await rowCost(`us-gov.${modelId}`);
+    expect(commercial).toBeGreaterThan(0);
+    expect(cost.recorded).not.toBeCloseTo(commercial, 9);
+    expect(cost.streamed).toBeCloseTo(govcloud, 12);
+    expect(cost.recorded).toBeCloseTo(govcloud, 12);
+  }
+
+  it.each([
+    ["AWS_REGION", "us-gov-west-1", "openai.gpt-oss-120b-1:0"],
+    ["AWS_REGION", "us-gov-east-1", "openai.gpt-oss-120b-1:0"],
+    ["AWS_REGION", "us-gov-west-1", "openai.gpt-oss-20b-1:0"],
+    ["AWS_DEFAULT_REGION", "us-gov-west-1", "openai.gpt-oss-120b-1:0"],
+    ["AWS_DEFAULT_REGION", "us-gov-west-1", "openai.gpt-oss-20b-1:0"],
+    // Not in pi-ai's registry, so its model has no base URL at all.
+    ["AWS_REGION", "us-gov-west-1", "anthropic.claude-sonnet-5-5"],
+  ])("with no base URL and %s=%s, prices %s as its us-gov. id", async (name, region, id) => {
+    const { recorded: commercial } = await run(id, bedrock());
+    vi.stubEnv(name, region);
+    await expectGovCloud(await run(id, bedrock()), id, commercial);
+  });
+
+  it("reads AWS_REGION before AWS_DEFAULT_REGION, as the client does", async () => {
+    const { recorded: commercial } = await run(GPT_OSS, bedrock());
+    vi.stubEnv("AWS_REGION", "us-east-1");
+    vi.stubEnv("AWS_DEFAULT_REGION", "us-gov-west-1");
+    expect((await run(GPT_OSS, bedrock())).recorded).toBeCloseTo(commercial, 12);
+    vi.stubEnv("AWS_REGION", "us-gov-west-1");
+    vi.stubEnv("AWS_DEFAULT_REGION", "us-east-1");
+    await expectGovCloud(await run(GPT_OSS, bedrock()), GPT_OSS, commercial);
+  });
+
+  it.each(["us-east-1", "us-west-2"])(
+    "keeps the commercial rate with no base URL and AWS_REGION=%s",
+    async (region) => {
+      const before = await run(GPT_OSS, bedrock());
+      vi.stubEnv("AWS_REGION", region);
+      expect(before.recorded).toBeGreaterThan(0);
+      expect(await run(GPT_OSS, bedrock())).toEqual(before);
+    },
+  );
+
+  it("follows the AWS region over a standard bedrock-runtime base URL, both ways", async () => {
+    const commercialHost = "https://bedrock-runtime.us-east-1.amazonaws.com";
+    const { recorded: commercial } = await run(GPT_OSS, bedrock(commercialHost));
+    // With no region set, the client calls the base URL's host.
+    await expectGovCloud(await run(GPT_OSS, bedrock(GOV_RUNTIME)), GPT_OSS, commercial);
+    vi.stubEnv("AWS_REGION", "us-gov-west-1");
+    await expectGovCloud(await run(GPT_OSS, bedrock(commercialHost)), GPT_OSS, commercial);
+    vi.stubEnv("AWS_REGION", "us-east-1");
+    expect((await run(GPT_OSS, bedrock(GOV_RUNTIME))).recorded).toBeCloseTo(commercial, 12);
+  });
+
+  it("prices a call to any other base URL by that URL's host", async () => {
+    const { recorded: commercial } = await run(GPT_OSS, bedrock());
+    const vpce = "https://vpce-0a1b2c3d-e5f6.bedrock-runtime.us-gov-west-1.vpce.amazonaws.com";
+    vi.stubEnv("AWS_REGION", "us-east-1");
+    await expectGovCloud(await run(GPT_OSS, bedrock(vpce)), GPT_OSS, commercial);
+    vi.stubEnv("AWS_REGION", "us-gov-west-1");
+    const proxied = await run(GPT_OSS, bedrock("https://bedrock-proxy.example.com/v1"));
+    expect(proxied.recorded).toBeCloseTo(commercial, 12);
+  });
+
+  it("prices by the base URL with only AWS_PROFILE set, else by the region", async () => {
+    const { recorded: commercial } = await run(GPT_OSS, bedrock());
+    vi.stubEnv("AWS_PROFILE", "govcloud");
+    expect((await run(GPT_OSS, bedrock())).recorded).toBeCloseTo(commercial, 12);
+    await expectGovCloud(await run(GPT_OSS, bedrock(GOV_RUNTIME)), GPT_OSS, commercial);
+    vi.stubEnv("AWS_REGION", "us-gov-west-1");
+    await expectGovCloud(await run(GPT_OSS, bedrock()), GPT_OSS, commercial);
+  });
+
+  it.each([
+    // Profile IDs and ARNs carry their own routing and are priced as sent.
+    "us-gov.openai.gpt-oss-120b-1:0",
+    "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    "arn:aws-us-gov:bedrock:us-gov-west-1:123456789012:inference-profile/us-gov.openai.gpt-oss-120b-1:0",
+    // Vendors outside the in-region rule keep the rate they had.
+    "amazon.nova-pro-v1:0",
+    "nvidia.nemotron-nano-12b-v2",
+    "meta.llama3-70b-instruct-v1:0",
+  ])("prices %s as before in a GovCloud region", async (id) => {
+    const before = await run(id, bedrock());
+    vi.stubEnv("AWS_REGION", "us-gov-west-1");
+    expect(await run(id, bedrock())).toEqual(before);
+    expect(await run(id, bedrock(GOV_RUNTIME))).toEqual(before);
+  });
+
+  it("keeps Nova and Nemotron at their rates, and Llama 3 unpriced, on GovCloud", async () => {
+    vi.stubEnv("AWS_REGION", "us-gov-west-1");
+    for (const id of ["amazon.nova-pro-v1:0", "nvidia.nemotron-nano-12b-v2"]) {
+      const { streamed, recorded } = await run(id, bedrock());
+      expect(streamed, id).toBeGreaterThan(0);
+      expect(recorded, id).toBe(streamed);
+    }
+    expect(await run("meta.llama3-70b-instruct-v1:0", bedrock())).toEqual({
+      streamed: 0,
+      recorded: 0,
+    });
+  });
+
+  it("leaves an OpenAI-compatible provider at a Bedrock host on its base URL", async () => {
+    const openai = (baseUrl: string): ProviderModelConfig => ({ ...byok("openai"), baseUrl });
+    const commercialMantle = "https://bedrock-mantle.us-east-1.api.aws/openai/v1";
+    const id = "openai.gpt-5.4";
+    const { recorded: commercial } = await run(id, openai(commercialMantle));
+    vi.stubEnv("AWS_REGION", "us-east-1");
+    await expectGovCloud(await run(id, openai(GOV_MANTLE)), id, commercial);
+    vi.stubEnv("AWS_REGION", "us-gov-west-1");
+    expect((await run(id, openai(commercialMantle))).recorded).toBeCloseTo(commercial, 12);
   });
 });
 

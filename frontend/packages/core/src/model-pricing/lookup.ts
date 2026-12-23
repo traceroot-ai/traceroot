@@ -303,6 +303,45 @@ export function pricedModelId(modelId: string, endpoint?: string | null): string
     : modelId;
 }
 
+// pi-ai's patterns for a standard bedrock-runtime host (providers/amazon-bedrock.js in
+// 0.74.0, api/bedrock-converse-stream.js in 0.80.3) and an inference profile ARN (0.80.3).
+const STANDARD_RUNTIME_HOST = /^bedrock-runtime(?:-fips)?\.([a-z0-9-]+)\.amazonaws\.com(?:\.cn)?$/;
+const INFERENCE_PROFILE_ARN = /^arn:aws(?:-[a-z0-9-]+)?:bedrock:([a-z0-9-]+):/;
+
+function standardRuntimeRegion(baseUrl: string | undefined): string | undefined {
+  if (!baseUrl) return undefined;
+  try {
+    return STANDARD_RUNTIME_HOST.exec(new URL(baseUrl).hostname.toLowerCase())?.[1];
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The endpoint a call to `model` goes to, which pricedModelId reads. That is its base
+ * URL, except on the Bedrock Converse API, where this follows pi-ai. A base URL that
+ * isn't a standard bedrock-runtime host is always called, and so is a standard one when
+ * no region or profile is set. Otherwise the client calls its region: an inference
+ * profile ARN's (0.80.3 only; an ARN is priced as sent either way), else AWS_REGION, else
+ * AWS_DEFAULT_REGION, else us-east-1. With only AWS_PROFILE set, the SDK reads the region
+ * from that profile, which this does not, so the call is priced by its base URL.
+ */
+export function callEndpoint(
+  model: { id: string; api: string; baseUrl?: string } | null | undefined,
+  env: Record<string, string | undefined> = typeof process === "undefined" ? {} : process.env,
+): string | undefined {
+  if (model?.api !== "bedrock-converse-stream") return model?.baseUrl;
+  const configuredRegion = env.AWS_REGION || env.AWS_DEFAULT_REGION || undefined;
+  const hasProfile = Boolean(env.AWS_PROFILE);
+  const pinned = !standardRuntimeRegion(model.baseUrl) || (!configuredRegion && !hasProfile);
+  if (pinned && model.baseUrl) return model.baseUrl;
+  const region =
+    INFERENCE_PROFILE_ARN.exec(model.id)?.[1] ||
+    configuredRegion ||
+    (hasProfile ? undefined : "us-east-1");
+  return region ? `https://bedrock-runtime.${region}.amazonaws.com` : model.baseUrl;
+}
+
 export interface ReportedCall {
   input: number;
   output: number;

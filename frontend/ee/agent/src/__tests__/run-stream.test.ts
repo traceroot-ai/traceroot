@@ -514,6 +514,33 @@ describe("runAgentStream — what the run resolves with", () => {
     );
   });
 
+  it("prices a Bedrock Converse turn against the region its client calls", async () => {
+    vi.stubEnv("AWS_REGION", "us-gov-west-1");
+    const model = {
+      id: "openai.gpt-oss-120b-1:0",
+      api: "bedrock-converse-stream",
+      // pi-ai's registry base URL, which the client ignores once a region is set.
+      baseUrl: "https://bedrock-runtime.us-east-1.amazonaws.com",
+    };
+    mockedRunAgent.mockImplementation(async (_agent, _msg, handler: AgentEventHandler) => {
+      handler.onEvent(priced({ model: model.id }));
+      handler.onDone();
+    });
+    try {
+      await runAgentStream(fakeStream(), {
+        ...options("rs-result-bedrock-region", new PendingDecisions()),
+        agent: { state: { model } } as never,
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(priceReportedCall).toHaveBeenCalledWith(
+      model.id,
+      expect.objectContaining({ input: 3, output: 2 }),
+      "https://bedrock-runtime.us-gov-west-1.amazonaws.com",
+    );
+  });
+
   it("resolves with the run's own error, sanitised as the SSE frame carries it", async () => {
     mockedRunAgent.mockImplementation(async (_agent, _msg, handler: AgentEventHandler) => {
       handler.onError(new Error("provider unavailable"));
