@@ -1433,10 +1433,12 @@ class TraceReaderService:
                 )
                 SELECT
                     st.session_id,
-                    argMin(s.input, (s.span_start_time, s.trace_id, s.span_id)) as first_input,
+                    argMinIf(s.input, (s.span_start_time, s.trace_id, s.span_id),
+                             trimBoth(s.input) NOT IN ('', '{{}}', 'null', 'None')) as first_input,
                     -- A tuple containing NULL is not NULL. Keep unfinished spans out of argMax.
                     argMaxIf(s.output, (s.span_end_time, s.trace_id, s.span_id),
-                             s.span_end_time IS NOT NULL) as last_output
+                             s.span_end_time IS NOT NULL
+                             AND trimBoth(s.output) NOT IN ('', '{{}}', 'null', 'None')) as last_output
                 FROM session_traces AS st
                 JOIN spans_dedup AS s
                     ON st.trace_id = s.trace_id AND st.project_id = s.project_id
@@ -1589,9 +1591,11 @@ class TraceReaderService:
             span_io_query = """
                 SELECT
                     trace_id,
-                    argMin(input, (span_start_time, span_id)) as first_input,
+                    argMinIf(input, (span_start_time, span_id),
+                             trimBoth(input) NOT IN ('', '{}', 'null', 'None')) as first_input,
                     argMaxIf(output, (span_end_time, span_id),
-                             span_end_time IS NOT NULL) as last_output
+                             span_end_time IS NOT NULL
+                             AND trimBoth(output) NOT IN ('', '{}', 'null', 'None')) as last_output
                 FROM (
                     SELECT trace_id, span_id, input, output, span_start_time, span_end_time
                     FROM spans
