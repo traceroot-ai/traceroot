@@ -49,3 +49,18 @@ describe("publicErrorMessage", () => {
     expect(result).toContain("upstream");
   });
 });
+
+describe("publicErrorMessage with a blank first line", () => {
+  it("uses the first line that has text", () => {
+    expect(publicErrorMessage(new Error("\nRetry failed: upstream 429\n    at x (y.js:1:1)"))).toBe(
+      "Retry failed: upstream 429",
+    );
+    expect(publicErrorMessage(new Error("  \r\n\t\nsecond"))).toBe("second");
+  });
+
+  it("falls back to a fixed text when nothing in the message has text", () => {
+    expect(publicErrorMessage(new Error("\n"))).toBe("unknown error");
+    expect(publicErrorMessage(new Error(" \n \n"))).toBe("unknown error");
+    expect(publicErrorMessage("")).toBe("unknown error");
+  });
+});

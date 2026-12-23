@@ -83,7 +83,12 @@ async function run(agent: Agent, sessionId: string) {
 function assistantEnd(frames: Array<{ event?: string; data: string }>) {
   const ends = frames
     .filter((f) => f.event === "message_end")
-    .map((f) => JSON.parse(f.data) as { message: { role: string; errorMessage?: string; content?: unknown } });
+    .map(
+      (f) =>
+        JSON.parse(f.data) as {
+          message: { role: string; errorMessage?: string; content?: unknown };
+        },
+    );
   return ends.find((e) => e.message.role === "assistant")!;
 }
 
@@ -200,5 +205,69 @@ describe("sanitizeEventErrors", () => {
       { type: "tool_execution_end", toolCallId: "t", toolName: "x", result: {}, isError: false },
     ] as AgentEvent[];
     for (const event of events) expect(sanitizeEventErrors(event)).toBe(event);
+  });
+});
+
+describe("runAgentStream with a failure message that opens with a blank line", () => {
+  const LEADING = "\nRetry failed: upstream 429\n    at retry (client.js:9:9)";
+
+  it("shows, stores and returns one non-empty text for a failed model call", async () => {
+    const agent = new Agent({
+      initialState: { model },
+      streamFn: () => {
+        const s = createAssistantMessageEventStream();
+        s.push({ type: "error", reason: "error", error: failedMessage(LEADING) });
+        return s;
+      },
+    });
+
+    const { frames, result, runErrors } = await run(agent, "blank-first-model");
+
+    const end = assistantEnd(frames);
+    expect(end.message.errorMessage).toBe("Retry failed: upstream 429");
+    expect(runErrors).toEqual(["Retry failed: upstream 429"]);
+    expect(result.error).toBe("Retry failed: upstream 429");
+  });
+
+  it("shows, stores and returns one non-empty text for a failure inside the run loop", async () => {
+    const agent = new Agent({
+      initialState: { model },
+      streamFn: () => {
+        throw new Error(LEADING);
+      },
+    });
+
+    const { frames, result, runErrors } = await run(agent, "blank-first-loop");
+
+    const errorFrames = frames
+      .filter((f) => f.event === "error")
+      .map((f) => (JSON.parse(f.data) as { message: string }).message);
+    expect(errorFrames).toEqual(["Retry failed: upstream 429"]);
+    expect(runErrors).toEqual(["Retry failed: upstream 429"]);
+    expect(result.error).toBe("Retry failed: upstream 429");
+  });
+
+  it("uses the same fallback text everywhere for a message with no text at all", async () => {
+    for (const kind of ["model", "loop"] as const) {
+      const agent = new Agent({
+        initialState: { model },
+        streamFn: () => {
+          if (kind === "loop") throw new Error("\n  \n");
+          const s = createAssistantMessageEventStream();
+          s.push({ type: "error", reason: "error", error: failedMessage("\n  \n") });
+          return s;
+        },
+      });
+
+      const { frames, result, runErrors } = await run(agent, `blank-all-${kind}`);
+
+      const shown =
+        kind === "model"
+          ? assistantEnd(frames).message.errorMessage
+          : JSON.parse(frames.find((f) => f.event === "error")!.data).message;
+      expect(shown).toBe("unknown error");
+      expect(runErrors).toEqual(["unknown error"]);
+      expect(result.error).toBe("unknown error");
+    }
   });
 });
