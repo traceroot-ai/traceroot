@@ -23,6 +23,8 @@ export function isSessionDeleted(sessionId: string): boolean {
 export const DELETED_SESSION_SANDBOX_ERROR =
   "This chat session has been deleted; its sandbox is no longer available.";
 
+export const DESTROYED_SANDBOX_ERROR = "This session's sandbox was shut down before it was ready.";
+
 /**
  * Wrap an executor so a deleted session cannot bring a sandbox back.
  *
@@ -34,14 +36,30 @@ export const DELETED_SESSION_SANDBOX_ERROR =
  */
 export function fenceExecutorToSession(executor: Executor, sessionId: string): Executor {
   let initializing: Promise<void> | null = null;
+  // Teardown can land while the provider is still creating: Docker and smol
+  // have no handle to destroy yet, and the delete route stops waiting after a
+  // bound. The sandbox that create returns later is tracked by nothing.
+  let destroyed = false;
+  const refuseIfGone = () => {
+    if (isSessionDeleted(sessionId)) throw new Error(DELETED_SESSION_SANDBOX_ERROR);
+    if (destroyed) throw new Error(DESTROYED_SANDBOX_ERROR);
+  };
   return {
     init: async () => {
-      if (isSessionDeleted(sessionId)) throw new Error(DELETED_SESSION_SANDBOX_ERROR);
+      refuseIfGone();
       if (!initializing) {
-        initializing = executor.init().finally(() => {
-          // Failed initialization must not poison a later tool's retry.
-          initializing = null;
-        });
+        initializing = executor
+          .init()
+          .then(async () => {
+            if (!destroyed && !isSessionDeleted(sessionId)) return;
+            // Delete the late sandbox, and fail every tool waiting on it.
+            await executor.destroy();
+            refuseIfGone();
+          })
+          .finally(() => {
+            // Failed initialization must not poison a later tool's retry.
+            initializing = null;
+          });
       }
       return initializing;
     },
@@ -52,7 +70,10 @@ export function fenceExecutorToSession(executor: Executor, sessionId: string): E
     // Providers publish their handles before workspace setup finishes. A later
     // tool must join init rather than use that partially initialized sandbox.
     isReady: () => initializing === null && executor.isReady(),
-    destroy: () => executor.destroy(),
+    destroy: () => {
+      destroyed = true;
+      return executor.destroy();
+    },
     cloneRepo: (url, path, options) => executor.cloneRepo(url, path, options),
     ...(executor.hasNativeGit ? { hasNativeGit: () => executor.hasNativeGit!() } : {}),
   };
