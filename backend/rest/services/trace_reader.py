@@ -1424,7 +1424,7 @@ class TraceReaderService:
                     LIMIT 1 BY t.project_id, t.trace_id
                 ),
                 spans_dedup AS (
-                    SELECT trace_id, project_id, input, output, span_start_time, span_end_time
+                    SELECT trace_id, project_id, span_id, input, output, span_start_time, span_end_time
                     FROM spans
                     WHERE project_id = {{project_id:String}}
                       AND trace_id IN (SELECT trace_id FROM session_traces)
@@ -1433,8 +1433,10 @@ class TraceReaderService:
                 )
                 SELECT
                     st.session_id,
-                    argMin(s.input, s.span_start_time) as first_input,
-                    argMax(s.output, s.span_end_time) as last_output
+                    argMin(s.input, (s.span_start_time, s.trace_id, s.span_id)) as first_input,
+                    -- A tuple containing NULL is not NULL. Keep unfinished spans out of argMax.
+                    argMaxIf(s.output, (s.span_end_time, s.trace_id, s.span_id),
+                             s.span_end_time IS NOT NULL) as last_output
                 FROM session_traces AS st
                 JOIN spans_dedup AS s
                     ON st.trace_id = s.trace_id AND st.project_id = s.project_id
@@ -1587,10 +1589,11 @@ class TraceReaderService:
             span_io_query = """
                 SELECT
                     trace_id,
-                    argMin(input, span_start_time) as first_input,
-                    argMax(output, span_end_time) as last_output
+                    argMin(input, (span_start_time, span_id)) as first_input,
+                    argMaxIf(output, (span_end_time, span_id),
+                             span_end_time IS NOT NULL) as last_output
                 FROM (
-                    SELECT trace_id, input, output, span_start_time, span_end_time
+                    SELECT trace_id, span_id, input, output, span_start_time, span_end_time
                     FROM spans
                     WHERE project_id = {project_id:String}
                       AND trace_id IN ({trace_ids:Array(String)})
