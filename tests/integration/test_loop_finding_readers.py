@@ -158,3 +158,40 @@ def test_list_findings_counts_and_lists_only_detector_findings(reader):
     )
     assert total == 1
     assert [(i.finding_id, i.detectors) for i in items] == [("f-detector", ["Latency"])]
+
+
+@pytest.mark.parametrize(
+    ("token", "matches", "expected"),
+    [
+        ("Timeouts", [("d1", "Timeouts")], 1),  # renamed from Latency
+        ("failure", [("d1", "Timeouts")], 1),  # template of the renamed detector
+        ("Latency", [("d2", "Latency")], 0),  # new detector reused the name
+        ("d2", [("d2", "Latency")], 0),
+        ("Latency", [], 1),  # deleted detector or unavailable catalog
+        ("d1", [], 1),
+    ],
+)
+def test_finding_filter_tracks_the_detector_across_renames(
+    reader, monkeypatch, token, matches, expected
+):
+    def lookup(sql, params):
+        return matches if "FROM detectors" in sql else []
+
+    monkeypatch.setattr(reader, "_pg_rows", lookup)
+    items, total = reader.list_findings(PROJECT, 50, None, None, token, None)
+    assert total == expected
+    assert [item.finding_id for item in items] == ["f-detector"] * expected
+
+
+def test_filter_legacy_finding_by_resolved_name(live, reader, monkeypatch):
+    row = _finding("legacy", "legacy-trace", '[{"detectorName":"Timeouts"}]', DETECTOR_AT)
+    row["project_id"] = "it_legacy_findings"
+    _insert(live.admin, "detector_findings", [row])
+
+    def lookup(sql, params):
+        return [("d1", "Timeouts")] if "FROM detectors" in sql else []
+
+    monkeypatch.setattr(reader, "_pg_rows", lookup)
+    items, total = reader.list_findings(row["project_id"], 50, None, None, "d1", None)
+    assert total == 1
+    assert [item.finding_id for item in items] == ["legacy"]

@@ -122,7 +122,8 @@ def test_list_findings_detector_filter_includes_token_and_resolved_names(reader,
     def fake_pg(sql, params):
         if "from detectors" in sql.lower():
             captured["params"] = params
-            return [("My Hallucination Detector",)]
+            captured["sql"] = sql
+            return [("d1", "My Hallucination Detector"), ("d2", "Another")]
         return []
 
     monkeypatch.setattr(reader, "_pg_rows", fake_pg)
@@ -143,7 +144,12 @@ def test_list_findings_detector_filter_includes_token_and_resolved_names(reader,
     names = name_params[0]
     assert "hallucination" in names  # raw token always included
     assert "My Hallucination Detector" in names  # resolved via Postgres
-    assert "p1" in captured["params"]  # resolution scoped to the project
+    assert captured["params"] == ("p1", "hallucination", "hallucination", "hallucination")
+    assert "SELECT id, name FROM detectors" in captured["sql"]
+    assert "owner = 'user'" in captured["sql"]
+    for _, params in reader._client.calls:
+        if "detector_names" in params:
+            assert set(params["detector_ids"]) == {"d1", "d2", "hallucination"}
 
 
 def test_list_findings_detector_filter_matches_detector_id_without_resolution(reader, monkeypatch):
