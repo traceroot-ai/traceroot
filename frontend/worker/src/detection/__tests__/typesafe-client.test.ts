@@ -119,6 +119,18 @@ describe("callSystemOne (stubbed fetch)", () => {
       });
       expect(init.signal).toBeInstanceOf(AbortSignal);
     });
+
+    it("builds the same request URL quickly from a long stored Base URL", async () => {
+      fetchMock.mockResolvedValue(jsonResponse(200, OK_BODY));
+      const trimmed = `https://api.typesafe.ai/${"/".repeat(80_000)}v1`;
+      const started = performance.now();
+      await call({ baseUrl: `${trimmed}///` });
+      const elapsedMs = performance.now() - started;
+
+      expect(fetchMock.mock.calls[0][0]).toBe(`${trimmed}/systemone`);
+      // A regex trim backtracks for seconds on this input; a linear one takes milliseconds.
+      expect(elapsedMs).toBeLessThan(1_000);
+    });
   });
 
   describe("success", () => {
