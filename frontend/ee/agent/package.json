@@ -32,6 +32,7 @@
     "@traceroot-ai/traceroot": "^0.4.0",
     "@traceroot/core": "workspace:*",
     "hono": "^4.12.25",
+    "proxy-from-env": "^2.1.0",
     "smolmachines": "1.36.1",
     "undici": "^7.30.1"
   },

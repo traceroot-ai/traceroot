@@ -153,6 +153,9 @@ importers:
       hono:
         specifier: ^4.13.16
         version: 4.13.18
+      proxy-from-env:
+        specifier: ^2.1.0
+        version: 2.1.0
       smolmachines:
         specifier: 1.36.1
         version: 1.36.1

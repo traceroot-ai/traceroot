@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 
 // Mock the Daytona SDK
@@ -386,7 +386,7 @@ describe("DaytonaExecutor", () => {
 
         await expect(executor.dropIfGone()).resolves.toBe(false);
         expect(warn).toHaveBeenCalledOnce();
-        expect(warn.mock.calls.flat().map(String).join(" ")).toContain("fetch failed");
+        expect(warn.mock.calls.flat().map(String).join(" ")).toContain("TypeError");
       } finally {
         warn.mockRestore();
       }
@@ -510,31 +510,99 @@ describe("DaytonaExecutor", () => {
       await expect(executor.dropIfGone()).resolves.toBe(false);
     });
 
-    it("asks through the proxy the SDK reaches Daytona with", async () => {
-      // A loopback proxy that records the tunnel and refuses it, so nothing leaves.
-      const tunnels: string[] = [];
-      const proxy = createServer();
-      proxy.on("connect", (req, socket) => {
-        tunnels.push(req.url ?? "");
-        socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
-      });
-      await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
-      const url = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
-      for (const name of ["HTTPS_PROXY", "https_proxy"]) vi.stubEnv(name, url);
-      for (const name of ["NO_PROXY", "no_proxy"]) vi.stubEnv(name, "");
-      vi.unstubAllGlobals();
-      vi.resetModules();
-      try {
-        // A fresh module, so its transport reads the proxy set above.
+    describe("through a proxy", () => {
+      const PROXY_VARIABLES = ["http_proxy", "https_proxy", "all_proxy", "no_proxy"];
+      // A fresh module per case: the proxy setting is read once per process.
+      async function executorWith(env: Record<string, string>) {
+        for (const name of PROXY_VARIABLES) {
+          vi.stubEnv(name, "");
+          vi.stubEnv(name.toUpperCase(), "");
+        }
+        for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+        vi.resetModules();
         const { DaytonaExecutor: Fresh } = await import("../daytona.js");
-        const proxied = new Fresh();
-        await proxied.init();
-
-        await expect(proxied.dropIfGone()).resolves.toBe(false);
-        expect(tunnels).toEqual(["app.daytona.io:443"]);
-      } finally {
-        proxy.close();
+        const fresh = new Fresh();
+        await fresh.init();
+        return fresh;
       }
+      // A loopback proxy that records each tunnel and answers it with `onTunnel`.
+      async function loopbackProxy(onTunnel: (socket: Socket) => void) {
+        const tunnels: string[] = [];
+        const proxy = createServer();
+        proxy.on("connect", (req, socket) => {
+          tunnels.push(req.url ?? "");
+          onTunnel(socket);
+        });
+        await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+        const url = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+        return { url, tunnels, close: () => proxy.close() };
+      }
+      const P = "http://proxy.example:3128";
+
+      // What the SDK's HTTP client does for app.daytona.io with each setting.
+      it.each([
+        [{ HTTPS_PROXY: P }, true],
+        [{ https_proxy: P }, true],
+        [{ HTTPS_PROXY: P, https_proxy: "" }, true],
+        [{ ALL_PROXY: P }, true],
+        [{ HTTP_PROXY: P }, false],
+        [{ HTTPS_PROXY: P, NO_PROXY: "app.daytona.io" }, false],
+        [{ HTTPS_PROXY: P, NO_PROXY: ".daytona.io" }, false],
+        [{ HTTPS_PROXY: P, NO_PROXY: "daytona.io" }, true],
+        [{ HTTPS_PROXY: P, no_proxy: "", NO_PROXY: "app.daytona.io" }, false],
+        [{ HTTPS_PROXY: P, NO_PROXY: "*" }, false],
+        [{}, false],
+      ])("with %j, goes through a proxy: %s, as the SDK does", async (env, proxied) => {
+        const fresh = await executorWith(env);
+        lookup.mockResolvedValueOnce(answer(404));
+
+        await expect(fresh.dropIfGone()).resolves.toBe(true);
+        const dispatcher = (lookup.mock.calls[0]![1] as { dispatcher?: object }).dispatcher;
+        expect(dispatcher?.constructor.name).toBe(proxied ? "ProxyAgent" : undefined);
+      });
+
+      it("opens its tunnel to Daytona through the proxy", async () => {
+        const proxy = await loopbackProxy((socket) => socket.end("HTTP/1.1 403 Forbidden\r\n\r\n"));
+        try {
+          vi.unstubAllGlobals();
+          const fresh = await executorWith({ HTTPS_PROXY: proxy.url });
+
+          await expect(fresh.dropIfGone()).resolves.toBe(false);
+          expect(proxy.tunnels).toEqual(["app.daytona.io:443"]);
+        } finally {
+          proxy.close();
+        }
+      });
+
+      it("tries the tunnel once when the proxy keeps closing it", async () => {
+        const proxy = await loopbackProxy((socket) => socket.destroy());
+        try {
+          vi.unstubAllGlobals();
+          const fresh = await executorWith({ HTTPS_PROXY: proxy.url });
+          const started = Date.now();
+
+          await expect(fresh.dropIfGone()).resolves.toBe(false);
+          expect(proxy.tunnels).toHaveLength(1);
+          expect(Date.now() - started).toBeLessThan(2_000);
+        } finally {
+          proxy.close();
+        }
+      });
+
+      it("never logs a proxy setting it can't parse, and says so once", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        try {
+          const fresh = await executorWith({ HTTPS_PROXY: "http://user:S3CRET@127.0.0.1:99999" });
+
+          await expect(fresh.dropIfGone()).resolves.toBe(false);
+          await expect(fresh.dropIfGone()).resolves.toBe(false);
+          expect(lookup).not.toHaveBeenCalled();
+          expect(warn).toHaveBeenCalledOnce();
+          expect(warn.mock.calls.flat().map(String).join(" ")).not.toContain("S3CRET");
+        } finally {
+          warn.mockRestore();
+        }
+      });
     });
   });
 });

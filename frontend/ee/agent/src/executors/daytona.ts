@@ -1,6 +1,7 @@
 import { Daytona } from "@daytonaio/sdk";
 import type { Sandbox, SandboxState } from "@daytonaio/sdk";
-import { EnvHttpProxyAgent } from "undici";
+import { getProxyForUrl } from "proxy-from-env";
+import { Pool, ProxyAgent } from "undici";
 import type { Executor, ExecResult, ExecOptions } from "./interface.js";
 
 const API_URL = "https://app.daytona.io/api";
@@ -17,9 +18,43 @@ const GONE_STATES: ReadonlySet<SandboxState> = new Set<SandboxState>([
 // A lookup this slow must not hold up a turn.
 const LOOKUP_TIMEOUT_MS = 5_000;
 
-// The SDK reaches Daytona through HTTPS_PROXY when one is set, and Node's fetch
-// ignores it, so the lookup brings a transport that reads the same variables.
-let lookupTransport: EnvHttpProxyAgent | undefined;
+/** A reason the lookup gives itself, safe to log as written. */
+class LookupError extends Error {}
+
+// The SDK's HTTP client picks its proxy with getProxyForUrl, and Node's fetch
+// ignores proxy settings, so the lookup asks the same function. null: the
+// setting can't be used, which has been reported once.
+let lookupProxySetting: string | null | undefined;
+
+function lookupProxy(): string | null {
+  if (lookupProxySetting === undefined) {
+    lookupProxySetting = getProxyForUrl(API_URL);
+    if (lookupProxySetting && !URL.canParse(lookupProxySetting)) {
+      lookupProxySetting = null;
+      // The setting can carry a password, so neither it nor the error is logged.
+      console.warn(
+        "[DaytonaExecutor] The proxy setting for Daytona can't be parsed; expired sandboxes won't be detected",
+      );
+    }
+  }
+  return lookupProxySetting;
+}
+
+/**
+ * Why a lookup failed, in words that are safe to log. An error's own text can
+ * quote the proxy URL with its password, so only the lookup's own reasons, the
+ * error's name and a system error code are kept.
+ */
+function lookupFailure(error: unknown): string {
+  if (error instanceof LookupError) return error.message;
+  if (!(error instanceof Error)) return "unknown error";
+  if (error.name === "TimeoutError") return `no answer within ${LOOKUP_TIMEOUT_MS / 1000} s`;
+  const code =
+    (error.cause as { code?: unknown } | undefined)?.code ?? (error as { code?: unknown }).code;
+  return typeof code === "string" && /^[A-Z0-9_]+$/.test(code)
+    ? `${error.name} (${code})`
+    : error.name;
+}
 
 /**
  * Whether Daytona has deleted the sandbox, or is about to. "Not found" is taken
@@ -30,24 +65,55 @@ let lookupTransport: EnvHttpProxyAgent | undefined;
  * comes back into the sandbox it was called on, so a bad answer loses the id.
  */
 async function isGone(sandboxId: string): Promise<boolean> {
-  // As the SDK's client does. fetch would refuse a key with a line break in it,
-  // and quote the whole key in the error logged below.
+  // As the SDK's client does. fetch would refuse a key with a line break in it.
   const apiKey = (process.env.DAYTONA_API_KEY ?? "").replace(/[^\x20-\x7e]/g, "");
+  const proxy = lookupProxy();
+  if (proxy === null) return false;
+  let signal = AbortSignal.timeout(LOOKUP_TIMEOUT_MS);
+  let transport: ProxyAgent | undefined;
+  if (proxy) {
+    // One tunnel attempt per lookup. When the proxy closes the tunnel, undici
+    // otherwise reconnects as fast as it can until the time limit.
+    const tunnelFailed = new AbortController();
+    try {
+      transport = new ProxyAgent({
+        uri: proxy,
+        factory: (origin, options) =>
+          new Pool(origin, options).on("connectionError", () =>
+            tunnelFailed.abort(new LookupError("the proxy tunnel to Daytona failed")),
+          ),
+      });
+    } catch {
+      lookupProxySetting = null;
+      console.warn(
+        "[DaytonaExecutor] The proxy setting for Daytona can't be used; expired sandboxes won't be detected",
+      );
+      return false;
+    }
+    signal = AbortSignal.any([signal, tunnelFailed.signal]);
+  }
   try {
+    // Kept untyped: undici's dispatcher works with Node's fetch, but its type
+    // isn't the one in Node's fetch types.
     const options = {
       headers: { Authorization: `Bearer ${apiKey}` },
-      signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
-      dispatcher: (lookupTransport ??= new EnvHttpProxyAgent()),
+      signal,
+      ...(transport ? { dispatcher: transport } : {}),
     };
     const res = await fetch(`${API_URL}/sandbox/${encodeURIComponent(sandboxId)}`, options);
     if (res.status === 404) return true;
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) throw new LookupError(`HTTP ${res.status}`);
     const { state } = (await res.json()) as { state?: SandboxState };
-    if (state === undefined) throw new Error("the answer has no sandbox state");
+    if (state === undefined) throw new LookupError("the answer has no sandbox state");
     return GONE_STATES.has(state);
   } catch (error) {
-    console.warn(`[DaytonaExecutor] Could not look up sandbox ${sandboxId}, keeping it:`, error);
+    console.warn(
+      `[DaytonaExecutor] Could not look up sandbox ${sandboxId}, keeping it: ${lookupFailure(error)}`,
+    );
     return false;
+  } finally {
+    // Also closes a tunnel the proxy never answered.
+    void transport?.destroy().catch(() => {});
   }
 }
 
