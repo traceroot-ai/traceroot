@@ -15,6 +15,8 @@
  * a retried or overlapping tick cannot send an email twice, and an email that
  * fails is released and tried again on a later run while it is still due.
  */
+import { firstLoopTarget } from "./first-loop";
+import { isLoopsEnabled } from "@/lib/loops-enabled";
 import { prisma } from "@traceroot/core";
 import {
   isProductMailConfigured,
@@ -56,7 +58,11 @@ export function followUpMode(environment: Settings = process.env): FollowUpMode 
 
 /** LIFECYCLE_START_AT as a date; unset or unreadable keeps everyone out. */
 export function lifecycleStartAt(environment: Settings = process.env): Date | null {
-  const raw = environment.LIFECYCLE_START_AT?.trim();
+  return readStartAt(environment.LIFECYCLE_START_AT);
+}
+
+function readStartAt(value?: string): Date | null {
+  const raw = value?.trim();
   if (!raw) return null;
   const at = new Date(raw);
   return Number.isNaN(at.getTime()) ? null : at;
@@ -234,38 +240,44 @@ async function linksFor(
 export async function sendFollowUp(
   user: { id: string; email: string; name: string | null },
   campaign: FollowUp,
-  options: { fetchImpl?: typeof fetch; loop?: FollowUpLinks["loop"] } = {},
+  options: {
+    fetchImpl?: typeof fetch;
+    loop?: FollowUpLinks["loop"];
+    recheck?: () => Promise<boolean>;
+  } = {},
 ): Promise<SendOnceResult> {
   const appUrl = env.NEXT_PUBLIC_APP_URL;
   const links = await linksFor(user.id, appUrl, campaign);
+  const build = () => {
+    const { replyTo } = resendConfig();
+    const unsubscribeUrl = `${appUrl}${UNSUBSCRIBE_PATH}?t=${signUnsubscribeToken(user.email)}`;
+    const message = renderFollowUp({
+      campaign,
+      firstName: displayFirstName(user.name),
+      links: { ...links, loop: options.loop },
+      unsubscribeUrl,
+    });
+    return {
+      to: user.email,
+      ...message,
+      kind: "product" as const,
+      replyTo,
+      idempotencyKey: `${campaign}/${user.id}`,
+      // The variant tag marks exactly the emails that carry the open-signals
+      // line, so their sends can be told apart from the same email without it.
+      tags: {
+        category: "product",
+        template: campaign,
+        ...(links.openSignals && { variant: OPEN_SIGNALS_VARIANT }),
+      },
+      headers: unsubscribeHeaders({ url: unsubscribeUrl, mailto: replyTo ?? "" }),
+    };
+  };
+  const { recheck } = options;
   return sendOnce(
     prisma,
     { userId: user.id, campaign, kind: "product" },
-    () => {
-      const { replyTo } = resendConfig();
-      const unsubscribeUrl = `${appUrl}${UNSUBSCRIBE_PATH}?t=${signUnsubscribeToken(user.email)}`;
-      const message = renderFollowUp({
-        campaign,
-        firstName: displayFirstName(user.name),
-        links: { ...links, loop: options.loop },
-        unsubscribeUrl,
-      });
-      return {
-        to: user.email,
-        ...message,
-        kind: "product",
-        replyTo,
-        idempotencyKey: `${campaign}/${user.id}`,
-        // The variant tag marks exactly the emails that carry the open-signals
-        // line, so their sends can be told apart from the same email without it.
-        tags: {
-          category: "product",
-          template: campaign,
-          ...(links.openSignals && { variant: OPEN_SIGNALS_VARIANT }),
-        },
-        headers: unsubscribeHeaders({ url: unsubscribeUrl, mailto: replyTo ?? "" }),
-      };
-    },
+    recheck ? async () => ((await recheck()) ? build() : null) : build,
     { fetchImpl: options.fetchImpl },
   );
 }
@@ -296,6 +308,7 @@ export async function runFollowUps(
     return run;
   }
 
+  const firstLoopStartAt = readStartAt(environment.FIRST_LOOP_START_AT);
   const people = await prisma.user.findMany({
     where: { createdAt: { gte: startAt, lte: now } },
     select: { id: true, email: true, name: true },
@@ -305,9 +318,22 @@ export async function runFollowUps(
     run.considered += 1;
     const facts = await followUpFacts(person.id, now, startAt);
     if (!facts) continue;
+    if (firstLoopStartAt && isLoopsEnabled()) facts.firstLoopStartAt = firstLoopStartAt;
     const decision = decideFollowUp(facts);
     if (!decision.send) {
       run.notDue[decision.reason] = (run.notDue[decision.reason] ?? 0) + 1;
+      continue;
+    }
+    const loop =
+      decision.send === "first_loop"
+        ? await firstLoopTarget(person.id, now, env.NEXT_PUBLIC_APP_URL).catch(() => {
+            // A failed Loop lookup must not block other people's existing reminders.
+            console.warn("[follow-ups] first_loop target unavailable");
+            return undefined;
+          })
+        : undefined;
+    if (decision.send === "first_loop" && !loop) {
+      run.notDue.nothing_due = (run.notDue.nothing_due ?? 0) + 1;
       continue;
     }
     run.due[decision.send] = (run.due[decision.send] ?? 0) + 1;
@@ -315,7 +341,38 @@ export async function runFollowUps(
       console.log(`[follow-ups] dry run: user ${person.id} is due ${decision.send}`);
       continue;
     }
-    const result = await sendFollowUp(person, decision.send, { fetchImpl: options.fetchImpl });
+    const recheck = async () => {
+      const at = options.now ?? new Date();
+      const current = await prisma.user.findUnique({
+        where: { id: person.id },
+        select: { email: true, name: true },
+      });
+      if (
+        !current ||
+        current.email !== person.email ||
+        current.name !== person.name ||
+        !isLoopsEnabled()
+      )
+        return false;
+      const target = await firstLoopTarget(person.id, at, env.NEXT_PUBLIC_APP_URL);
+      if (!target || target.url !== loop?.url || target.kind !== loop.kind) return false;
+      const fresh = await followUpFacts(person.id, options.now ?? new Date(), startAt);
+      if (!fresh) return false;
+      // The unique first_loop row is our own claim.
+      return (
+        decideFollowUp({
+          ...fresh,
+          now: options.now ?? new Date(),
+          firstLoopStartAt,
+          sends: fresh.sends.filter((s) => s.campaign !== "first_loop"),
+        }).send === "first_loop"
+      );
+    };
+    const result = await sendFollowUp(person, decision.send, {
+      fetchImpl: options.fetchImpl,
+      loop,
+      recheck: loop ? recheck : undefined,
+    });
     if (result.status === "sent") run.sent += 1;
     else if (result.status === "failed") run.failed += 1;
     else run.skipped += 1;
