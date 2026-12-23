@@ -14,21 +14,6 @@ from shared.config import settings
 logger = logging.getLogger(__name__)
 
 
-def _bind_datetimes(sql: str, parameters: dict[str, Any] | None) -> dict[str, Any] | None:
-    """Preserve fractional seconds on typed DateTime64 parameters.
-
-    clickhouse-connect otherwise formats datetime values to whole seconds, even
-    with a DateTime64 placeholder. Trace readers pass naive UTC bounds.
-    """
-    if not parameters:
-        return parameters
-    bound = parameters.copy()
-    for name, value in parameters.items():
-        if isinstance(value, datetime) and f"{{{name}:DateTime64(" in sql:
-            bound[name] = DT64Param(value if value.tzinfo else value.replace(tzinfo=UTC))
-    return bound
-
-
 class ClickHouseClient:
     """ClickHouse client wrapper for trace data operations."""
 
@@ -364,6 +349,21 @@ class ClickHouseClient:
     def close(self) -> None:
         """Close the client connection."""
         self._client.close()
+
+
+def _bind_datetimes(sql: str, parameters: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Preserve fractional seconds on typed DateTime64 parameters.
+
+    clickhouse-connect otherwise formats datetime values to whole seconds, even
+    with a DateTime64 placeholder. Trace readers pass naive UTC bounds.
+    """
+    if not parameters:
+        return parameters
+    bound = parameters.copy()
+    for name, value in parameters.items():
+        if isinstance(value, datetime) and f"{{{name}:DateTime64(" in sql:
+            bound[name] = DT64Param(value if value.tzinfo else value.replace(tzinfo=UTC))
+    return bound
 
 
 # Singleton instances
