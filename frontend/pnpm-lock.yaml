@@ -136,8 +136,8 @@ importers:
         specifier: 0.80.3
         version: 0.80.3(ws@8.23.1)(zod@4.6.7)
       '@hono/node-server':
-        specifier: ^2.1.6
-        version: 2.1.6(hono@4.13.18)
+        specifier: ^2.1.13
+        version: 2.1.13(hono@4.13.18)
       '@opentelemetry/api':
         specifier: ^1.9.1
         version: 1.9.1
@@ -182,8 +182,8 @@ importers:
   mcp:
     dependencies:
       '@hono/node-server':
-        specifier: ^2.1.6
-        version: 2.1.6(hono@4.13.18)
+        specifier: ^2.1.13
+        version: 2.1.13(hono@4.13.18)
       '@modelcontextprotocol/hono':
         specifier: 2.0.2
         version: 2.0.2(@modelcontextprotocol/server@2.4.0)(hono@4.13.18)
@@ -1464,8 +1464,8 @@ packages:
     engines: {node: '>=6'}
     hasBin: true
 
-  '@hono/node-server@2.1.6':
-    resolution: {integrity: sha512-p/KH9MnfNcsm3sR6x4lNgm5j+QN4Et8srKredl9DZfXiyZ1UQ3aQ2YVpFLbqktYN5JI+DB+VZFKM2PqE5hLKjQ==}
+  '@hono/node-server@2.1.13':
+    resolution: {integrity: sha512-/GunSCimhJKMmv3jREzs5qk1DlWxjETtyxlqsQBSEsG7LUUeVpD2VEwrDsCqU4jdedRodnhJpOHW/64iugnQiw==}
     engines: {node: '>=20'}
     peerDependencies:
       hono: ^4.13.16
@@ -7405,7 +7405,7 @@ snapshots:
       protobufjs: 7.6.6
       yargs: 17.7.3
 
-  '@hono/node-server@2.1.6(hono@4.13.18)':
+  '@hono/node-server@2.1.13(hono@4.13.18)':
     dependencies:
       hono: 4.13.18
 
