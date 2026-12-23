@@ -98,7 +98,7 @@ Run your code and confirm the trace arrives:
 
 | Span type | Created for | What it records |
 |---|---|---|
-| LLM | Each `messages.create` call | Model name (`llm.model_name`), input messages, output messages and tool calls, invocation parameters, token counts (`llm.token_count.prompt`, `llm.token_count.completion`). Python also records prompt cache reads and writes |
+| LLM | Each `messages.create` call | Model name (`llm.model_name`), input messages, output messages and tool calls, invocation parameters, token counts (`llm.token_count.prompt`, `llm.token_count.completion`), and prompt cache reads and writes |
 
 Spans for Anthropic calls made inside an agent framework sit under that framework's spans.
 
@@ -106,7 +106,7 @@ Every span also records its start and end time, so the latency of each step show
 
 ## Limitations
 
-None known.
+- traceroot reads the 1-hour part of a cache write from the response message, which is recorded as the span's output. If you hide outputs (`OPENINFERENCE_HIDE_OUTPUTS=true`), 1-hour cache writes are priced at the 5-minute rate.
 
 ## Troubleshooting
 
@@ -142,7 +142,7 @@ Clone the repo and run a complete agent end-to-end.
     Yes. In Python, `traceroot.initialize()` creates an OpenTelemetry tracer provider and turns on the OpenInference Anthropic instrumentation. In TypeScript, `TraceRoot.initialize()` registers an OpenTelemetry tracer provider and instruments the `@anthropic-ai/sdk` module you pass in `instrumentModules`. Both SDKs batch spans and send them over OTLP, by default every 5 seconds or every 100 spans. Each API call becomes an LLM span.
   </Accordion>
   <Accordion title="How is the token cost of Anthropic calls calculated?">
-    traceroot reads the token counts on each LLM span and matches the span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage). For a matching model, uncached input, cache reads, cache writes and output are each multiplied by that model's rate. Unmatched models keep their token counts with no cost. In Python, prompt cache reads and cache writes are recorded and priced at the model's cache-read and cache-write rates.
+    traceroot reads the token counts on each LLM span and matches the span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage). For a matching model, uncached input, cache reads, cache writes and output are each multiplied by that model's rate. Unmatched models keep their token counts with no cost. Prompt cache reads and cache writes are recorded and priced at the model's cache-read and cache-write rates, and 1-hour cache writes at their own rate.
   </Accordion>
   <Accordion title="Can I trace Anthropic calls on the free plan or self-host traceroot?">
     Yes. The traceroot Cloud free plan includes 50k events in total for the workspace and 2 seats, and the allowance does not reset each month. Usage is checked hourly, and once the 50k is used ingestion returns HTTP 402 `Free plan limit exceeded`. After that, [upgrade](https://traceroot.ai/pricing) or [self-host](/developer/self-hosting) traceroot and set `TRACEROOT_HOST_URL` to your deployment.
