@@ -29,6 +29,7 @@ vi.mock("@traceroot/core/model-resolver", () => ({
     api: "anthropic-messages",
   })),
   fetchProviderConfig: vi.fn(async () => null),
+  bedrockCallOptions: vi.fn(() => undefined),
 }));
 vi.mock("@traceroot/core/llm-providers", () => ({
   DIGEST_SUMMARY_SYSTEM_MODEL_ID: "claude-haiku-4-5",
@@ -242,6 +243,48 @@ describe("generateDigestSummary", () => {
     resolveDetectorApiKey.mockResolvedValue(null);
     expect(await callGenerate()).toBeNull();
     expect(complete).not.toHaveBeenCalled();
+  });
+
+  it("sends an AWS Bedrock provider's own keys and region, not an API key", async () => {
+    const { bedrockCallOptions, fetchProviderConfig, resolvePiModel } =
+      await import("@traceroot/core/model-resolver");
+    const key = '{"awsAccessKeyId":"AKIDSTOREDKEYEXAMPLE","awsSecretAccessKey":"s"}';
+    const row = {
+      adapter: "amazon-bedrock",
+      key,
+      baseUrl: null,
+      config: { awsRegion: "eu-west-3" },
+    };
+    const env = {
+      AWS_REGION: "eu-west-3",
+      AWS_ACCESS_KEY_ID: "AKIDSTOREDKEYEXAMPLE",
+      AWS_SECRET_ACCESS_KEY: "s",
+    };
+    vi.mocked(fetchProviderConfig).mockResolvedValueOnce(row);
+    vi.mocked(bedrockCallOptions).mockReturnValueOnce({ apiKey: undefined, env });
+    vi.mocked(resolvePiModel).mockReturnValueOnce({
+      id: "openai.gpt-5.4",
+      provider: "amazon-bedrock",
+      api: "bedrock-converse-stream",
+    } as never);
+    resolveDetectorApiKey.mockResolvedValue(key);
+    complete.mockResolvedValue({
+      stopReason: "toolUse",
+      usage: {},
+      content: [{ type: "toolCall", name: "submit_digest_summary", arguments: { summary: "Ok." } }],
+    });
+
+    const r = await callGenerate({
+      rcaSource: "byok",
+      rcaProvider: "My Bedrock",
+      rcaModel: "openai.gpt-5.4",
+    });
+
+    expect(r?.summary).toBe("Ok.");
+    expect(bedrockCallOptions).toHaveBeenCalledWith(row);
+    const options = complete.mock.calls[0][2] as Record<string, unknown>;
+    expect(options).toHaveProperty("apiKey", undefined);
+    expect(options.env).toEqual(env);
   });
 
   it("returns null when the tool returns an empty summary", async () => {

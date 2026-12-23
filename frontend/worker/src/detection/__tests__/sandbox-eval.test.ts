@@ -53,15 +53,17 @@ vi.mock("../openai-decision-eval.js", async (importOriginal) => ({
   runOpenAIDecisionDetection: mockRunOpenAIDecisionDetection,
 }));
 
-vi.mock("@traceroot/core/model-resolver", async (importOriginal) => ({
-  byokProviderMissingMessage: (
-    await importOriginal<typeof import("@traceroot/core/model-resolver")>()
-  ).byokProviderMissingMessage,
-  resolvePiModel: mockResolvePiModel,
-  fetchProviderConfig: mockFetchProviderConfig,
-  findByokKeyForPiProvider: mockFindByokKey,
-  isSystemModelId: mockIsSystemModelId,
-}));
+vi.mock("@traceroot/core/model-resolver", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@traceroot/core/model-resolver")>();
+  return {
+    byokProviderMissingMessage: actual.byokProviderMissingMessage,
+    bedrockCallOptions: actual.bedrockCallOptions,
+    resolvePiModel: mockResolvePiModel,
+    fetchProviderConfig: mockFetchProviderConfig,
+    findByokKeyForPiProvider: mockFindByokKey,
+    isSystemModelId: mockIsSystemModelId,
+  };
+});
 
 import {
   runDetectionForTrace,
@@ -365,6 +367,78 @@ describe("runDetectionForTrace", () => {
 
     expect(result.error).toBeUndefined();
     expect(mockResolvePiModel).toHaveBeenCalledWith("custom-model-1", BYOK_PROVIDER_CONFIG);
+  });
+
+  describe("on an AWS Bedrock provider", () => {
+    const BEDROCK_MODEL = {
+      ...ANTHROPIC_MODEL,
+      id: "openai.gpt-5.4",
+      api: "bedrock-converse-stream",
+      provider: "amazon-bedrock",
+    };
+    const bedrockDetector = {
+      ...DETECTOR,
+      detectionSource: "byok" as const,
+      detectionProvider: "My Bedrock",
+      detectionModel: "openai.gpt-5.4",
+    };
+
+    it("sends the provider's own AWS keys and region, not an API key", async () => {
+      mockFetchProviderConfig.mockResolvedValueOnce({
+        adapter: "amazon-bedrock",
+        key: '{"awsAccessKeyId":"AKIDSTOREDKEYEXAMPLE","awsSecretAccessKey":"s"}',
+        baseUrl: null,
+        config: { awsRegion: "eu-west-3" },
+      });
+      mockResolvePiModel.mockReturnValueOnce(BEDROCK_MODEL);
+      mockComplete.mockResolvedValueOnce({
+        content: [
+          {
+            type: "toolCall",
+            name: "submit_result",
+            arguments: { identified: false, summary: "Clean trace", data: {} },
+          },
+        ],
+        usage: ZERO_USAGE,
+        stopReason: "toolUse",
+      });
+
+      const result = await runDetectionForTrace({
+        traceId: "trace-abc",
+        spansJsonl: "{}",
+        detector: bedrockDetector,
+        workspaceId: "ws-1",
+      });
+
+      expect(result.error).toBeUndefined();
+      const options = mockComplete.mock.calls[0][2] as Record<string, unknown>;
+      expect(options.apiKey).toBeUndefined();
+      expect(options.env).toEqual({
+        AWS_REGION: "eu-west-3",
+        AWS_ACCESS_KEY_ID: "AKIDSTOREDKEYEXAMPLE",
+        AWS_SECRET_ACCESS_KEY: "s",
+      });
+    });
+
+    it("fails without a model call when the stored keys are unusable", async () => {
+      mockFetchProviderConfig.mockResolvedValueOnce({
+        adapter: "amazon-bedrock",
+        key: "not-json",
+        baseUrl: null,
+        config: { awsRegion: "eu-west-3" },
+      });
+      mockResolvePiModel.mockReturnValueOnce(BEDROCK_MODEL);
+
+      const result = await runDetectionForTrace({
+        traceId: "trace-abc",
+        spansJsonl: "{}",
+        detector: bedrockDetector,
+        workspaceId: "ws-1",
+      });
+
+      expect(result.error).toMatch(/no usable access keys/);
+      expect(mockComplete).not.toHaveBeenCalled();
+    });
   });
 
   it("passes pinned system detector models through to the resolver", async () => {

@@ -29,7 +29,8 @@ import {
   defaultApiProtocol,
   isDecisionAdapter,
   isDecisionModelId,
-  type LLMAdapter,
+  BEDROCK_USE_DEFAULT_CREDENTIALS,
+  LLMAdapter,
 } from "./llm-providers.ts";
 
 /** Workspace BYOK row (decrypted key). Same shape as agent's private ProviderConfig. */
@@ -294,6 +295,62 @@ export function resolvePiModel(
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return getModel("anthropic" as any, "claude-sonnet-4-5" as any) as Model<Api>;
+}
+
+// pi-ai reads these from the process when a call's `env` leaves them out. Next
+// to a row's own keys they would mix this service's session or bearer token
+// into the call (a bearer token replaces the keys' signature altogether).
+const AMBIENT_AWS_TOKEN_VARS = ["AWS_SESSION_TOKEN", "AWS_BEARER_TOKEN_BEDROCK"] as const;
+
+function storedBedrockKeys(key: string): { accessKeyId: string; secretAccessKey: string } {
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(key);
+  } catch {
+    // Reported below with the other unusable shapes.
+  }
+  const { awsAccessKeyId, awsSecretAccessKey } = (parsed ?? {}) as Record<string, unknown>;
+  if (
+    typeof awsAccessKeyId !== "string" ||
+    !awsAccessKeyId ||
+    typeof awsSecretAccessKey !== "string" ||
+    !awsSecretAccessKey
+  ) {
+    throw new Error(
+      "AWS Bedrock provider has no usable access keys; re-enter them in workspace settings",
+    );
+  }
+  return { accessKeyId: awsAccessKeyId, secretAccessKey: awsSecretAccessKey };
+}
+
+/**
+ * The credential and region options of a pi-ai call on an amazon-bedrock BYOK
+ * row, spread over the call's own options. Undefined for any other adapter.
+ *
+ * pi-ai's Bedrock transport never reads `apiKey`: it signs with the
+ * AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY in `options.env`, else with this
+ * process's AWS credential chain, and takes the region from AWS_REGION there,
+ * else from the process. So a row's stored keys and region go in `env`, and a
+ * default-credentials row passes only its region. `apiKey` is cleared so the
+ * stored key JSON never reaches the transport.
+ */
+export function bedrockCallOptions(
+  providerConfig: ProviderModelConfig | null,
+): { apiKey: undefined; env: Record<string, string> } | undefined {
+  if (providerConfig?.adapter !== LLMAdapter.AMAZON_BEDROCK) return undefined;
+  const env: Record<string, string> = {};
+  const region = providerConfig.config?.awsRegion;
+  if (typeof region === "string" && region.trim()) env.AWS_REGION = region.trim();
+  if (providerConfig.key !== BEDROCK_USE_DEFAULT_CREDENTIALS) {
+    const { accessKeyId, secretAccessKey } = storedBedrockKeys(providerConfig.key);
+    const ambient = AMBIENT_AWS_TOKEN_VARS.find((name) => process.env[name]);
+    if (ambient) {
+      throw new Error(`AWS Bedrock access keys cannot be used while this service sets ${ambient}`);
+    }
+    env.AWS_ACCESS_KEY_ID = accessKeyId;
+    env.AWS_SECRET_ACCESS_KEY = secretAccessKey;
+  }
+  return { apiKey: undefined, env };
 }
 
 /** The user-facing error for a BYOK provider that fetchProviderConfig cannot resolve. */

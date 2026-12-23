@@ -1,12 +1,13 @@
 import { Agent, type AgentEvent, type AgentTool } from "@earendil-works/pi-agent-core";
 import * as piAgentCore from "@earendil-works/pi-agent-core";
-import { getEnvApiKey } from "@earendil-works/pi-ai/compat";
+import { getEnvApiKey, streamSimple } from "@earendil-works/pi-ai/compat";
 import { withProviderNetworkPolicy } from "@traceroot/core/provider-url";
 import { ADAPTER_TO_PI_AI, BEDROCK_USE_DEFAULT_CREDENTIALS, ModelSource } from "@traceroot/core";
 import { applyCapturePolicy } from "@traceroot/core/capture-policy";
 import { withheldOutputText } from "@traceroot/core/capture-note";
 import { instrumentPiAgentCore, type ToolIoCaptureContext } from "@traceroot-ai/traceroot";
 import {
+  bedrockCallOptions,
   resolvePiModel,
   fetchProviderConfig,
   findByokKeyForPiProvider,
@@ -166,6 +167,7 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
   }
 
   const model = resolvePiModel(config.model, providerConfig);
+  const bedrockOptions = bedrockCallOptions(providerConfig);
   console.log(
     `[Agent] Using model="${config.model || "claude-sonnet-4-5"}" source=${config.source || ModelSource.SYSTEM} provider=${config.providerName || "—"}`,
     JSON.stringify(model),
@@ -200,8 +202,16 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
   });
 
   // Wrap the agent SDK's own stream function, preserving its pinned pi-ai version.
+  // A Bedrock BYOK run instead streams through this package's pi-ai with the
+  // row's keys and region (bedrockCallOptions): the SDK's pinned pi-ai 0.74.0
+  // takes no per-call AWS keys, so it would sign with this service's identity.
   const streamFn = agent.streamFn;
-  agent.streamFn = (...args) => withProviderNetworkPolicy(() => streamFn(...args));
+  agent.streamFn = (model, context, options) =>
+    withProviderNetworkPolicy(() =>
+      bedrockOptions && model.api === "bedrock-converse-stream"
+        ? streamSimple(model, context, { ...options, ...bedrockOptions })
+        : streamFn(model, context, options),
+    );
 
   const sessionManager = new SessionManager(config.sessionId, config.persist);
 

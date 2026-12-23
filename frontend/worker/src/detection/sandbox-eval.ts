@@ -5,6 +5,7 @@ import { tracedComplete as complete } from "./traced-complete.js";
 import type { Message, ToolCall, ProviderStreamOptions } from "@earendil-works/pi-ai";
 import type { ReportedCall } from "@traceroot/core";
 import {
+  bedrockCallOptions,
   byokProviderMissingMessage,
   findByokKeyForPiProvider,
   fetchProviderConfig,
@@ -288,6 +289,13 @@ export async function runDetectionForTrace(params: {
   if (!apiKey) {
     return errorResult(`No API key configured for provider "${model.provider}"`, source);
   }
+  // pi-ai's Bedrock transport ignores apiKey; a Bedrock row's keys and region go here.
+  let bedrockOptions: ReturnType<typeof bedrockCallOptions>;
+  try {
+    bedrockOptions = bedrockCallOptions(providerConfig);
+  } catch (err) {
+    return errorResult(err instanceof Error ? err.message : String(err), source);
+  }
 
   // 4. Build prompt + tool
   const submitTool = buildSubmitResultTool(detector.outputSchema);
@@ -349,6 +357,7 @@ ${fencedTrace.block}`;
         apiKey,
         toolChoice: TOOL_CHOICE,
         signal: controller.signal,
+        ...bedrockOptions,
       };
       const response = await complete(
         model,

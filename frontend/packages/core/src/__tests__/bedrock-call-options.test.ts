@@ -1,0 +1,136 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createServer, type IncomingHttpHeaders, type ServerHttp2Session } from "node:http2";
+import type { AddressInfo } from "node:net";
+
+// Keep the resolver module off the database: only the pure helper is under test.
+vi.mock("../lib/prisma", () => ({ prisma: {} }));
+
+import { bedrockCallOptions, type ProviderModelConfig } from "../model-resolver.ts";
+import { BEDROCK_USE_DEFAULT_CREDENTIALS } from "../llm-providers.ts";
+
+const STORED_KEYS = JSON.stringify({
+  awsAccessKeyId: "AKIDSTOREDKEYEXAMPLE",
+  awsSecretAccessKey: "stored-secret",
+});
+
+function bedrockRow(key: string, config: Record<string, unknown> | null = null): ProviderModelConfig {
+  return { adapter: "amazon-bedrock", key, baseUrl: null, config };
+}
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+describe("bedrockCallOptions", () => {
+  it("passes a row's stored keys and region and drops the key JSON from apiKey", () => {
+    expect(bedrockCallOptions(bedrockRow(STORED_KEYS, { awsRegion: " eu-west-3 " }))).toEqual({
+      apiKey: undefined,
+      env: {
+        AWS_REGION: "eu-west-3",
+        AWS_ACCESS_KEY_ID: "AKIDSTOREDKEYEXAMPLE",
+        AWS_SECRET_ACCESS_KEY: "stored-secret",
+      },
+    });
+  });
+
+  it("passes only the region for a default-credentials row", () => {
+    expect(
+      bedrockCallOptions(bedrockRow(BEDROCK_USE_DEFAULT_CREDENTIALS, { awsRegion: "us-gov-west-1" })),
+    ).toEqual({ apiKey: undefined, env: { AWS_REGION: "us-gov-west-1" } });
+  });
+
+  it("sets no region when the row has none", () => {
+    expect(bedrockCallOptions(bedrockRow(STORED_KEYS))?.env).not.toHaveProperty("AWS_REGION");
+    expect(bedrockCallOptions(bedrockRow(STORED_KEYS, { awsRegion: "" }))?.env).not.toHaveProperty(
+      "AWS_REGION",
+    );
+  });
+
+  it("leaves every other adapter and a missing row alone", () => {
+    expect(bedrockCallOptions(null)).toBeUndefined();
+    expect(
+      bedrockCallOptions({ adapter: "openai", key: "sk-test", baseUrl: null, config: null }),
+    ).toBeUndefined();
+  });
+
+  it.each([
+    ["not JSON", "not-json"],
+    ["a missing secret", JSON.stringify({ awsAccessKeyId: "AKIDSTOREDKEYEXAMPLE" })],
+    ["an empty key id", JSON.stringify({ awsAccessKeyId: "", awsSecretAccessKey: "s" })],
+    ["a non-object", "42"],
+  ])("refuses stored keys that are %s instead of using another identity", (_label, key) => {
+    expect(() => bedrockCallOptions(bedrockRow(key))).toThrow(/no usable access keys/);
+  });
+
+  it.each(["AWS_SESSION_TOKEN", "AWS_BEARER_TOKEN_BEDROCK"])(
+    "refuses stored keys while the service sets %s",
+    (name) => {
+      vi.stubEnv(name, "ambient-token");
+      expect(() => bedrockCallOptions(bedrockRow(STORED_KEYS))).toThrow(name);
+      // A default-credentials row runs on the service's credentials by design.
+      expect(bedrockCallOptions(bedrockRow(BEDROCK_USE_DEFAULT_CREDENTIALS))).toEqual({
+        apiKey: undefined,
+        env: {},
+      });
+    },
+  );
+});
+
+describe("pi-ai's Bedrock transport with bedrockCallOptions", () => {
+  it("signs with the row's keys in the row's region, not the process's AWS settings", async () => {
+    // Different keys and region in the process: the call must not use them.
+    vi.stubEnv("AWS_ACCESS_KEY_ID", "AKIDAMBIENTEXAMPLE01");
+    vi.stubEnv("AWS_SECRET_ACCESS_KEY", "ambient-secret");
+    vi.stubEnv("AWS_REGION", "us-west-2");
+    vi.stubEnv("AWS_EC2_METADATA_DISABLED", "true");
+
+    const seen: IncomingHttpHeaders[] = [];
+    const server = createServer();
+    const sessions: ServerHttp2Session[] = [];
+    server.on("session", (session) => sessions.push(session));
+    server.on("stream", (stream, headers) => {
+      seen.push(headers);
+      stream.respond({
+        ":status": 403,
+        "content-type": "application/json",
+        "x-amzn-errortype": "AccessDeniedException",
+      });
+      stream.end(JSON.stringify({ message: "stand-in" }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    try {
+      const { complete } = await import("@earendil-works/pi-ai/compat");
+      const response = await complete(
+        {
+          id: "acme.custom-model-v1",
+          name: "acme.custom-model-v1",
+          provider: "amazon-bedrock",
+          api: "bedrock-converse-stream",
+          baseUrl: `http://127.0.0.1:${port}`,
+          reasoning: false,
+          input: ["text"],
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          contextWindow: 8192,
+          maxTokens: 1024,
+        },
+        { messages: [{ role: "user", content: "test", timestamp: 1 }] },
+        {
+          apiKey: STORED_KEYS,
+          maxRetries: 0,
+          ...bedrockCallOptions(bedrockRow(STORED_KEYS, { awsRegion: "eu-west-3" })),
+        },
+      );
+      expect(response.stopReason).toBe("error");
+      expect(seen).toHaveLength(1);
+      expect(String(seen[0].authorization)).toMatch(
+        /^AWS4-HMAC-SHA256 Credential=AKIDSTOREDKEYEXAMPLE\/\d{8}\/eu-west-3\/bedrock\/aws4_request,/,
+      );
+      expect(seen[0]).not.toHaveProperty("x-amz-security-token");
+    } finally {
+      // The SDK keeps its HTTP/2 session open; close() alone would wait for it.
+      for (const session of sessions) session.destroy();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});
