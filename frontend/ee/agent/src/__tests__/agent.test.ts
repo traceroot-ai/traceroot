@@ -203,7 +203,11 @@ describe("getOrCreateAgent", () => {
     });
     expect(bedrockCallOptions).toHaveBeenCalledWith(row);
 
-    const model = { id: "openai.gpt-5.4", provider: "amazon-bedrock", api: "bedrock-converse-stream" };
+    const model = {
+      id: "openai.gpt-5.4",
+      provider: "amazon-bedrock",
+      api: "bedrock-converse-stream",
+    };
     const context = { messages: [] };
     const returned = await agent.streamFn(model as never, context, {
       apiKey: row.key,

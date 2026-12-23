@@ -13,7 +13,10 @@ const STORED_KEYS = JSON.stringify({
   awsSecretAccessKey: "stored-secret",
 });
 
-function bedrockRow(key: string, config: Record<string, unknown> | null = null): ProviderModelConfig {
+function bedrockRow(
+  key: string,
+  config: Record<string, unknown> | null = null,
+): ProviderModelConfig {
   return { adapter: "amazon-bedrock", key, baseUrl: null, config };
 }
 
@@ -35,7 +38,9 @@ describe("bedrockCallOptions", () => {
 
   it("passes only the region for a default-credentials row", () => {
     expect(
-      bedrockCallOptions(bedrockRow(BEDROCK_USE_DEFAULT_CREDENTIALS, { awsRegion: "us-gov-west-1" })),
+      bedrockCallOptions(
+        bedrockRow(BEDROCK_USE_DEFAULT_CREDENTIALS, { awsRegion: "us-gov-west-1" }),
+      ),
     ).toEqual({ apiKey: undefined, env: { AWS_REGION: "us-gov-west-1" } });
   });
 
