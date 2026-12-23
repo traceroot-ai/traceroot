@@ -119,9 +119,9 @@ describe("syncStandardPrices", () => {
     );
 
     // A row OpenAI lists no tier rates for writes none.
-    const gpt5 = calls.find((args) => args.create.modelName === "gpt-5");
-    const gpt5Types = gpt5?.create.prices.create.map((row) => row.usageType) ?? [];
-    expect(gpt5Types.length).toBeGreaterThan(0);
-    expect(gpt5Types.filter((type) => /(Priority|Flex)(_long)?$/.test(type))).toEqual([]);
+    const nano = calls.find((args) => args.create.modelName === "gpt-5-nano");
+    const nanoTypes = nano?.create.prices.create.map((row) => row.usageType) ?? [];
+    expect(nanoTypes.length).toBeGreaterThan(0);
+    expect(nanoTypes.filter((type) => /(Priority|Flex)(_long)?$/.test(type))).toEqual([]);
   });
 });

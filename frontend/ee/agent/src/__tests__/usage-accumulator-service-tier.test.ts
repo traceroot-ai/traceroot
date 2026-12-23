@@ -135,8 +135,9 @@ async function recordedCost(
 }
 
 describe("recorded cost by served tier (OpenAI Responses)", () => {
-  // $ per call from the price file, Standard / Fast / Flex.
-  const CASES: Array<[string, Call, Record<string, number>]> = [
+  // $ per call from the price file, Standard / Fast / Flex. A fourth entry of true
+  // means bring-your-own-key only: the id is not a hosted system model.
+  const CASES: Array<[string, Call, Record<string, number>, boolean?]> = [
     // gpt-5.4: $2.50 / $5 / $1.25 per 1M input below 272K. Past it, long Standard $5
     // and long Flex $2.50; Fast has no long rate listed, so long Standard applies.
     ["gpt-5.4", { input: 100_000 }, { default: 0.25, priority: 0.5, flex: 0.125 }],
@@ -154,13 +155,22 @@ describe("recorded cost by served tier (OpenAI Responses)", () => {
     // library scales only "priority", so a response that says "fast" is recorded at
     // Standard today.
     ["gpt-6-luna", { input: 100_000 }, { default: 0.01, priority: 0.02, flex: 0.005, fast: 0.01 }],
+    // Rows without a long-context card, whose Fast rate is not twice Standard: gpt-5-mini
+    // $0.25 / $0.45 per 1M input (no Flex rate listed, so Flex is Standard), gpt-4o
+    // $2.50 / $4.25 and gpt-4.1 $2 / $3.50.
+    ["gpt-5-mini", { input: 100_000 }, { default: 0.025, priority: 0.045, flex: 0.025 }],
+    ["gpt-4o", { input: 100_000 }, { default: 0.25, priority: 0.425 }, true],
+    ["gpt-4.1", { input: 100_000 }, { default: 0.2, priority: 0.35 }, true],
+    // A dated snapshot is priced from gpt-5.4's row, on its served tier.
+    ["gpt-5.4-2026-03-05", { input: 100_000 }, { default: 0.25, priority: 0.5, flex: 0.125 }, true],
+    ["gpt-5.4-2026-03-05", { input: 300_000 }, { default: 1.5, priority: 1.5, flex: 0.75 }, true],
   ];
 
   for (const transport of Object.keys(TRANSPORTS)) {
-    for (const [modelId, call, byTier] of CASES) {
+    for (const [modelId, call, byTier, byokOnly] of CASES) {
       const shape = `${call.input}${call.cached ? `/${call.cached} cached` : ""}${call.output ? ` +${call.output} out` : ""}`;
       for (const [tier, expected] of Object.entries(byTier)) {
-        for (const byok of [true, false]) {
+        for (const byok of byokOnly ? [true] : [true, false]) {
           it(`${transport}: ${modelId} ${shape} on ${tier} (${byok ? "BYOK" : "hosted"})`, async () => {
             expect(await recordedCost(transport, modelId, byok, tier, call)).toBeCloseTo(
               expected,

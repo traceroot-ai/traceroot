@@ -512,7 +512,7 @@ describe("getModelPricing — OpenAI service-tier rows", () => {
   });
 });
 
-describe("priceReportedCall — OpenAI service tier of a long-context row", () => {
+describe("priceReportedCall — OpenAI service tier", () => {
   type Rates = Record<string, number | null | undefined>;
   // A shipped row as syncStandardPrices stores it.
   function storedRow(modelName: string) {
@@ -584,9 +584,9 @@ describe("priceReportedCall — OpenAI service tier of a long-context row", () =
     );
   });
 
-  // us.openai.gpt-5.4 is 10% over the gpt-5.4 card. A regional id has no row of its
-  // own, so no tier is read back from its stream; the premium applies on top of a tier
-  // passed in, short and long.
+  // us.openai.gpt-5.4 is 10% over the gpt-5.4 card. The premium applies on top of a
+  // tier passed in, short and long. The id's calls are priced from gpt-5.4's row, as
+  // any id its pattern matches: Bedrock streams no OpenAI tier factor, so Standard.
   it("applies the regional premium on top of the tier's rates", async () => {
     const { calculateCost: cost, priceReportedCall: priceCall } = await loadShipped("gpt-5.4");
     const regional = "us.openai.gpt-5.4";
@@ -596,14 +596,97 @@ describe("priceReportedCall — OpenAI service tier of a long-context row", () =
       12,
     );
     expect(await cost(regional, 300_000, 0, 0, 0, 0, "flex")).toBeCloseTo(0.825, 12);
-    expect(await priceCall(regional, { input: 100_000, output: 0, cost: 0.55 })).toBeCloseTo(
-      0.55,
+    expect(await priceCall(regional, { input: 100_000, output: 0, cost: 0.275 })).toBeCloseTo(
+      0.275,
       12,
     );
     expect(await priceCall(regional, { input: 100_000, output: 0, cost: 0 })).toBeCloseTo(
       0.275,
       12,
     );
+    // Past 272K, the long card times the premium, not the streamed short-card total.
+    expect(await priceCall(regional, { input: 300_000, output: 0, cost: 0.825 })).toBeCloseTo(
+      1.65,
+      12,
+    );
+  });
+
+  // pi-ai's factor is 2 for priority whatever the row's own Fast rate is: gpt-4o's Fast
+  // input is 1.7 times Standard, gpt-4.1's 1.75 and gpt-5-mini's 1.8. A row with tier
+  // rates but no long-context card is repriced from the price file once a tier is read.
+  it("prices a short-card row's Fast call at the row's own Fast rates", async () => {
+    const { priceReportedCall: priceCall } = await loadShipped("gpt-4o", "gpt-4.1", "gpt-5-mini");
+    const call = { input: 100_000, output: 0 };
+    expect(await priceCall("gpt-4o", { ...call, cost: 0.5 })).toBeCloseTo(0.425, 12);
+    expect(await priceCall("gpt-4.1", { ...call, cost: 0.4 })).toBeCloseTo(0.35, 12);
+    expect(await priceCall("gpt-5-mini", { ...call, cost: 0.05 })).toBeCloseTo(0.045, 12);
+    // Standard, and a total that is no tier factor, keep the streamed figure.
+    expect(await priceCall("gpt-4o", { ...call, cost: 0.25 })).toBeCloseTo(0.25, 12);
+    expect(await priceCall("gpt-4o", { ...call, cost: 0.3 })).toBeCloseTo(0.3, 12);
+    // A tier the row has no rates for is Standard, as the worker prices it.
+    expect(await priceCall("gpt-4o", { ...call, cost: 0.125 })).toBeCloseTo(0.25, 12);
+    // A row without tier rates keeps the streamed figure on every tier.
+    expect(await priceCall("gpt-5-nano", { ...call, cost: 0.01 })).toBeCloseTo(0.01, 12);
+  });
+
+  // getModelPricing's rule: the exact name, else the row whose pattern matches.
+  it("finds a dated snapshot's or a prefixed id's row by its pattern", async () => {
+    const { priceReportedCall: priceCall } = await loadShipped("gpt-5.4", "gpt-4o");
+    const dated = "gpt-5.4-2026-03-05";
+    // The resolver streams gpt-5.4's short card for it (model-resolver.ts).
+    expect(await priceCall(dated, { input: 100_000, output: 0, cost: 0.5 })).toBeCloseTo(0.5, 12);
+    expect(await priceCall(dated, { input: 300_000, output: 0, cost: 0.375 })).toBeCloseTo(
+      0.75,
+      12,
+    );
+    expect(await priceCall(dated, { input: 300_000, output: 0, cost: 0.75 })).toBeCloseTo(1.5, 12);
+    expect(await priceCall(dated, { input: 300_000, output: 0, cost: 0 })).toBeCloseTo(1.5, 12);
+    // A positive short-card total on a prefixed id is repriced on the long card past 272K.
+    expect(
+      await priceCall("openai/gpt-5.4", { input: 300_000, output: 0, cost: 0.75 }),
+    ).toBeCloseTo(1.5, 12);
+    expect(
+      await priceCall("gpt-4o-2024-08-06", { input: 100_000, output: 0, cost: 0.5 }),
+    ).toBeCloseTo(0.425, 12);
+  });
+
+  // Every row streams its own short Standard card, and pi-ai's factor is one number per
+  // tier (2 for priority, 2.5 on gpt-5.5, 0.5 for flex), so the factor read back names
+  // the served tier on every row with tier rates, whatever that tier costs there.
+  it("reads the served tier back on every row with tier rates", async () => {
+    const rows = (
+      standardModels as Array<{
+        modelName: string;
+        prices: Record<string, number | null | undefined>;
+      }>
+    ).filter((row) => Object.keys(row.prices).some((key) => /(Priority|Flex)$/.test(key)));
+    expect(rows.length).toBeGreaterThan(30);
+    const { priceReportedCall: priceCall } = await loadShipped(...rows.map((r) => r.modelName));
+    const call = { input: 1_000, output: 200, cacheRead: 500 };
+    for (const { modelName, prices } of rows) {
+      const cost = (suffix: string) => {
+        const rate = (key: string) => prices[`${key}${suffix}`] ?? prices[key] ?? 0;
+        return (
+          call.input * rate("input") +
+          call.output * rate("output") +
+          call.cacheRead * rate("cacheRead")
+        );
+      };
+      const standard = cost("");
+      const fastFactor = modelName === "gpt-5.5" ? 2.5 : 2;
+      expect(await priceCall(modelName, { ...call, cost: standard }), modelName).toBeCloseTo(
+        standard,
+        12,
+      );
+      expect(
+        await priceCall(modelName, { ...call, cost: standard * fastFactor }),
+        `${modelName} priority`,
+      ).toBeCloseTo(cost("Priority"), 12);
+      expect(
+        await priceCall(modelName, { ...call, cost: standard * 0.5 }),
+        `${modelName} flex`,
+      ).toBeCloseTo(cost("Flex"), 12);
+    }
   });
 });
 

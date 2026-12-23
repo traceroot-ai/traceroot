@@ -31,8 +31,9 @@ _REGIONAL_PROFILE = re.compile(
 )
 
 # OpenAI service tiers billed at their own rates. Responses report Fast mode as
-# "priority" (OpenAI also accepts "fast" for it) and Flex as "flex". Any other value,
-# such as "default", "auto", "scale" or "ultrafast", is priced at Standard rates.
+# "priority", or as "fast" on models released after gpt-5.6, and Flex as "flex". Any
+# other value, such as "default", "auto", "scale" or "ultrafast", is priced at Standard
+# rates.
 _SERVICE_TIERS = {"priority": "priority", "fast": "priority", "flex": "flex"}
 # A tier's rate sits next to the Standard one, named with the tier as a suffix
 # (inputPriority, cacheReadFlex), in a row's prices and in its long-context prices.

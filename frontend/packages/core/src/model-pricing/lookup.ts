@@ -314,16 +314,44 @@ export interface ReportedCall {
   cost: number;
 }
 
-type PriceFileRow = {
+type Rates = Record<string, number | null | undefined>;
+export type PriceFileRow = {
   modelName: string;
-  longContext?: unknown;
-  prices: Record<string, number | null | undefined>;
+  matchPattern: string;
+  longContext?: { prices?: Rates } | null;
+  prices: Rates;
 };
+
+let priceFileMatchers: Array<[PriceFileRow, RegExp | null]> | null = null;
+
+/**
+ * The shipped price file's row for `modelId`, found as getModelPricing finds one: the
+ * exact name, else the first row whose match pattern accepts it (a dated snapshot such
+ * as gpt-5.4-2026-03-05, or a prefixed id such as openai/gpt-5.4).
+ */
+export function priceFileRow(modelId: string): PriceFileRow | undefined {
+  const rows = standardModels as PriceFileRow[];
+  const exact = rows.find((row) => row.modelName === modelId);
+  if (exact) return exact;
+  priceFileMatchers ??= rows.map((row) => [
+    row,
+    compileMatchPattern(row.matchPattern, row.modelName),
+  ]);
+  return priceFileMatchers.find(([, matcher]) => matcher?.test(modelId))?.[0];
+}
+
+/** Whether a price-file row lists a Fast or Flex rate, on its short or long card. */
+export function hasTierRates(row: PriceFileRow): boolean {
+  return [row.prices, row.longContext?.prices ?? {}].some((rates) =>
+    Object.entries(rates).some(([key, rate]) => rate != null && /(?:Priority|Flex)$/.test(key)),
+  );
+}
 
 // pi-ai prices an OpenAI Responses call on the model's flat rates, then multiplies
 // every category by the served tier's factor (openai-responses.js in pi-ai 0.74 and
 // 0.80): 0.5 for flex, 2 for priority (2.5 on gpt-5.5). That product is the only
-// place the served tier reaches us.
+// place the served tier reaches us. These versions give a response that says "fast"
+// no factor, so such a call reads as Standard.
 const PI_AI_TIER_FACTORS: ReadonlyArray<[number, ServiceTier]> = [
   [0.5, "flex"],
   [2, "priority"],
@@ -331,10 +359,11 @@ const PI_AI_TIER_FACTORS: ReadonlyArray<[number, ServiceTier]> = [
 ];
 
 /**
- * The service tier a long-context row's call was served on, read back from its
- * streamed total. The model resolver gives such a row its short Standard card (see
- * model-resolver.ts), so the total is that card's cost times pi-ai's tier factor.
- * Null (Standard) for a factor of 1, an unknown factor, or a call with no cost.
+ * The service tier a call on a row with tier rates was served on, read back from its
+ * streamed total. Such a row streams its short Standard card (see model-resolver.ts),
+ * so the total is that card's cost times pi-ai's tier factor, which is the same on
+ * every row whatever the row's own tier rates are. Null (Standard) for a factor of 1,
+ * an unknown factor, or a call with no cost.
  */
 function servedTier(row: PriceFileRow, call: ReportedCall): ServiceTier | null {
   const p = row.prices;
@@ -358,16 +387,17 @@ function servedTier(row: PriceFileRow, call: ReportedCall): ServiceTier | null {
 /**
  * Keep a positive reported cost. Otherwise price this one call from the catalogue.
  *
- * A row with a long-context card is always priced from the catalogue, on the tier
- * the call was served on: its streamed total is only its short Standard card's cost
- * times pi-ai's tier factor, which is wrong past the threshold and for any tier rate
- * that is not an exact multiple of Standard.
+ * The call's row is found as getModelPricing finds it. A row with a long-context card
+ * is always priced from the catalogue, and a row with tier rates is whenever a Fast or
+ * Flex factor is read back, on the tier the call was served on: the streamed total is
+ * only the short Standard card's cost times pi-ai's tier factor, which is wrong past
+ * the threshold and for any tier rate that is not that multiple of Standard (gpt-4o's
+ * Fast input is 1.7 times Standard, pi-ai's factor 2).
  */
 export async function priceReportedCall(modelId: string, call: ReportedCall): Promise<number> {
-  const longRow = (standardModels as PriceFileRow[]).find(
-    (row) => row.modelName === modelId && row.longContext != null,
-  );
-  if (!longRow && call.cost > 0) return call.cost;
+  const row = priceFileRow(modelId);
+  const tier = row && hasTierRates(row) ? servedTier(row, call) : null;
+  if (call.cost > 0 && row?.longContext == null && tier == null) return call.cost;
   return calculateCost(
     modelId,
     call.input,
@@ -375,6 +405,6 @@ export async function priceReportedCall(modelId: string, call: ReportedCall): Pr
     call.cacheRead ?? 0,
     call.cacheWrite ?? 0,
     call.cacheWrite1h ?? 0,
-    longRow ? servedTier(longRow, call) : null,
+    tier,
   );
 }

@@ -45,6 +45,9 @@ def card(tier, input_, output, cache_read=None, cache_write=None):
 # cached input and 30-minute cache write. Rows whose Standard prices are the same
 # (gpt-6.3-astra, gpt-6.2-astra and their -healthcare rows; the gpt-6 sol rows) differ
 # here, so a rate moved to a neighbouring row fails.
+#
+# The two pages disagree on gpt-5.6-sol Fast: $10 / $60 / $1 here, $8 / $40 / $0.80
+# on the Fast mode page. These are the pricing page's.
 EXPECTED = {
     "gpt-6.3-astra": card(FAST, 16, 80, 0.80, 20),
     "gpt-6.2-astra": card(FAST, 16, 80, 0.80, 20),
@@ -77,6 +80,17 @@ EXPECTED = {
     "gpt-4.1-mini": card(FAST, 0.70, 2.80, 0.175),
     "gpt-4o": card(FAST, 4.25, 17, 2.125),
     "gpt-4o-mini": card(FAST, 0.25, 1, 0.125),
+    # Rows only OpenAI's Fast mode page lists (https://openai.com/api-fast-mode/, read
+    # 2026-12-23): input, output and cached input. It lists no cache write, no cached
+    # rate for gpt-4o-2024-05-13, and no Flex rates.
+    "gpt-5": card(FAST, 2.50, 20, 0.25),
+    "gpt-5-mini": card(FAST, 0.45, 3.60, 0.045),
+    "gpt-5-codex": card(FAST, 2.50, 20, 0.25),
+    "gpt-5.1-codex": card(FAST, 2.50, 20, 0.25),
+    "gpt-4.1-nano": card(FAST, 0.20, 0.80, 0.05),
+    "gpt-4o-2024-05-13": card(FAST, 8.75, 26.25),
+    "o3": card(FAST, 3.50, 14, 0.875),
+    "o4-mini": card(FAST, 2, 8, 0.50),
 }
 # The same page's long-context columns (prompts over 272,000 input tokens, the only
 # threshold the page states): Standard, Fast and Flex, for every OpenAI row the page
@@ -227,10 +241,17 @@ class TestCatalogTierRates:
         assert set(EXPECTED) <= names
         assert set(EXPECTED_LONG) <= {e["modelName"] for e in ENTRIES if e.get("longContext")}
 
-    def test_rows_the_page_no_longer_lists_have_no_tier_rates(self):
-        # gpt-5-mini is the issue's example; OpenAI's page no longer lists it.
+    def test_rows_neither_page_lists_have_no_tier_rates(self):
+        # Neither the pricing page nor the Fast mode page lists these.
         by_name = {entry["modelName"]: entry for entry in ENTRIES}
-        for name in ("gpt-5", "gpt-5-mini", "gpt-5-nano", "o3", "o4-mini", "gpt-5-codex"):
+        for name in (
+            "gpt-5-nano",
+            "gpt-5.1-codex-mini",
+            "gpt-5.1-codex-max",
+            "gpt-5.2-codex",
+            "o3-mini",
+            "o3-pro",
+        ):
             assert _tier_rates(by_name[name]["prices"]) == {}
 
 
@@ -308,6 +329,16 @@ class TestTierSelection:
 
 
 class TestRealRows:
+    def test_the_issue_example(self, priced):
+        # 1M input + 1M output on gpt-5-mini: $2.25 Standard, $4.05 Fast.
+        assert priced("gpt-5-mini", input_uncached=M, output=M) == pytest.approx(2.25)
+        assert priced("gpt-5-mini", "priority", input_uncached=M, output=M) == pytest.approx(4.05)
+        assert priced("gpt-5-mini", "priority", input_uncached=1_000, output=1_000) == (
+            pytest.approx(0.00405)
+        )
+        # No Flex rate is listed for it: Standard.
+        assert priced("gpt-5-mini", "flex", input_uncached=M, output=M) == pytest.approx(2.25)
+
     def test_issue_example_on_a_listed_row(self, priced):
         # 1M input + 1M output on gpt-5.4-mini: $5.25 Standard, $10.50 Fast, $2.625 Flex.
         assert priced("gpt-5.4-mini", input_uncached=M, output=M) == pytest.approx(5.25)

@@ -143,6 +143,29 @@ class TestTierFromTheResponse:
         assert record["cost"] == pytest.approx(1.23)
 
 
+class TestTheIssueExample:
+    """A gpt-5-mini call served in Fast mode was stored at its Standard cost ($2.25 for
+    1M input and 1M output). OpenAI's Fast mode page lists $0.45 and $3.60 per 1M."""
+
+    def test_one_million_tokens_each_way(self, ingest):
+        (standard,) = ingest(call("gpt-5-mini"))
+        (fast,) = ingest(call("gpt-5-mini", **{NEW: "priority"}))
+        assert standard["cost"] == pytest.approx(2.25)
+        assert fast["cost"] == pytest.approx(4.05)
+
+    def test_one_thousand_tokens_each_way(self, ingest):
+        (record,) = ingest(call("gpt-5-mini", 1_000, 1_000, **{NEW: "priority"}))
+        assert record["cost"] == pytest.approx(0.00405)
+
+    @pytest.mark.parametrize(
+        "model, cost",
+        [("gpt-5", 2.50 + 20), ("o3", 3.50 + 14), ("o4-mini", 2 + 8), ("gpt-4o-2024-05-13", 35)],
+    )
+    def test_other_rows_only_the_fast_mode_page_lists(self, ingest, model, cost):
+        (record,) = ingest(call(model, **{NEW: "priority"}))
+        assert record["cost"] == pytest.approx(cost)
+
+
 class TestStoredTier:
     @pytest.mark.parametrize(
         "value, stored", [("priority", "priority"), ("fast", "priority"), ("FLEX", "flex")]
@@ -329,10 +352,10 @@ class TestAmbiguousSplit:
 
     def test_a_model_without_tier_rates_keeps_its_split(self, ingest, cache):
         # Every tier is the Standard card here, so the cards agree.
-        attrs = call("gpt-5", 100_000, 1_000, **{NEW: "priority"})
+        attrs = call("gpt-5-nano", 100_000, 1_000, **{NEW: "priority"})
         (record,) = ingest({**attrs, "traceroot.span.metadata": "run note"})
         details = read_side(record, cache, tier_the_reader_sees(record))
-        assert details["input_uncached_cost"] == pytest.approx(0.1 * 1.25)
+        assert details["input_uncached_cost"] == pytest.approx(0.1 * 0.05)
         assert sum(details.values()) == pytest.approx(record["cost"])
 
 

@@ -24,6 +24,7 @@ import {
   type ProviderModelConfig,
 } from "../model-resolver.ts";
 import { SYSTEM_MODELS, DETECTOR_SYSTEM_DEFAULT_MODEL_ID } from "../llm-providers.ts";
+import standardModels from "../standard-model-prices.json" with { type: "json" };
 import { prisma } from "../lib/prisma.ts";
 import { decryptKey } from "../lib/encryption.ts";
 
@@ -116,6 +117,72 @@ describe("resolvePiModel", () => {
         cacheWrite: (p.cacheWrite ?? 0) * 1_000_000,
       });
     }
+  });
+
+  // priceReportedCall reads the served OpenAI tier back as the streamed total over the
+  // row's short Standard card, so a call on a row with tier rates must stream that card.
+  describe("streams the row's short Standard card where the served tier is read back", () => {
+    type Row = { modelName: string; prices: Record<string, number | null | undefined> };
+    const rows = standardModels as Row[];
+    const row = (name: string) => rows.find((r) => r.modelName === name)!;
+    const flat = (name: string) => {
+      const p = row(name).prices;
+      return {
+        input: (p.input ?? 0) * 1_000_000,
+        output: (p.output ?? 0) * 1_000_000,
+        cacheRead: (p.cacheRead ?? 0) * 1_000_000,
+        cacheWrite: (p.cacheWrite ?? 0) * 1_000_000,
+      };
+    };
+    const tiered = rows.filter((r) =>
+      Object.keys(r.prices).some((key) => /(Priority|Flex)$/.test(key)),
+    );
+    const openai: ProviderModelConfig = {
+      adapter: "openai",
+      key: "k",
+      baseUrl: null,
+      config: null,
+    };
+    const sameCard = (id: string, cost: Record<string, number>, card: Record<string, number>) => {
+      for (const key of ["input", "output", "cacheRead", "cacheWrite"]) {
+        expect(cost[key], `${id} ${key}`).toBeCloseTo(card[key], 9);
+      }
+    };
+
+    // Hosted models keep the model library's registry rates, which must be the row's.
+    it("for every hosted OpenAI system model with tier rates", () => {
+      const hosted = SYSTEM_MODELS.find((s) => s.piAIProvider === "openai")!.models.filter((m) =>
+        tiered.some((r) => r.modelName === m.id),
+      );
+      expect(hosted.map((m) => m.id)).toEqual(
+        expect.arrayContaining(["gpt-5-mini", "gpt-5.4-mini"]),
+      );
+      for (const { id } of hosted) {
+        sameCard(id, resolvePiModel(id, null).cost, flat(id));
+      }
+    });
+
+    it("for a bring-your-own-key dated snapshot of a row with tier rates or a long card", () => {
+      for (const [id, name] of [
+        ["gpt-5.4-2026-03-05", "gpt-5.4"],
+        ["gpt-5.5-2026-04-23", "gpt-5.5"],
+        ["gpt-4o-2024-08-06", "gpt-4o"],
+        ["gpt-5-mini-2025-08-07", "gpt-5-mini"],
+        ["gpt-6-luna-2026-09-01", "gpt-6-luna"],
+      ]) {
+        expect(resolvePiModel(id, openai).cost, id).toEqual(flat(name));
+      }
+    });
+
+    it("but not for an id whose row has neither, nor on another adapter", () => {
+      // Ids the model library doesn't know, so the resolver builds them with zero rates.
+      const zeros = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+      // gpt-5-nano has no tier rates and no long card: the exact-name rule stands.
+      expect(resolvePiModel("gpt-5-nano-2099-01-01", openai).cost).toEqual(zeros);
+      // Only the OpenAI transport scales the total by the served tier.
+      const openrouter: ProviderModelConfig = { ...openai, adapter: "openrouter" };
+      expect(resolvePiModel("openai/gpt-5.4-2099-01-01", openrouter).cost).toEqual(zeros);
+    });
   });
 
   it("keeps the short card for hosted models without a long-context tier", () => {

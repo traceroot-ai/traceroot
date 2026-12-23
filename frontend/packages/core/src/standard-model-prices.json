@@ -1233,7 +1233,10 @@
       "input": 0.00000125,
       "output": 0.00001,
       "cacheRead": 0.000000125,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.0000025,
+      "outputPriority": 0.00002,
+      "cacheReadPriority": 0.00000025
     }
   },
   {
@@ -1257,7 +1260,10 @@
       "input": 0.00000025,
       "output": 0.000002,
       "cacheRead": 0.000000025,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.00000045,
+      "outputPriority": 0.0000036,
+      "cacheReadPriority": 0.000000045
     }
   },
   {
@@ -1305,7 +1311,10 @@
       "input": 0.000002,
       "output": 0.000008,
       "cacheRead": 0.0000005,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.0000035,
+      "outputPriority": 0.000014,
+      "cacheReadPriority": 0.000000875
     }
   },
   {
@@ -1317,7 +1326,10 @@
       "input": 0.0000011,
       "output": 0.0000044,
       "cacheRead": 0.000000275,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.000002,
+      "outputPriority": 0.000008,
+      "cacheReadPriority": 0.0000005
     }
   },
   {
@@ -1344,7 +1356,9 @@
       "input": 0.000005,
       "output": 0.000015,
       "cacheRead": null,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.00000875,
+      "outputPriority": 0.00002625
     }
   },
   {
@@ -1413,7 +1427,10 @@
       "input": 0.0000001,
       "output": 0.0000004,
       "cacheRead": 0.000000025,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.0000002,
+      "outputPriority": 0.0000008,
+      "cacheReadPriority": 0.00000005
     }
   },
   {
@@ -1732,7 +1749,10 @@
       "input": 0.00000125,
       "output": 0.00001,
       "cacheRead": 0.000000125,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.0000025,
+      "outputPriority": 0.00002,
+      "cacheReadPriority": 0.00000025
     }
   },
   {
@@ -1744,7 +1764,10 @@
       "input": 0.00000125,
       "output": 0.00001,
       "cacheRead": 0.000000125,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.0000025,
+      "outputPriority": 0.00002,
+      "cacheReadPriority": 0.00000025
     }
   },
   {
