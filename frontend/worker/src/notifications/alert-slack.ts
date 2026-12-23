@@ -13,6 +13,7 @@ import {
   metricAlertEmail,
   metricAlertClosedEmail,
 } from "@traceroot/core/email";
+import { prepareSmtpEmail } from "@traceroot/core/smtp";
 import {
   alertUrl,
   describeAlertOutcome,
@@ -46,7 +47,6 @@ import {
 } from "../alerts/claim.js";
 import { RETRIES_EXHAUSTED, SLACK_CONFIGURATION_FAILURES } from "../alerts/delivery.js";
 import { revertAlertEmission } from "../alerts/emission.js";
-import { sendEmail } from "./email.js";
 import { logError, logInfo } from "../alerts/log.js";
 
 const APP_BASE_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
@@ -362,9 +362,9 @@ function isPermanentEmailError(error: unknown): boolean {
   );
 }
 
-async function sendMetricEmail(to: string, mail: ReturnType<typeof metricAlertEmail>) {
+async function sendMetricEmail(dispatch: () => Promise<boolean>) {
   try {
-    return (await sendEmail({ to: [to], ...mail })) ? null : "smtp-not-configured";
+    return (await dispatch()) ? null : "smtp-not-configured";
   } catch (failure) {
     if (isPermanentEmailError(failure)) return "permanent-email-error";
     throw new Error("SMTP alert delivery failed", { cause: failure });
@@ -474,11 +474,8 @@ export async function sendAlertNotification(
     async (channel, target) => {
       let receipt: Pick<AlertPageDelivery, "pageEmailRecipient" | "pageSlackChannelId">;
       if (channel === "email") {
-        const live = await checkAlertStillSendable(payload);
-        if (!live.ok) return { blocked: live.outcome };
-        if (live.receipts.email) return "sent";
-        if (live.alert.emailRecipient !== target) return "skipped";
-        const { project } = live.alert;
+        if (sendable.alert.emailRecipient !== target) return "skipped";
+        const { project } = sendable.alert;
         const mail = metricAlertEmail({
           name: payload.name,
           severity: payload.severity,
@@ -493,7 +490,14 @@ export async function sendAlertNotification(
           description: describeAlertOutcome(params, true),
           url: alertUrl(APP_BASE_URL, payload.projectId, payload.alertId),
         });
-        const error = await sendMetricEmail(target, mail);
+        // Rendering may yield while the rule changes. Recheck the emission,
+        // receipt and destination immediately before handing the mail to SMTP.
+        const dispatch = await prepareSmtpEmail({ to: [target], ...mail });
+        const live = await checkAlertStillSendable(payload);
+        if (!live.ok) return { blocked: live.outcome };
+        if (live.receipts.email) return "sent";
+        if (live.alert.emailRecipient !== target) return "skipped";
+        const error = await sendMetricEmail(dispatch);
         if (error) return { error };
         receipt = { pageEmailRecipient: target };
       } else {
@@ -671,6 +675,15 @@ async function deletedClose(job: AlertCloseJob, channel: Channel, target: string
   return { reason: "deleted" as const, actorUserId: deletion.actorUserId };
 }
 
+async function prepareCloseEmail(job: AlertCloseJob, target: string) {
+  const mail = metricAlertClosedEmail({
+    ...job,
+    appBaseUrl: APP_BASE_URL,
+    actor: await resolveActor(job.actorUserId),
+  });
+  return prepareSmtpEmail({ to: [target], ...mail });
+}
+
 /**
  * Posts the close of a page an edit or a resume discarded. It leaves the rule's
  * `lastNotify*` columns alone: they report on the page the rule stands on, which the
@@ -692,6 +705,7 @@ export async function sendAlertClose(job: AlertCloseJob, checkpoint?: Checkpoint
     targets,
     false,
     async (channel, target) => {
+      let dispatch = channel === "email" ? await prepareCloseEmail(job, target) : undefined;
       const current = await prisma.alert.findUnique({
         where: { id: job.alertId },
         select: {
@@ -702,16 +716,16 @@ export async function sendAlertClose(job: AlertCloseJob, checkpoint?: Checkpoint
       });
       const close = current ? job : await deletedClose(job, channel, target);
       if (!close) return "skipped";
-      if (channel === "email") {
+      if (dispatch) {
         if (current && (current.emailRecipient !== target || current.project.deleteTime))
           return "skipped";
-        const mail = metricAlertClosedEmail({
-          ...job,
-          reason: close.reason,
-          appBaseUrl: APP_BASE_URL,
-          actor: await resolveActor(close.actorUserId),
-        });
-        const error = await sendMetricEmail(target, mail);
+        if (!current) {
+          // A deletion changes the actor and the link. Discard the original
+          // close and verify the deleted route again after rebuilding it.
+          dispatch = await prepareCloseEmail({ ...job, ...close }, target);
+          if (!(await deletedClose(job, "email", target))) return "skipped";
+        }
+        const error = await sendMetricEmail(dispatch);
         if (error) {
           logInfo(`email close skipped alert=${job.alertId} reason=${error}`);
           return { error };

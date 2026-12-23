@@ -66,6 +66,7 @@ describe.skipIf(!url)("Loops on Postgres", () => {
       enableRca: false,
       enableSignals: true,
     });
+    expect(loop.detector).toEqual({ enableRca: false });
     expect(loop.nextRunAt?.toISOString()).toBe("2026-11-11T06:00:00.000Z");
 
     await db.$transaction((tx) => deleteLoopKeepingDetector(tx, loop));
@@ -77,6 +78,19 @@ describe.skipIf(!url)("Loops on Postgres", () => {
     // The name is free again.
     const again = await db.$transaction((tx) => createLoopWithDetector(tx, newLoop("alpha")));
     await db.$transaction((tx) => deleteLoopKeepingDetector(tx, again));
+  });
+
+  it("writes the Loop's RCA setting to its hidden detector, and reads it back", async () => {
+    const loop = await db.$transaction((tx) =>
+      createLoopWithDetector(tx, { ...newLoop("rca"), enableRca: true }),
+    );
+    expect(loop.detector).toEqual({ enableRca: true });
+    const detector = await db.detector.findUniqueOrThrow({ where: { id: loop.detectorId } });
+    expect(detector.enableRca).toBe(true);
+    expect((await getLoopSummary(db, ids.project, loop.id))?.enableRca).toBe(true);
+    await db.$transaction((tx) => deleteLoopKeepingDetector(tx, loop));
+    const kept = await db.detector.findUniqueOrThrow({ where: { id: loop.detectorId } });
+    expect(kept.enableRca).toBe(false);
   });
 
   it("reads a deleted Loop's signals as found by a deleted Loop", async () => {
