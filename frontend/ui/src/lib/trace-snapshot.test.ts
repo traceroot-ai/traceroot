@@ -6,6 +6,9 @@ describe("trace snapshots", () => {
     const token = snapshotToken();
     expect(validToken(token)).toBe(true);
     expect(snapshotToken()).not.toBe(token);
+    expect(tokenHash("a".repeat(43))).toBe(
+      "66d34fba71f8f450f7e45598853e53bfc23bbd129027cbb131a2f4ffd7878cd0",
+    );
     expect(tokenHash(token)).toHaveLength(64);
     expect(tokenHash(token)).not.toBe(token);
     expect(validToken("../bad")).toBe(false);
@@ -31,11 +34,12 @@ describe("trace snapshots", () => {
         },
       ],
     });
-    expect(result.spans[1]).toMatchObject({
-      id: 2,
-      parent: 1,
-      kind: "TOOL",
-      error: true,
+    expect(result).toEqual({
+      start: "2026-01-01T00:00:00.000Z",
+      spans: [
+        { id: 1, parent: null, kind: "LLM", start: null, end: null, error: false },
+        { id: 2, parent: 1, kind: "TOOL", start: null, end: null, error: true },
+      ],
     });
     expect(JSON.stringify(result)).not.toContain("secret");
     expect(JSON.stringify(result)).not.toContain("API key");

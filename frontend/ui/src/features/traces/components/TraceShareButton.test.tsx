@@ -27,6 +27,7 @@ vi.mock("@/components/ui/dialog", () => ({
   DialogContent: ({ children }: { children: ReactNode }) =>
     useContext(OpenContext).open ? <div>{children}</div> : null,
   DialogHeader: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  DialogDescription: ({ children }: { children: ReactNode }) => <p>{children}</p>,
   DialogTitle: ({ children }: { children: ReactNode }) => <h2>{children}</h2>,
 }));
 
@@ -87,4 +88,20 @@ it("loads existing links when opened", async () => {
     method: "GET",
     cache: "no-store",
   });
+});
+
+it("offers manual copying when the clipboard is unavailable", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ links: [] }))
+      .mockResolvedValueOnce(Response.json({ path: "/share/trace/token" })),
+  );
+  vi.stubGlobal("navigator", { ...navigator, clipboard: undefined });
+  const view = render(<TraceShareButton projectId="p1" traceId="t1" />);
+  fireEvent.click(view.getByRole("button", { name: "Share" }));
+  fireEvent.click(await view.findByText("Create read-only link"));
+  fireEvent.click(await view.findByText("Copy"));
+  await waitFor(() => expect(view.getByRole("status").textContent).toContain("Select the link"));
 });

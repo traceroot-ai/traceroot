@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
@@ -66,10 +67,10 @@ export function TraceShareButton({ projectId, traceId }: { projectId: string; tr
         <DialogHeader>
           <DialogTitle>Share trace snapshot</DialogTitle>
         </DialogHeader>
-        <p className="text-sm text-muted-foreground">
+        <DialogDescription>
           Anyone with the link can view span timing, types and error status for up to seven days,
           subject to trace retention. Names, input, output and metadata are excluded.
-        </p>
+        </DialogDescription>
         <Button disabled={busy} onClick={() => void request("POST")}>
           Create read-only link
         </Button>
@@ -82,12 +83,15 @@ export function TraceShareButton({ projectId, traceId }: { projectId: string; tr
               className="min-w-0 flex-1 rounded border p-2"
             />
             <Button
-              onClick={() =>
-                void navigator.clipboard
-                  .writeText(link)
-                  .then(() => setMessage("Link copied."))
-                  .catch(() => setMessage("Select the link to copy it."))
-              }
+              onClick={async () => {
+                try {
+                  if (!navigator.clipboard) throw new Error("Clipboard unavailable");
+                  await navigator.clipboard.writeText(link);
+                  setMessage("Link copied.");
+                } catch {
+                  setMessage("Select the link to copy it.");
+                }
+              }}
             >
               Copy
             </Button>

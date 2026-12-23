@@ -7,6 +7,7 @@ vi.mock("@traceroot/core", () => ({
   },
 }));
 import { GET } from "./route";
+import { tokenHash } from "@/lib/trace-snapshot";
 const token = "a".repeat(43);
 const read = (value = token) =>
   GET(new Request("https://example.com"), {
@@ -33,6 +34,7 @@ it("returns 404 for invalid, revoked and expired tokens", async () => {
   expect((await read()).status).toBe(404);
   mocks.find.mockResolvedValue({ expiresAt: new Date(0) });
   expect((await read()).status).toBe(404);
+  expect(mocks.find).toHaveBeenCalledWith({ where: { tokenHash: tokenHash(token) } });
 });
 it("hides deleted projects", async () => {
   mocks.find.mockResolvedValue({
@@ -41,4 +43,9 @@ it("hides deleted projects", async () => {
   });
   mocks.project.mockResolvedValue(null);
   expect((await read()).status).toBe(404);
+  expect(mocks.project).toHaveBeenCalledWith({
+    where: { id: "p1", deleteTime: null },
+    select: { id: true },
+  });
+  expect(mocks.find).toHaveBeenCalledWith({ where: { tokenHash: tokenHash(token) } });
 });

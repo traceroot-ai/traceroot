@@ -58,23 +58,31 @@ async function post(req: NextRequest, context: Context) {
     return NextResponse.json({ error: "Trace is outside the retention window" }, { status: 403 });
   }
   let snapshot: ReturnType<typeof sanitizeSnapshot>;
+  let traceStart: number;
   try {
     const trace = await response.json();
     if (trace.project_id !== projectId || trace.trace_id !== traceId) {
       return NextResponse.json({ error: "Trace not found" }, { status: 404 });
     }
+    traceStart =
+      typeof trace.trace_start_time === "string" ? Date.parse(trace.trace_start_time) : NaN;
     snapshot = sanitizeSnapshot(trace);
   } catch {
     return NextResponse.json({ error: "Invalid or oversized trace" }, { status: 422 });
   }
   const token = snapshotToken();
-  const expiresAt = new Date(Math.min(now + 7 * 86400000, retentionExpiresAt));
+  const planExpiresAt = Math.min(now + 7 * 86400000, retentionExpiresAt);
   const created = await prisma.$transaction(async (tx) => {
     // Serialize concurrent creates for this project before counting active links.
-    const project = await tx.$queryRaw<{ id: string }[]>`
-      SELECT id FROM projects WHERE id = ${projectId} AND delete_time IS NULL FOR UPDATE
+    const project = await tx.$queryRaw<{ id: string; trace_ttl_days: number | null }[]>`
+      SELECT id, trace_ttl_days FROM projects WHERE id = ${projectId} AND delete_time IS NULL FOR UPDATE
     `;
     if (!project.length) return "missing";
+    const ttl = project[0].trace_ttl_days;
+    if (ttl != null && ttl > 0 && !Number.isFinite(traceStart)) return "invalid";
+    const expiresAt = new Date(
+      Math.min(planExpiresAt, ttl != null && ttl > 0 ? traceStart + ttl * 86400000 : Infinity),
+    );
     const now = new Date();
     if (expiresAt <= now) return "expired";
     await tx.traceSnapshot.deleteMany({ where: { projectId, traceId, expiresAt: { lte: now } } });
@@ -92,8 +100,10 @@ async function post(req: NextRequest, context: Context) {
         expiresAt,
       },
     });
-    return "created";
+    return expiresAt;
   });
+  if (created === "invalid")
+    return NextResponse.json({ error: "Invalid trace timestamp" }, { status: 502 });
   if (created === "missing")
     return NextResponse.json({ error: "Project not found" }, { status: 404 });
   if (created === "expired") {
@@ -108,7 +118,10 @@ async function post(req: NextRequest, context: Context) {
       { status: 429, headers },
     );
   }
-  return NextResponse.json({ path: `/share/trace/${token}`, expiresAt }, { status: 201, headers });
+  return NextResponse.json(
+    { path: `/share/trace/${token}`, expiresAt: created },
+    { status: 201, headers },
+  );
 }
 
 async function get(_req: NextRequest, context: Context) {

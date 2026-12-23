@@ -43,6 +43,8 @@ vi.mock("@/lib/newsletter-job", () => ({
   runNewsletterJob: (...args: unknown[]) => runNewsletterJobMock(...args),
 }));
 
+vi.mock("@/lib/trace-snapshot-cleanup", () => ({ cleanupTraceSnapshots: async () => 0 }));
+
 import { POST } from "./route";
 
 const tick = () => POST({} as Parameters<typeof POST>[0]);
@@ -74,6 +76,7 @@ describe("POST /api/internal/scheduled-tick", () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
+      snapshotCleanup: 0,
       traceCounts: { kind: "sent", sent: 2, remaining: 0 },
       welcomes: { due: 1, sent: 1 },
       followUps: { mode: "off" },
@@ -99,6 +102,7 @@ describe("POST /api/internal/scheduled-tick", () => {
     const response = await tick();
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
+      snapshotCleanup: 0,
       traceCounts: { kind: "sent", sent: 2, remaining: 0 },
       welcomes: { due: 1, sent: 1 },
       followUps: { error: "failed" },
@@ -116,6 +120,7 @@ describe("POST /api/internal/scheduled-tick", () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
+      snapshotCleanup: 0,
       traceCounts: { error: "failed" },
       welcomes: { due: 1, sent: 1 },
       followUps: { mode: "send", sent: 1 },
@@ -138,6 +143,7 @@ describe("POST /api/internal/scheduled-tick", () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
+      snapshotCleanup: 0,
       traceCounts: { error: "failed" },
       welcomes: { error: "failed" },
       followUps: { error: "failed" },

@@ -44,7 +44,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   mocks.auth.mockResolvedValue({ user: { id: "u1" } });
   mocks.access.mockResolvedValue({ project: { id: "p1" } });
-  mocks.lock.mockResolvedValue([{ id: "p1" }]);
+  mocks.lock.mockResolvedValue([{ id: "p1", trace_ttl_days: null }]);
   mocks.count.mockResolvedValue(0);
 });
 describe("share management", () => {
@@ -112,6 +112,9 @@ describe("share management", () => {
         where: { projectId: "p1", traceId: "t1", expiresAt: { lte: expect.any(Date) } },
       });
       expect(mocks.remove.mock.invocationCallOrder[0]).toBeLessThan(
+        mocks.count.mock.invocationCallOrder[0],
+      );
+      expect(mocks.remove.mock.invocationCallOrder[0]).toBeLessThan(
         mocks.create.mock.invocationCallOrder[0],
       );
     } finally {
@@ -126,6 +129,8 @@ describe("share management", () => {
       const response = await POST(request("POST"), context);
       expect(response.status).toBe(429);
       expect(await response.json()).toMatchObject({ error: expect.stringContaining("5 active") });
+      expect(mocks.lock).toHaveBeenCalledOnce();
+      expect(mocks.lock.mock.calls[0][0].join(" ")).toMatch(/FROM projects[\s\S]*FOR UPDATE/);
       expect(mocks.count).toHaveBeenCalledWith({
         where: { projectId: "p1", traceId: "t1", expiresAt: { gt: expect.any(Date) } },
       });
@@ -184,6 +189,43 @@ describe("share management", () => {
     expect(mocks.create).not.toHaveBeenCalled();
     expect(mocks.remove).not.toHaveBeenCalled();
   });
+  it("lists only active links for the requested trace", async () => {
+    mocks.list.mockResolvedValue([]);
+    expect((await GET(request("GET"), context)).status).toBe(200);
+    expect(mocks.list).toHaveBeenCalledWith({
+      where: { projectId: "p1", traceId: "t1", expiresAt: { gt: expect.any(Date) } },
+      select: { createdAt: true, expiresAt: true },
+    });
+  });
+
+  it.each([1, 0])("caps expiry at the project TTL of %i days when enabled", async (ttl) => {
+    const start = new Date(Date.now() - 23 * 3600000);
+    mocks.lock.mockResolvedValue([{ id: "p1", trace_ttl_days: ttl }]);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        Response.json(
+          {
+            project_id: "p1",
+            trace_id: "t1",
+            trace_start_time: start.toISOString(),
+            spans: [],
+          },
+          { headers: { "X-Trace-Retention-Expires-At": "unlimited" } },
+        ),
+      ),
+    );
+    try {
+      const response = await POST(request("POST"), context);
+      expect(response.status).toBe(201);
+      if (ttl)
+        expect((await response.json()).expiresAt).toBe(
+          new Date(start.getTime() + 86400000).toISOString(),
+        );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   it("revokes only the requested project and trace", async () => {
     expect((await DELETE(request("DELETE"), context)).status).toBe(200);
     expect(mocks.access).toHaveBeenCalledWith("u1", "p1", "MEMBER");
@@ -191,12 +233,14 @@ describe("share management", () => {
       where: { projectId: "p1", traceId: "t1" },
     });
   });
-  it("rejects cross-origin mutations", async () => {
+  it.each(["POST", "DELETE"] as const)("rejects cross-origin %s", async (method) => {
     const req = new NextRequest("https://example.com/api/share", {
-      method: "POST",
+      method,
       headers: { origin: "https://evil.example" },
     });
-    expect((await POST(req, context)).status).toBe(403);
+    expect((await { POST, DELETE }[method](req, context)).status).toBe(403);
     expect(mocks.create).not.toHaveBeenCalled();
+    expect(mocks.remove).not.toHaveBeenCalled();
+    expect(mocks.lock).not.toHaveBeenCalled();
   });
 });

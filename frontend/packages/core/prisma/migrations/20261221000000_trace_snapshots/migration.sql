@@ -8,3 +8,4 @@ CREATE TABLE trace_snapshots (
   expires_at timestamptz NOT NULL
 );
 CREATE INDEX ix_trace_snapshots_project_trace ON trace_snapshots(project_id, trace_id);
+CREATE INDEX ix_trace_snapshots_expires_at ON trace_snapshots(expires_at);
