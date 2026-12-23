@@ -206,10 +206,12 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
   // row's keys and region (bedrockCallOptions): the SDK's pinned pi-ai 0.74.0
   // takes no per-call AWS keys, so it would sign with this service's identity.
   const streamFn = agent.streamFn;
+  type SdkStream = ReturnType<typeof streamFn>;
   agent.streamFn = (model, context, options) =>
     withProviderNetworkPolicy(() =>
       bedrockOptions && model.api === "bedrock-converse-stream"
-        ? streamSimple(model, context, { ...options, ...bedrockOptions })
+        ? // The same events as the SDK's copy; only TypeScript tells the two classes apart.
+          (streamSimple(model, context, { ...options, ...bedrockOptions }) as unknown as SdkStream)
         : streamFn(model, context, options),
     );
 
