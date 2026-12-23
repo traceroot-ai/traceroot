@@ -547,6 +547,19 @@
     }
   },
   {
+    "id": "tr-gpt-6-2-cyber",
+    "modelName": "gpt-6.2-cyber",
+    "matchPattern": "(?i)^(openai\\/|azure\\/|global\\.openai\\.|us\\.openai\\.)?(gpt-6[.-]2-cyber)$",
+    "provider": "openai",
+    "regionalPremium": 1.1,
+    "prices": {
+      "input": 0.00004,
+      "output": 0.0002,
+      "cacheRead": 0.000002,
+      "cacheWrite": 0.00005
+    }
+  },
+  {
     "id": "tr-gpt-6-astra",
     "modelName": "gpt-6-astra",
     "matchPattern": "(?i)^(openai\\/|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6-astra)(-[\\d-]+)?$",
@@ -649,6 +662,18 @@
     "id": "tr-gpt-6-2-astra-law",
     "modelName": "gpt-6.2-astra-law",
     "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6[.-]2-astra-law)$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.000008,
+      "output": 0.00004,
+      "cacheRead": 0.0000004,
+      "cacheWrite": 0.00001
+    }
+  },
+  {
+    "id": "tr-gpt-6-3-astra-law",
+    "modelName": "gpt-6.3-astra-law",
+    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6[.-]3-astra-law)$",
     "provider": "openai",
     "prices": {
       "input": 0.000008,
