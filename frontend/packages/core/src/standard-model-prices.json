@@ -16,7 +16,7 @@
   {
     "id": "tr-claude-mythos-5-2",
     "modelName": "claude-mythos-5-2",
-    "matchPattern": "(?i)^(anthropic\\/|anthropic\\.|(global\\.|us\\.|eu\\.)anthropic\\.)?claude-mythos-5-2(\\[1m\\])?$",
+    "matchPattern": "(?i)^(anthropic\\/|(global\\.|us\\.|eu\\.)anthropic\\.)?claude-mythos-5-2(\\[1m\\])?$",
     "provider": "anthropic",
     "regionalPremium": 1.1,
     "prices": {
@@ -44,7 +44,7 @@
   {
     "id": "tr-claude-mythos-5-1",
     "modelName": "claude-mythos-5-1",
-    "matchPattern": "(?i)^(anthropic\\/|anthropic\\.|(global\\.|us\\.)anthropic\\.)?claude-mythos-5-1(\\[1m\\])?$",
+    "matchPattern": "(?i)^(anthropic\\/|(global\\.|us\\.)anthropic\\.)?claude-mythos-5-1(\\[1m\\])?$",
     "provider": "anthropic",
     "regionalPremium": 1.1,
     "prices": {
@@ -126,7 +126,7 @@
   {
     "id": "tr-claude-opus-5-6",
     "modelName": "claude-opus-5-6",
-    "matchPattern": "(?i)^(anthropic\\/|anthropic\\.|global\\.anthropic\\.|us\\.anthropic\\.)?claude-opus-5[.-]6(\\[1m\\])?$",
+    "matchPattern": "(?i)^(anthropic\\/|global\\.anthropic\\.|us\\.anthropic\\.)?claude-opus-5[.-]6(\\[1m\\])?$",
     "provider": "anthropic",
     "regionalPremium": 1.1,
     "prices": {
@@ -236,7 +236,7 @@
   {
     "id": "tr-claude-sonnet-5-6",
     "modelName": "claude-sonnet-5-6",
-    "matchPattern": "(?i)^(anthropic\\/|anthropic\\.|global\\.anthropic\\.|us\\.anthropic\\.|in\\.anthropic\\.)?claude-sonnet-5[.-]6(\\[1m\\])?$",
+    "matchPattern": "(?i)^(anthropic\\/|global\\.anthropic\\.|us\\.anthropic\\.|in\\.anthropic\\.)?claude-sonnet-5[.-]6(\\[1m\\])?$",
     "provider": "anthropic",
     "regionalPremium": 1.1,
     "prices": {
@@ -2052,7 +2052,7 @@
   {
     "id": "tr-grok-4-7",
     "modelName": "grok-4.7",
-    "matchPattern": "(?i)^(xai\\/|xai\\.|x-ai\\/|(global\\.|us\\.)xai\\.)?grok-4[.-]7(-[\\d-]+|-latest)?$",
+    "matchPattern": "(?i)^(xai\\/|x-ai\\/|(global\\.|us\\.)xai\\.)?grok-4[.-]7(-[\\d-]+|-latest)?$",
     "provider": "xai",
     "regionalPremium": 1.1,
     "prices": {

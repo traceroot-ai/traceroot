@@ -2216,14 +2216,12 @@ class TestBedrockRegionalPremium:
         "model_id,rates",
         [
             # AWS's Bedrock Price List, us-east-1, in-region standard tier, USD per 1M
-            # tokens on 2026-12-22: input, output, cache read, cache write.
+            # tokens on 2026-12-22: input, output, cache read, cache write. Each ID is
+            # one AWS's model card lets you call in-region (bedrock-mantle for OpenAI,
+            # xAI and Mythos 5).
             ("anthropic.claude-mythos-5", (11.0, 55.0, 1.1, 13.75)),
-            ("anthropic.claude-mythos-5-1", (11.0, 55.0, 0.275, 13.75)),
-            ("anthropic.claude-mythos-5-2", (8.8, 44.0, 0.22, 11.0)),
             ("anthropic.claude-opus-4-6-v1", (5.5, 27.5, 0.55, 6.875)),
-            ("anthropic.claude-opus-5-6", (4.4, 22.0, 0.22, 5.5)),
-            ("anthropic.claude-sonnet-5-6", (2.2, 11.0, 0.11, 2.75)),
-            ("anthropic.claude-sonnet-4-5-20250929-v1:0", (3.3, 16.5, 0.33, 4.125)),
+            ("anthropic.claude-sonnet-5-5", (2.2, 11.0, 0.11, 2.75)),
             ("openai.gpt-5.4", (2.75, 16.5, 0.275, None)),
             ("openai.gpt-5.5", (5.5, 33.0, 0.55, None)),
             ("openai.gpt-5.6-luna", (0.22, 1.32, 0.022, 0.275)),
@@ -2239,7 +2237,6 @@ class TestBedrockRegionalPremium:
             ("openai.gpt-6.2-sol", (2.2, 11.0, 0.11, 2.75)),
             ("openai.gpt-6.3-astra", (8.8, 44.0, 0.44, 11.0)),
             ("xai.grok-4.6", (2.2, 6.6, 0.55, None)),
-            ("xai.grok-4.7", (2.2, 6.6, 0.55, None)),
         ],
     )
     def test_in_region_ids_bill_the_published_rates(self, real_cache, model_id, rates):
@@ -2256,7 +2253,7 @@ class TestBedrockRegionalPremium:
         [
             ("anthropic.claude-sonnet-4-6", "global.anthropic.claude-sonnet-4-6"),
             ("openai.gpt-6-sol", "global.openai.gpt-6-sol"),
-            ("xai.grok-4.7", "global.xai.grok-4.7"),
+            ("xai.grok-4.6", "global.xai.grok-4.6"),
         ],
     )
     def test_in_region_id_is_ten_percent_over_global(self, real_cache, in_region, global_id):
@@ -2308,9 +2305,26 @@ class TestBedrockRegionalPremium:
     @pytest.mark.parametrize(
         "model_id",
         [
+            # AWS's model cards (2026-12-23) list no in-region call for these: bedrock-runtime
+            # needs a us. or global. profile ("In-Region endpoint URL: N/A" / "Not
+            # supported") and neither is on bedrock-mantle. As on main, they match nothing.
+            "anthropic.claude-mythos-5-1",
+            "anthropic.claude-mythos-5-2",
+            "anthropic.claude-opus-5-6",
+            "anthropic.claude-sonnet-5-6",
+            "xai.grok-4.7",
+        ],
+    )
+    def test_bare_ids_aws_serves_only_through_profiles_stay_unpriced(self, real_cache, model_id):
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            assert get_model_price(model_id) is None
+
+    @pytest.mark.parametrize(
+        "model_id",
+        [
             "anthropic/anthropic.claude-opus-4-6-v1",
             "openai/openai.gpt-6-sol",
-            "xai/xai.grok-4.7",
+            "xai/xai.grok-4.6",
         ],
     )
     def test_a_gateway_prefix_before_an_in_region_id_matches_nothing(self, real_cache, model_id):
@@ -2318,6 +2332,56 @@ class TestBedrockRegionalPremium:
         # must not sit inside a row's gateway prefix group.
         with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
             assert get_model_price(model_id) is None
+
+    @pytest.mark.parametrize(
+        "model_id,govcloud_id",
+        [
+            ("openai.gpt-5.4", "us-gov.openai.gpt-5.4"),
+            ("anthropic.claude-sonnet-5-5", "us-gov.anthropic.claude-sonnet-5-5"),
+            ("xai.grok-4.6", "us-gov.xai.grok-4.6"),
+            ("OpenAI.gpt-5.4", "us-gov.OpenAI.gpt-5.4"),
+        ],
+    )
+    def test_an_in_region_id_called_in_govcloud_is_priced_as_its_us_gov_id(
+        self, model_id, govcloud_id
+    ):
+        from worker.tokens.pricing import govcloud_model
+
+        assert govcloud_model(model_id) == govcloud_id
+
+    @pytest.mark.parametrize(
+        "model_id",
+        [
+            # Profile IDs already name where they run.
+            "us-gov.openai.gpt-5.4",
+            "us.openai.gpt-5.4",
+            "global.openai.gpt-5.4",
+            # Not Bedrock in-region IDs.
+            "gpt-5.4",
+            "openai/gpt-5.4",
+            "moonshotai.kimi-k3",
+            "zai.glm-5",
+        ],
+    )
+    def test_other_ids_have_no_govcloud_spelling(self, model_id):
+        from worker.tokens.pricing import govcloud_model
+
+        assert govcloud_model(model_id) is None
+
+    @pytest.mark.parametrize(
+        "model_id", ["openai.gpt-5.4", "openai.gpt-6-sol", "anthropic.claude-sonnet-5-5"]
+    )
+    def test_a_govcloud_call_never_gets_the_commercial_premium(self, real_cache, model_id):
+        # Priced from a GovCloud row when the price file has one, and unpriced when it has
+        # none, like the us-gov. ID itself: never the commercial in-region price.
+        from worker.tokens.pricing import govcloud_model
+
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            commercial = get_model_price(model_id)
+            govcloud = get_model_price(govcloud_model(model_id))
+            assert commercial is not None
+            assert govcloud == get_model_price(f"us-gov.{model_id}")
+            assert govcloud != commercial
 
     def test_a_cleared_premium_of_zero_stays_on_the_card(self):
         from worker.tokens.pricing import _rates_for

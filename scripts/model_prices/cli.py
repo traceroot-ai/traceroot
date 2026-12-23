@@ -88,7 +88,7 @@ provider; a rate changed with no flag on that rate of that row, or of a dated sn
 or -latest alias it prices, fixed or added (another model its pattern prices needs a
 narrower pattern, not a new rate); a longContext change with no long-context finding of
 the row fixed or added; a regionalPremium change that changes no finding or host rate of
-a regional profile ID the row prices; a matchPattern change that moves no ID to or out of
+a regional or in-region ID the row prices; a matchPattern change that moves no ID to or out of
 the row. An ID moves to the row when the new pattern starts matching it and the worker
 newly picks the row for it, and out of it when the new pattern stops matching it and the
 worker stops picking the row, or when narrowing the row fixes its "matched by two rows"

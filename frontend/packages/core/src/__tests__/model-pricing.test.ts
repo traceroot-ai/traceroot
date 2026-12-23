@@ -309,7 +309,7 @@ describe("getModelPricing — Bedrock in-region ids in the real catalogue", () =
   it.each([
     ["openai.gpt-6-sol", 2.2, 11.0, 0.22, 2.75],
     ["anthropic.claude-opus-4-6-v1", 5.5, 27.5, 0.55, 6.875],
-    ["xai.grok-4.7", 2.2, 6.6, 0.55, null],
+    ["xai.grok-4.6", 2.2, 6.6, 0.55, null],
   ])("prices %s at AWS's in-region rates", async (modelId, input, output, read, write) => {
     const { getModelPricing: lookup } = await loadWithCatalogue(dbRows);
     const pricing = await lookup(modelId);
@@ -325,6 +325,19 @@ describe("getModelPricing — Bedrock in-region ids in the real catalogue", () =
     expect((await lookup("global.openai.gpt-6-sol"))?.input).toBeCloseTo(2e-6, 12);
     expect(await lookup("openai.gpt-5.6-cyber")).toBeNull();
     expect(await lookup("xai.grok-4.3")).toBeNull();
+  });
+
+  // AWS's model cards (2026-12-23) list no in-region call for these: requests must name a
+  // us. or global. profile.
+  it.each([
+    "anthropic.claude-mythos-5-1",
+    "anthropic.claude-mythos-5-2",
+    "anthropic.claude-opus-5-6",
+    "anthropic.claude-sonnet-5-6",
+    "xai.grok-4.7",
+  ])("leaves %s unpriced", async (modelId) => {
+    const { getModelPricing: lookup } = await loadWithCatalogue(dbRows);
+    expect(await lookup(modelId)).toBeNull();
   });
 });
 
