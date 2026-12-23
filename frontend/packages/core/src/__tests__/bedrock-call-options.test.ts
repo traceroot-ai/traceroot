@@ -1,11 +1,11 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createServer, type IncomingHttpHeaders, type ServerHttp2Session } from "node:http2";
 import type { AddressInfo } from "node:net";
 
 // Keep the resolver module off the database: only the pure helper is under test.
 vi.mock("../lib/prisma", () => ({ prisma: {} }));
 
-import { bedrockCallOptions, type ProviderModelConfig } from "../model-resolver.ts";
+import { bedrockCallOptions, resolvePiModel, type ProviderModelConfig } from "../model-resolver.ts";
 import { BEDROCK_USE_DEFAULT_CREDENTIALS } from "../llm-providers.ts";
 
 const STORED_KEYS = JSON.stringify({
@@ -19,6 +19,13 @@ function bedrockRow(
 ): ProviderModelConfig {
   return { adapter: "amazon-bedrock", key, baseUrl: null, config };
 }
+
+// Stored keys are refused while the process sets either token; a shell or
+// runner that exports temporary AWS credentials must not change the results.
+beforeEach(() => {
+  vi.stubEnv("AWS_SESSION_TOKEN", "");
+  vi.stubEnv("AWS_BEARER_TOKEN_BEDROCK", "");
+});
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -79,6 +86,46 @@ describe("bedrockCallOptions", () => {
       });
     },
   );
+});
+
+describe("resolvePiModel's Bedrock protocol pairing", () => {
+  // pi-ai picks the transport by `api`; only an amazon-bedrock row's calls get AWS keys.
+  it("runs an amazon-bedrock row on Bedrock Converse", () => {
+    expect(resolvePiModel("openai.gpt-5.4", bedrockRow(STORED_KEYS)).api).toBe(
+      "bedrock-converse-stream",
+    );
+  });
+
+  it("refuses an amazon-bedrock row overridden to another protocol", () => {
+    const row = bedrockRow(STORED_KEYS, {
+      modelProtocols: { "openai.gpt-5.4": "openai-completions" },
+    });
+    expect(() => resolvePiModel("openai.gpt-5.4", row)).toThrow(
+      'API protocol "openai-completions" is not available for BYOK adapter "amazon-bedrock"',
+    );
+  });
+
+  it("refuses Bedrock Converse on any other adapter", () => {
+    const row: ProviderModelConfig = {
+      adapter: "openai",
+      key: "sk-test",
+      baseUrl: null,
+      config: { modelProtocols: { "gpt-5.4": "bedrock-converse-stream" } },
+    };
+    expect(() => resolvePiModel("gpt-5.4", row)).toThrow(
+      'API protocol "bedrock-converse-stream" is not available for BYOK adapter "openai"',
+    );
+  });
+
+  it("keeps other protocol overrides", () => {
+    const row: ProviderModelConfig = {
+      adapter: "openai",
+      key: "sk-test",
+      baseUrl: null,
+      config: { modelProtocols: { "gpt-5.4": "openai-completions" } },
+    };
+    expect(resolvePiModel("gpt-5.4", row).api).toBe("openai-completions");
+  });
 });
 
 describe("pi-ai's Bedrock transport with bedrockCallOptions", () => {

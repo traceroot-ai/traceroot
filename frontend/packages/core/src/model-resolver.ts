@@ -253,6 +253,18 @@ export function resolvePiModel(
         modelProtocols?.[fallbackModelId] ||
         defaultApiProtocol(providerConfig.adapter, fallbackModelId) ||
         "openai-completions";
+      // pi-ai picks the transport by `api`, and only an amazon-bedrock row's
+      // calls carry AWS keys (bedrockCallOptions). Any other pairing would sign
+      // Bedrock calls with this process's AWS credentials, or send a Bedrock
+      // row's key JSON as an API key.
+      if (
+        (apiProtocol === "bedrock-converse-stream") !==
+        (providerConfig.adapter === LLMAdapter.AMAZON_BEDROCK)
+      ) {
+        throw new Error(
+          `API protocol "${apiProtocol}" is not available for BYOK adapter "${providerConfig.adapter}"`,
+        );
+      }
       const model = buildFallbackModel(
         fallbackModelId,
         apiProtocol,
