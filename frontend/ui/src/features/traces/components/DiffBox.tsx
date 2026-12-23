@@ -33,13 +33,15 @@ export function DiffBox({
       aria-labelledby={titleId}
       className="overflow-hidden rounded-md border border-border"
     >
-      <div className="flex w-full items-center justify-between gap-2 border-b border-border px-2.5 py-1.5 transition-colors hover:bg-muted">
+      {/* Controls that don't fit beside the title wrap below it. The box clips what overflows,
+          so on a narrow screen a control kept on the title's line would be cut off. */}
+      <div className="flex w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-border px-2.5 py-1.5 transition-colors hover:bg-muted">
         <button
           id={titleId}
           type="button"
           aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
-          className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+          className="flex min-w-0 flex-auto items-center gap-1.5 text-left"
         >
           {open ? (
             <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
@@ -48,7 +50,7 @@ export function DiffBox({
           )}
           <span className="text-xs font-medium text-foreground">{title}</span>
         </button>
-        {actions && <div className="flex shrink-0 items-center gap-1">{actions}</div>}
+        {actions && <div className="flex min-w-0 flex-wrap items-center gap-1">{actions}</div>}
       </div>
       {open && (
         <div className={cn("bg-background text-[12px]", !flush && "px-2.5 py-2")}>{children}</div>
@@ -71,7 +73,7 @@ export function DiffChoice<T extends string>({
   onChange: (value: T) => void;
 }) {
   return (
-    <div role="group" aria-label={label} className="flex items-center gap-0.5">
+    <div role="group" aria-label={label} className="flex flex-wrap items-center gap-0.5">
       {options.map((o) => (
         <button
           key={o.value}
