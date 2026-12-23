@@ -186,6 +186,8 @@ Providers count prompt tokens in two ways. Gross input includes cached tokens, a
 
 Set it on the span, not as a key in the `usage` object. When the span has instrumentation counts, it describes those counts, not the usage you report. The value is a boolean, or the string `"true"` or `"false"`. Any other value is ignored, and the input is read as including cache.
 
+Claude calls through Vercel AI SDK 5 and its Anthropic provider don't need this. Their input excludes cache, and traceroot sees that from Claude's own counts in the AI SDK's provider metadata, and adds the cache.
+
 Stored input tokens are the uncached input plus cache reads and cache writes, so they include cache whichever value the span declares.
 
 Set the attribute to `true` on spans from your own tracer, or from another instrumentation library, whose input count excludes cache. Set it to `false` when the input count includes cache and the cache counts are only in `traceroot.llm.usage`, so that those counts can be added. Usage reported with `update_current_span` in Python must count cache in `input_tokens`, and `updateCurrentSpan` in TypeScript adds cache to the input for you, so don't set the attribute to `true` on a span whose input count comes from those calls: that prices cached tokens twice.

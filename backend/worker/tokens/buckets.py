@@ -77,7 +77,10 @@ _KNOWN_SCOPE_PREFIXES: tuple[str, ...] = (
 # "ai" prefix would also swallow unrelated ai*-named scopes).
 _KNOWN_SCOPE_EXACT: frozenset[str] = frozenset(
     {
-        "ai",  # Vercel AI SDK legacy tracer; GROSS input with cache detail under ai.usage.*
+        # Vercel AI SDK legacy tracer; GROSS input with cache detail under ai.usage.*.
+        # AI SDK 5 sends Claude's NET input: ingest adds the cache to it
+        # (add_vercel_cache_totals) before it gets here.
+        "ai",
         # Vercel AI SDK semconv tracer; same GROSS usage source as "ai", emitted
         # under gen_ai.usage.* instead.
         "gen_ai",

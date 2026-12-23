@@ -1,10 +1,11 @@
 """Cache counts of Claude calls through the Vercel AI SDK.
 
 The AI SDK reports one cache-write count, and the 1-hour part only inside the JSON string
-ai.response.providerMetadata. generateObject and streamObject spans leave more counts off.
-The attributes below are the ones AI SDK 6 and 7 set on a
-model call through @ai-sdk/anthropic and @ai-sdk/amazon-bedrock. Each test runs raw OTLP
-through the real transform, buckets and pricing.
+ai.response.providerMetadata. generateObject and streamObject spans leave more counts off,
+and AI SDK 5 reports an input count without the cache. The attributes below are the ones AI
+SDK 5, 6 and 7 set on a model call through @ai-sdk/anthropic, and 6 and 7 through
+@ai-sdk/amazon-bedrock. Each test runs raw OTLP through the real transform, buckets and
+pricing.
 """
 
 import json
@@ -50,6 +51,17 @@ AI_SDK_6_GENERATE = {**OBJECT, "ai.operationId": "ai.generateObject.doGenerate"}
 AI_SDK_6_STREAM = {
     **OBJECT,
     "ai.operationId": "ai.streamObject.doStream",
+    "ai.usage.cachedInputTokens": 100,
+}
+# Every AI SDK 5 call reports Anthropic's input_tokens as is, which leaves out the cache.
+AI_SDK_5_GENERATE = {
+    **OBJECT,
+    "ai.operationId": "ai.generateText.doGenerate",
+    "gen_ai.usage.input_tokens": 1000,
+}
+AI_SDK_5_STREAM = {
+    **AI_SDK_5_GENERATE,
+    "ai.operationId": "ai.streamText.doStream",
     "ai.usage.cachedInputTokens": 100,
 }
 AI_SDK_7_OBJECT = {
@@ -203,6 +215,48 @@ def test_object_call_is_priced_with_its_cache(scope, attrs, metadata, write_1h, 
     assert read_side_matches(record)
 
 
+@pytest.mark.parametrize("attrs", [AI_SDK_5_GENERATE, AI_SDK_5_STREAM], ids=["generate", "stream"])
+@pytest.mark.parametrize(
+    "five_minute,one_hour,cost", [(200, 0, 0.00453), (50, 150, 0.0048675)], ids=["5m", "1h"]
+)
+def test_ai_sdk_5_call_gains_its_cache(attrs, five_minute, one_hour, cost):
+    (record,) = ingest(model_call(attrs, anthropic(five_minute, one_hour)), scope="ai")
+    assert stored(record) == {
+        "input": 1300,
+        "output": 50,
+        "total": 1350,
+        "read": 100,
+        "write": 200,
+        "write_1h": one_hour,
+        "cost": cost,
+    }
+    assert read_side_matches(record)
+
+
+@pytest.mark.parametrize("attrs", [AI_SDK_5_GENERATE, AI_SDK_5_STREAM], ids=["generate", "stream"])
+def test_ai_sdk_5_cache_read_larger_than_its_input(attrs):
+    # An agent's later turns: most of the prompt is read from the cache, nothing is written.
+    usage = {"input_tokens": 1000, "cache_read_input_tokens": 50_000}
+    if "ai.usage.cachedInputTokens" in attrs:
+        attrs = {**attrs, "ai.usage.cachedInputTokens": 50_000}
+    (record,) = ingest(model_call(attrs, {"anthropic": {"usage": usage}}), scope="ai")
+    assert (stored(record)["input"], stored(record)["read"]) == (51_000, 50_000)
+    assert stored(record)["cost"] == 0.01875
+
+
+def test_other_vendors_model_keeps_its_input():
+    # An API behind the Anthropic provider can count the cache in input_tokens.
+    attrs = {**AI_SDK_5_GENERATE, "gen_ai.request.model": "synthetic-m2"}
+    (record,) = ingest(model_call(attrs, anthropic(200, 0)), scope="ai")
+    assert (stored(record)["input"], stored(record)["write"]) == (1000, 0)
+
+
+def test_declared_gross_input_is_not_overruled():
+    attrs = {**AI_SDK_5_GENERATE, "traceroot.llm.usage.input_is_net": False}
+    (record,) = ingest(model_call(attrs, anthropic(200, 0)), scope="ai")
+    assert (stored(record)["input"], stored(record)["write"]) == (1000, 0)
+
+
 def test_cache_read_without_a_write_is_added():
     metadata = {"anthropic": {"usage": {"input_tokens": 1000, "cache_read_input_tokens": 300}}}
     (record,) = ingest(model_call(AI_SDK_6_GENERATE, metadata), scope="ai")
@@ -213,9 +267,8 @@ def test_cache_read_without_a_write_is_added():
 @pytest.mark.parametrize(
     "attrs,metadata",
     [
-        # AI SDK 5 reports Anthropic's input_tokens as is, which leaves out the cache.
-        ({**AI_SDK_6_GENERATE, "gen_ai.usage.input_tokens": 1000}, anthropic(200, 0)),
-        # With compaction it reports the sum of the steps, which can be larger than the cache.
+        # With compaction AI SDK 5 reports the sum of the steps, which can be larger than the
+        # cache.
         ({**AI_SDK_6_GENERATE, "gen_ai.usage.input_tokens": 9000}, anthropic(200, 0)),
         # Bedrock's metadata has the write but no read and no input count.
         (AI_SDK_6_GENERATE, bedrock((200, "5m"))),
@@ -223,7 +276,7 @@ def test_cache_read_without_a_write_is_added():
         ({**OBJECT, "ai.usage.inputTokenDetails.noCacheTokens": 1000}, None),
         ({**AI_SDK_7_OBJECT, "gen_ai.request.model": "gpt-synthetic"}, None),
     ],
-    ids=["ai-sdk-5", "ai-sdk-5-compaction", "bedrock", "no-read-count", "not-claude"],
+    ids=["ai-sdk-5-compaction", "bedrock", "no-read-count", "not-claude"],
 )
 def test_counts_that_cannot_be_trusted_add_no_write(attrs, metadata):
     (record,) = ingest(model_call(attrs, metadata), scope="ai")

@@ -445,7 +445,7 @@ def add_vercel_cache_totals(
     attrs: dict[str, Any],
     *,
     model_name: str,
-    input_is_net: bool,
+    input_is_net: bool | None,
 ) -> ReportedUsage:
     """Add the cache read and write that the Vercel AI SDK leaves off a Claude span.
 
@@ -454,12 +454,18 @@ def add_vercel_cache_totals(
     (``noCacheTokens``), so the write is what is left of the input after it and the read.
     Older versions have both counts only in Anthropic's provider metadata.
 
+    AI SDK 5 has them only there on every call, and reports Anthropic's own input count,
+    which leaves out the cache. The metadata has that count too, so when the two are equal
+    the cache is added to the input. Only for Claude models: another vendor's API behind
+    the Anthropic provider can count the cache in that number.
+
     Args:
         counts (ReportedUsage): The span's counts so far.
         provider (ReportedUsage): The counts from the span's provider metadata.
         attrs (dict[str, Any]): Span attributes.
         model_name (str): The model the span is priced as.
-        input_is_net (bool): Whether the span declares an input count without the cache.
+        input_is_net (bool | None): Whether the span's input count leaves out the cache,
+            None when the span does not declare it.
 
     Returns:
         ReportedUsage: ``counts`` with the missing counts added. When the write is
@@ -477,20 +483,21 @@ def add_vercel_cache_totals(
     read = counts.cache_read_tokens
     if read is None:
         read = provider.cache_read_tokens
+    is_claude = "claude" in model_name.lower()
     no_cache = _usable_count(attrs.get("ai.usage.inputTokenDetails.noCacheTokens"))
     # Without a read count, what is left of the input could be reads or writes.
     can_subtract = no_cache is not None and read is not None and not input_is_net
-    if can_subtract and "claude" in model_name.lower():
+    if can_subtract and is_claude:
         uncached, write = no_cache, counts.input_tokens - no_cache - read
     elif provider.input_tokens is not None:
         uncached, write = provider.input_tokens, provider.cache_write_tokens or 0
         read = read or 0
     else:
         return counts
-    # They do not add up on AI SDK 5, whose input leaves out the cache: taking the cache
-    # out of that would price too few input tokens.
-    total = uncached if input_is_net else uncached + read + write
-    if write < 0 or total != counts.input_tokens:
+    whole = uncached + read + write
+    if is_claude and input_is_net is None and uncached == counts.input_tokens:
+        counts = dataclasses.replace(counts, input_tokens=whole)
+    if write < 0 or counts.input_tokens != (uncached if input_is_net else whole):
         return counts
     one_hour = counts.cache_write_1h_tokens
     return dataclasses.replace(
@@ -1318,7 +1325,7 @@ def transform_otel_to_clickhouse(
                             provider_usage,
                             span_attrs,
                             model_name=model_name,
-                            input_is_net=bool(input_is_net),
+                            input_is_net=input_is_net,
                         )
                     if ignored_usage:
                         logger.warning(
