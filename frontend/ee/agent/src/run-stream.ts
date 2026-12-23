@@ -18,6 +18,7 @@ import {
 } from "./session.js";
 import { withAgentTrace, currentToolSpanIds, type AgentTraceMeta } from "./self-trace.js";
 import { publicErrorMessage } from "@traceroot/core/public-error";
+import { sanitizeEventErrors } from "./forwarded-errors.js";
 
 /**
  * The slice of hono's SSEStreamingApi the run needs — kept structural so
@@ -250,27 +251,19 @@ export async function runAgentStream(
             }
           }
 
-          // A failed model call's raw error text can carry internal detail
-          // too, and the chat shows it from this event: send the same
-          // sanitised text the run's error frame and a reload carry.
-          if (event.type === "message_end") {
-            const message = event.message;
-            if (
-              message.role === "assistant" &&
-              message.stopReason === "error" &&
-              message.errorMessage
-            ) {
-              outbound = {
-                ...event,
-                message: { ...message, errorMessage: publicErrorMessage(message.errorMessage) },
-              };
-            }
-          }
+          // The browser gets a copy where a failed model call's raw error text
+          // (provider detail, stack frames) is replaced by the same public
+          // text the run's error frame and a reload carry. Every event that
+          // carries the failed message is covered, not only message_end. The
+          // persister and the usage accumulator read the unsanitised outbound:
+          // the persister sanitises once itself (the same function on the same
+          // input, so a reload equals the chat) and nothing is sanitised twice.
+          const wire = sanitizeEventErrors(outbound);
 
           // Forward all events to the frontend
           stream.writeSSE({
-            event: outbound.type,
-            data: JSON.stringify(outbound),
+            event: wire.type,
+            data: JSON.stringify(wire),
           });
 
           // Mirror the event into token totals and durable rows
