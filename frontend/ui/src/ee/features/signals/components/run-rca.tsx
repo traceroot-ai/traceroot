@@ -5,8 +5,8 @@ import { Button } from "@/components/ui/button";
 import { rcaInProgress, useRequestSignalRca } from "../hooks";
 
 /**
- * A signal without an analysis: run it by hand (its detector's RCA is Manual,
- * or the last attempt failed), or see that it is running.
+ * A signal without an analysis: run it by hand (its detector's or Loop's RCA is
+ * Manual, or the last attempt failed), or see that it is running.
  */
 export function RunRca({
   projectId,

@@ -1,7 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { lockSignalPartition } from "./partition-lock.ts";
-import { readSignalSource } from "./reads.ts";
 
 type Tx = Prisma.TransactionClient;
 
@@ -268,13 +267,6 @@ export async function requestSignalRca(
       select: { detectorId: true },
     });
     if (!found) return NOT_FOUND;
-    if ((await readSignalSource(tx, found.detectorId)).source.kind !== "detector") {
-      return {
-        ok: false,
-        status: 409,
-        error: "Root cause analysis is not available for loop signals",
-      };
-    }
     await lockSignalPartition(tx, params.projectId, found.detectorId);
     const signal = await tx.signal.findUniqueOrThrow({
       where: { id: params.signalId },

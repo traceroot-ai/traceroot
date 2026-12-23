@@ -42,6 +42,7 @@ export async function startLoopRun(run: {
   id: string;
   loopId: string;
   projectId: string;
+  attempts: number;
 }): Promise<LoopRunStart> {
   return prisma.$transaction(async (tx) => {
     // `$executeRaw`: pg_advisory_xact_lock returns void, which $queryRaw cannot read.
@@ -51,6 +52,7 @@ export async function startLoopRun(run: {
       where: { id: run.id },
       select: {
         status: true,
+        attempts: true,
         trigger: true,
         project: {
           select: {
@@ -61,7 +63,7 @@ export async function startLoopRun(run: {
         },
       },
     });
-    if (current?.status !== "pending") return "taken";
+    if (current?.status !== "pending" || current.attempts !== run.attempts) return "taken";
 
     const now = new Date();
     const { project } = current;
@@ -94,7 +96,7 @@ export async function startLoopRun(run: {
     }
 
     const moved = await tx.loopRun.updateMany({
-      where: { id: run.id, status: "pending" },
+      where: { id: run.id, status: "pending", attempts: run.attempts },
       data: skip
         ? { status: skip.status, error: skip.error, finishedAt: now }
         : { status: "running", startedAt: now },

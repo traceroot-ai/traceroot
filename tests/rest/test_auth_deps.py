@@ -690,7 +690,8 @@ class TestAuthenticatePublicCaller:
 class TestAuthenticateAndStampPublicCaller:
     @staticmethod
     def _bare_request() -> Request:
-        return Request({"type": "http", "headers": [], "state": {}})
+        # The wrappers check a key's scope against the method, so a request has one.
+        return Request({"type": "http", "method": "GET", "headers": [], "state": {}})
 
     async def test_key_result_clears_exempt_and_stamps_identity(self):
         """A KEY AuthResult clears the exempt flag and stamps workspace+plan.
@@ -898,7 +899,8 @@ class TestAuthenticateAndStampIdentity:
 
     @staticmethod
     def _bare_request() -> Request:
-        return Request({"type": "http", "headers": [], "state": {}})
+        # The wrappers check a key's scope against the method, so a request has one.
+        return Request({"type": "http", "method": "GET", "headers": [], "state": {}})
 
     async def test_stamps_workspace_plan_and_clears_exempt(self):
         """A key AuthResult clears the exempt flag and stamps workspace+plan.
