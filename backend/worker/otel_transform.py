@@ -515,7 +515,7 @@ def _anthropic_usage(output: Any) -> dict[str, Any]:
     The Anthropic instrumentations record the message itself. LangChain's record an
     ``LLMResult``: ``llm_output`` (``llmOutput`` in JS) holds the usage of a call that was not
     streamed, and the message's ``response_metadata`` holds it on JS streams too. The first
-    usage with a ``cache_creation`` is taken.
+    usage whose ``cache_creation`` is an object is taken.
     """
     output = _dict_or_empty(output)
     llm_output = _dict_or_empty(output.get("llm_output") or output.get("llmOutput"))
@@ -526,7 +526,7 @@ def _anthropic_usage(output: Any) -> dict[str, Any]:
         kwargs = _dict_or_empty(_dict_or_empty(first.get("message")).get("kwargs"))
         candidates.append(_dict_or_empty(kwargs.get("response_metadata")).get("usage"))
     for usage in candidates:
-        if isinstance(usage, dict) and "cache_creation" in usage:
+        if isinstance(usage, dict) and isinstance(usage.get("cache_creation"), dict):
             return usage
     return {}
 

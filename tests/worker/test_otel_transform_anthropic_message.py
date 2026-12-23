@@ -193,8 +193,13 @@ def anthropic_usage(five_minute, one_hour):
             LANGCHAIN_SCOPES[0],
             langchain_result(anthropic_usage(50, 150), {"usage": {"input_tokens": 1000}}),
         ),
+        # Nor does a split that is not an object.
+        (
+            LANGCHAIN_SCOPES[0],
+            langchain_result(anthropic_usage(50, 150), {"usage": {"cache_creation": "x"}}),
+        ),
     ],
-    ids=["python", "js", "js-stream", "split-only-in-message"],
+    ids=["python", "js", "js-stream", "split-only-in-message", "malformed-split-first"],
 )
 def test_langchain_call_prices_its_one_hour_cache_write(scope, output):
     record = claude_call(output, scope)
