@@ -77,21 +77,20 @@ def test_one_hour_count_on_the_span_comes_first():
         message(200, 0),
         # The split quoted in the model's own text.
         {**message(200, 0), "content": [{"type": "text", "text": json.dumps(message(0, 200))}]},
-        json.dumps(message(0, 200))[:-5],
         [message(0, 200)],
         {"usage": "ephemeral_1h_input_tokens", "ephemeral_1h_input_tokens": 200},
         {"usage": {"cache_creation_input_tokens": 200, "cache_creation": None}},
-        '{"ephemeral_1h_input_tokens":' + "[" * 100_000,
+        # A stream with only 5-minute writes whose total grew after its first event.
+        message(50, 0),
         "hi",
     ],
     ids=[
         "five-minute",
         "quoted",
-        "cut",
         "list",
         "wrong-usage",
         "null-split",
-        "deep",
+        "five-minute-stream",
         "text",
     ],
 )
@@ -99,7 +98,26 @@ def test_other_outputs_keep_the_default_rate(output, caplog):
     with caplog.at_level(logging.WARNING):
         record = claude_call(output)
     assert (stored(record)["write_1h"], stored(record)["cost"]) == (0, 0.00453)
-    assert "do not add up" not in caplog.text
+    assert "default rate" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "output",
+    [json.dumps(message(0, 200))[:-5], '{"ephemeral_1h_input_tokens":' + "[" * 100_000],
+    ids=["cut", "deep"],
+)
+def test_unreadable_output_is_logged(output, caplog):
+    with caplog.at_level(logging.WARNING):
+        record = claude_call(output)
+    assert (stored(record)["write_1h"], stored(record)["cost"]) == (0, 0.00453)
+    assert f"span {'bb' * 8} in trace {'aa' * 16} has a 1-hour cache write but" in caplog.text
+
+
+def test_agent_span_that_sums_its_calls_is_not_logged(caplog):
+    attrs = {"gen_ai.operation.name": "invoke_agent"}
+    with caplog.at_level(logging.WARNING):
+        claude_call(message(0, 50), **attrs)
+    assert "default rate" not in caplog.text
 
 
 @pytest.mark.parametrize(

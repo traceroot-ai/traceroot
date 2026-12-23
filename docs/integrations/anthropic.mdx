@@ -106,7 +106,7 @@ Every span also records its start and end time, so the latency of each step show
 
 ## Limitations
 
-- traceroot reads the 1-hour part of a cache write from the response message, which is recorded as the span's output. If you hide outputs (`OPENINFERENCE_HIDE_OUTPUTS=true`), 1-hour cache writes are priced at the 5-minute rate.
+- traceroot reads the 1-hour part of a cache write from the response message, which is recorded as the span's output. 1-hour cache writes are priced at the 5-minute rate if you hide outputs (`OPENINFERENCE_HIDE_OUTPUTS=true`), if an attribute length limit cuts the output short, or if a streamed call changes its cache-write count after its first event.
 
 ## Troubleshooting
 

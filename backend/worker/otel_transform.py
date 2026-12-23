@@ -532,6 +532,13 @@ def parse_message_cache_write_1h(
         message = json.loads(raw)
     # RecursionError: deeply-nested JSON, as in parse_manual_usage.
     except (ValueError, RecursionError):
+        logger.warning(
+            "The output of span %s in trace %s has a 1-hour cache write but is not valid JSON; "
+            "its %d written tokens are priced at the default rate",
+            span_id,
+            trace_id,
+            cache_write_tokens,
+        )
         return None
     usage = message.get("usage") if isinstance(message, dict) else None
     split = usage.get("cache_creation") if isinstance(usage, dict) else None
@@ -539,6 +546,8 @@ def parse_message_cache_write_1h(
         return None
     five_minute = split.get("ephemeral_5m_input_tokens")
     one_hour = split.get("ephemeral_1h_input_tokens")
+    if one_hour == 0:
+        return None
     if (
         _usable_token_value(five_minute)
         and _usable_token_value(one_hour)
@@ -1178,7 +1187,11 @@ def transform_otel_to_clickhouse(
                     # OpenInference's Anthropic spans have the 1-hour part only in the
                     # response message they record as the output.
                     cache_write_tokens = int_or_zero(api_cache_write_tokens)
-                    if api_cache_write_1h_tokens is None and cache_write_tokens:
+                    if (
+                        not aggregate_wrapper
+                        and api_cache_write_1h_tokens is None
+                        and cache_write_tokens
+                    ):
                         api_cache_write_1h_tokens = parse_message_cache_write_1h(
                             span_attrs.get("output.value"),
                             cache_write_tokens,
