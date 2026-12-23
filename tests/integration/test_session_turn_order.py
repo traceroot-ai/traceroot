@@ -61,3 +61,27 @@ def test_session_preview_breaks_ties_when_only_spans_have_io(gateway):
     first, last = detail["traces"]
     assert preview["input"] == first["input"] == "in-a"
     assert preview["output"] == last["output"] == "out-b"
+
+
+@pytest.mark.integration
+def test_tied_spans_supply_input_and_output_independently(gateway):
+    project = "session-complementary-spans"
+    _insert(gateway.admin, "traces", [_trace(project, "t", T0)])
+    _insert(
+        gateway.admin,
+        "spans",
+        [
+            dict(_span(project, "a", "t", T0), input=" null ", output="answer"),
+            dict(_span(project, "z", "t", T0), input="question", output="{}"),
+        ],
+    )
+
+    with patch("rest.services.trace_reader.get_clickhouse_client", return_value=gateway.admin):
+        reader = TraceReaderService()
+        preview = reader.list_sessions(project, include_evaluations=True)["data"][0]
+        detail = reader.get_session(project, "session-1", include_evaluations=True)
+
+    assert detail is not None
+    turn = detail["traces"][0]
+    assert preview["input"] == turn["input"] == "question"
+    assert preview["output"] == turn["output"] == "answer"
