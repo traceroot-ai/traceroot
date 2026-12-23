@@ -12,11 +12,9 @@
  * as "hallucination_detector", workspace names, emails), so a single token
  * can't widen it past a 320px screen; the setting inherits into body rows.
  *
- * Dark mode: the card asks to stay light (color-scheme "light only"), which Apple
- * Mail honors. Gmail and the Outlook apps darken it anyway. They recolor the
- * card and the button but never an image, so TraceRoot's logos carry their own
- * white plate (invisible on the white card; see EMAIL_STOCK_LOGOS) and the button has a border in its
- * own color, which those clients lighten into an outline on the dark card.
+ * Allow the mail client to adapt the card just like the welcome email. Forcing
+ * light mode leaves a white card in dark Gmail while the quoted copy is dark.
+ * The header image carries its own background. The button uses live colors.
  */
 
 import {
@@ -33,7 +31,7 @@ const IMAGES_ON_MAIN = `${REPO_FILES}/main/frontend/ui/public/images`;
 export type EmailLogo = { url: string; pixels?: { width: number; height: number } };
 
 /**
- * TraceRoot's own email logos, each on a white rounded plate so it stays visible
+ * traceroot's own email logos, each on a white rounded plate so it stays visible
  * when a mail client darkens the email (mail clients drop SVG, and never recolor an
  * image). The URLs are pinned to the commits that added the files under
  * frontend/ui/public/images, so they load before those commits reach main and never
@@ -146,8 +144,6 @@ export function renderEmailCard(params: {
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="color-scheme" content="light only">
-    <meta name="supported-color-schemes" content="light only">
     <!--[if mso]>
     <style>h1, p, td, a { word-break: break-all; }</style>
     <![endif]-->

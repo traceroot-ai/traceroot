@@ -4,8 +4,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // the tests can tell which one the audit row was written through.
 const { tx, root } = vi.hoisted(() => ({
   tx: {
-    workspaceMember: { findUnique: vi.fn() },
-    user: { findUnique: vi.fn() },
+    workspaceMember: { findUnique: vi.fn(), findFirst: vi.fn() },
     project: { findFirst: vi.fn(), create: vi.fn() },
     dashboard: { create: vi.fn() },
     auditLog: { create: vi.fn() },
@@ -32,7 +31,9 @@ import { createProject } from "./projects";
 
 beforeEach(() => {
   tx.workspaceMember.findUnique.mockReset();
-  tx.user.findUnique.mockReset().mockResolvedValue({ email: "creator@example.com" });
+  tx.workspaceMember.findFirst
+    .mockReset()
+    .mockResolvedValue({ id: "m1", user: { email: "creator@example.com" } });
   tx.project.findFirst.mockReset();
   tx.project.create.mockReset();
   tx.dashboard.create.mockReset();
@@ -130,7 +131,9 @@ describe("createProject", () => {
         workspaceId: "w1",
         name: "Checkout",
         traceTtlDays: 30,
-        alertConfig: { create: { emailAddresses: ["creator@example.com"] } },
+        alertConfig: {
+          create: { autoRecipientMemberId: "m1", autoRecipientEmail: "creator@example.com" },
+        },
       }),
     });
     expect(root.auditLog.create).toHaveBeenCalledWith({
@@ -150,7 +153,7 @@ describe("createProject", () => {
 
   it("creates a project without a default recipient for an AgentID-only creator", async () => {
     tx.workspaceMember.findUnique.mockResolvedValue({ role: "MEMBER" });
-    tx.user.findUnique.mockResolvedValue(null);
+    tx.workspaceMember.findFirst.mockResolvedValue(null);
     tx.project.create.mockResolvedValue({ id: "p1", name: "Checkout", workspaceId: "w1" });
     const result = await createProject({
       actorUserId: "agent-user",
@@ -159,16 +162,6 @@ describe("createProject", () => {
       provenance: { transport: "public-api" },
     });
     expect(result).toMatchObject({ ok: true, created: true });
-    expect(tx.user.findUnique).toHaveBeenCalledWith({
-      where: {
-        id: "agent-user",
-        OR: [
-          { accounts: { none: {} } },
-          { accounts: { some: { providerId: { not: "agentid" } } } },
-        ],
-      },
-      select: { email: true },
-    });
     expect(tx.project.create.mock.calls[0][0].data.alertConfig).toBeUndefined();
   });
 
@@ -252,7 +245,7 @@ describe("createProject", () => {
     });
     expect(tx.project.create).not.toHaveBeenCalled();
     expect(tx.dashboard.create).not.toHaveBeenCalled();
-    expect(tx.user.findUnique).not.toHaveBeenCalled();
+    expect(tx.workspaceMember.findFirst).not.toHaveBeenCalled();
     expect(root.auditLog.create).not.toHaveBeenCalled();
   });
 

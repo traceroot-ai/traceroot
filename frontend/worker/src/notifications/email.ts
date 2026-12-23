@@ -1,4 +1,5 @@
-import nodemailer from "nodemailer";
+import { createTransport, prepareEmailHeader, sendEmail, SMTP_FROM } from "@traceroot/core/smtp";
+export { sendEmail };
 import {
   detectorFindingsUrl,
   DIGEST_SUMMARY_RENDER_CAP,
@@ -12,10 +13,9 @@ import {
   escapeHtml,
   renderEmailCard,
   type UsageMeter,
+  type EmailHeader,
 } from "@traceroot/core";
 
-const SMTP_URL = process.env.TRACEROOT_SMTP_URL;
-const SMTP_FROM = process.env.TRACEROOT_SMTP_MAIL_FROM || "noreply@traceroot.ai";
 const APP_BASE_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
 
 // Mirror the Slack digest's overflow behavior (its 50-block ceiling caps it at
@@ -24,41 +24,6 @@ const APP_BASE_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
 // messages over ~102 KB. An overflow row names how many were omitted, and the
 // View-findings button leads to the full list.
 const MAX_DIGEST_ROWS = 45;
-
-/**
- * Send one email through the configured SMTP transport. Returns false when no
- * transport is configured (self-hosted without SMTP), so the caller can log it.
- */
-export async function sendEmail(params: {
-  to: string[];
-  subject: string;
-  text: string;
-  html: string;
-}): Promise<boolean> {
-  const transport = createTransport();
-  if (!transport || params.to.length === 0) return false;
-  await transport.sendMail({ from: SMTP_FROM, ...params, to: params.to.join(", ") });
-  return true;
-}
-
-function createTransport() {
-  if (!SMTP_URL) return null;
-  const url = new URL(SMTP_URL);
-  // smtps:// means implicit TLS (default port 465); smtp:// means plaintext /
-  // STARTTLS (default 587). An explicit port always wins, and port 465
-  // implies implicit TLS regardless of scheme.
-  const secureScheme = url.protocol === "smtps:";
-  const port = parseInt(url.port) || (secureScheme ? 465 : 587);
-  return nodemailer.createTransport({
-    host: url.hostname,
-    port,
-    secure: secureScheme || port === 465,
-    auth: {
-      user: decodeURIComponent(url.username),
-      pass: decodeURIComponent(url.password),
-    },
-  });
-}
 
 /**
  * Send a windowed digest email summarizing all findings in a time window:
@@ -146,12 +111,13 @@ export async function sendDigestAlertEmail(params: {
     .join("\n");
 
   const safeProjectName = escapeHtml(projectName);
+  const header = emailHeaderLines.detector(
+    total,
+    entries.length,
+    windowEnd.getTime() - windowStart.getTime(),
+  );
   const html = renderEmailCard({
-    header: emailHeaderLines.detector(
-      total,
-      entries.length,
-      windowEnd.getTime() - windowStart.getTime(),
-    ),
+    header,
     title: "New detector findings",
     bodyHtml: `
       <!-- Body -->
@@ -204,7 +170,7 @@ ${htmlRows}
     to: params.to.join(", "),
     subject: `[traceroot Alert] ${total} ${noun} — ${projectName}`,
     text: textParts.join("\n"),
-    html,
+    ...(await prepareEmailHeader({ html, header })),
   });
 }
 
@@ -287,9 +253,10 @@ export async function sendUsageQuotaEmail(params: {
   const consequence = kind === "warning" ? copy.willPauseCopy : copy.pausedCopy;
   const text = [lead, consequence, cta, billingUrl].join("\n");
 
+  const header = emailHeaderLines.usage(kind, meter, pctStr);
   const html = buildUsageQuotaHtml({
     kind,
-    meter,
+    header,
     workspaceName,
     meterLabel: copy.label,
     consequence,
@@ -307,7 +274,7 @@ export async function sendUsageQuotaEmail(params: {
       to: params.to.join(", "),
       subject,
       text,
-      html,
+      ...(await prepareEmailHeader({ html, header })),
     });
     if (info?.rejected?.length) {
       console.warn(
@@ -329,7 +296,7 @@ export async function sendUsageQuotaEmail(params: {
 
 function buildUsageQuotaHtml(params: {
   kind: "warning" | "blocked";
-  meter: UsageMeter;
+  header: EmailHeader;
   workspaceName: string;
   meterLabel: string;
   consequence: string;
@@ -342,7 +309,7 @@ function buildUsageQuotaHtml(params: {
 }): string {
   const {
     kind,
-    meter,
+    header,
     workspaceName,
     meterLabel,
     consequence,
@@ -357,7 +324,7 @@ function buildUsageQuotaHtml(params: {
 
   const title = kind === "warning" ? "Approaching your free plan limit" : "Free plan limit reached";
   return renderEmailCard({
-    header: emailHeaderLines.usage(kind, meter, pctStr),
+    header,
     title,
     bodyHtml: `
       <!-- Body -->
