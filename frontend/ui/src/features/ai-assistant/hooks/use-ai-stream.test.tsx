@@ -49,6 +49,14 @@ function createSSE() {
         // already cancelled
       }
     },
+    /** Break the connection: the reader rejects instead of reaching EOF. */
+    fail(error: Error) {
+      try {
+        controller.error(error);
+      } catch {
+        // already cancelled
+      }
+    },
   };
 }
 
@@ -666,6 +674,44 @@ describe("useAIStream live tool-result callback", () => {
     await act(() => send);
 
     expect(afterUser(result)).toEqual([["assistant", "partial\n\nError: overloaded", undefined]]);
+  });
+
+  it("keeps a single error bubble when the connection drops after the run's error", async () => {
+    // The run's error was delivered; the reader then rejects before EOF. A
+    // reload shows only the first error, so the live chat must too.
+    const sse = createSSE();
+    const { result } = renderHook(() => useAIStream());
+    const send = startSend(result, sse);
+
+    sse.emitNamed("error", { message: "agent crashed" });
+    // Let the reader deliver the error frame before the connection breaks.
+    await waitFor(() =>
+      expect(afterUser(result)).toEqual([["assistant", "Error: agent crashed", undefined]]),
+    );
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    sse.fail(new Error("network connection lost"));
+    await act(() => send);
+
+    expect(afterUser(result)).toEqual([["assistant", "Error: agent crashed", undefined]]);
+    expect(logged).toHaveBeenCalled();
+    logged.mockRestore();
+  });
+
+  it("shows a dropped connection's error when no error came before it", async () => {
+    const sse = createSSE();
+    const { result } = renderHook(() => useAIStream());
+    const send = startSend(result, sse);
+
+    sse.emit(textDelta("partial"));
+    await waitFor(() => expect(afterUser(result)).toEqual([["assistant", "partial", undefined]]));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    sse.fail(new Error("network connection lost"));
+    await act(() => send);
+
+    expect(afterUser(result)).toEqual([
+      ["assistant", "partial\n\nError: network connection lost", undefined],
+    ]);
+    logged.mockRestore();
   });
 });
 

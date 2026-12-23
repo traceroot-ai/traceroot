@@ -645,7 +645,10 @@ export function useAIStream(options?: UseAIStreamOptions) {
       } catch (error) {
         if ((error as Error).name !== "AbortError") {
           console.error("[AI Stream] Error:", error);
-          showError((error as Error).message || "Failed to get response.");
+          // An error already shown stays the only one: the connection
+          // dropping after the run's error is not a second failure, and a
+          // reload shows only the first.
+          if (!errorShown) showError((error as Error).message || "Failed to get response.");
         }
       } finally {
         // Freeze the last open bubble (if streaming was cut short) and
