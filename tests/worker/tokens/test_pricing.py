@@ -2259,6 +2259,7 @@ class TestBedrockRegionalPremium:
             ("in.openai.gpt-5.6-terra", 2.2e-6, 1.32e-5, 2.2e-7),
             ("eu.anthropic.claude-mythos-5-2", 8.8e-6, 4.4e-5, 2.2e-7),
             ("us.openai.gpt-6-sol", 2.2e-6, 1.1e-5, 2.2e-7),
+            ("us.openai.gpt-6.2-cyber", 4.4e-5, 2.2e-4, 2.2e-6),
             ("us.anthropic.claude-mythos-5", 1.1e-5, 5.5e-5, 1.1e-6),
             ("us.xai.grok-4.7", 2.2e-6, 6.6e-6, 5.5e-7),
         ],
