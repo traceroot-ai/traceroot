@@ -273,6 +273,7 @@ def test_readonly_account_cannot_turn_the_query_cache_on(gateway):
 #: Everything the bootstrap profile holds, as system.settings_profile_elements reports it.
 PROFILE = {
     "readonly": ("1", None),
+    "compatibility": ("26.4", None),
     "max_execution_time": ("30", "CONST"),
     "max_result_rows": (str(PROFILE_MAX_RESULT_ROWS), "CONST"),
     "max_result_bytes": ("536870912", "CONST"),
