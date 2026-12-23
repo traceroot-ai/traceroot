@@ -215,7 +215,7 @@ async function capture(
       ? "welcome"
       : openSignals
         ? "connect_slack_github"
-        : id === "first_loop_result"
+        : id.startsWith("first_loop-")
           ? "first_loop"
           : id;
     assert.deepEqual(body.tags, [
@@ -496,18 +496,18 @@ if (!baseline) {
 }
 if (process.argv.includes("--variants")) {
   if (!baseline) {
-    const url = app + "/projects/p1/loops/l1?run=r1";
-    const setupUrl = app + "/projects/p1/loops/new?from=next-steps";
-    await capture(
-      "first_loop_result",
-      () =>
-        sendFollowUp(user, "first_loop", {
-          fetchImpl,
-          loop: { kind: "first_look", url, setupUrl },
-        }),
-      "View First look results",
-      url,
-    );
+    const loops = app + "/projects/p1/loops";
+    for (const [kind, url, label] of [
+      ["single", loops + "/l1", "Open your loop"],
+      ["list", loops, "Choose a loop"],
+    ] as const) {
+      await capture(
+        `first_loop-${kind}`,
+        () => sendFollowUp(user, "first_loop", { fetchImpl, loop: { kind, url } }),
+        label,
+        url,
+      );
+    }
   }
   pending = [
     {

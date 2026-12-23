@@ -95,10 +95,7 @@ export function renderFollowUp(input: RenderFollowUpInput): {
       toHtml(p, copy.button && i === 0 ? LAYOUT.afterButton : LAYOUT.betweenParagraphs),
     ),
   ];
-  const header =
-    input.campaign === "first_loop" && input.links.loop?.kind === "first_look"
-      ? emailHeaderLines.firstLookResults()
-      : emailHeaderLines.followUp(input.campaign);
+  const header = emailHeaderLines.followUp(input.campaign);
   const html = [
     "<!doctype html>",
     `<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${EMAIL_HEADER_HEAD}</head>`,
