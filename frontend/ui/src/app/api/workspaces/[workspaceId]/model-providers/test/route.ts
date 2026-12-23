@@ -26,6 +26,7 @@ const ADAPTER_VALUES = [
   LLMAdapter.AMAZON_BEDROCK,
   LLMAdapter.DEEPSEEK,
   LLMAdapter.OPENROUTER,
+  LLMAdapter.ORCAROUTER,
   LLMAdapter.XAI,
   LLMAdapter.MOONSHOT,
   LLMAdapter.ZAI,
