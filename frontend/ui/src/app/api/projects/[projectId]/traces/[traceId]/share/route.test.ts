@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   remove: vi.fn(),
   count: vi.fn(),
   lock: vi.fn(),
+  deletion: vi.fn(),
 }));
 vi.mock("@/lib/auth-helpers", () => ({
   requireAuth: mocks.auth,
@@ -22,6 +23,7 @@ vi.mock("@traceroot/core", () => ({
     $transaction: (fn: (tx: unknown) => unknown) =>
       fn({
         $queryRaw: mocks.lock,
+        traceDeletion: { findFirst: mocks.deletion },
         traceSnapshot: { create: mocks.create, deleteMany: mocks.remove, count: mocks.count },
       }),
     traceSnapshot: {
@@ -46,6 +48,7 @@ beforeEach(() => {
   mocks.access.mockResolvedValue({ project: { id: "p1" } });
   mocks.lock.mockResolvedValue([{ id: "p1", trace_ttl_days: null }]);
   mocks.count.mockResolvedValue(0);
+  mocks.deletion.mockResolvedValue(null);
 });
 describe("share management", () => {
   function mockTrace() {
@@ -199,7 +202,8 @@ describe("share management", () => {
   });
 
   it.each([1, 0])("caps expiry at the project TTL of %i days when enabled", async (ttl) => {
-    const start = new Date(Date.now() - 23 * 3600000);
+    const now = Date.now();
+    const start = new Date(now - 23 * 3600000);
     mocks.lock.mockResolvedValue([{ id: "p1", trace_ttl_days: ttl }]);
     vi.stubGlobal(
       "fetch",
@@ -218,10 +222,22 @@ describe("share management", () => {
     try {
       const response = await POST(request("POST"), context);
       expect(response.status).toBe(201);
-      if (ttl)
-        expect((await response.json()).expiresAt).toBe(
-          new Date(start.getTime() + 86400000).toISOString(),
-        );
+      const expected = ttl ? start.getTime() + 86400000 : now + 7 * 86400000;
+      expect((await response.json()).expiresAt).toBe(new Date(expected).toISOString());
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it("does not recreate a snapshot for a trace covered by a deletion", async () => {
+    mockTrace();
+    mocks.deletion.mockResolvedValue({ id: "deletion" });
+    try {
+      expect((await POST(request("POST"), context)).status).toBe(404);
+      expect(mocks.deletion).toHaveBeenCalledWith({
+        where: { projectId: "p1", traceIds: { has: "t1" } },
+        select: { id: true },
+      });
+      expect(mocks.create).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();
     }

@@ -78,6 +78,13 @@ async function post(req: NextRequest, context: Context) {
       SELECT id, trace_ttl_days FROM projects WHERE id = ${projectId} AND delete_time IS NULL FOR UPDATE
     `;
     if (!project.length) return "missing";
+    // A deletion request remains as a tombstone after completion. Never
+    // recreate a snapshot from a trace response fetched before deletion.
+    const deletion = await tx.traceDeletion.findFirst({
+      where: { projectId, traceIds: { has: traceId } },
+      select: { id: true },
+    });
+    if (deletion) return "missing";
     const ttl = project[0].trace_ttl_days;
     if (ttl != null && ttl > 0 && !Number.isFinite(traceStart)) return "invalid";
     const expiresAt = new Date(

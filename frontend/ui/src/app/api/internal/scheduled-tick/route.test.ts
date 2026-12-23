@@ -43,13 +43,15 @@ vi.mock("@/lib/newsletter-job", () => ({
   runNewsletterJob: (...args: unknown[]) => runNewsletterJobMock(...args),
 }));
 
-vi.mock("@/lib/trace-snapshot-cleanup", () => ({ cleanupTraceSnapshots: async () => 0 }));
+const cleanupMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/trace-snapshot-cleanup", () => ({ cleanupTraceSnapshots: cleanupMock }));
 
 import { POST } from "./route";
 
 const tick = () => POST({} as Parameters<typeof POST>[0]);
 
 beforeEach(() => {
+  cleanupMock.mockReset().mockResolvedValue(0);
   syncPendingEmailPreferencesMock.mockReset().mockResolvedValue({ synced: 0, pending: 0 });
   verifyInternalSecretMock.mockReset().mockReturnValue(true);
   reportDailyTraceCountsMock.mockReset().mockResolvedValue({ kind: "sent", sent: 2, remaining: 0 });
@@ -63,6 +65,15 @@ beforeEach(() => {
 });
 
 describe("POST /api/internal/scheduled-tick", () => {
+  it("continues the other tasks when snapshot cleanup fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    cleanupMock.mockRejectedValue(new Error("db down"));
+    const body = await (await tick()).json();
+    expect(body.snapshotCleanup).toBeNull();
+    expect(reportDailyTraceCountsMock).toHaveBeenCalledOnce();
+    expect(runNewsletterJobMock).toHaveBeenCalledOnce();
+  });
+
   it("still answers, with the other tasks, when the newsletter run fails", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     runNewsletterJobMock.mockRejectedValue(new Error("provider down"));
@@ -159,6 +170,7 @@ describe("POST /api/internal/scheduled-tick", () => {
 
     expect(response.status).toBe(401);
     expect(reportDailyTraceCountsMock).not.toHaveBeenCalled();
+    expect(cleanupMock).not.toHaveBeenCalled();
     expect(runFollowUpsMock).not.toHaveBeenCalled();
     expect(runWelcomeFallbackMock).not.toHaveBeenCalled();
     expect(runNewsletterJobMock).not.toHaveBeenCalled();

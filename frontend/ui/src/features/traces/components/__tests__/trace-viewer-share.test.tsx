@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
-//
-// Guard for the Global Constraint: "The Traces section and the trace viewer
-// for source='user' traces must be byte-identical before and after [the
-// agent-trace work]." This snapshot is captured against the UNMODIFIED
-// viewer (before Task 18's badge/back-link changes) and must never be
-// re-generated (`-u`) once agent-trace changes land — a diff here means an
-// agent-only element leaked into the user path.
+// Verify the real share control is present in the user trace panel.
 import { expect, it, vi } from "vitest";
 import { render } from "@testing-library/react";
 
@@ -49,9 +43,7 @@ vi.mock("@/components/layout/layout-context", () => ({
     sidebarCollapsed: false,
   }),
 }));
-// Heavy children — replaced with lightweight stand-ins so the snapshot
-// exercises this panel's own markup (header, sub-header, chrome) without
-// coupling to their internals.
+// Replace heavy children to isolate the panel header.
 vi.mock("../SpanTreeView", () => ({ SpanTreeView: () => <div data-testid="tree" /> }));
 vi.mock("../SpanInfoPanel", () => ({ SpanInfoPanel: () => <div data-testid="span-info" /> }));
 vi.mock("../SpanTimelineView", () => ({ SpanTimelineView: () => <div data-testid="timeline" /> }));
