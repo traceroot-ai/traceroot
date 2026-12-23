@@ -250,6 +250,23 @@ export async function runAgentStream(
             }
           }
 
+          // A failed model call's raw error text can carry internal detail
+          // too, and the chat shows it from this event: send the same
+          // sanitised text the run's error frame and a reload carry.
+          if (event.type === "message_end") {
+            const message = event.message;
+            if (
+              message.role === "assistant" &&
+              message.stopReason === "error" &&
+              message.errorMessage
+            ) {
+              outbound = {
+                ...event,
+                message: { ...message, errorMessage: publicErrorMessage(message.errorMessage) },
+              };
+            }
+          }
+
           // Forward all events to the frontend
           stream.writeSSE({
             event: outbound.type,

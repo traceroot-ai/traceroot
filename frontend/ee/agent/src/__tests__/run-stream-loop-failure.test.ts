@@ -71,6 +71,12 @@ async function run(agent: Agent, sessionId: string) {
       .map((call) => (call[3] as { runError?: string } | undefined)?.runError)
       .filter((runError) => runError !== undefined),
     lastStopReason: agentEnds.at(-1)?.messages.at(-1)?.stopReason,
+    // The error text the chat reads off the model call's message_end.
+    modelErrorTexts: frames
+      .filter((f) => f.event === "message_end")
+      .map((f) => (JSON.parse(f.data) as { message: { errorMessage?: string } }).message)
+      .map((message) => message.errorMessage)
+      .filter((text) => text !== undefined),
   };
 }
 
@@ -92,8 +98,8 @@ describe("runAgentStream with the agent SDK's run loop", () => {
     expect(r.errorFrames).toEqual([publicErrorMessage(new Error(raw))]);
     expect(r.errorFrames[0]).toBe("No API key for provider: anthropic");
     expect(r.events).not.toContain("done");
-    expect(r.runErrors).toHaveLength(1);
-    expect(r.runErrors[0]).toMatch(/^No API key for provider: anthropic/);
+    // A reload shows what was stored, so it must be exactly what the chat got.
+    expect(r.runErrors).toEqual(r.errorFrames);
     expect(r.result.error).toBe(r.errorFrames[0]);
     expect(root.error?.message).toBe(r.errorFrames[0]);
   });
@@ -179,6 +185,43 @@ describe("runAgentStream with the agent SDK's run loop", () => {
     expect(r.errorFrames).toEqual([]);
     expect(r.events.at(-1)).toBe("done");
     expect(r.runErrors).toEqual(["401 invalid x-api-key"]);
+    expect(r.result.error).toBe("401 invalid x-api-key");
+  });
+
+  it("shows and stores the same public text for a model call's multi-line error", async () => {
+    const raw = "401 invalid x-api-key\n    at fetchAnthropic (anthropic.js:558:15)";
+    const failed: AssistantMessage = {
+      role: "assistant",
+      api: "anthropic-messages",
+      provider: "anthropic",
+      model: "claude-sonnet-4-5",
+      usage: {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+      stopReason: "error",
+      errorMessage: raw,
+      content: [],
+      timestamp: 1,
+    };
+    const agent = new Agent({
+      initialState: { model },
+      streamFn: () => {
+        const s = createAssistantMessageEventStream();
+        s.push({ type: "error", reason: "error", error: failed });
+        return s;
+      },
+    });
+
+    const r = await run(agent, "loop-model-error-multiline");
+
+    // The chat reads the model error off message_end; the reload reads runError.
+    expect(r.modelErrorTexts).toEqual(["401 invalid x-api-key"]);
+    expect(r.runErrors).toEqual(r.modelErrorTexts);
     expect(r.result.error).toBe("401 invalid x-api-key");
   });
 });
