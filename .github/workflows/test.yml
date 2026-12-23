@@ -83,7 +83,7 @@ jobs:
 
     services:
       clickhouse:
-        image: clickhouse/clickhouse-server:25.2
+        image: clickhouse/clickhouse-server:26.8
         env:
           CLICKHOUSE_USER: it
           CLICKHOUSE_PASSWORD: it

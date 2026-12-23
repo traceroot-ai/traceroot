@@ -45,6 +45,7 @@ from .conftest import (
     Gateway,
     Seeded,
     _direct_count,
+    explain_reads,
 )
 
 pytestmark = pytest.mark.integration
@@ -272,6 +273,7 @@ def test_readonly_account_cannot_turn_the_query_cache_on(gateway):
 #: Everything the bootstrap profile holds, as system.settings_profile_elements reports it.
 PROFILE = {
     "readonly": ("1", None),
+    "compatibility": ("26.4", None),
     "max_execution_time": ("30", "CONST"),
     "max_result_rows": (str(PROFILE_MAX_RESULT_ROWS), "CONST"),
     "max_result_bytes": ("536870912", "CONST"),
@@ -663,28 +665,21 @@ def test_a_retracted_span_stays_hidden_when_filtered_by_its_trace(gateway):
 
 def _index_columns(gw: Gateway, sql: str, project: str) -> list[tuple[str, set[str]]]:
     """Each table read in the query's plan, with the primary-key columns its index
-    lookup uses. ``EXPLAIN indexes = 1`` lists only the key columns a condition
-    actually constrains."""
+    lookup uses. The plan lists only the key columns a condition actually constrains.
+
+    ClickHouse 26.8 can also push the evaluation exclusion below the dedup. That puts
+    ``trace_id`` in the key whether or not the filter was hoisted, and runs both
+    sub-selects while planning, so they leave the plan. It is switched off here, so what
+    remains is the hoisted filter's own work. The read-only account cannot change a
+    setting, so the admin asks; the view body runs as its definer either way."""
     rendered, binds = _render(sql, project)
-    plan = gw.ro_query(
-        project, f"EXPLAIN indexes = 1 {rendered}", parameters=binds or None
-    ).result_rows
-    reads: list[tuple[str, set[str]]] = []
-    index = keys_depth = None
-    for (line,) in plan:
-        text, depth = line.strip(), len(line) - len(line.lstrip())
-        if text.startswith("ReadFromMergeTree"):
-            reads.append((text, set()))
-            index = keys_depth = None
-        elif text in ("MinMax", "Partition", "PrimaryKey", "Skip"):
-            index, keys_depth = text, None
-        elif text == "Keys:" and index == "PrimaryKey":
-            keys_depth = depth
-        elif keys_depth is not None and depth > keys_depth:
-            reads[-1][1].add(text)
-        else:
-            keys_depth = None
-    return reads
+    return explain_reads(
+        gw.admin,
+        rendered,
+        binds or None,
+        {"query_plan_filter_push_down_below_limit_by": 0},
+        query_id=tenant_query_id(project),
+    )
 
 
 @pytest.mark.parametrize(

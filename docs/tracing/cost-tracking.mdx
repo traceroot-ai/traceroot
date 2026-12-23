@@ -62,6 +62,7 @@ Pricing entries currently cover these model families:
 - OpenAI
 - Anthropic, including supported model IDs routed through Amazon Bedrock and Claude model IDs on Google Vertex AI
 - Google Gemini
+- Mistral
 - xAI
 - DeepSeek
 - Moonshot (Kimi)
@@ -71,7 +72,7 @@ Pricing entries currently cover these model families:
 
 Groq's entries price a span only when the span says Groq served the call: `gen_ai.provider.name`, `gen_ai.system`, OpenInference's `llm.provider` or the Vercel AI SDK's `ai.model.provider` is `groq` (the AI SDK's `groq.chat` counts), `server.address` is `api.groq.com` with or without a port (an OpenAI client pointed at Groq), or the span comes from OpenInference's or OpenLLMetry's Groq instrumentation. The same model ID from any other host, such as OpenRouter, Amazon Bedrock or a server you run, matches no entry. A model ID that names Groq itself, such as LiteLLM's `groq/openai/gpt-oss-120b`, is priced by that name. Groq bills Flex at its on-demand prices, so the span's `service_tier` doesn't change the price. A span's cost breakdown is priced from the entry whose rates add up to its stored cost: the model's own entries first, then Groq's.
 
-Apart from Groq's entries, coverage is based on model-ID patterns, not merely the provider or integration name. Notable model families without pricing entries include Mistral, Groq-hosted models other than gpt-oss, Amazon Nova and Titan, and Meta Llama. Routed models, such as models called through OpenRouter or Bedrock, are priced only when the routed model ID matches a pricing entry. If you call these through your own instrumented code, you can [report the cost directly](#report-cost-directly).
+Apart from Groq's entries, coverage is based on model-ID patterns, not merely the provider or integration name. Notable model families without pricing entries include Groq-hosted models other than gpt-oss, Amazon Nova and Titan, and Meta Llama. Routed models, such as models called through OpenRouter or Bedrock, are priced only when the routed model ID matches a pricing entry. If you call these through your own instrumented code, you can [report the cost directly](#report-cost-directly).
 
 ## What Gets Tracked
 
