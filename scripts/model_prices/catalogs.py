@@ -36,7 +36,7 @@ FIELD_LABELS = {
 # LiteLLM litellm_provider -> our provider. Other LiteLLM providers, such as vertex_ai-*,
 # azure or API gateways, list the same models at their own prices, so they are skipped.
 # So are codestral and text-completion-codestral, Mistral's separate Codestral endpoint,
-# which LiteLLM lists at $0.
+# listed at $0.
 LITELLM_PROVIDERS = {
     "openai": "openai",
     "text-completion-openai": "openai",
