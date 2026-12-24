@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { parseScorers } from "./comparison-db";
 import {
   compareRuns,
   deriveComparisonState,
@@ -55,6 +56,26 @@ function build(over: Partial<CompareRunsInput> = {}): CompareRunsInput {
     baselineResults: over.baselineResults ?? [],
   };
 }
+
+it("reports a change when two scorers disagree on the direction of a numeric metric", () => {
+  const scorers = parseScorers([
+    {
+      name: "rubric",
+      version: "v1",
+      emitted_metrics: [{ name: "quality", direction: "higher_is_better" }],
+    },
+    { name: "quality", version: "v1", direction: "lower_is_better" },
+  ]);
+  const out = compareRuns(
+    build({
+      candidate: run({ scorers }),
+      baseline: run({ id: "run_base", runNumber: 1, scorers }),
+      candidateResults: [result("a", { scores: [num("quality", 0.8, "v1")] })],
+      baselineResults: [result("a", { scores: [num("quality", 0.4, "v1")] })],
+    }),
+  );
+  expect(out.results[0].scorerCells[0].classification).toBe("changed");
+});
 
 // ── numeric, higher-is-better ─────────────────────────────────────────────
 
