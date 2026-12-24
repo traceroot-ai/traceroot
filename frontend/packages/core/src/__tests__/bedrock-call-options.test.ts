@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createServer, type IncomingHttpHeaders, type ServerHttp2Session } from "node:http2";
 import type { AddressInfo } from "node:net";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 // Keep the resolver module off the database: only the pure helper is under test.
 vi.mock("../lib/prisma", () => ({ prisma: {} }));
@@ -128,61 +131,91 @@ describe("resolvePiModel's Bedrock protocol pairing", () => {
   });
 });
 
+/** Run one Bedrock call for a row against a local HTTP/2 endpoint; return the request headers it saw. */
+async function signedHeaders(row: ProviderModelConfig): Promise<IncomingHttpHeaders[]> {
+  const seen: IncomingHttpHeaders[] = [];
+  const server = createServer();
+  const sessions: ServerHttp2Session[] = [];
+  server.on("session", (session) => sessions.push(session));
+  server.on("stream", (stream, headers) => {
+    seen.push(headers);
+    stream.respond({
+      ":status": 403,
+      "content-type": "application/json",
+      "x-amzn-errortype": "AccessDeniedException",
+    });
+    stream.end(JSON.stringify({ message: "denied" }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  try {
+    const { complete } = await import("@earendil-works/pi-ai/compat");
+    const response = await complete(
+      {
+        id: "acme.custom-model-v1",
+        name: "acme.custom-model-v1",
+        provider: "amazon-bedrock",
+        api: "bedrock-converse-stream",
+        baseUrl: `http://127.0.0.1:${port}`,
+        reasoning: false,
+        input: ["text"],
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        contextWindow: 8192,
+        maxTokens: 1024,
+      },
+      { messages: [{ role: "user", content: "test", timestamp: 1 }] },
+      { apiKey: row.key, maxRetries: 0, ...bedrockCallOptions(row) },
+    );
+    expect(response.stopReason).toBe("error");
+    return seen;
+  } finally {
+    // The SDK keeps its HTTP/2 session open; close() alone would wait for it.
+    for (const session of sessions) session.destroy();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
+const SIGNED_BY_ROW =
+  /^AWS4-HMAC-SHA256 Credential=AKIDSTOREDKEYEXAMPLE\/\d{8}\/eu-west-3\/bedrock\/aws4_request,/;
+
 describe("pi-ai's Bedrock transport with bedrockCallOptions", () => {
+  beforeEach(() => {
+    vi.stubEnv("AWS_EC2_METADATA_DISABLED", "true");
+    vi.stubEnv("AWS_PROFILE", undefined);
+  });
+
   it("signs with the row's keys in the row's region, not the process's AWS settings", async () => {
     // Different keys and region in the process: the call must not use them.
     vi.stubEnv("AWS_ACCESS_KEY_ID", "AKIDAMBIENTEXAMPLE01");
     vi.stubEnv("AWS_SECRET_ACCESS_KEY", "ambient-secret");
     vi.stubEnv("AWS_REGION", "us-west-2");
-    vi.stubEnv("AWS_EC2_METADATA_DISABLED", "true");
 
-    const seen: IncomingHttpHeaders[] = [];
-    const server = createServer();
-    const sessions: ServerHttp2Session[] = [];
-    server.on("session", (session) => sessions.push(session));
-    server.on("stream", (stream, headers) => {
-      seen.push(headers);
-      stream.respond({
-        ":status": 403,
-        "content-type": "application/json",
-        "x-amzn-errortype": "AccessDeniedException",
-      });
-      stream.end(JSON.stringify({ message: "stand-in" }));
-    });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const { port } = server.address() as AddressInfo;
-    try {
-      const { complete } = await import("@earendil-works/pi-ai/compat");
-      const response = await complete(
-        {
-          id: "acme.custom-model-v1",
-          name: "acme.custom-model-v1",
-          provider: "amazon-bedrock",
-          api: "bedrock-converse-stream",
-          baseUrl: `http://127.0.0.1:${port}`,
-          reasoning: false,
-          input: ["text"],
-          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-          contextWindow: 8192,
-          maxTokens: 1024,
-        },
-        { messages: [{ role: "user", content: "test", timestamp: 1 }] },
-        {
-          apiKey: STORED_KEYS,
-          maxRetries: 0,
-          ...bedrockCallOptions(bedrockRow(STORED_KEYS, { awsRegion: "eu-west-3" })),
-        },
-      );
-      expect(response.stopReason).toBe("error");
-      expect(seen).toHaveLength(1);
-      expect(String(seen[0].authorization)).toMatch(
-        /^AWS4-HMAC-SHA256 Credential=AKIDSTOREDKEYEXAMPLE\/\d{8}\/eu-west-3\/bedrock\/aws4_request,/,
-      );
-      expect(seen[0]).not.toHaveProperty("x-amz-security-token");
-    } finally {
-      // The SDK keeps its HTTP/2 session open; close() alone would wait for it.
-      for (const session of sessions) session.destroy();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    }
+    const seen = await signedHeaders(bedrockRow(STORED_KEYS, { awsRegion: "eu-west-3" }));
+    expect(seen).toHaveLength(1);
+    expect(String(seen[0].authorization)).toMatch(SIGNED_BY_ROW);
+    expect(seen[0]).not.toHaveProperty("x-amz-security-token");
+  });
+
+  it("signs with the row's keys and region in an EKS pod with an IAM role for its service account", async () => {
+    // What the EKS pod identity webhook sets: a role, its web identity token file and the
+    // cluster's region. These are not process tokens, so stored keys are not refused.
+    const tokenFile = join(mkdtempSync(join(tmpdir(), "irsa-")), "token");
+    writeFileSync(tokenFile, "web-identity-token");
+    vi.stubEnv("AWS_ACCESS_KEY_ID", undefined);
+    vi.stubEnv("AWS_SECRET_ACCESS_KEY", undefined);
+    vi.stubEnv("AWS_ROLE_ARN", "arn:aws:iam::111122223333:role/traceroot-app");
+    vi.stubEnv("AWS_WEB_IDENTITY_TOKEN_FILE", tokenFile);
+    vi.stubEnv("AWS_STS_REGIONAL_ENDPOINTS", "regional");
+    vi.stubEnv("AWS_REGION", "us-west-2");
+    vi.stubEnv("AWS_DEFAULT_REGION", "us-west-2");
+    // Were the call to fall back to the role, its STS request would fail here, locally.
+    vi.stubEnv("AWS_ENDPOINT_URL_STS", "http://127.0.0.1:9");
+
+    const row = bedrockRow(STORED_KEYS, { awsRegion: "eu-west-3" });
+    expect(() => bedrockCallOptions(row)).not.toThrow();
+    const seen = await signedHeaders(row);
+    expect(seen).toHaveLength(1);
+    expect(String(seen[0].authorization)).toMatch(SIGNED_BY_ROW);
+    expect(seen[0]).not.toHaveProperty("x-amz-security-token");
   });
 });
