@@ -52,9 +52,14 @@ export function CompareRunsView({
   projectId: string;
   runIds: string[];
   baselineId: string | null;
-  /** The baseline, with the search, filters and sort to write along with it, and the
-   *  baseline it replaces. */
-  onChangeBaseline: (baselineId: string | null, analysis?: CaseAnalysis, replaced?: string) => void;
+  /** The baseline, with the search, filters and sort to write along with it, the baseline it
+   *  replaces, and the pair the trace panel shows, if a case is open. */
+  onChangeBaseline: (
+    baselineId: string | null,
+    analysis?: CaseAnalysis,
+    replaced?: string,
+    shown?: [string, string] | null,
+  ) => void;
   /** The runs to compare, in the order they were selected, and the baseline to keep: the
    *  one being compared against, or null when it was removed; with the search, filters
    *  and sort to write along with them. */
@@ -187,7 +192,12 @@ export function CompareRunsView({
                       tagOf,
                       canRemove: runIds.length > 2,
                       onSetBaseline: (id) =>
-                        onChangeBaseline(id, analysisFor(runIds, id), model.baselineRunId),
+                        onChangeBaseline(
+                          id,
+                          analysisFor(runIds, id),
+                          model.baselineRunId,
+                          inspector.pair,
+                        ),
                       onRemove: (runId) => {
                         const runs = runIds.filter((id) => id !== runId);
                         const keep = runId === model.baselineRunId ? null : model.baselineRunId;
