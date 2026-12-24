@@ -135,7 +135,9 @@ export function SlackConnectButton({ workspaceId, returnTo }: Props) {
         <Row>
           <div>
             <div className="text-sm font-medium">Slack</div>
-            <div className="text-sm text-muted-foreground">Post detector alerts to a channel.</div>
+            <div className="text-sm text-muted-foreground">
+              Post signals and alerts to a channel.
+            </div>
             <div className="mt-1 flex items-center gap-1.5 text-sm text-muted-foreground">
               <span>
                 Connected to <span className="font-medium text-foreground">{data.teamName}</span>
@@ -315,7 +317,7 @@ export function SlackConnectButton({ workspaceId, returnTo }: Props) {
           <div className="text-sm font-medium">Slack</div>
           <div className="text-sm text-muted-foreground">
             {canManage
-              ? "Post detector alerts to a Slack channel."
+              ? "Post signals and alerts to a Slack channel."
               : "Slack is not connected. Ask a workspace admin to set it up."}
           </div>
         </div>
