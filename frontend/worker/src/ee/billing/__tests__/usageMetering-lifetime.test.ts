@@ -13,6 +13,10 @@ vi.mock("@traceroot/core", async () => ({
   )),
   prisma: {
     workspace: { findMany: mocks.findMany, update: mocks.update },
+    deletedUsageHour: {
+      groupBy: vi.fn().mockResolvedValue([]),
+      aggregate: vi.fn().mockResolvedValue({ _sum: { quantity: null } }),
+    },
     detectorRca: { count: vi.fn().mockResolvedValue(0) },
     aIMessage: {
       count: vi.fn().mockResolvedValue(0),

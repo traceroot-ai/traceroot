@@ -1,5 +1,6 @@
+import { prepareEmailHeader } from "@traceroot/core/smtp";
 import nodemailer from "nodemailer";
-import { renderEmailCard } from "@traceroot/core";
+import { emailHeaderLines, renderEmailCard } from "@traceroot/core";
 import { env } from "@/env";
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -44,13 +45,11 @@ export async function sendPasswordResetEmail({
     },
   });
 
-  await transporter.sendMail({
-    from: `traceroot <${mailFrom}>`,
-    to,
-    subject: "Reset your traceroot password",
-    html: renderEmailCard({
-      title: "Reset your password",
-      bodyHtml: `
+  const header = emailHeaderLines.reset();
+  const html = renderEmailCard({
+    header,
+    title: "Reset your password",
+    bodyHtml: `
       <tr>
         <td style="padding: 0 40px 32px 40px;">
           <p style="margin: 0; color: #333; font-size: 15px; line-height: 1.6; text-align: center;">
@@ -58,10 +57,15 @@ export async function sendPasswordResetEmail({
           </p>
         </td>
       </tr>`,
-      buttonLabel: "Reset password",
-      buttonUrl: resetUrl,
-      footerText: "If you didn't ask to reset your password, you can ignore this email.",
-    }),
+    buttonLabel: "Reset password",
+    buttonUrl: resetUrl,
+    footerText: "If you didn't ask to reset your password, you can ignore this email.",
+  });
+  await transporter.sendMail({
+    from: `traceroot <${mailFrom}>`,
+    to,
+    subject: "Reset your traceroot password",
+    ...(await prepareEmailHeader({ html, header })),
     text: `Reset your traceroot password
 
 We received a request to reset the password for your traceroot account. The link expires in 1 hour.

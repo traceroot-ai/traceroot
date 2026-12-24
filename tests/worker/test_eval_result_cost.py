@@ -25,6 +25,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from db.clickhouse.client import ClickHouseClient
 from tests.fixtures.otel_payloads import make_attr, make_otel_payload, make_span
 from worker.ingest_tasks import (
     _eval_metrics_by_trace,
@@ -37,14 +38,15 @@ from worker.otel_transform import transform_otel_to_clickhouse
 T = "trace-1"
 
 
-def _row(span_id, parent, kind, cost, *, tokens=None, ms=None, trace=T):
+def _row(span_id, parent, kind, cost, *, tokens=None, ms=None, at=0, trace=T):
     """One ClickHouse span row.
 
-    ``tokens`` is ``(input, output, total)``; ``ms`` a span duration in milliseconds,
-    rendered as a start/end pair so the fold exercises the real subtraction.
+    ``tokens`` is the ``(input, output, total)`` the span reported; ``ms`` a span duration in milliseconds,
+    rendered as a start/end pair so the fold exercises the real subtraction, and ``at`` how
+    many milliseconds into the trace the span starts.
     """
     it, ot, tt = tokens or (None, None, None)
-    start = datetime(2026, 8, 24, 12, 0, 0)
+    start = datetime(2026, 8, 24, 12, 0, 0) + timedelta(milliseconds=at)
     end = start + timedelta(milliseconds=ms) if ms is not None else None
     usage_details = {"cache_read_tokens": 0, "cache_write_tokens": 0} if tokens else {}
     return (trace, span_id, parent, kind, cost, it, ot, tt, start, end, usage_details, None)
@@ -318,9 +320,10 @@ class TestCacheTokensAreCountedOnce:
 
 
 class TestEachModelCallIsCountedOnce:
-    """Calls, tokens, LLM time and cost come from LLM spans with no LLM-kind descendant.
-    Two instrumentors on one call, or an LLM-kind step wrapper around several calls, nest
-    LLM spans in each other; counting every LLM span counts and bills those calls twice."""
+    """Two instrumentors on one call, or an LLM-kind step wrapper around several calls, nest
+    LLM spans in each other; counting every LLM span counts and bills those calls twice. A
+    call beneath a tool or an agent is another call: the LLM span above it stayed open while
+    they ran."""
 
     def _metrics(self, rows):
         return _eval_metrics_by_trace(rows)[T].task
@@ -354,7 +357,118 @@ class TestEachModelCallIsCountedOnce:
         assert m.total_tokens == 75
         assert m.llm_duration_ms == 25_000
 
-    def test_a_call_below_a_tool_still_hides_the_llm_span_above_it(self):
+    def test_two_instrumentors_on_one_call_count_once_through_a_chain_span(self):
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("framework", "root", "LLM", None, tokens=(18, 29, 47), ms=1100),
+                _row("chain", "framework", "SPAN", None),
+                _row("client", "chain", "LLM", None, tokens=(18, 29, 47), ms=1060),
+            ]
+        )
+        assert (m.llm_calls, m.total_tokens, m.llm_duration_ms) == (1, 47, 1060)
+
+    def test_a_call_that_stays_open_over_an_agent_called_as_a_tool_is_its_own(self):
+        # Google ADK 1.39 and 2.9: the orchestrator's call runs its tools before it ends.
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("agent", "root", "AGENT", None),
+                _row("asks", "agent", "LLM", None, tokens=(1000, 100, 1100), ms=900),
+                _row("tool", "asks", "TOOL", None, ms=600),
+                _row("run", "tool", "SPAN", None, ms=590),
+                _row("child", "run", "AGENT", None, ms=580),
+                _row("answers", "child", "LLM", None, tokens=(1000, 100, 1100), ms=500),
+                _row("final", "agent", "LLM", None, tokens=(1000, 100, 1100), ms=200),
+            ]
+        )
+        assert (m.llm_calls, m.total_tokens) == (3, 3300)
+        # The 500 ms are the child's: they don't count again in the 900 ms call around it.
+        assert m.llm_duration_ms == 400 + 500 + 200
+
+    def test_a_call_that_stays_open_over_a_hand_over_to_a_sub_agent_is_its_own(self):
+        # Google ADK 1.39: the sub-agent runs inside the call that handed over to it.
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("hands-over", "root", "LLM", None, tokens=(1000, 100, 1100), ms=900),
+                _row("transfer", "hands-over", "TOOL", None, ms=10),
+                _row("child", "hands-over", "AGENT", None, ms=700),
+                _row("asks", "child", "LLM", None, tokens=(1000, 100, 1100), ms=400),
+                _row("lookup", "asks", "TOOL", None, ms=100),
+                _row("answers", "child", "LLM", None, tokens=(1000, 100, 1100), ms=200, at=400),
+            ]
+        )
+        assert (m.llm_calls, m.total_tokens) == (3, 3300)
+        assert m.llm_duration_ms == 300 + 400 + 200
+
+    @pytest.mark.parametrize(
+        ("inner", "total_ms"),
+        [
+            # (starts at, lasts): the outer call runs from 0 to 1000 ms.
+            pytest.param([(300, 500)], 500 + 500, id="one-inside"),
+            pytest.param([(300, 700), (300, 700)], 300 + 1400, id="two-at-the-same-time"),
+            pytest.param([(200, 400), (500, 300)], 400 + 700, id="overlapping"),
+            pytest.param([(100, 800), (300, 100)], 200 + 900, id="one-within-the-other"),
+            pytest.param([(800, 3200)], 800 + 3200, id="outlives-the-outer-call"),
+            pytest.param([(1500, 2500)], 1000 + 2500, id="starts-after-it-ended"),
+            pytest.param([(800, None)], 1000, id="never-finished"),
+        ],
+    )
+    def test_a_call_left_open_loses_only_the_time_the_calls_beneath_it_cover(self, inner, total_ms):
+        usage = {"tokens": (5, 5, 10)}
+        rows = [
+            _row("root", None, "EVALUATION", None),
+            _row("outer", "root", "LLM", None, ms=1000, **usage),
+        ]
+        for i, (at, ms) in enumerate(inner):
+            rows.append(_row(f"tool-{i}", "outer", "TOOL", None, ms=ms, at=at))
+            rows.append(_row(f"inner-{i}", f"tool-{i}", "LLM", None, ms=ms, at=at, **usage))
+        m = self._metrics(rows)
+        assert (m.llm_calls, m.llm_duration_ms) == (1 + len(inner), total_ms)
+
+    def test_a_framework_span_that_stays_open_over_a_tool_still_wraps_its_own_call(self):
+        # Each call is seen by the framework, which has the usage, and by the client, which
+        # streamed and has none.
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("outer", "root", "LLM", None, tokens=(5, 3, 8)),
+                _row("outer-client", "outer", "LLM", None),
+                _row("tool", "outer", "TOOL", None),
+                _row("inner", "tool", "LLM", None, tokens=(20, 10, 30)),
+                _row("inner-client", "inner", "LLM", None),
+            ]
+        )
+        assert (m.llm_calls, m.total_tokens) == (2, 38)
+
+    def test_usage_on_the_framework_span_alone_keeps_the_call_that_stays_open(self):
+        # The client span is the one left open over the tool, and it reported nothing. The
+        # call is still the framework span's, and it counts once.
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("framework", "root", "LLM", None, tokens=(5, 3, 8)),
+                _row("client", "framework", "LLM", None),
+                _row("tool", "client", "TOOL", None),
+                _row("inner", "tool", "LLM", None, tokens=(20, 10, 30)),
+            ]
+        )
+        assert (m.llm_calls, m.total_tokens) == (2, 38)
+
+    def test_a_price_alone_makes_a_call_of_a_span_above_a_tool(self):
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("outer", "root", "LLM", 0.10),
+                _row("tool", "outer", "TOOL", None),
+                _row("inner", "tool", "LLM", 0.05, tokens=(1, 2, 3)),
+            ]
+        )
+        assert m.llm_calls == 2
+        assert m.cost == pytest.approx(0.15)
+
+    def test_a_span_that_reported_nothing_is_not_a_call_when_its_tool_makes_one(self):
         m = self._metrics(
             [
                 _row("root", None, "EVALUATION", None),
@@ -419,12 +533,25 @@ class TestAUsageLessCallBorrowsItsWrappersUsage:
         m = self._metrics(
             [
                 _row("root", None, "EVALUATION", None),
-                _row("chain", "root", "LLM", None, tokens=(3, 4, 7)),
-                _row("tool", "chain", "TOOL", None),
-                _row("client", "tool", "LLM", None),
+                _row("framework", "root", "LLM", None, tokens=(3, 4, 7)),
+                _row("chain", "framework", "SPAN", None),
+                _row("client", "chain", "LLM", None),
             ]
         )
         assert (m.llm_calls, m.total_tokens) == (1, 7)
+
+    @pytest.mark.parametrize("kind", ["TOOL", "AGENT"])
+    def test_a_call_beneath_a_tool_or_an_agent_borrows_nothing_from_above_it(self, kind):
+        # The outer span's 7 tokens are its own call's, so the inner call has none.
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("outer", "root", "LLM", None, tokens=(3, 4, 7)),
+                _row("nested", "outer", kind, None),
+                _row("inner", "nested", "LLM", None),
+            ]
+        )
+        assert (m.llm_calls, m.total_tokens) == (2, 7)
 
     def test_the_inner_spans_own_usage_wins(self):
         m = self._metrics(
@@ -606,7 +733,7 @@ def _ingested_result(*spans, prices=PRICES, prices_later=None):
     the time the worker derives the result, when it has changed since ingest."""
     stored = []
 
-    def insert(_table, rows, column_names):
+    def insert(_table, rows, column_names, **_):
         for row in rows:
             record = dict(zip(column_names, row, strict=True))
             if record["cost"] is not None:
@@ -1074,20 +1201,20 @@ class TestDeepTreesTakeLinearWork:
     chain of 3,000 spans ending in 3,000 calls, on every derivation of the trace."""
 
     @staticmethod
-    def _calls_under_a_chain(depth, calls):
+    def _calls_under_a_chain(depth, calls, kind="SPAN"):
         """``depth`` spans in a chain, the deepest wrapping ``calls`` priced calls."""
         rows = [_row("s0", None, "EVALUATION", None)]
-        rows += [_row(f"s{i}", f"s{i - 1}", "TOOL", None) for i in range(1, depth)]
+        rows += [_row(f"s{i}", f"s{i - 1}", kind, None) for i in range(1, depth)]
         rows += [
             _row(f"llm{i}", f"s{depth - 1}", "LLM", 0.001, tokens=(2, 1, 3)) for i in range(calls)
         ]
         return rows
 
     @staticmethod
-    def _a_call_at_every_level(depth):
+    def _a_call_at_every_level(depth, kind="SPAN"):
         """A chain of ``depth`` spans with a priced call hanging off each one."""
         rows = [_row("s0", None, "EVALUATION", None)]
-        rows += [_row(f"s{i}", f"s{i - 1}", "TOOL", None) for i in range(1, depth)]
+        rows += [_row(f"s{i}", f"s{i - 1}", kind, None) for i in range(1, depth)]
         rows += [_row(f"llm{i}", f"s{i}", "LLM", 0.001, tokens=(2, 1, 3)) for i in range(depth)]
         return rows
 
@@ -1101,12 +1228,13 @@ class TestDeepTreesTakeLinearWork:
             9000,
         )
 
+    @pytest.mark.parametrize("kind", ["SPAN", "TOOL"])
     @pytest.mark.parametrize("shape", ["calls_under_a_chain", "a_call_at_every_level"])
-    def test_the_work_grows_with_the_spans_not_with_spans_times_depth(self, shape):
+    def test_the_work_grows_with_the_spans_not_with_spans_times_depth(self, shape, kind):
         if shape == "calls_under_a_chain":
-            rows = self._calls_under_a_chain(1000, 1000)
+            rows = self._calls_under_a_chain(1000, 1000, kind)
         else:
-            rows = self._a_call_at_every_level(1000)
+            rows = self._a_call_at_every_level(1000, kind)
         made = _calls_made(lambda: _eval_metrics_by_trace(rows))
         # A handful of calls per span. Walking each call up a 1,000-span chain makes one
         # to two million.
@@ -1119,7 +1247,7 @@ class TestDeepTreesTakeLinearWork:
         # alone.
         task = _eval_metrics_by_trace(
             [
-                _row("a", "b", "TOOL", None),
+                _row("a", "b", "SPAN", None),
                 _row("b", "a", "LLM", 0.5, tokens=(7, 3, 10)),
                 _row("call", "a", "LLM", None),
             ]

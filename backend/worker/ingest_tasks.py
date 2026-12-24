@@ -82,6 +82,10 @@ def _publish_live_spans(spans: list[dict], project_id: str) -> None:
 # The span kinds that are model calls. Ingest prices both: it sets the model, tokens and cost.
 _MODEL_CALL_KINDS = frozenset({SpanKind.LLM, SpanKind.DECISION})
 
+# The span kinds that run work of their own. A model call beneath one is another call, not a
+# second view of the model-call span above it.
+_NESTED_WORK_KINDS = frozenset({SpanKind.TOOL, SpanKind.AGENT})
+
 
 @dataclass
 class LlmMetrics:
@@ -131,7 +135,7 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
     agent is another call, made while the span above it stayed open (Google ADK runs its
     tools and sub-agents that way), so that span is a call of its own if it reported usage
     or a price, and isn't counted if it reported neither. The LLM time of a call left open
-    this way leaves out the calls nearest beneath it, whose time is their own.
+    this way leaves out the moments a call beneath it was running, which are that call's.
 
     A model-call span's own cost counts if it is a call or the ancestor one borrows from
     (below). The cost of a step around several calls is one price for all of them. It adds
@@ -146,7 +150,7 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
     what its cost exceeds theirs by.
 
     A call borrows only from its sole wrapper: the nearest model-call ancestor in its part,
-    provided that ancestor wraps no other counted call. An ancestor around several calls
+    provided that ancestor wraps this call and no other. An ancestor around several calls
     has a total for all of them, so it is never borrowed from. Tokens and cost are borrowed
     separately:
 
@@ -236,16 +240,17 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
 
         # One bottom-up pass over the tree: a span is taken once all its children have
         # been, and hands its totals to its parent, so the work grows with the number of
-        # spans and not with spans times depth. ``wraps_llm`` gets every span with a
-        # model-call span somewhere beneath it; a model-call span in it wraps a call that
-        # is already counted, so it is not a call of its own. ``calls_under`` counts the
-        # counted calls beneath each span, so a usage-less call only borrows from an
-        # ancestor whose usage is that call's alone.
-        # ``children_first`` keeps the order the spans were taken in, for the costs below.
-        wraps_llm: set[str] = set()
+        # spans and not with spans times depth. ``calls_under`` is how many calls a span
+        # wraps, so a usage-less call only borrows from an ancestor whose usage is that
+        # call's alone. ``above_a_call`` also has the spans whose calls are all beneath a
+        # tool or an agent. ``children_first`` keeps the order the spans were taken in, for
+        # the steps below.
+        spans = t["spans"]
+        calls: set[str] = set()
         calls_under: dict[str, int] = defaultdict(int)
+        above_a_call: set[str] = set()
         children_first: list[str] = []
-        children_left = dict.fromkeys(t["spans"], 0)
+        children_left = dict.fromkeys(spans, 0)
         for parent in parents.values():
             if parent in children_left:
                 children_left[parent] += 1
@@ -253,13 +258,22 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
         while ready:
             sid = ready.pop()
             children_first.append(sid)
+            sp = spans[sid]
+            if (
+                sp["kind"] in _MODEL_CALL_KINDS
+                and not calls_under[sid]
+                and (sid not in above_a_call or _has_usage(sp) or _price(sp) is not None)
+            ):
+                calls.add(sid)
             parent = parents.get(sid)
             if parent is None:
                 continue
-            counted = t["spans"][sid]["kind"] in _MODEL_CALL_KINDS and sid not in wraps_llm
-            calls_under[parent] += calls_under[sid] + int(counted)
-            if counted or sid in wraps_llm:
-                wraps_llm.add(parent)
+            if sid in calls:
+                calls_under[parent] += 1
+            elif sp["kind"] not in _NESTED_WORK_KINDS:
+                calls_under[parent] += calls_under[sid]
+            if sid in calls or sid in above_a_call:
+                above_a_call.add(parent)
             if parent in children_left:
                 children_left[parent] -= 1
                 if not children_left[parent]:
@@ -267,7 +281,7 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
 
         # A span still waiting on a child sits on a loop of parent links, which no tracer
         # sends but a project can. Every span of a loop is above the whole loop and all
-        # that hangs off it, itself included, so each takes the loop's totals and none of
+        # that hangs off it, itself included, so each takes the loop's calls and none of
         # them is a call of its own.
         for sid, left in children_left.items():
             if not left:
@@ -276,21 +290,29 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
             while parents[loop[-1]] != sid:
                 loop.append(parents[loop[-1]])
             children_first.extend(loop)
-            calls = sum(calls_under[s] for s in loop)
-            wraps = any(s in wraps_llm or t["spans"][s]["kind"] in _MODEL_CALL_KINDS for s in loop)
+            calls_on_loop = sum(calls_under[s] for s in loop)
             for s in loop:
                 children_left[s] = 0
-                calls_under[s] = calls
-                if wraps:
-                    wraps_llm.add(s)
+                calls_under[s] = calls_on_loop
+
+        # The calls nearest beneath each call. Every span is taken after its parent here, so
+        # the parent's nearest call above is known.
+        call_above: dict[str, str | None] = {}
+        within: dict[str, list[dict]] = defaultdict(list)
+        for sid in reversed(children_first):
+            parent = parents.get(sid)
+            above = parent if parent in calls else call_above.get(parent)
+            call_above[sid] = above
+            if sid in calls and above is not None:
+                within[above].append(spans[sid])
 
         task, scorer = LlmMetrics(), LlmMetrics()
         call_costs: dict[str, float] = {}
-        for sid, sp in t["spans"].items():
+        for sid, sp in spans.items():
             # Token counts and call/latency/cost accounting are model-call-span facts.
             # Keying them on span_kind rather than "has tokens" keeps llm_calls honest for
             # a model call whose provider reported no usage.
-            if sp["kind"] not in _MODEL_CALL_KINDS or sid in wraps_llm:
+            if sid not in calls:
                 continue
             part = scorer if sid in in_scorer else task
             part.llm_calls += 1
@@ -311,12 +333,7 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
             if cost is not None:
                 call_costs[sid] = cost
                 part.priced_llm_calls += 1
-            # An unfinished span has no end time; it contributes no duration rather than
-            # being treated as instantaneous.
-            if sp["start"] is not None and sp["end"] is not None:
-                part.llm_duration_ms += max(
-                    0, round((sp["end"] - sp["start"]).total_seconds() * 1000)
-                )
+            part.llm_duration_ms += _own_ms(sp, within[sid])
 
         # What is already billed beneath each span in its part. ``wrapped_cost`` leaves out
         # what lies beneath a tool or an agent, and ``wraps_unpriced`` has the spans that
@@ -352,7 +369,27 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
     return result
 
 
+def _own_ms(call: dict, within: list[dict]) -> int:
+    """The call's duration, less what the calls ``within`` it cover of it, each moment once.
+    Sub-agents can run at the same time, and can outlive the call that started them.
+
+    An unfinished span has no end time; it contributes no duration rather than being treated
+    as instantaneous, and covers nothing."""
+    if call["start"] is None or call["end"] is None:
+        return 0
+    own = call["end"] - call["start"]
+    covered_to = call["start"]
+    finished = [c for c in within if c["start"] is not None and c["end"] is not None]
+    for inner in sorted(finished, key=lambda c: c["start"]):
+        start, end = max(inner["start"], covered_to), min(inner["end"], call["end"])
+        if end > start:
+            own -= end - start
+            covered_to = end
+    return max(0, round(own.total_seconds() * 1000))
+
+
 def _has_usage(span: dict) -> bool:
+    """Whether the span has tokens, reported or estimated."""
     return any(span[k] for k in ("input_tokens", "output_tokens", "total_tokens"))
 
 
@@ -404,10 +441,12 @@ def _sole_wrapper(sid: str, spans: dict, parents: dict, calls_under: dict) -> di
     seen: set[str] = set()
     while parent is not None and parent not in seen and calls_under[parent] == 1:
         seen.add(parent)
-        ancestor = spans.get(parent)
-        if ancestor is not None and ancestor["kind"] in _MODEL_CALL_KINDS:
+        kind = spans[parent]["kind"] if parent in spans else None
+        if kind in _MODEL_CALL_KINDS:
             # The nearest model-call ancestor decides; nothing above it is this call's alone.
-            return ancestor
+            return spans[parent]
+        if kind in _NESTED_WORK_KINDS:
+            return None
         parent = parents.get(parent)
     return None
 

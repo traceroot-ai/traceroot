@@ -12,12 +12,17 @@
  * as "hallucination_detector", workspace names, emails), so a single token
  * can't widen it past a 320px screen; the setting inherits into body rows.
  *
- * Dark mode: the card asks to stay light (color-scheme "light only"), which Apple
- * Mail honors. Gmail and the Outlook apps darken it anyway. They recolor the
- * card and the button but never an image, so TraceRoot's logos carry their own
- * white plate (invisible on the white card; see EMAIL_STOCK_LOGOS) and the button has a border in its
- * own color, which those clients lighten into an outline on the dark card.
+ * Allow the mail client to adapt the card just like the welcome email. Forcing
+ * light mode leaves a white card in dark Gmail while the quoted copy is dark.
+ * The header image carries its own background. The button uses live colors.
  */
+
+import {
+  EMAIL_BUTTON,
+  EMAIL_HEADER_HEAD,
+  renderEmailHeaderRow,
+  type EmailHeader,
+} from "./email-header.ts";
 
 const REPO_FILES = "https://raw.githubusercontent.com/traceroot-ai/traceroot";
 const IMAGES_ON_MAIN = `${REPO_FILES}/main/frontend/ui/public/images`;
@@ -26,7 +31,7 @@ const IMAGES_ON_MAIN = `${REPO_FILES}/main/frontend/ui/public/images`;
 export type EmailLogo = { url: string; pixels?: { width: number; height: number } };
 
 /**
- * TraceRoot's own email logos, each on a white rounded plate so it stays visible
+ * traceroot's own email logos, each on a white rounded plate so it stays visible
  * when a mail client darkens the email (mail clients drop SVG, and never recolor an
  * image). The URLs are pinned to the commits that added the files under
  * frontend/ui/public/images, so they load before those commits reach main and never
@@ -114,7 +119,8 @@ export function escapeHtml(str: string): string {
  *
  * Callers must pass pre-escaped HTML.
  *
- * @param params.title Card headline, rendered under the wordmark.
+ * @param params.header The two lines of the email's header (email-header.ts).
+ * @param params.title Card headline, rendered under the header.
  * @param params.bodyHtml One or more complete `<tr>` sections placed between
  *   the title and the button.
  * @param params.buttonLabel CTA button text.
@@ -123,13 +129,14 @@ export function escapeHtml(str: string): string {
  *   recipient got this email.
  */
 export function renderEmailCard(params: {
+  header: EmailHeader;
   title: string;
   bodyHtml: string;
   buttonLabel: string;
   buttonUrl: string;
   footerText: string;
 }): string {
-  const { title, bodyHtml, buttonLabel, buttonUrl, footerText } = params;
+  const { header, title, bodyHtml, buttonLabel, buttonUrl, footerText } = params;
   const c = EMAIL_COLORS;
   return `
 <!DOCTYPE html>
@@ -137,20 +144,14 @@ export function renderEmailCard(params: {
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="color-scheme" content="light only">
-    <meta name="supported-color-schemes" content="light only">
     <!--[if mso]>
     <style>h1, p, td, a { word-break: break-all; }</style>
     <![endif]-->
+    ${EMAIL_HEADER_HEAD}
   </head>
   <body style="font-family: ${EMAIL_FONT_STACK}; line-height: 1.6; color: ${c.ink}; margin: 0; padding: 32px 16px; background-color: ${c.surface};">
-    <table cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background: ${c.white}; border: 1px solid ${c.border}; border-top: 3px solid ${c.accent}; border-radius: 8px; border-collapse: separate; word-break: break-word; overflow-wrap: anywhere;">
-      <!-- Logo section -->
-      <tr>
-        <td style="padding: 26px 32px 0 32px;">
-          ${emailLogoImg(36)}
-        </td>
-      </tr>
+    <table cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width: 560px; margin: 0 auto; background: ${c.white}; border: 1px solid ${c.border}; border-radius: 8px; border-collapse: separate; overflow: hidden; word-break: break-word; overflow-wrap: anywhere;">
+${renderEmailHeaderRow(header)}
 
       <!-- Title -->
       <tr>
@@ -166,8 +167,8 @@ ${bodyHtml}
         <td style="padding: 0 40px 36px 40px;">
           <table cellpadding="0" cellspacing="0" border="0">
             <tr>
-              <td bgcolor="${c.ink}" style="background-color: ${c.ink}; border: 1px solid ${c.ink}; border-radius: 6px;">
-                <a href="${buttonUrl}" style="display: inline-block; padding: 11px 20px; color: ${c.white}; text-decoration: none; font-weight: 500; font-size: 14px; border-radius: 6px;">
+              <td bgcolor="${EMAIL_BUTTON.background}" style="background-color: ${EMAIL_BUTTON.background}; border: 1px solid ${EMAIL_BUTTON.background}; border-radius: 6px;">
+                <a href="${buttonUrl}" style="display: inline-block; padding: 11px 20px; color: ${EMAIL_BUTTON.label}; text-decoration: none; font-weight: 500; font-size: 14px; border-radius: 6px;">
                   ${buttonLabel}
                 </a>
               </td>
