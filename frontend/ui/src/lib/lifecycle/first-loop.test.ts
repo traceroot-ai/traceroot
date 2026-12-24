@@ -2,8 +2,7 @@ import { expect, it, vi, beforeEach } from "vitest";
 import { firstLoopTarget } from "./first-loop";
 vi.mock("@/lib/demo-workspace", () => ({ userMembershipWhere: () => ({ userId: "u" }) }));
 const db = vi.hoisted(() => ({
-  project: { findMany: vi.fn() },
-  loopRun: { findFirst: vi.fn() },
+  project: { findMany: vi.fn(), findFirst: vi.fn() },
   aISession: { findFirst: vi.fn() },
 }));
 vi.mock("@traceroot/core", async (original) => ({
@@ -44,7 +43,7 @@ it("chooses one actionable destination", async () => {
   expect(await target()).toBeUndefined();
 });
 it("blocks any run or exhausted allowance", async () => {
-  db.loopRun.findFirst.mockResolvedValueOnce({ id: "r" });
+  db.project.findFirst.mockResolvedValueOnce({ id: "p" });
   expect(await target()).toBeUndefined();
   vi.mocked(countProjectLoopRunsSince).mockResolvedValueOnce(24);
   expect(await target()).toBeUndefined();
@@ -57,7 +56,10 @@ it("counts every trigger and retained session without a metering or live-run fil
   db.aISession.findFirst.mockResolvedValueOnce({ id: "unmetered" });
   expect(await target()).toBeUndefined();
   const projectId = { in: ["p", "other"] };
-  expect(db.loopRun.findFirst).toHaveBeenCalledWith({ where: { projectId }, select: { id: true } });
+  expect(db.project.findFirst).toHaveBeenCalledWith({
+    where: { id: projectId, OR: [{ hasDeletedLoopRuns: true }, { loopRuns: { some: {} } }] },
+    select: { id: true },
+  });
   expect(db.aISession.findFirst).toHaveBeenCalledWith({
     where: { projectId, messages: { some: { kind: "loop" } } },
     select: { id: true },

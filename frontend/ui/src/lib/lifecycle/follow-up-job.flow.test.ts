@@ -23,6 +23,7 @@ const db = vi.hoisted(() => ({
     id: string;
     workspaceId: string;
     firstTraceReceiveTime: Date | null;
+    hasDeletedLoopRuns?: boolean;
     createTime: Date;
     deleteTime?: Date | null;
     loops?: { status: string; id: string }[];
@@ -37,16 +38,6 @@ vi.mock("@traceroot/core", async (importOriginal) => ({
   // The email layout constants are the real ones; only the database is stood in.
   ...(await importOriginal<typeof import("@traceroot/core")>()),
   prisma: {
-    loopRun: {
-      findFirst: async ({
-        where,
-      }: {
-        where: { projectId: { in: string[] }; trigger?: { not: string } };
-      }) =>
-        db.runs.find(
-          (r) => inList(r.projectId, where.projectId) && r.trigger !== where.trigger?.not,
-        ) ?? null,
-    },
     aISession: {
       findFirst: async ({
         where,
@@ -73,6 +64,8 @@ vi.mock("@traceroot/core", async (importOriginal) => ({
         db.onboarding.find((r) => r.userId === where.userId) ?? null,
     },
     emailSend: {
+      create: mail.claim,
+      deleteMany: mail.release,
       findMany: async ({ where }: { where: { userId: string } }) =>
         db.sends.filter((s) => s.userId === where.userId),
     },
@@ -120,8 +113,21 @@ vi.mock("@traceroot/core", async (importOriginal) => ({
       findFirst: async ({
         where,
       }: {
-        where: { workspaceId?: string; workspace?: { members: { some: { userId: string } } } };
+        where: {
+          id?: { in: string[] };
+          workspaceId?: string;
+          workspace?: { members: { some: { userId: string } } };
+        };
       }) => {
+        if (where.id) {
+          return (
+            db.projects.find(
+              (p) =>
+                inList(p.id, where.id) &&
+                (p.hasDeletedLoopRuns || db.runs.some((run) => run.projectId === p.id)),
+            ) ?? null
+          );
+        }
         const userId = where.workspace?.members.some.userId;
         const allowed = userId
           ? db.members
@@ -169,7 +175,12 @@ vi.mock("@traceroot/core", async (importOriginal) => ({
   },
 }));
 
-const mail = vi.hoisted(() => ({ sendOnce: vi.fn(), configured: true }));
+const mail = vi.hoisted(() => ({
+  sendOnce: vi.fn(),
+  claim: vi.fn(),
+  release: vi.fn(),
+  configured: true,
+}));
 vi.mock("@traceroot/core/email", () => ({
   isProductMailConfigured: () => mail.configured,
   PRODUCT_FOOTER_SLOT: "<!--traceroot:postal-address-->",
@@ -601,7 +612,7 @@ it.each([true, false])(
       createTime: NOW,
       firstTraceReceiveTime: null,
     });
-    // Deletion leaves no Loop or run. Only the session message survives.
+    // Older deletions left only the session message.
     const retained = { projectId: "other", kind: "loop", metered };
     db.sessions.push(retained);
     await runFollowUps(options);
@@ -675,3 +686,88 @@ it.each([
     expect(await build()).toBeNull();
   },
 );
+
+it("checks deleted runs in any accessible project again before transport", async () => {
+  person("loop", 6, { trace: 3 });
+  const other = {
+    id: "other",
+    workspaceId: "ws_loop",
+    firstTraceReceiveTime: null,
+    createTime: NOW,
+    hasDeletedLoopRuns: true,
+  };
+  db.projects.push(other);
+  const options = { now: NOW, environment: loopEnvironment };
+  const initial = await runFollowUps(options);
+  expect(initial.notDue).toEqual({ nothing_due: 1 });
+  expect(initial.lookupFailed).toBe(0);
+  expect(mail.sendOnce).not.toHaveBeenCalled();
+  other.hasDeletedLoopRuns = false;
+  db.projects.find((p) => p.id === "p_demo")!.hasDeletedLoopRuns = true;
+  await runFollowUps(options);
+  const build = mail.sendOnce.mock.calls[0][2];
+  expect(await build()).toMatchObject({ idempotencyKey: "first_loop/loop" });
+  other.hasDeletedLoopRuns = true;
+  expect(await build()).toBeNull();
+});
+
+it("counts lookup errors separately and continues with the next person", async () => {
+  person("blocked", 6, { trace: 3 });
+  person("next", 6, { trace: 3 });
+  const { prisma } = await import("@traceroot/core");
+  const lookup = vi.spyOn(prisma.project, "findFirst").mockRejectedValueOnce(
+    Object.assign(new Error("connection failed: postgres://user:private@host/db\nstack"), {
+      code: "P1001",
+    }),
+  );
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const run = await runFollowUps({ now: NOW, environment: loopEnvironment });
+    expect(run).toMatchObject({ considered: 2, lookupFailed: 1, failed: 0, sent: 1 });
+    expect(run.notDue).toEqual({});
+    expect(run.due).toEqual({ first_loop: 1 });
+    expect(mail.sendOnce.mock.calls[0][1].userId).toBe("next");
+    expect(warn).toHaveBeenCalledWith("[follow-ups] first_loop lookup failed", {
+      userId: "blocked",
+      error: "P1001",
+    });
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/private|stack|@acme/);
+  } finally {
+    lookup.mockRestore();
+    warn.mockRestore();
+  }
+});
+
+it("releases a claim without logging the raw error when the last check fails", async () => {
+  person("loop", 6, { trace: 3 });
+  const { prisma } = await import("@traceroot/core");
+  const { sendOnce } =
+    await vi.importActual<typeof import("@traceroot/core/email")>("@traceroot/core/email");
+  const lookup = vi.spyOn(prisma.project, "findFirst");
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const fetchImpl = vi.fn<typeof fetch>();
+  mail.sendOnce.mockImplementationOnce(sendOnce);
+  mail.claim.mockImplementationOnce(async () => {
+    lookup.mockRejectedValueOnce(new Error("private query detail"));
+    return { id: "claim" };
+  });
+  mail.release.mockResolvedValueOnce({ count: 1 });
+  try {
+    const run = await runFollowUps({ now: NOW, environment: loopEnvironment, fetchImpl });
+    expect(run).toMatchObject({ lookupFailed: 1, failed: 1, sent: 0, skipped: 0 });
+    expect(mail.release).toHaveBeenCalledWith({ where: { id: "claim", sentAt: null } });
+    expect(warn).toHaveBeenCalledWith("[follow-ups] first_loop lookup failed", {
+      userId: "loop",
+      error: "unknown",
+    });
+    expect(JSON.stringify([warn.mock.calls, error.mock.calls])).not.toContain(
+      "private query detail",
+    );
+    expect(fetchImpl).not.toHaveBeenCalled();
+  } finally {
+    lookup.mockRestore();
+    warn.mockRestore();
+    error.mockRestore();
+  }
+});

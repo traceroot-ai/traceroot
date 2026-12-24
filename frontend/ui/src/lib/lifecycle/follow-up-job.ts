@@ -74,7 +74,9 @@ export interface FollowUpRun {
   considered: number;
   /** Emails due, by email (sent, or in a dry run, would have been). */
   due: Partial<Record<FollowUp, number>>;
-  /** Why the rest got nothing. */
+  /** Failed first Loop eligibility checks, including rechecks under a claim. */
+  lookupFailed: number;
+  /** Why an email was not due. */
   notDue: Partial<Record<NotDueReason, number>>;
   /** Of the due emails, how sending went (not in a dry run). */
   sent: number;
@@ -293,6 +295,7 @@ export async function runFollowUps(
     mode,
     considered: 0,
     due: {},
+    lookupFailed: 0,
     notDue: {},
     sent: 0,
     failed: 0,
@@ -324,17 +327,27 @@ export async function runFollowUps(
       run.notDue[decision.reason] = (run.notDue[decision.reason] ?? 0) + 1;
       continue;
     }
-    const loop =
-      decision.send === "first_loop"
-        ? await firstLoopTarget(person.id, now, env.NEXT_PUBLIC_APP_URL).catch(() => {
-            // A failed Loop lookup must not block other people's existing reminders.
-            console.warn("[follow-ups] first_loop target unavailable");
-            return undefined;
-          })
-        : undefined;
-    if (decision.send === "first_loop" && !loop) {
-      run.notDue.nothing_due = (run.notDue.nothing_due ?? 0) + 1;
-      continue;
+    const lookupFailed = (error: unknown) => {
+      run.lookupFailed += 1;
+      // A Prisma message can include query arguments or connection details.
+      const code = error && typeof error === "object" && "code" in error ? error.code : null;
+      console.warn("[follow-ups] first_loop lookup failed", {
+        userId: person.id,
+        error: typeof code === "string" && /^P\d{4}$/.test(code) ? code : "unknown",
+      });
+    };
+    let loop: FollowUpLinks["loop"];
+    if (decision.send === "first_loop") {
+      try {
+        loop = await firstLoopTarget(person.id, now, env.NEXT_PUBLIC_APP_URL);
+      } catch (error) {
+        lookupFailed(error);
+        continue;
+      }
+      if (!loop) {
+        run.notDue.nothing_due = (run.notDue.nothing_due ?? 0) + 1;
+        continue;
+      }
     }
     run.due[decision.send] = (run.due[decision.send] ?? 0) + 1;
     if (mode === "dry_run") {
@@ -371,7 +384,14 @@ export async function runFollowUps(
     const result = await sendFollowUp(person, decision.send, {
       fetchImpl: options.fetchImpl,
       loop,
-      recheck: loop ? recheck : undefined,
+      recheck: loop
+        ? () =>
+            recheck().catch((error: unknown) => {
+              lookupFailed(error);
+              // sendOnce releases the claim and logs this error on a failed build.
+              throw new Error("first_loop eligibility check failed");
+            })
+        : undefined,
     });
     if (result.status === "sent") run.sent += 1;
     else if (result.status === "failed") run.failed += 1;

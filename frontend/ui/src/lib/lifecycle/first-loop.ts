@@ -36,9 +36,16 @@ export async function firstLoopTarget(
     },
   });
   const projectId = { in: projects.map((p) => p.id) };
-  // Sessions outlive deleted Loops, including unmetered First look runs.
+  // Read live runs and the deletion marker together so a concurrent delete
+  // cannot slip between the two checks. Older deletions may have only a session.
   if (
-    (await prisma.loopRun.findFirst({ where: { projectId }, select: { id: true } })) ||
+    (await prisma.project.findFirst({
+      where: {
+        id: projectId,
+        OR: [{ hasDeletedLoopRuns: true }, { loopRuns: { some: {} } }],
+      },
+      select: { id: true },
+    })) ||
     (await prisma.aISession.findFirst({
       where: { projectId, messages: { some: { kind: "loop" } } },
       select: { id: true },
