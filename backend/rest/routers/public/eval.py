@@ -100,6 +100,15 @@ _SEGMENT_RE = re.compile(r"[A-Za-z0-9_.~-]{1,128}")
 # Dot-segments match the character class above, so they are excluded by name.
 _DOT_SEGMENTS = frozenset({".", ".."})
 
+# Untyped evaluation-run subpaths served by the `evaluation_runs_sub` catch-all.
+# The three typed write routes (`register_run`, `upsert_result`, `complete_run`)
+# validate their bodies explicitly above the catch-all and are deliberately kept
+# out of this subset so the catch-all can never proxy a typed route unvalidated.
+_UNTYPED_EVALUATION_RUN_ROUTES: tuple[tuple[tuple[str, ...], frozenset[str]], ...] = (
+    (("evaluation-runs", "*", "results", "*", "human-score"), frozenset({"POST"})),
+    (("evaluation-runs", "*", "results", "*", "scores"), frozenset({"POST"})),
+)
+
 # The complete set of upstream routes this gateway may reach, as
 # (segment shape, allowed methods). `*` is one opaque id segment. This mirrors
 # `frontend/ui/src/app/api/public/**/route.ts` one-for-one; adding a route there
@@ -113,8 +122,7 @@ _UPSTREAM_ROUTES: tuple[tuple[tuple[str, ...], frozenset[str]], ...] = (
     (("evaluation-runs",), frozenset({"POST"})),
     (("evaluation-runs", "*", "complete"), frozenset({"POST"})),
     (("evaluation-runs", "*", "results"), frozenset({"POST"})),
-    (("evaluation-runs", "*", "results", "*", "human-score"), frozenset({"POST"})),
-    (("evaluation-runs", "*", "results", "*", "scores"), frozenset({"POST"})),
+    *_UNTYPED_EVALUATION_RUN_ROUTES,
 )
 
 # Only what the SDK actually needs crosses the trust boundary. An allowlist (not a
@@ -146,7 +154,11 @@ _MAX_FORWARD_BODY_BYTES = 8 * 1024 * 1024
 _GENERIC_UPSTREAM_ERROR = "Evaluation request failed"
 
 
-def _upstream_path(method: str, *parts: str) -> str:
+def _upstream_path(
+    method: str,
+    *parts: str,
+    routes: tuple[tuple[tuple[str, ...], frozenset[str]], ...] = _UPSTREAM_ROUTES,
+) -> str:
     """Validate caller-supplied path text and return the safe upstream subpath.
 
     Args:
@@ -154,24 +166,32 @@ def _upstream_path(method: str, *parts: str) -> str:
             entry so only the verbs the upstream handler implements forward.
         *parts (str): Path fragments to join, each of which may itself contain
             ``/`` (the ``{subpath:path}`` catch-alls bind a whole tail here).
+        routes: Allowed ``(segment_shape, methods)`` pairs for this handler.
+            Defaults to ``_UPSTREAM_ROUTES``; catch-alls pass a narrower subset
+            so they cannot forward paths owned by explicit typed routes.
 
     Returns:
         str: The validated ``a/b/c`` subpath, safe to concatenate onto the
             control-plane origin.
 
     Raises:
-        HTTPException: 404 if any segment is not a plain opaque token, or if the
-            resulting shape+method is not one of the known upstream routes. A 404
-            (rather than 400) keeps the gateway from confirming which internal
-            paths exist.
+        HTTPException: 404 if any segment is empty or not a plain opaque token,
+            or if the resulting shape+method is not in ``routes``. A 404 (rather
+            than 400) keeps the gateway from confirming which internal paths exist.
     """
-    segments = [s for part in parts for s in part.split("/") if s]
+    # Keep empty segments intact rather than collapsing them: silently dropping
+    # empty segments from trailing or repeated slashes lets a request miss an
+    # explicit typed route (e.g. `POST /evaluation-runs/{run_id}/results/` or
+    # `//complete`) and still match the upstream route through a catch-all,
+    # bypassing Pydantic request validation. An empty segment fails `_SEGMENT_RE`
+    # below and returns 404.
+    segments = [s for part in parts for s in part.split("/")]
     if not segments:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
     for segment in segments:
         if segment in _DOT_SEGMENTS or not _SEGMENT_RE.fullmatch(segment):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
-    for shape, methods in _UPSTREAM_ROUTES:
+    for shape, methods in routes:
         if len(shape) != len(segments) or method.upper() not in methods:
             continue
         if all(e == "*" or e == a for e, a in zip(shape, segments)):
@@ -657,4 +677,12 @@ async def complete_run(
     exempt_when=is_request_rate_limit_exempt,
 )
 async def evaluation_runs_sub(subpath: str, request: Request, auth: KeyStampedAuth) -> Response:
-    return await _forward(request, _upstream_path(request.method, "evaluation-runs", subpath))
+    return await _forward(
+        request,
+        _upstream_path(
+            request.method,
+            "evaluation-runs",
+            subpath,
+            routes=_UNTYPED_EVALUATION_RUN_ROUTES,
+        ),
+    )
