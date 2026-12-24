@@ -232,8 +232,8 @@ class DetectorReaderService:
             start_after (datetime | None): Inclusive lower bound on ``timestamp``.
             end_before (datetime | None): Exclusive upper bound on ``timestamp``.
             detector (str | None): Optional selector (id / name / template); resolved
-                server-side to the matching detector names+ids and matched against
-                the stored payload. An unresolved token simply matches nothing.
+                server-side to the matching detector ids and matched against the
+                stored payload. An unresolved token simply matches nothing.
             trace_id (str | None): Optional restriction to a single trace's finding.
 
         Returns:
@@ -258,16 +258,16 @@ class DetectorReaderService:
             outer_conditions.append("timestamp < {end_before:DateTime64(3)}")
             params["end_before"] = to_utc_naive(end_before)
         if detector is not None:
-            # Backend-owned resolution: match a finding whose payload contains any
-            # of the resolved tokens by detectorName OR detectorId. The raw token is
-            # always included, so `detector=<id>` matches a payload detectorId even
-            # when Postgres resolves nothing; an unresolved token matches nothing
-            # (empty list, not an error).
-            params["detector_names"] = self._resolve_detector_names(project_id, detector)
+            # Match a payload entry by the name exactly as typed, or by any resolved
+            # id. Resolved names are not matched: a name can be reused after a
+            # rename, so it may belong to another detector's findings. An unresolved
+            # token matches nothing (empty list, not an error).
+            params["detector_name"] = detector
+            params["detector_ids"] = self._resolve_detector_ids(project_id, detector)
             outer_conditions.append(
                 "arrayExists("
-                "x -> JSONExtractString(x, 'detectorName') IN {detector_names:Array(String)} "
-                "OR JSONExtractString(x, 'detectorId') IN {detector_names:Array(String)}, "
+                "x -> JSONExtractString(x, 'detectorName') = {detector_name:String} "
+                "OR JSONExtractString(x, 'detectorId') IN {detector_ids:Array(String)}, "
                 "JSONExtractArrayRaw(payload))"
             )
 
@@ -355,26 +355,26 @@ class DetectorReaderService:
             logger.warning("run_id lookup failed; run_ids will be empty", exc_info=True)
             return {}
 
-    def _resolve_detector_names(self, project_id: str, token: str) -> list[str]:
-        """Resolve a `--detector` token to the set of matching detector names and ids.
+    def _resolve_detector_ids(self, project_id: str, token: str) -> list[str]:
+        """Resolve a `--detector` token to the set of matching detector ids.
 
-        Always includes the raw token (so a name typed directly still matches the
-        payload), plus the name and id of any project detector whose id, name, or
-        template equals the token. A payload keeps the name the detector had when it
-        ran, so the id is what matches findings from before a rename. A Postgres
-        failure degrades to just the raw token.
+        Always includes the raw token (so an id typed directly still matches the
+        payload), plus the id of any project detector whose id, name, or template
+        equals the token. A payload keeps the name the detector had when it ran, so
+        the id is what matches findings from before a rename. A Postgres failure
+        degrades to just the raw token.
         """
-        names = {token}
+        ids = {token}
         try:
             rows = self._pg_rows(
-                "SELECT name, id FROM detectors "
+                "SELECT id FROM detectors "
                 "WHERE project_id = %s AND (id = %s OR name = %s OR template = %s)",
                 (project_id, token, token, token),
             )
-            names.update(value for row in rows for value in row if value is not None)
+            ids.update(row[0] for row in rows)
         except Exception:
             logger.warning("detector resolution failed; using raw token", exc_info=True)
-        return list(names)
+        return list(ids)
 
     # ------------------------------------------------------------------ #
     # detail
