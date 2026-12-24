@@ -716,7 +716,7 @@ it("counts lookup errors separately and continues with the next person", async (
   person("next", 6, { trace: 3 });
   const { prisma } = await import("@traceroot/core");
   const lookup = vi.spyOn(prisma.project, "findFirst").mockRejectedValueOnce(
-    Object.assign(new Error("connection failed: postgres://user:private@host/db\nstack"), {
+    Object.assign(new Error("private query for blocked@acme.test\nstack trace"), {
       code: "P1001",
     }),
   );
