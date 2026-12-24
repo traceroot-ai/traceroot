@@ -1,7 +1,7 @@
 ---
-title: Evaluations in CI
+title: Gate Pull Requests on AI Agent Evaluations in CI
 sidebarTitle: In CI
-description: Run an evaluation as a required check on every pull request, against a reviewed baseline
+description: "Make an evaluation a required GitHub Actions check: every check has to pass on each pull request, against a baseline run your team reviewed and committed."
 ---
 
 `traceroot evals run --gate` turns an evaluation into a check a pull request has to pass. It runs your real task and scorers on the CI runner, and accepts the run only when every check passes, with the same checks and scorer policy as a baseline run your team reviewed and committed. Anything it can't judge is refused, never passed.
@@ -25,6 +25,8 @@ The gate holds every metric in the file to its scorer's pass mark, so write the 
 - A scorer that returns several metrics can give true/false values under any names. Name a number after its scorer: under another name, the run may record no pass or fail for it, and the gate refuses it with that fix.
 - Every case gives every metric. A metric that only some cases give is refused in the baseline.
 - In TypeScript, give the cases as a `Dataset`, as below. The gate refuses cases given as a plain list, since the dataset revision their run records only counts them.
+- Pass `dataset.snapshot()` as the dataset if your application can change an object it shares with a case's metadata. The revision is of the cases as they are when the run starts, and a snapshot copies them, so a change made during the run can't alter a check unseen.
+- Give an LLM judge's `model` as text. In Python, the run file can't show a change in a model given as a function or a client object, so the gate can't see it either.
 
 <Tabs>
   <Tab title="Python">
@@ -190,8 +192,9 @@ name: Evaluation gate
 # replaces the baseline pair. Turn on "Require branches to be up to date before merging", or use a
 # merge queue. The `edited` type reruns the check when a pull request's base branch changes.
 #
-# Never put an `if:` on the gate job: GitHub reports a skipped job as Success, so the required check
-# would pass with no gate run.
+# Never put an `if:` on the gate job. A skipped matrix job never reports its required checks, so
+# nothing can merge. Without the matrix, GitHub reports the skipped job as Success, and the required
+# check passes with no gate run.
 #
 # It needs no secret. Review doesn't protect a key you add: the job runs the pull request's code
 # before anyone reviews it, so anyone who can push a branch can read the key. Use a key made for
@@ -382,7 +385,7 @@ jobs:
 
 The job fails on any exit but `0`; [Exit codes](/evals/cli#exit-codes) lists what each one means. A pull request whose baseline pair differs from the base commit's, including the first one that adds a baseline, is gated against its own pair, and its review approves that pair. One that deletes the pair fails with exit `4`. The workflow never writes a baseline: replacing one is always a reviewed commit, as in [Change the baseline](#change-the-baseline).
 
-Don't add a `paths` filter: a required check that a filter skips never reports, and the pull request can't merge. Don't put an `if:` on the gate job either: GitHub reports a skipped job as Success, so the required check would pass with no gate run.
+Don't add a `paths` filter: a required check that a filter skips never reports, and the pull request can't merge. Don't put an `if:` on the gate job either. As a matrix job, it would never report its required checks when skipped, so nothing could merge. Without the matrix, GitHub reports a skipped job as Success, and the required check would pass with no gate run.
 
 Then make both checks, `Evaluation gate (python)` and `Evaluation gate (typescript)`, required on the default branch, as the next section describes.
 
@@ -411,7 +414,7 @@ Required review doesn't protect those keys. On `pull_request` the job runs befor
 - Use keys made for this job, so that a leaked one can do little: a model key with a low spending limit, and a traceroot key from a project that holds only CI evaluations, since a [project API key](/api-reference/authentication#project-api-key) can read its project's traces.
 - When that isn't enough, make the job wait for an approval. Create a GitHub [environment](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) with **Required reviewers**, and name it in the `gate` job, as in `environment: evaluation-gate`. Store the keys as its environment secrets, and not as repository secrets too, which any workflow in a pushed branch can read. GitHub then holds the job and its keys until a reviewer approves the run, so the reviewer has to read the code before approving. Turn on **Prevent self-review**, and turn off **Allow administrators to bypass configured protection rules**. In a private repository, required reviewers need GitHub Enterprise.
 
-With required reviewers, every run waits for its own approval: one for each push to the pull request, and one for each merge group in a [merge queue](#merge-queues). Until then the required checks block the merge, and a merge queue removes a pull request whose checks haven't passed within its **Status check timeout**.
+With required reviewers, every run waits for its own approval: one for each push to the pull request, one for each edit of its title, description or base branch, and one for each merge group in a [merge queue](#merge-queues). Until then the required checks block the merge, and a merge queue removes a pull request whose checks haven't passed within its **Status check timeout**.
 
 By default, a pull request from a fork gets no secrets, so its run fails and so does the check, which is the intended result: a missing key is never a skipped, green check. Never run the gate under `pull_request_target`, which runs the pull request's code with the repository's secrets.
 
