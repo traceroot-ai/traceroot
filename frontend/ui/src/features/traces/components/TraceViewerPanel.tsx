@@ -17,6 +17,7 @@ import { cn, buildUrlWithFilters, parseAsUTC } from "@/lib/utils";
 import { DOMAIN_ICONS } from "@/components/icons/domain-icons";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { LoadingState } from "@/components/ui/loading-state";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@/components/ui/resizable";
 import { getTrace } from "@/lib/api";
@@ -425,115 +426,166 @@ export function TraceViewerPanel({
     >
       <div className="flex h-full flex-col bg-background">
         {/* ── MAIN HEADER ── */}
-        <div className="flex h-11 items-center justify-between border-b border-border px-4">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <DOMAIN_ICONS.trace className="h-4 w-4 shrink-0 text-muted-foreground" />
-            <span className="shrink-0 text-[13px] font-medium">
-              {headerIdentity?.label ?? "Trace"}
-            </span>
-            <span className="truncate text-xs text-muted-foreground">
-              {headerIdentity?.value ?? traceId}
-            </span>
-            {/* Copy affordance for the header id. Only offered when an identity is
+        <TooltipProvider delayDuration={150}>
+          <div className="flex h-11 items-center justify-between border-b border-border px-4">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <DOMAIN_ICONS.trace className="h-4 w-4 shrink-0 text-muted-foreground" />
+              <span className="shrink-0 text-[13px] font-medium">
+                {headerIdentity?.label ?? "Trace"}
+              </span>
+              <span className="truncate text-xs text-muted-foreground">
+                {headerIdentity?.value ?? traceId}
+              </span>
+              {/* Copy affordance for the header id. Only offered when an identity is
                 supplied; the standard trace header is unchanged. */}
-            {headerIdentity && (
-              <CopyButton
-                value={headerIdentity.value}
-                className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
-                title={`Copy ${headerIdentity.label.toLowerCase()} id`}
-              />
-            )}
-          </div>
-          <div className="flex items-center gap-1">
-            {headerStatus}
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => onNavigate("up")}
-              disabled={!canNavigateUp}
-              className="h-7 w-7 p-0"
-              title="Previous trace"
-            >
-              <ArrowUp className="h-4 w-4" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => onNavigate("down")}
-              disabled={!canNavigateDown}
-              className="h-7 w-7 p-0"
-              title="Next trace"
-            >
-              <ArrowDown className="h-4 w-4" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setIsFullscreen((v) => !v)}
-              className="h-7 w-7 p-0"
-              title={isFullscreen ? "Restore default size" : "Expand to full screen"}
-            >
-              {isFullscreen ? <Shrink className="h-4 w-4" /> : <Expand className="h-4 w-4" />}
-            </Button>
-            {/* Hidden under an override: traceId is the synthetic eval-<resultId>,
+              {headerIdentity && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <CopyButton
+                      value={headerIdentity.value}
+                      className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
+                      aria-label={`Copy ${headerIdentity.label.toLowerCase()} id`}
+                      title={null}
+                    />
+                  </TooltipTrigger>
+                  <TooltipContent>{`Copy ${headerIdentity.label.toLowerCase()} id`}</TooltipContent>
+                </Tooltip>
+              )}
+            </div>
+            <div className="flex items-center gap-1">
+              {headerStatus}
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => onNavigate("up")}
+                    disabled={!canNavigateUp}
+                    className="h-7 w-7 p-0"
+                    aria-label="Previous trace"
+                  >
+                    <ArrowUp className="h-4 w-4" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Previous trace</TooltipContent>
+              </Tooltip>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => onNavigate("down")}
+                    disabled={!canNavigateDown}
+                    className="h-7 w-7 p-0"
+                    aria-label="Next trace"
+                  >
+                    <ArrowDown className="h-4 w-4" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Next trace</TooltipContent>
+              </Tooltip>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setIsFullscreen((v) => !v)}
+                    className="h-7 w-7 p-0"
+                    aria-label={isFullscreen ? "Restore default size" : "Expand to full screen"}
+                  >
+                    {isFullscreen ? <Shrink className="h-4 w-4" /> : <Expand className="h-4 w-4" />}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  {isFullscreen ? "Restore default size" : "Expand to full screen"}
+                </TooltipContent>
+              </Tooltip>
+              {/* Hidden under an override: traceId is the synthetic eval-<resultId>,
                 which nothing downstream can resolve from a URL. */}
-            {!traceOverride && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() =>
-                  window.open(
-                    buildUrlWithFilters(newTabPath ?? `/projects/${projectId}/traces`, {
-                      dateFilter,
-                      customStartDate,
-                      customEndDate,
-                      // A self-trace or agent trace's id matches no list row's
-                      // trace_id, so the receiving page needs the source to
-                      // reopen it as one instead of looking it up as an original.
-                      extraParams: !isCustomerTraffic(source)
-                        ? { ...newTabParams, traceId: traceId, fullscreen: "1", source: source }
-                        : { ...newTabParams, traceId: traceId, fullscreen: "1" },
-                    }),
-                    "_blank",
-                  )
-                }
-                className="h-7 w-7 p-0"
-                title="Open in new tab"
-              >
-                <SquareArrowOutUpRight className="h-4 w-4" />
-              </Button>
-            )}
-            <div className="w-2" />
-            {/* AI Assistant sits immediately left of Close, separated by a gap
+              {!traceOverride && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        window.open(
+                          buildUrlWithFilters(newTabPath ?? `/projects/${projectId}/traces`, {
+                            dateFilter,
+                            customStartDate,
+                            customEndDate,
+                            // A self-trace or agent trace's id matches no list row's
+                            // trace_id, so the receiving page needs the source to
+                            // reopen it as one instead of looking it up as an original.
+                            extraParams: !isCustomerTraffic(source)
+                              ? {
+                                  ...newTabParams,
+                                  traceId: traceId,
+                                  fullscreen: "1",
+                                  source: source,
+                                }
+                              : { ...newTabParams, traceId: traceId, fullscreen: "1" },
+                          }),
+                          "_blank",
+                        )
+                      }
+                      className="h-7 w-7 p-0"
+                      aria-label="Open in new tab"
+                    >
+                      <SquareArrowOutUpRight className="h-4 w-4" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>Open in new tab</TooltipContent>
+                </Tooltip>
+              )}
+              <div className="w-2" />
+              {/* AI Assistant sits immediately left of Close, separated by a gap
                 from the navigation/view controls, so the agent button stays the
                 rightmost action regardless of the other header controls. Hidden
                 when embedded — the assistant it toggles is outside this
                 container. */}
-            {!embedded && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  // The customer trace: the assistant's tools read customer
-                  // traffic only.
-                  setAiContext(traceOverride ? null : { traceId });
-                  // Bot button always opens a fresh chat; an active RCA session
-                  // would otherwise hijack the next message into the worker's
-                  // session instead of starting a new one.
-                  setAiInitialSessionId(undefined);
-                  setAiPanelOpen(!aiPanelOpen);
-                }}
-                className="h-7 w-7 p-0"
-                title="AI Assistant"
-              >
-                <DOMAIN_ICONS.assistant className="h-4 w-4" />
-              </Button>
-            )}
-            <Button variant="ghost" size="sm" onClick={onClose} className="h-7 w-7 p-0">
-              <X className="h-4 w-4" />
-            </Button>
+              {!embedded && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        // The customer trace: the assistant's tools read customer
+                        // traffic only.
+                        setAiContext(traceOverride ? null : { traceId });
+                        // Bot button always opens a fresh chat; an active RCA session
+                        // would otherwise hijack the next message into the worker's
+                        // session instead of starting a new one.
+                        setAiInitialSessionId(undefined);
+                        setAiPanelOpen(!aiPanelOpen);
+                      }}
+                      className="h-7 w-7 p-0"
+                      aria-label="AI Assistant"
+                    >
+                      <DOMAIN_ICONS.assistant className="h-4 w-4" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>AI Assistant</TooltipContent>
+                </Tooltip>
+              )}
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={onClose}
+                    className="h-7 w-7 p-0"
+                    aria-label="Close trace"
+                  >
+                    <X className="h-4 w-4" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Close trace</TooltipContent>
+              </Tooltip>
+            </div>
           </div>
-        </div>
+        </TooltipProvider>
 
         {/* ── VIEW TOGGLE SUB-HEADER ── */}
         <div className="flex h-11 items-center border-b border-border">

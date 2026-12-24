@@ -86,7 +86,7 @@ it("renders an agent trace with the plain trace header — no badge, no finding 
 it("embedded: never claims the AI slot, never mounts a nested assistant, hides the AI button", async () => {
   cleanup();
   layoutMocks.registerAiHost.mockClear();
-  const { findAllByText, queryByTestId, queryByTitle } = render(
+  const { findAllByText, queryByTestId, queryByRole } = render(
     <TraceViewerPanel
       projectId="p1"
       traceId={"f".repeat(32)}
@@ -101,5 +101,5 @@ it("embedded: never claims the AI slot, never mounts a nested assistant, hides t
   await findAllByText("Trace");
   expect(layoutMocks.registerAiHost).not.toHaveBeenCalled();
   expect(queryByTestId("ai-panel")).toBeNull();
-  expect(queryByTitle("AI Assistant")).toBeNull();
+  expect(queryByRole("button", { name: "AI Assistant" })).toBeNull();
 });
