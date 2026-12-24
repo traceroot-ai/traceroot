@@ -71,7 +71,7 @@ Run one prompt in Codex and confirm the trace arrives:
 | Tool | Each tool call, such as `exec_command` | Tool name, input, output, status and exit code; screenshots and prompt images when `capture_images` is on |
 | Tool (sub-agent) | Each `spawn_agent` call | The sub-agent's turn as child spans |
 
-Prompts, tool inputs and tool outputs are sent as they are, including commands and file contents. Nothing is redacted. Self-hosted instances store images as attachments when `ATTACHMENT_ENABLED=true`. See [Data Capture and Privacy](/tracing/data-capture#what-is-captured-by-default).
+The exporter sends prompts, tool inputs and tool outputs as captured, including commands and file contents. The trace worker masks recognized credentials in selected fields after upload. Self-hosted deployments need a worker release newer than v1.3.17 that includes ingest redaction. Self-hosted instances store images as attachments when `ATTACHMENT_ENABLED=true`. See [Credential redaction at ingest](/tracing/data-capture#credential-redaction-at-ingest).
 
 Every span also records its start and end time, so the latency of each step shows in the trace.
 

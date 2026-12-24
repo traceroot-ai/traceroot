@@ -159,6 +159,7 @@ describe("listLoops", () => {
       orderBy: [{ createTime: "asc" }, { id: "asc" }],
       skip: 2,
       take: 2,
+      include: { detector: { select: { enableRca: true } } },
     });
   });
 
@@ -188,6 +189,7 @@ describe("listLoops", () => {
       createdBy: "u1",
       createTime: at,
       updateTime: at,
+      detector: { enableRca: id === "l1" },
     });
     const run = { id: "r7", loopId: "l1", seq: 7, status: "succeeded", createTime: at };
     const findFirst = vi.fn(async (args: { where: { loopId: string } }) =>
@@ -207,9 +209,9 @@ describe("listLoops", () => {
       [{ where: { loopId: "l1" }, orderBy: { seq: "desc" } }],
       [{ where: { loopId: "l2" }, orderBy: { seq: "desc" } }],
     ]);
-    expect(listed.data.map((l) => [l.id, l.lastRun?.seq ?? null])).toEqual([
-      ["l1", 7],
-      ["l2", null],
+    expect(listed.data.map((l) => [l.id, l.lastRun?.seq ?? null, l.enableRca])).toEqual([
+      ["l1", 7, true],
+      ["l2", null, false],
     ]);
   });
 });
