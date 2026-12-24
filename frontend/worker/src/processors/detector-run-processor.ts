@@ -6,8 +6,12 @@ import {
   EVALUATOR_DELAY,
   createRedisConnection,
 } from "../queues/detector-run-queue.js";
-import { runDetectionForTrace, SAFETY_TRUNCATE_CHARS } from "../detection/sandbox-eval.js";
-import { buildJudgeInput, type JudgeInput } from "../detection/judge-input.js";
+import { runDetectionForTrace } from "../detection/sandbox-eval.js";
+import {
+  createJudgeTrace,
+  isDetectorTranscriptEnabled,
+  type JudgeTrace,
+} from "../detection/judge-trace.js";
 import { writeDetectorRun, writeDetectorFinding } from "../detection/clickhouse-writer.js";
 import { hash32, hashToUuid } from "../detection/ids.js";
 import { downloadSpansJsonl } from "../detection/spans-download.js";
@@ -165,13 +169,12 @@ async function runSingleDetector(params: {
     detectionSource: "system" | "byok" | null;
     template: string | null;
   };
-  traceId: string;
+  trace: JudgeTrace;
   projectId: string;
-  spansJsonl: string;
-  getJudgeInput: () => JudgeInput;
   workspaceId: string;
 }): Promise<SingleDetectorOutcome> {
-  const { detector, traceId, projectId, spansJsonl, getJudgeInput, workspaceId } = params;
+  const { detector, trace, projectId, workspaceId } = params;
+  const { traceId } = trace;
   const runId = deterministicRunId(projectId, traceId, detector.id);
 
   // The eval runs inside the self-trace: the detector-run root span is live
@@ -195,9 +198,7 @@ async function runSingleDetector(params: {
     },
     () =>
       runDetectionForTrace({
-        traceId,
-        spansJsonl,
-        getJudgeInput,
+        trace,
         detector: {
           id: detector.id,
           name: detector.name,
@@ -373,10 +374,10 @@ async function evaluateTrace(
     return;
   }
 
-  // Built on first use and shared by this trace's detectors.
-  let judgeInput: JudgeInput | undefined;
-  const getJudgeInput = () =>
-    (judgeInput ??= buildJudgeInput(traceId, spansJsonl, { budgetChars: SAFETY_TRUNCATE_CHARS }));
+  // Shared by this trace's detectors. The switch is read here only.
+  const trace = createJudgeTrace(traceId, spansJsonl, {
+    transcript: isDetectorTranscriptEnabled(),
+  });
 
   // Run all detectors in parallel; collect triggered results
   const settled = await Promise.allSettled(
@@ -394,10 +395,8 @@ async function evaluateTrace(
           detectionSource: detector.detectionSource as "system" | "byok" | null,
           template: detector.template,
         },
-        traceId,
+        trace,
         projectId,
-        spansJsonl,
-        getJudgeInput,
         workspaceId,
       });
     }),

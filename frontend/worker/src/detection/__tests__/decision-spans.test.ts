@@ -41,6 +41,7 @@ vi.mock("../typesafe-client.js", async (importOriginal) => ({
 
 import { runJevDetection } from "../jev-eval.js";
 import { runOpenAIDecisionDetection } from "../openai-decision-eval.js";
+import { createJudgeTrace } from "../judge-trace.js";
 import { withSelfTrace } from "../self-trace-emitter.js";
 
 const META = {
@@ -98,7 +99,7 @@ describe("Jev span", () => {
 
     const run = await withSelfTrace(META, () =>
       runJevDetection({
-        spansJsonl: SPANS,
+        trace: createJudgeTrace("t-1", SPANS),
         detector: {
           id: "det-1",
           name: "Failure",
@@ -134,7 +135,7 @@ describe("Jev span", () => {
 describe("OpenAI Decisions span", () => {
   const runOpenAI = () =>
     runOpenAIDecisionDetection({
-      spansJsonl: SPANS,
+      trace: createJudgeTrace("t-1", SPANS),
       detector: {
         id: "det-1",
         name: "Failure",
@@ -229,9 +230,11 @@ describe("OpenAI Decisions span", () => {
 
     await withSelfTrace(META, () =>
       runOpenAIDecisionDetection({
-        spansJsonl:
+        trace: createJudgeTrace(
+          "t-1",
           '{"trace_id":"t-1","span_id":"s1","name":"tool.fetch",' +
-          '"input":"{\\"apiKey\\":\\"sk-live-123\\",\\"city\\":\\"Paris\\"}"}',
+            '"input":"{\\"apiKey\\":\\"sk-live-123\\",\\"city\\":\\"Paris\\"}"}',
+        ),
         detector: {
           id: "det-1",
           name: "Failure",
@@ -282,7 +285,7 @@ describe("OpenAI Decisions span", () => {
 
     await withSelfTrace(META, () =>
       runOpenAIDecisionDetection({
-        spansJsonl,
+        trace: createJudgeTrace("t-1", spansJsonl),
         detector: {
           id: "det-1",
           name: "Failure",
@@ -332,7 +335,7 @@ describe("OpenAI Decisions span", () => {
 
     await withSelfTrace(META, () =>
       runOpenAIDecisionDetection({
-        spansJsonl,
+        trace: createJudgeTrace("t-1", spansJsonl),
         detector: {
           id: "det-1",
           name: "Failure",

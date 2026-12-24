@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { Job } from "bullmq";
 import type { DetectorRunJob } from "../../queues/detector-run-queue.js";
 
@@ -44,6 +44,7 @@ vi.mock("@traceroot/core", () => ({
   prisma: mockPrisma,
   PlanType: { FREE: "free", PRO: "pro" },
   calculateCost: mockCalculateCost,
+  isTruthyEnvValue: (value: string | undefined) => value === "true",
   priceReportedCall: async (
     modelId: string,
     call: {
@@ -93,6 +94,7 @@ const mockFetch = vi.fn();
 vi.stubGlobal("fetch", mockFetch);
 
 import { DelayedError, UnrecoverableError } from "bullmq";
+import type { JudgeTrace } from "../../detection/judge-trace.js";
 import { handleDetectorRunJob, processTrace } from "../detector-run-processor.js";
 
 const BASE_JOB: DetectorRunJob = { traceId: "t1", detectorIds: ["d1"], projectId: "p1" };
@@ -1240,5 +1242,82 @@ describe("processTrace — notifications", () => {
     expect(mockWriteFinding).toHaveBeenCalled();
     expect(mockScheduleFindingDigest).not.toHaveBeenCalled();
     vi.unstubAllEnvs();
+  });
+});
+
+describe("processTrace — shared judge trace", () => {
+  const detector = (id: string) => ({
+    id,
+    name: id,
+    prompt: "p",
+    outputSchema: [],
+    detectionModel: null,
+    detectionProvider: null,
+    detectionSource: "system",
+    enableRca: false,
+  });
+  const CHAT = JSON.stringify({
+    trace_id: "t1",
+    span_id: "s1",
+    name: "chat",
+    span_kind: "LLM",
+    input: JSON.stringify([{ role: "user", content: "hi" }]),
+    output: JSON.stringify({ role: "assistant", content: "hello" }),
+  });
+  /** What each detector's eval was given. */
+  let traces: JudgeTrace[];
+
+  beforeEach(() => {
+    mockPrisma.detector.findMany.mockResolvedValue([detector("d1"), detector("d2")]);
+    traces = [];
+    mockRunDetection.mockImplementation(async ({ trace }: { trace: JudgeTrace }) => {
+      traces.push(trace);
+      return {
+        identified: false,
+        summary: "clean",
+        data: {},
+        inferenceCost: 0,
+        inferenceInputTokens: 0,
+        inferenceOutputTokens: 0,
+        inferenceSource: "system",
+        inferenceModel: null,
+        inferenceProvider: null,
+      };
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    ["the spans when the switch is unset", undefined, "spans"],
+    ["the spans when the switch is off", "false", "spans"],
+    ["the transcript when the switch is on", "true", "transcript"],
+  ])("gives every detector one trace that shows %s", async (_, value, mode) => {
+    vi.stubEnv("DETECTOR_TRANSCRIPT_INPUT_ENABLED", value);
+    mockFetches(60_000, CHAT);
+
+    await processTrace("t1", "p1", ["d1", "d2"]);
+
+    expect(traces).toHaveLength(2);
+    expect(traces[1]).toBe(traces[0]);
+    expect(traces[0].traceId).toBe("t1");
+    expect(traces[0].judgeInput().stats.input_mode).toBe(mode);
+    expect(traces[0].decisionState().stats.transcript_input).toBe(mode === "transcript" ? 1 : 0);
+  });
+
+  it("runs every detector on the spans when the trace has no messages", async () => {
+    vi.stubEnv("DETECTOR_TRANSCRIPT_INPUT_ENABLED", "true");
+    mockFetches(60_000, '{"span_id":"s1","name":"job"}');
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    await processTrace("t1", "p1", ["d1", "d2"]);
+
+    expect(traces.map((trace) => trace.judgeInput().stats.input_mode)).toEqual(["spans", "spans"]);
+    const fallbacks = log.mock.calls.filter(([line]) => String(line).includes("no_messages"));
+    log.mockRestore();
+    expect(fallbacks).toHaveLength(1);
+    expect(mockWriteRun).toHaveBeenCalledTimes(2);
   });
 });

@@ -22,7 +22,7 @@ import {
 } from "@traceroot/core/llm-providers";
 import { fencedTextNotice, fenceUntrustedText } from "./untrusted-text.js";
 import { buildSubmitResultTool, type SubmitResultInput } from "./submit-result-tool.js";
-import { buildJudgeInput, JUDGE_INPUT_FORMAT_NOTE, type JudgeInput } from "./judge-input.js";
+import type { JudgeTrace } from "./judge-trace.js";
 import { runJevDetection, JEV_DEFAULT_MODEL_ID } from "./jev-eval.js";
 import { usageFromError } from "./typesafe-client.js";
 import { decisionsCostFromError, runOpenAIDecisionDetection } from "./openai-decision-eval.js";
@@ -72,11 +72,11 @@ export interface EvalResult {
 const MAX_ATTEMPTS = 2;
 /**
  * Hard character cap on per-trace context sent to the judge, kept as a last
- * guard behind buildJudgeInput's own budget of the same size.
+ * guard behind the judge input's own budget (JUDGE_INPUT_BUDGET_CHARS), the same size.
  * ~37k tokens at 4 chars/token: under 20% of a 200k-token window, the smallest
  * among the system models a detector can run on, leaving generous headroom for the system prompt + tool definitions + response budget.
  */
-export const SAFETY_TRUNCATE_CHARS = 150_000;
+const SAFETY_TRUNCATE_CHARS = 150_000;
 /** Fallback per-attempt timeout when DETECTOR_EVAL_TIMEOUT_MS is unset or invalid. */
 export const DEFAULT_DETECTOR_EVAL_TIMEOUT_MS = 60_000;
 /** Node's setTimeout max delay; larger values clamp to 1ms (an instant abort). */
@@ -158,18 +158,15 @@ export async function resolveDetectorApiKey(
 
 /**
  * Run LLM detection for a single trace.
- * spansJsonl is the content of the trace's spans.jsonl file.
  * The LLM must call submit_result; plain-text responses trigger one retry.
  */
 export async function runDetectionForTrace(params: {
-  traceId: string;
-  spansJsonl: string;
-  /** Returns the trace's judge input, shared by its detectors; built here when absent. */
-  getJudgeInput?: () => JudgeInput;
+  /** Shared by the trace's detectors. */
+  trace: JudgeTrace;
   detector: DetectorConfig;
   workspaceId: string;
 }): Promise<EvalResult> {
-  const { traceId, spansJsonl, detector, workspaceId } = params;
+  const { trace, detector, workspaceId } = params;
   // A null source means "never set" — legacy rows, and API clients that
   // omitted the field. Every UI path writes "system" and reads null back as
   // "system", so treat it as system here too. Unpinned detectors screen on the
@@ -200,7 +197,7 @@ export async function runDetectionForTrace(params: {
     if (isDecisionAdapter(providerConfig.adapter)) {
       try {
         return await runJevDetection({
-          spansJsonl,
+          trace,
           detector,
           providerConfig,
           timeoutMs: parseDetectorEvalTimeoutMs(process.env.DETECTOR_EVAL_TIMEOUT_MS),
@@ -239,7 +236,7 @@ export async function runDetectionForTrace(params: {
     if (decisionAlias) {
       try {
         return await runOpenAIDecisionDetection({
-          spansJsonl,
+          trace,
           detector,
           providerConfig,
           timeoutMs: parseDetectorEvalTimeoutMs(process.env.DETECTOR_EVAL_TIMEOUT_MS),
@@ -291,9 +288,7 @@ export async function runDetectionForTrace(params: {
 
   // 4. Build prompt + tool
   const submitTool = buildSubmitResultTool(detector.outputSchema);
-  const judgeInput =
-    params.getJudgeInput?.() ??
-    buildJudgeInput(traceId, spansJsonl, { budgetChars: SAFETY_TRUNCATE_CHARS });
+  const judgeInput = trace.judgeInput();
   const fencedTrace = fenceUntrustedText(judgeInput.text.slice(0, SAFETY_TRUNCATE_CHARS));
   const systemPrompt = `You are a production monitoring assistant analyzing AI agent traces.
 You are evaluating one trace to determine if it exhibits the problem described below.
@@ -306,10 +301,10 @@ RULES:
 - data fields are only required when identified=true.
 - ${fencedTextNotice(fencedTrace.marker)}
 
-${JUDGE_INPUT_FORMAT_NOTE}`;
+${judgeInput.formatNote}`;
 
   console.log(
-    `[sandbox-eval] judge input for trace ${traceId}: ${JSON.stringify(judgeInput.stats)}`,
+    `[sandbox-eval] judge input for trace ${trace.traceId}: ${JSON.stringify(judgeInput.stats)}`,
   );
 
   const userText = `DETECTOR: ${detector.name}
@@ -317,7 +312,7 @@ ${JUDGE_INPUT_FORMAT_NOTE}`;
 WHAT TO DETECT:
 ${detector.prompt}
 
-TRACE ID: ${traceId}
+TRACE ID: ${trace.traceId}
 
 TRACE:
 ${fencedTrace.block}`;

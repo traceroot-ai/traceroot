@@ -14,7 +14,7 @@ import {
 } from "@traceroot/core/llm-providers";
 import type { ProviderModelConfig } from "@traceroot/core/model-resolver";
 import type { DetectorConfig, EvalResult } from "./sandbox-eval.js";
-import { buildJevState } from "./jev-state.js";
+import type { JudgeTrace } from "./judge-trace.js";
 import { decisionFinding } from "./decision-result.js";
 import {
   compileDecisionsInput,
@@ -76,13 +76,13 @@ function usageAttributes(usage: DecisionsUsage, cost: number | null): Record<str
 }
 
 export async function runOpenAIDecisionDetection(params: {
-  spansJsonl: string;
+  trace: JudgeTrace;
   detector: DetectorConfig;
   providerConfig: ProviderModelConfig;
   /** Total budget for the Decisions call, retries included. */
   timeoutMs: number;
 }): Promise<EvalResult> {
-  const { spansJsonl, detector, providerConfig, timeoutMs } = params;
+  const { trace, detector, providerConfig, timeoutMs } = params;
   const model = openAIDecisionModel(detector.detectionModel);
   if (!model) {
     throw new Error(`Model "${detector.detectionModel}" is not an OpenAI decision model`);
@@ -90,25 +90,16 @@ export async function runOpenAIDecisionDetection(params: {
   const baseUrl = providerConfig.baseUrl || ADAPTER_DEFAULT_BASE_URL[LLMAdapter.OPENAI];
 
   const questions = compileDecisionsQuestions({ template: detector.template ?? null });
-  const jevState = buildJevState(spansJsonl);
+  const jevState = trace.decisionState();
   const fitted = fitDecisionsState(jevState.state);
   const input = compileDecisionsInput({ prompt: detector.prompt, state: fitted.state });
   // The recorded preview is its own projection, redacted with the shared
   // capture policy while each span is still parsed: reduction stringifies
   // large payloads, and a credential-shaped key inside a string is just text
   // to the span's own redaction. The request above keeps the full trace, as
-  // Jev's does. Redaction can lengthen a value, so a trace right at the budget
-  // may not fit twice; the preview is then left out rather than failing the run.
-  // Only built when a self-trace will record it: the span is the only reader,
-  // and redacting the full trace is not free.
-  let preview: unknown = null;
-  if (currentSelfTraceScope()) {
-    try {
-      preview = buildJevState(spansJsonl, { redact: true }).state;
-    } catch {
-      /* no preview */
-    }
-  }
+  // Jev's does. Only built when a self-trace will record it: the span is the
+  // only reader, and redacting the full trace is not free.
+  const preview = currentSelfTraceScope() ? trace.redactedPreview() : null;
 
   const result = await tracedDecision(
     {
@@ -116,7 +107,7 @@ export async function runOpenAIDecisionDetection(params: {
       model,
       input: {
         questions,
-        state_preview: boundedJson(preview),
+        state_preview: boundedJson(preview?.state ?? null),
         state_stats: { ...jevState.stats, json_collapsed_containers: fitted.collapsedContainers },
       },
       attributes: {

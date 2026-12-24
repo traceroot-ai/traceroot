@@ -12,7 +12,7 @@ import {
 } from "@traceroot/core/llm-providers";
 import type { ProviderModelConfig } from "@traceroot/core/model-resolver";
 import type { DetectorConfig, EvalResult } from "./sandbox-eval.js";
-import { buildJevState } from "./jev-state.js";
+import type { JudgeTrace } from "./judge-trace.js";
 import { compileJevQuestions } from "./jev-compile.js";
 import { decisionFinding } from "./decision-result.js";
 import { callSystemOne } from "./typesafe-client.js";
@@ -21,13 +21,13 @@ import { tracedSystemOne } from "./traced-system-one.js";
 export const JEV_DEFAULT_MODEL_ID = ADAPTER_MODELS[LLMAdapter.TYPESAFE]![0].id;
 
 export async function runJevDetection(params: {
-  spansJsonl: string;
+  trace: JudgeTrace;
   detector: DetectorConfig;
   providerConfig: ProviderModelConfig;
   /** Total budget for the System One call, retries included. */
   timeoutMs: number;
 }): Promise<EvalResult> {
-  const { spansJsonl, detector, providerConfig, timeoutMs } = params;
+  const { trace, detector, providerConfig, timeoutMs } = params;
   const model = detector.detectionModel || JEV_DEFAULT_MODEL_ID;
   const baseUrl = providerConfig.baseUrl || ADAPTER_DEFAULT_BASE_URL[LLMAdapter.TYPESAFE];
 
@@ -36,11 +36,12 @@ export async function runJevDetection(params: {
     template: detector.template ?? null,
   });
 
-  const jevState = buildJevState(spansJsonl);
+  const jevState = trace.decisionState();
   const result = await tracedSystemOne(
     {
       model,
       questions,
+      // The request state as sent, not redacted.
       statePreview: JSON.stringify(jevState.state),
       stateStats: jevState.stats,
     },
