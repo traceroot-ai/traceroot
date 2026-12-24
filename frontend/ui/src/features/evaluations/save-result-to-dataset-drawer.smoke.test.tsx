@@ -265,6 +265,20 @@ describe("SaveResultToDatasetDrawer", () => {
       expect((await saved("duplicate_as_variant", empty)).expected).toBe("");
     });
 
+    it("sends an edit to text that reads as a number, though the number stays the same", async () => {
+      // A result holds a string as it is, so "123" may be the string its case stored.
+      const scalar = { ...RESULT, input: "123", expectedOutput: "1.0" };
+      const input = await saved("duplicate_as_variant", scalar, type("Input", "123 "));
+      expect(input.input).toBe("123 ");
+      const expected = await saved("duplicate_as_variant", scalar, type("Expected answer", "1.00"));
+      expect(expected.expected).toBe("1.00");
+      expect((await saved("update_existing_case", scalar, type("Input", "123 "))).input).toBe(
+        "123 ",
+      );
+      // Unedited, it's left out, so the case's own value is copied.
+      expect(await saved("duplicate_as_variant", scalar)).not.toHaveProperty("input");
+    });
+
     it("sends none for an expected answer that was cleared", async () => {
       const result = { ...STRUCTURED, expectedOutput: "Yes" };
       const clear = type("Expected answer", "");

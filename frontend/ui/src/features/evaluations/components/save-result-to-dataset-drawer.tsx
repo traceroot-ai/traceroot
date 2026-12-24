@@ -23,12 +23,24 @@ import {
   DrawerDescription,
 } from "@/components/ui/drawer";
 import { useToast } from "@/components/ui/toast";
-import { EditableValueBlock } from "@/features/offline-eval/components";
+import { EditableValueBlock, seedFormat } from "@/features/offline-eval/components";
 import { encodeEditedText } from "@/lib/eval/json-value";
 import { useDatasets } from "../hooks";
 
 /** Read-only fields never edit, so onChange is a no-op. */
 const noop = () => {};
+
+/**
+ * Whether a field's text was edited from the value it opened with. A field that shows JSON
+ * (an object or array, which it lays out when it opens) compares the way the value is saved,
+ * so that layout isn't an edit. Any other field compares its text exactly: a result holds a
+ * string as it is, so "123 " and "1.00" can be edits to a string that reads as a number.
+ */
+function isEdited(recorded: string | null, text: string): boolean {
+  const seed = recorded ?? "";
+  if (seedFormat(seed, "expanded").kind === "text") return text !== seed;
+  return encodeEditedText(recorded, text) !== encodeEditedText(recorded, seed);
+}
 
 /** The three result→dataset actions the backend `dataset-case` route accepts. */
 export type ResultDatasetAction = "update_existing_case" | "save_new_case" | "duplicate_as_variant";
@@ -133,14 +145,8 @@ export function SaveResultToDatasetDrawer({
     setError(null);
   }, [open, action, result.id, result.input, result.expectedOutput, sourceDatasetId]);
 
-  // Whether each field was edited, compared the way it is PERSISTED: structured values that
-  // EditableValueBlock pretty-prints on mount don't count as edits, while real value edits
-  // (and string whitespace edits) do.
-  const inputEdited =
-    encodeEditedText(result.input, input) !== encodeEditedText(result.input, result.input);
-  const expectedEdited =
-    encodeEditedText(result.expectedOutput, expected) !==
-    encodeEditedText(result.expectedOutput, result.expectedOutput ?? "");
+  const inputEdited = isEdited(result.input, input);
+  const expectedEdited = isEdited(result.expectedOutput, expected);
   // The expected answer to send: as recorded unless edited, where cleared means none. An
   // update leaves an unedited one out, so the case keeps its own.
   const expectedToSend = () => {

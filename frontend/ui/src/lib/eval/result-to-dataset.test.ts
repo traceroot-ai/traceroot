@@ -154,7 +154,8 @@ describe("saveResultToDataset — a new case keeps the values of the case the re
 
   it("keeps an object input an object, under the id an SDK gives it", async () => {
     const source = { input: OBJECT_INPUT, expected: null, metadata: null };
-    const added = await save(source, { input: '{"lang": "en", "question": "refund?"}' });
+    // The result's text differs, so only the case's own input gives these values.
+    const added = await save(source, { input: '{"lang": "en", "question": "changed"}' });
     expect(JSON.parse(added.input)).toEqual({ question: "refund?", lang: "en" });
     expect(added.testCaseId).toBe(stableCaseId("k", '{"lang":"en","question":"refund?"}', 0));
   });
