@@ -356,20 +356,22 @@ class DetectorReaderService:
             return {}
 
     def _resolve_detector_names(self, project_id: str, token: str) -> list[str]:
-        """Resolve a `--detector` token to the set of matching detector names.
+        """Resolve a `--detector` token to the set of matching detector names and ids.
 
         Always includes the raw token (so a name typed directly still matches the
-        payload), plus any project detector whose id, name, or template equals the
-        token. A Postgres failure degrades to just the raw token.
+        payload), plus the name and id of any project detector whose id, name, or
+        template equals the token. A payload keeps the name the detector had when it
+        ran, so the id is what matches findings from before a rename. A Postgres
+        failure degrades to just the raw token.
         """
         names = {token}
         try:
             rows = self._pg_rows(
-                "SELECT name FROM detectors "
+                "SELECT name, id FROM detectors "
                 "WHERE project_id = %s AND (id = %s OR name = %s OR template = %s)",
                 (project_id, token, token, token),
             )
-            names.update(r[0] for r in rows if r and r[0] is not None)
+            names.update(value for row in rows for value in row if value is not None)
         except Exception:
             logger.warning("detector resolution failed; using raw token", exc_info=True)
         return list(names)

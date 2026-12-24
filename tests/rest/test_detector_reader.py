@@ -146,6 +146,31 @@ def test_list_findings_detector_filter_includes_token_and_resolved_names(reader,
     assert "p1" in captured["params"]  # resolution scoped to the project
 
 
+def test_list_findings_detector_filter_matches_findings_from_before_a_rename(reader, monkeypatch):
+    detector = {"id": "d1", "name": "Fabrication"}  # named "Hallucination" when it ran
+    reader._client.count_rows = [(0,)]
+
+    def fake_pg(sql, params):
+        columns = sql.split("SELECT ")[1].split(" FROM")[0].split(", ")
+        return [tuple(detector[column] for column in columns)]
+
+    monkeypatch.setattr(reader, "_pg_rows", fake_pg)
+
+    reader.list_findings(
+        project_id="p1",
+        limit=50,
+        start_after=None,
+        end_before=None,
+        detector="Fabrication",
+        trace_id=None,
+    )
+
+    names = next(
+        p["detector_names"] for _, p in reader._client.calls if p and "detector_names" in p
+    )
+    assert set(names) == {"Fabrication", "d1"}
+
+
 def test_list_findings_detector_filter_matches_detector_id_without_resolution(reader, monkeypatch):
     reader._client.rows = []
     reader._client.count_rows = [(0,)]
