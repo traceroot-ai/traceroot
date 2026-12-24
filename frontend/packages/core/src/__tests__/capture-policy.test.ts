@@ -858,4 +858,13 @@ describe("redaction time", () => {
     redactSecrets(text);
     expect(performance.now() - started).toBeLessThan(1_000);
   });
+
+  // `-` ends a word and continues a JWT segment, so every `-eyJ` in a long run
+  // starts a candidate that reads to the end of the run before it fails.
+  it("stays fast on a long run of dash-joined JWT headers with no dot", () => {
+    const text = "-eyJFAKEfake".repeat(20_000);
+    const started = performance.now();
+    expect(redactSecrets(text)).toBe(text);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
 });

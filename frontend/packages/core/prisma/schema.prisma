@@ -253,7 +253,7 @@ model EmailSend {
 model ModelProvider {
   id                String    @id @default(cuid()) @db.VarChar
   workspaceId       String    @map("workspace_id") @db.VarChar
-  adapter           String    @db.VarChar // "openai"|"anthropic"|"azure"|"google"|"amazon-bedrock"|"deepseek"|"openrouter"|"xai"|"moonshot"|"zai"
+  adapter           String    @db.VarChar // "openai"|"anthropic"|"azure"|"google"|"amazon-bedrock"|"deepseek"|"openrouter"|"xai"|"moonshot"|"zai"|"mistral"
   provider          String    @db.VarChar // user-defined label: "My OpenAI", "DeepSeek", etc.
   keyCipher         String    @map("key_cipher") @db.Text
   keyPreview        String    @map("key_preview") @db.VarChar // "xxxx...xxxx"
@@ -309,6 +309,8 @@ model Project {
   firstTraceReceiveTime DateTime?            @map("first_trace_receive_time") @db.Timestamp(6)
   // When the First look Loop was claimed.
   firstLookTime         DateTime?            @map("first_look_time") @db.Timestamp(6)
+  // Set when run rows are deleted, including runs that never created a session.
+  hasDeletedLoopRuns    Boolean              @default(false) @map("has_deleted_loop_runs")
 
   // A partial unique index uq_project_workspace_live_name on
   // (workspace_id, name) WHERE delete_time IS NULL backs the idempotent

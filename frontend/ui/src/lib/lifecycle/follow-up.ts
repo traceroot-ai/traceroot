@@ -14,7 +14,12 @@
 /** The `campaign` values in `email_sends`. */
 export type Campaign = "welcome" | FollowUp;
 
-export type FollowUp = "setup_help" | "last_note" | "connect_slack_github" | "first_eval";
+export type FollowUp =
+  | "setup_help"
+  | "last_note"
+  | "connect_slack_github"
+  | "first_eval"
+  | "first_loop";
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -36,6 +41,7 @@ export interface FollowUpFacts {
    * sequence. Null when it is not set, which keeps everyone out.
    */
   lifecycleStartAt: Date | null;
+  firstLoopStartAt?: Date | null;
   signedUpAt: Date;
   /** Paused by us (outreach started, or by hand). */
   paused: boolean;
@@ -138,7 +144,29 @@ export function decideFollowUp(facts: FollowUpFacts): FollowUpDecision {
   const due = windows(facts).find(
     (w) => !sent.has(w.campaign) && w.dueAt <= facts.now && facts.now < w.expiresAt,
   );
-  if (!due) return { send: null, reason: "nothing_due" };
+  if (!due) {
+    const { firstLoopStartAt, signedUpAt, firstTraceAt, now } = facts;
+    if (
+      !firstLoopStartAt ||
+      signedUpAt < firstLoopStartAt ||
+      sent.has("first_loop") ||
+      !firstTraceAt ||
+      now < after(firstTraceAt, 3 * DAY_MS) ||
+      now >= after(firstTraceAt, 7 * DAY_MS)
+    )
+      return { send: null, reason: "nothing_due" };
+    if (overLimit(facts)) return { send: null, reason: "frequency_limit" };
+    // Reserve each outstanding reminder at its original date, including earlier reservations.
+    const sends = [...facts.sends];
+    sends.push({ campaign: "first_loop", at: now });
+    for (const reminder of windows(facts)) {
+      if (sent.has(reminder.campaign)) continue;
+      if (overLimit({ ...facts, sends, now: reminder.dueAt }))
+        return { send: null, reason: "frequency_limit" };
+      sends.push({ campaign: reminder.campaign, at: reminder.dueAt });
+    }
+    return { send: "first_loop" };
+  }
   if (overLimit(facts)) return { send: null, reason: "frequency_limit" };
   return { send: due.campaign };
 }
