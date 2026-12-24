@@ -25,7 +25,7 @@ The gate holds every metric in the file to its scorer's pass mark, so write the 
 - A scorer that returns several metrics can give true/false values under any names. Name a number after its scorer: under another name, the run may record no pass or fail for it, and the gate refuses it with that fix.
 - Every case gives every metric. A metric that only some cases give is refused in the baseline.
 - In TypeScript, give the cases as a `Dataset`, as below. The gate refuses cases given as a plain list, since the dataset revision their run records only counts them.
-- Pass `dataset.snapshot()` as the dataset if your application can change an object it shares with a case's metadata. The revision is of the cases as they are when the run starts, and a snapshot copies them, so a change made during the run can't alter a check unseen.
+- Give each case its own copy of any object in its metadata that your application can change, such as with `copy.deepcopy` (Python) or `structuredClone` (TypeScript). The revision is of the cases as they are when the run starts, so a change made to a shared object during the run could alter a check unseen.
 - Give an LLM judge's `model` as text. In Python, the run file can't show a change in a model given as a function or a client object, so the gate can't see it either.
 
 <Tabs>
