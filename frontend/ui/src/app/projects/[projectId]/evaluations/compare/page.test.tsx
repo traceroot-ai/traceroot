@@ -153,12 +153,24 @@ describe("CompareRunsPage — the open case in the URL", () => {
     expect(now()).toEqual({ runs: "a,b,c", baseline: "a", case: "id:tc_1", pair: "a,b" });
   });
 
-  it("drops a pair on the baseline being replaced, so the trace panel follows the new one", () => {
+  it("moves a pair on the baseline being replaced onto the new one, keeping its candidate", () => {
     // No baseline in the URL: the view names the one it compared against.
     mount("runs=a,b,c&case=id:tc_1&pair=a,c");
-    props().onChangeBaseline("b", undefined, "a");
+    props().onChangeBaseline("b", undefined, "a", ["a", "c"]);
     expect(pushState).toHaveBeenCalledTimes(1);
-    expect(now()).toEqual({ runs: "a,b,c", baseline: "b", case: "id:tc_1" });
+    expect(now()).toEqual({ runs: "a,b,c", baseline: "b", case: "id:tc_1", pair: "b,c" });
+  });
+
+  it("writes the pair the trace panel shows when the URL names none", () => {
+    mount("runs=a,b,c&baseline=a&case=id:tc_1");
+    props().onChangeBaseline("c", undefined, "a", ["a", "b"]);
+    expect(now()).toEqual({ runs: "a,b,c", baseline: "c", case: "id:tc_1", pair: "c,b" });
+  });
+
+  it("drops the pair once its candidate is the new baseline, so the panel opens on the default", () => {
+    mount("runs=a,b,c&baseline=a&case=id:tc_1&pair=a,c");
+    props().onChangeBaseline("c", undefined, "a", ["a", "c"]);
+    expect(now()).toEqual({ runs: "a,b,c", baseline: "c", case: "id:tc_1" });
   });
 
   it("keeps a pair picked in the trace panel when the baseline changes", () => {
