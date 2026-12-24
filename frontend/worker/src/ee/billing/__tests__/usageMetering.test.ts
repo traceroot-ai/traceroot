@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import type Stripe from "stripe";
-import { reportRcaRunOverageToStripe } from "../usageMetering.js";
+import { reportMeterEvent } from "../usageMetering.js";
 
 function makeStripeStub(): {
   client: Stripe;
@@ -20,10 +20,10 @@ function makeStripeStub(): {
   return { client, calls };
 }
 
-describe("reportRcaRunOverageToStripe", () => {
+describe("reportMeterEvent (rca)", () => {
   it("emits a stripe meter event on the rca_usage event_name", async () => {
     const { client, calls } = makeStripeStub();
-    const ok = await reportRcaRunOverageToStripe("ws-1", "cus_123", 1500, client);
+    const ok = await reportMeterEvent("rca", "ws-1", "cus_123", 1500, client);
     expect(ok).toBe(true);
     expect(calls).toHaveLength(1);
     expect(calls[0].event_name).toBe("rca_usage");
@@ -33,14 +33,14 @@ describe("reportRcaRunOverageToStripe", () => {
 
   it("uses a different event_name than AI run overage (separate Stripe product)", async () => {
     const { client, calls } = makeStripeStub();
-    await reportRcaRunOverageToStripe("ws-1", "cus_123", 100, client);
+    await reportMeterEvent("rca", "ws-1", "cus_123", 100, client);
     expect(calls[0].event_name).not.toBe("ai_usage");
   });
 
   it("returns false and emits no event when units <= 0", async () => {
     const { client, calls } = makeStripeStub();
-    expect(await reportRcaRunOverageToStripe("ws-1", "cus_1", 0, client)).toBe(false);
-    expect(await reportRcaRunOverageToStripe("ws-1", "cus_1", -5, client)).toBe(false);
+    expect(await reportMeterEvent("rca", "ws-1", "cus_1", 0, client)).toBe(false);
+    expect(await reportMeterEvent("rca", "ws-1", "cus_1", -5, client)).toBe(false);
     expect(calls).toHaveLength(0);
   });
 
@@ -52,7 +52,7 @@ describe("reportRcaRunOverageToStripe", () => {
         },
       },
     } as unknown as Stripe;
-    expect(await reportRcaRunOverageToStripe("ws-1", "cus_1", 100, client)).toBe(false);
+    expect(await reportMeterEvent("rca", "ws-1", "cus_1", 100, client)).toBe(false);
   });
 });
 

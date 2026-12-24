@@ -1,5 +1,7 @@
-import { prisma, type TurnKind } from "@traceroot/core";
+import { prisma, type Prisma, type TurnKind } from "@traceroot/core";
+import { withLoopAttempt } from "@traceroot/core/loops";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import { automatedRcaMessage } from "./automated-rca.js";
 import type {
   AssistantMessage,
   Message,
@@ -44,6 +46,7 @@ const LEGACY_KIND: Record<TurnKind, string> = {
   chat: "chat",
   detector: "detector",
   digest: "digest-summary",
+  loop_execution: "loop",
 };
 
 /** Upper bound on one restored tool record's serialized text — a record is a summary, never a payload dump. */
@@ -249,15 +252,32 @@ export function restoreToolStep(metadata: unknown, rowId: string): RestoredToolS
   };
 }
 
+/** Where a session's writes go; durable loop turns guard them with their attempt. */
+export type Persist = <T>(write: (tx: Prisma.TransactionClient) => Promise<T>) => Promise<T>;
+export const directPersist: Persist = (write) => write(prisma);
+
+export function attemptPersist(owner: string): Persist {
+  return async (write) => {
+    const written = await withLoopAttempt(prisma, owner, write);
+    if (written === null) throw new Error("Loop attempt no longer owns this session");
+    return written;
+  };
+}
+
 export class SessionManager {
-  constructor(private sessionId: string) {}
+  constructor(
+    private sessionId: string,
+    private persist: Persist = directPersist,
+  ) {}
 
   /**
    * Build conversation context for the Agent.
    * Like Mom's sessionManager.buildSessionContext() — loads persisted
    * messages from DB and converts them to AgentMessage format.
    *
-   * User turns are restored verbatim. Assistant turns are restored as plain
+   * Restore turns by their recorded attribution. Legacy RCA rows were backfilled as
+   * executions even when the original speaker could no longer be determined.
+   * Assistant turns are restored as plain
    * text messages with synthesized LLM metadata (zero usage, "stop") — enough
    * for the model to see what it previously said, which it cannot infer.
    *
@@ -347,15 +367,17 @@ export class SessionManager {
             m.role === "tool_step" ||
             (m.role === "assistant" && m.content !== ""),
         )
-        .flatMap((m): Message[] =>
+        .flatMap((m): AgentMessage[] =>
           m.role === "user"
-            ? [
-                {
-                  role: "user",
-                  content: [{ type: "text", text: m.content }],
-                  timestamp: m.createTime.getTime(),
-                } satisfies UserMessage,
-              ]
+            ? m.turnKind === "rca_execution"
+              ? [automatedRcaMessage(m.content, m.createTime.getTime())]
+              : [
+                  {
+                    role: "user",
+                    content: [{ type: "text", text: m.content }],
+                    timestamp: m.createTime.getTime(),
+                  } satisfies UserMessage,
+                ]
             : m.role === "tool_step"
               ? restoredToolStep(m)
               : [restoredAssistant([{ type: "text", text: m.content }], m)],
@@ -382,34 +404,36 @@ export class SessionManager {
     metadata?: Record<string, unknown>,
     tokenUsage?: TokenUsageData,
   ): Promise<Awaited<ReturnType<typeof prisma.aIMessage.create>>> {
-    const session = await prisma.aISession.findUnique({
-      where: { id: this.sessionId },
-      select: { workspaceId: true },
-    });
-    if (!session) {
-      throw new Error(`AISession not found: ${this.sessionId}`);
-    }
+    return this.persist(async (tx) => {
+      const session = await tx.aISession.findUnique({
+        where: { id: this.sessionId },
+        select: { workspaceId: true },
+      });
+      if (!session) {
+        throw new Error(`AISession not found: ${this.sessionId}`);
+      }
 
-    return prisma.aIMessage.create({
-      data: {
-        sessionId: this.sessionId,
-        workspaceId: session.workspaceId,
-        kind: LEGACY_KIND[attribution.turnKind],
-        turnKind: attribution.turnKind,
-        role,
-        content,
-        metadata: (role === "user" && attribution.initiatorUserId
-          ? { ...metadata, initiatorUserId: attribution.initiatorUserId }
-          : metadata) as any,
-        ...(tokenUsage && {
-          model: tokenUsage.model,
-          provider: tokenUsage.provider,
-          isByok: tokenUsage.isByok,
-          inputTokens: tokenUsage.inputTokens,
-          outputTokens: tokenUsage.outputTokens,
-          cost: tokenUsage.cost,
-        }),
-      },
+      return tx.aIMessage.create({
+        data: {
+          sessionId: this.sessionId,
+          workspaceId: session.workspaceId,
+          kind: LEGACY_KIND[attribution.turnKind],
+          turnKind: attribution.turnKind,
+          role,
+          content,
+          metadata: (role === "user" && attribution.initiatorUserId
+            ? { ...metadata, initiatorUserId: attribution.initiatorUserId }
+            : metadata) as any,
+          ...(tokenUsage && {
+            model: tokenUsage.model,
+            provider: tokenUsage.provider,
+            isByok: tokenUsage.isByok,
+            inputTokens: tokenUsage.inputTokens,
+            outputTokens: tokenUsage.outputTokens,
+            cost: tokenUsage.cost,
+          }),
+        },
+      });
     });
   }
 }

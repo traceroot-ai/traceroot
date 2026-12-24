@@ -38,10 +38,10 @@ describe("DeleteAlertDialog", () => {
     expect(text).toContain("cannot be undone");
   });
 
-  it("says an open alert will be closed in Slack, and says nothing when none is open", () => {
+  it("says an open alert will notify previous recipients, and says nothing when none is open", () => {
     renderDialog({ hasOpenPage: true });
     expect(screen.getByRole("dialog").textContent).toContain(
-      "This alert is open. Deleting it will close it and post an [OK] to Slack.",
+      "This alert is open. Deleting it will send a closure notification to its previous recipients.",
     );
     cleanup();
 

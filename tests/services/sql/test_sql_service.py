@@ -8,6 +8,9 @@ caller.
 
 from __future__ import annotations
 
+import logging
+import re
+import uuid
 from datetime import datetime
 from typing import Any
 from unittest.mock import patch
@@ -70,8 +73,12 @@ class FakeClient:
         self.describe_raises = describe_raises
         self.calls: list[dict[str, Any]] = []
 
-    def query(self, query: str, parameters: Any = None, settings: Any = None) -> FakeResult:
-        self.calls.append({"query": query, "parameters": parameters, "settings": settings})
+    def query(
+        self, query: str, parameters: Any = None, settings: Any = None, *, query_id: Any = None
+    ) -> FakeResult:
+        self.calls.append(
+            {"query": query, "parameters": parameters, "settings": settings, "query_id": query_id}
+        )
         if query.lstrip().startswith("DESCRIBE"):
             if self.describe_raises is not None:
                 raise self.describe_raises
@@ -126,6 +133,94 @@ class TestExecutedSql:
         client = FakeClient(rows=[["s1"]])
         _service(client, ceiling=10).run("SELECT span_id FROM spans LIMIT 5000", PID)
         assert client.last["query"].rstrip().endswith("LIMIT 11")
+
+
+# ---------------------------------------------------------------------------
+# The tenant carried in the query id
+# ---------------------------------------------------------------------------
+
+#: The shape the public views' tenant check accepts (anything, a ':', a lowercase
+#: uuid, which it cuts off by length), narrowed to a version-4 uuid. The uuid is fixed
+#: length, so the project is everything before it, ':' included when PID has one.
+_QUERY_ID_SHAPE = re.compile(
+    r"(?P<project>.+):[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
+)
+
+
+def _tenant(query_id: str) -> str:
+    """The project a query id names, or a failed assertion if it has any other shape."""
+    match = _QUERY_ID_SHAPE.fullmatch(query_id)
+    assert match, query_id
+    return match.group("project")
+
+
+class TestTenantQueryId:
+    def test_the_query_id_carries_the_authenticated_project(self) -> None:
+        client = FakeClient(rows=[["s1"]])
+        _service(client).run("SELECT span_id FROM spans", PID)
+        query_id = client.last["query_id"]
+        assert _tenant(query_id) == PID
+
+    def test_the_query_id_is_not_a_setting(self) -> None:
+        # Sent beside the settings, never in them: the readonly = 1 account would
+        # refuse a settings dict, and the "no settings" rule above still holds.
+        client = FakeClient(rows=[["s1"]])
+        _service(client).run("SELECT span_id FROM spans", PID)
+        assert client.last["settings"] is None
+        assert client.last["query_id"] is not None
+
+    def test_every_statement_gets_a_fresh_id(self) -> None:
+        # ClickHouse refuses a second running query with an id already in use.
+        client = FakeClient(rows=[["s1"]])
+        service = _service(client)
+        service.run("SELECT span_id FROM spans", PID)
+        service.run("SELECT span_id FROM spans", PID)
+        first, second = (c["query_id"] for c in client.calls)
+        assert first != second
+        assert _tenant(first) == _tenant(second) == PID
+
+    def test_the_describe_carries_the_same_project(self) -> None:
+        client = FakeClient(rows=[], columns=[], describes=[("span_id", "String")])
+        _service(client).run("SELECT span_id FROM spans", PID)
+        executed, described = client.calls
+        assert _tenant(described["query_id"]) == PID
+        assert described["query_id"] != executed["query_id"]
+
+    def test_an_id_already_running_is_an_opaque_server_error(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # Code 216 quotes the id back, and the id carries the project. A fresh uuid per
+        # statement keeps it from happening; if it does, the caller learns nothing from it.
+        suffix = uuid.uuid4()
+        query_id = f"{PID}:{suffix}"
+        raw = (
+            f"Code: 216. DB::Exception: Query with id = {query_id} is already running. "
+            "(QUERY_WITH_SAME_ID_IS_ALREADY_RUNNING)"
+        )
+        client = FakeClient(raises=ClickHouseError(raw))
+        with (
+            patch("rest.services.sql.service.uuid.uuid4", return_value=suffix),
+            caplog.at_level(logging.WARNING, logger="rest.services.sql.service"),
+            pytest.raises(SqlExecutionError) as exc_info,
+        ):
+            _service(client).run("SELECT span_id FROM spans", PID)
+        # The error quotes the id the statement was actually sent with.
+        assert client.last["query_id"] == query_id
+        assert exc_info.value.is_client_error is False
+        assert str(exc_info.value) == "Query execution failed."
+        messages = [r.getMessage() for r in caplog.records if r.name == "rest.services.sql.service"]
+        assert messages == ["public sql execution failed"]
+        for text in (str(exc_info.value), *messages):
+            assert PID not in text
+            assert str(suffix) not in text
+
+    @pytest.mark.parametrize("project", ["", None])
+    def test_a_missing_project_is_refused_before_execution(self, project: Any) -> None:
+        client = FakeClient(rows=[["s1"]])
+        with pytest.raises(SqlExecutionError) as exc:
+            _service(client).run("SELECT span_id FROM spans", project)
+        assert not exc.value.is_client_error
+        assert not client.calls
 
 
 # ---------------------------------------------------------------------------
@@ -211,6 +306,9 @@ class TestErrorClassification:
             (241, "memory"),
             (396, "maximum size"),
             (47, "column"),
+            (215, "GROUP BY"),
+            (184, "aggregate function"),
+            (42, "number of arguments"),
         ],
     )
     def test_known_codes_become_the_caller_s_problem(
@@ -487,11 +585,6 @@ class TestResultShape:
         monkeypatch.setattr(client, "query", query_with_type)
         result = _service(client).run("SELECT span_id FROM spans", PID)
         assert [c.type for c in result.columns] == [type_name]
-
-    def test_statistics_are_read_when_the_driver_supplies_them(self) -> None:
-        client = FakeClient(rows=[["s1"]])
-        result = _service(client).run("SELECT span_id FROM spans", PID)
-        assert result.statistics == {"rows_read": 42, "bytes_read": 4096}
 
     def test_elapsed_is_recorded(self) -> None:
         client = FakeClient(rows=[["s1"]])

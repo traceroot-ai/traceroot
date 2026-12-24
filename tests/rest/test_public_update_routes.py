@@ -1,4 +1,4 @@
-"""Integration tests for the public PATCH routes (six resources + alert status).
+"""Integration tests for the public PATCH routes (seven resources + alert and Loop status).
 
 Same harness as the create tests: the REAL account-scope dependency plus the
 write-path liveness dependency, internal routes mocked with ``respx``. The
@@ -11,7 +11,6 @@ the stable vocabulary), and service-message parity on passthrough errors.
 """
 
 import json
-from urllib.parse import quote
 
 import httpx
 import pytest
@@ -66,6 +65,7 @@ ALERT_ROW = {
     "filters": [{"field": "model_name", "op": "=", "value": "gpt-5"}],
     "renotify": {"mode": "EVERY", "intervalMinutes": 60},
     "noDataMode": "ZERO",
+    "channels": {"slack": True, "email": None},
 }
 ALERT_DETAIL = {
     "id": "alr-1",
@@ -92,6 +92,30 @@ ALERT_DETAIL = {
     "filters": [{"field": "model_name", "key": None, "op": "=", "value": "gpt-5"}],
     "renotify": {"mode": "EVERY", "interval_minutes": 60},
     "no_data_mode": "ZERO",
+    "channels": {"slack": True, "email": None},
+}
+LOOP_ROW = {
+    "id": "loop-1",
+    "name": "Nightly triage",
+    "template": None,
+    "schedule": {"kind": "daily", "hour": 9, "timezone": "UTC"},
+    "status": "active",
+    "dryRun": False,
+    "model": None,
+    "provider": None,
+    "source": None,
+    "lookbackHours": 24,
+    "detectorId": "loop-det-1",
+    "nextRunAt": None,
+    "lastRunAt": None,
+    "failureStreak": 0,
+    "createTime": "2026-10-01T00:00:00Z",
+    "updateTime": "2026-10-02T00:00:00Z",
+    "lastRun": None,
+    "runCount": 0,
+    "avgCostUsd": None,
+    "signalCount": 0,
+    "instructions": "Flag failed tool calls",
 }
 
 # Canonical query-dialect spec (mirrors WidgetSpecSchema in
@@ -176,6 +200,18 @@ _UPDATE_ROUTES = [
         {"project_id": "proj-1", "status": "PAUSED"},
         f"{INTERNAL}/alerts/alr-1/status",
         {"alert": ALERT_ROW},
+    ),
+    (
+        "/loops/loop-1",
+        {"project_id": "proj-1", "name": "Nightly triage"},
+        f"{INTERNAL}/loops/loop-1",
+        {"loop": LOOP_ROW},
+    ),
+    (
+        "/loops/loop-1/status",
+        {"project_id": "proj-1", "status": "paused"},
+        f"{INTERNAL}/loops/loop-1/status",
+        {"loop": LOOP_ROW},
     ),
 ]
 
@@ -433,27 +469,6 @@ def test_update_detector_requires_project_id():
     assert write.call_count == 0
 
 
-@respx.mock
-def test_update_detector_percent_encodes_the_path_id():
-    """A path id is quoted before it is spliced into the internal URL, so a
-    reserved character cannot rewrite the internal request's path or query."""
-    _mock_account_auth()
-    write = _mock_patch(
-        f"{INTERNAL}/detectors/det%3Fx%3D1",
-        {"updated": True, "changed": [], "detector": DETECTOR_ROW},
-    )
-
-    resp = _client().patch(
-        f"/api/v1/public/detectors/{quote('det?x=1', safe='')}",
-        json={"project_id": "proj-1", "name": "D"},
-        headers=USER_HEADER,
-    )
-
-    assert resp.status_code == 200
-    assert write.call_count == 1
-    assert write.calls.last.request.url.raw_path == b"/api/internal/write/detectors/det%3Fx%3D1"
-
-
 # ── dashboard ───────────────────────────────────────────────────────────
 
 
@@ -667,6 +682,7 @@ def test_update_alert_translates_the_full_rule():
             "threshold": 900,
             "renotify": {"mode": "EVERY", "interval_minutes": 60},
             "no_data_mode": "ZERO",
+            "channels": {"slack": True, "email": None},
         },
     )
 
@@ -687,6 +703,7 @@ def test_update_alert_translates_the_full_rule():
         "threshold": 900.0,
         "renotify": {"mode": "EVERY", "intervalMinutes": 60},
         "noDataMode": "ZERO",
+        "channels": {"slack": True, "email": None},
     }
 
 

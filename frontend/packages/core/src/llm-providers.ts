@@ -18,6 +18,7 @@ export const LLMAdapter = {
   MOONSHOT: "moonshot",
   ZAI: "zai",
   TYPESAFE: "typesafe",
+  MISTRAL: "mistral",
 } as const;
 export type LLMAdapter = (typeof LLMAdapter)[keyof typeof LLMAdapter];
 
@@ -33,6 +34,7 @@ export const ADAPTER_TO_PI_AI: Record<string, string> = {
   xai: "openai", // OpenAI-compatible
   moonshot: "openai", // OpenAI-compatible
   zai: "openai", // OpenAI-compatible
+  mistral: "mistral",
 };
 
 // Default base URLs for adapters
@@ -46,6 +48,7 @@ export const ADAPTER_DEFAULT_BASE_URL: Record<string, string> = {
   moonshot: "https://api.moonshot.ai/v1",
   zai: "https://open.bigmodel.cn/api/paas/v4",
   typesafe: "https://api.typesafe.ai/v1",
+  mistral: "https://api.mistral.ai",
 };
 
 // API protocol per adapter — used to build fallback model objects for BYOK models
@@ -65,6 +68,7 @@ export const ADAPTER_API_PROTOCOL: Record<string, string> = {
   xai: "openai-completions",
   moonshot: "openai-completions",
   zai: "openai-completions",
+  mistral: "mistral-conversations",
 };
 
 export interface LLMModelDef {
@@ -133,6 +137,7 @@ export const SYSTEM_MODELS: {
     // zero-data-retention configurations). They are available exclusively via BYOK
     // (ADAPTER_MODELS.anthropic).
     models: [
+      { id: "claude-opus-5-5", label: "claude-opus-5-5", requiresExplicitSource: true },
       { id: "claude-opus-4-8", label: "claude-opus-4-8" },
       { id: "claude-opus-4-7", label: "claude-opus-4-7" },
       { id: "claude-opus-4-6", label: "claude-opus-4-6" },
@@ -188,6 +193,7 @@ export const PROVIDER_PRIORITY: LLMAdapter[] = [
   LLMAdapter.MOONSHOT,
   LLMAdapter.ZAI,
   LLMAdapter.GOOGLE,
+  LLMAdapter.MISTRAL,
   LLMAdapter.OPENROUTER,
   LLMAdapter.AZURE,
   LLMAdapter.AMAZON_BEDROCK,
@@ -197,10 +203,19 @@ export const PROVIDER_PRIORITY: LLMAdapter[] = [
 // Adapters NOT listed here (azure, amazon-bedrock, openrouter) use free-text input.
 export const ADAPTER_MODELS: Partial<Record<LLMAdapter, LLMModelDef[]>> = {
   openai: [
+    { id: "gpt-6.3-astra", label: "gpt-6.3-astra" },
     { id: "gpt-6.2-sol", label: "gpt-6.2-sol" },
+    { id: "gpt-6.2-sol-healthcare", label: "gpt-6.2-sol-healthcare" },
     { id: "gpt-6.2-astra", label: "gpt-6.2-astra" },
+    { id: "gpt-6.2-astra-law", label: "gpt-6.2-astra-law" },
+    { id: "gpt-6.3-astra-law", label: "gpt-6.3-astra-law" },
+    { id: "gpt-6.2-astra-healthcare", label: "gpt-6.2-astra-healthcare" },
     { id: "gpt-6.1-sol", label: "gpt-6.1-sol" },
+    { id: "gpt-6.1-sol-healthcare", label: "gpt-6.1-sol-healthcare" },
+    { id: "gpt-6.1-terra", label: "gpt-6.1-terra" },
     { id: "gpt-6-astra", label: "gpt-6-astra" },
+    { id: "gpt-6-astra-law", label: "gpt-6-astra-law" },
+    { id: "gpt-6-astra-healthcare", label: "gpt-6-astra-healthcare" },
     { id: "gpt-6-sol", label: "gpt-6-sol" },
     { id: "gpt-6-luna", label: "gpt-6-luna" },
     // Detector-only: gpt-6-luna on the Decisions API.
@@ -217,6 +232,7 @@ export const ADAPTER_MODELS: Partial<Record<LLMAdapter, LLMModelDef[]>> = {
     { id: "gpt-5.2", label: "gpt-5.2" },
     { id: "gpt-5.2-pro", label: "gpt-5.2-pro" },
     { id: "gpt-5", label: "gpt-5" },
+    { id: "gpt-5-search-api", label: "gpt-5-search-api" },
     { id: "gpt-5-mini", label: "gpt-5-mini" },
     // See the o-series note on SYSTEM_MODELS.
     { id: "o3", label: "o3", apiProtocol: "openai-completions" },
@@ -226,12 +242,14 @@ export const ADAPTER_MODELS: Partial<Record<LLMAdapter, LLMModelDef[]>> = {
     { id: "claude-fable-5-1", label: "claude-fable-5-1" },
     { id: "claude-fable-5", label: "claude-fable-5" },
     { id: "claude-opus-5-5", label: "claude-opus-5-5" },
+    { id: "claude-opus-5-6", label: "claude-opus-5-6" },
     { id: "claude-opus-5", label: "claude-opus-5" },
     { id: "claude-opus-4-8", label: "claude-opus-4-8" },
     { id: "claude-opus-4-7", label: "claude-opus-4-7" },
     { id: "claude-opus-4-6", label: "claude-opus-4-6" },
     { id: "claude-opus-4-5", label: "claude-opus-4-5" },
     { id: "claude-sonnet-5-5", label: "claude-sonnet-5-5" },
+    { id: "claude-sonnet-5-6", label: "claude-sonnet-5-6" },
     { id: "claude-sonnet-5", label: "claude-sonnet-5" },
     { id: "claude-sonnet-4-6", label: "claude-sonnet-4-6" },
     { id: "claude-haiku-5-5", label: "claude-haiku-5-5" },
@@ -240,12 +258,16 @@ export const ADAPTER_MODELS: Partial<Record<LLMAdapter, LLMModelDef[]>> = {
   google: [
     { id: "gemini-3.8-flash", label: "gemini-3.8-flash" },
     { id: "gemini-4-argon", label: "gemini-4-argon" },
+    { id: "gemini-4-carbon", label: "gemini-4-carbon" },
+    { id: "gemini-4-hydrogen", label: "gemini-4-hydrogen" },
+    { id: "gemini-4-neon", label: "gemini-4-neon" },
     { id: "gemini-3.6-flash", label: "gemini-3.6-flash" },
     { id: "gemini-3.5-flash", label: "gemini-3.5-flash" },
     { id: "gemini-3.5-flash-lite", label: "gemini-3.5-flash-lite" },
     { id: "gemini-3.1-flash-lite", label: "gemini-3.1-flash-lite" },
     { id: "gemini-3.1-pro-preview", label: "gemini-3.1-pro-preview" },
     { id: "gemini-3-flash-preview", label: "gemini-3-flash-preview" },
+    { id: "gemini-robotics-er-2-preview", label: "gemini-robotics-er-2-preview" },
     { id: "gemini-2.5-flash", label: "gemini-2.5-flash" },
     { id: "gemini-2.5-pro", label: "gemini-2.5-pro" },
   ],
@@ -285,13 +307,22 @@ export const ADAPTER_MODELS: Partial<Record<LLMAdapter, LLMModelDef[]>> = {
     { id: "glm-4.7-flashx", label: "glm-4.7-flashx" },
     { id: "glm-4.6", label: "glm-4.6" },
     { id: "glm-4.5", label: "glm-4.5" },
+    { id: "glm-4.5-x", label: "glm-4.5-x" },
+    { id: "glm-4.5v", label: "glm-4.5v" },
     { id: "glm-4.5-air", label: "glm-4.5-air" },
     { id: "glm-4.5-airx", label: "glm-4.5-airx" },
     { id: "glm-4.5-flash", label: "glm-4.5-flash" },
+    { id: "glm-4-32b-0414-128k", label: "glm-4-32b-0414-128k" },
   ],
   typesafe: [
     { id: "jev-1.13.0", label: "jev-1.13.0" },
     { id: "jev-1.14.0", label: "jev-1.14.0" },
+  ],
+  mistral: [
+    { id: "mistral-large-latest", label: "mistral-large-latest" },
+    { id: "mistral-small-latest", label: "mistral-small-latest" },
+    { id: "ministral-8b-latest", label: "ministral-8b-latest" },
+    { id: "ministral-3b-latest", label: "ministral-3b-latest" },
   ],
 };
 
@@ -299,6 +330,7 @@ export const ADAPTER_MODELS: Partial<Record<LLMAdapter, LLMModelDef[]>> = {
 const ADAPTER_DEFAULT_MODELS: Partial<Record<LLMAdapter, string>> = {
   // Fable leads the list as the most capable, but costs more and needs 30-day retention.
   anthropic: "claude-opus-5-5",
+  openai: "gpt-6.2-sol",
 };
 
 /** The model a new BYOK key and "Add Model" start with, picked from `modelIds`. */
@@ -341,6 +373,7 @@ export const ADAPTER_AVAILABLE_PROTOCOLS: Record<string, { value: string; label:
   xai: [{ value: "openai-completions", label: "Chat Completions" }],
   moonshot: [{ value: "openai-completions", label: "Chat Completions" }],
   zai: [{ value: "openai-completions", label: "Chat Completions" }],
+  mistral: [{ value: "mistral-conversations", label: "Mistral Conversations" }],
 };
 
 // Adapter UI metadata
@@ -399,6 +432,11 @@ export const ADAPTER_CONFIG: Record<
   },
   zai: {
     label: "Z.AI (GLM)",
+    requiresBaseUrl: false,
+    credentialType: "api-key",
+  },
+  mistral: {
+    label: "Mistral",
     requiresBaseUrl: false,
     credentialType: "api-key",
   },

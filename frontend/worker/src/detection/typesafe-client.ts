@@ -1,3 +1,8 @@
+import {
+  InvalidProviderUrlError,
+  providerFetch,
+  trimTrailingSlashes,
+} from "@traceroot/core/provider-url";
 /**
  * Minimal fetch client for TypeSafe's System One (`POST {baseUrl}/systemone`).
  *
@@ -76,7 +81,7 @@ export async function callSystemOne<Q extends SystemOneQuestions>(
   opts: CallSystemOneOptions<Q>,
 ): Promise<SystemOneResult<Q>> {
   const { apiKey, baseUrl, model, state, questions, deadlineMs } = opts;
-  const url = `${baseUrl.replace(/\/+$/, "")}/systemone`;
+  const url = `${trimTrailingSlashes(baseUrl)}/systemone`;
   const payload = JSON.stringify({ model, state, questions });
   const startedAt = Date.now();
   const timeoutMessage = `TypeSafe systemone timed out after ${deadlineMs}ms (model=${model})`;
@@ -93,7 +98,7 @@ export async function callSystemOne<Q extends SystemOneQuestions>(
       let response: Response;
       let text: string;
       try {
-        response = await fetch(url, {
+        response = await providerFetch(url, {
           method: "POST",
           headers: {
             Authorization: `Bearer ${apiKey}`,
@@ -106,9 +111,13 @@ export async function callSystemOne<Q extends SystemOneQuestions>(
         text = await response.text();
       } catch (err) {
         if (controller.signal.aborted) throw new Error(timeoutMessage);
-        throw new Error(
-          `TypeSafe request failed: ${err instanceof Error ? err.message : String(err)}`,
-        );
+        const reason =
+          err instanceof Error && err.cause instanceof InvalidProviderUrlError
+            ? err.cause.message
+            : err instanceof Error
+              ? err.message
+              : String(err);
+        throw new Error(`TypeSafe request failed: ${reason}`);
       }
 
       if (response.ok) return parseResult(text, questions);
