@@ -109,6 +109,78 @@ function compileMatchPattern(matchPattern: string, modelName: string): RegExp | 
   }
 }
 
+/** One catalogue row as the price table stores it: rates by usage type, `*_long` for the long card. */
+function toCachedModel(
+  row: {
+    modelName: string;
+    matchPattern: string;
+    regionalPremium: number | null;
+    longContextThreshold: number | null;
+  },
+  priceMap: Record<string, number>,
+): CachedModel {
+  const threshold = row.longContextThreshold;
+  return {
+    modelName: row.modelName,
+    matcher: compileMatchPattern(row.matchPattern, row.modelName),
+    regionalPremium: row.regionalPremium,
+    prices: {
+      input: priceMap["input"] ?? 0,
+      output: priceMap["output"] ?? 0,
+      cacheRead: priceMap["cacheRead"] ?? null,
+      cacheWrite: priceMap["cacheWrite"] ?? null,
+      cacheWrite1h: priceMap["cacheWrite1h"] ?? null,
+      long:
+        threshold == null
+          ? null
+          : {
+              threshold,
+              prices: {
+                input: priceMap["input_long"] ?? null,
+                output: priceMap["output_long"] ?? null,
+                cacheRead: priceMap["cacheRead_long"] ?? null,
+                cacheWrite: priceMap["cacheWrite_long"] ?? null,
+                cacheWrite1h: priceMap["cacheWrite1h_long"] ?? null,
+              },
+            },
+    },
+    tierRates: tierRatesFrom(priceMap),
+  };
+}
+
+type FileRates = Record<string, number | null | undefined>;
+export interface PriceFileRow {
+  modelName: string;
+  matchPattern: string;
+  regionalPremium?: number | null;
+  longContext?: { thresholdTokens: number; prices: FileRates } | null;
+  prices: FileRates;
+}
+
+/**
+ * The price file this build ships, read the way syncStandardPrices writes it to the
+ * table. The model resolver reads the same file when it zeroes a long-context row's
+ * stream rates, so the call is priced from the card that zeroing assumed.
+ */
+const fileModels: CachedModel[] = (standardModels as PriceFileRow[]).map((row) => {
+  const priceMap: Record<string, number> = {};
+  for (const [usageType, price] of Object.entries(row.prices)) {
+    if (price != null) priceMap[usageType] = price;
+  }
+  for (const [usageType, price] of Object.entries(row.longContext?.prices ?? {})) {
+    if (price != null) priceMap[`${usageType}_long`] = price;
+  }
+  return toCachedModel(
+    {
+      modelName: row.modelName,
+      matchPattern: row.matchPattern,
+      regionalPremium: row.regionalPremium ?? null,
+      longContextThreshold: row.longContext?.thresholdTokens ?? null,
+    },
+    priceMap,
+  );
+});
+
 let cache: CachedModel[] | null = null;
 
 function clearCache(): void {
@@ -130,33 +202,15 @@ async function loadCache(): Promise<CachedModel[]> {
     for (const p of m.prices) {
       priceMap[p.usageType] = Number(p.price);
     }
-    const threshold = m.longContextThreshold ?? null;
-    return {
-      modelName: m.modelName,
-      matcher: compileMatchPattern(m.matchPattern, m.modelName),
-      regionalPremium: m.regionalPremium == null ? null : Number(m.regionalPremium),
-      prices: {
-        input: priceMap["input"] ?? 0,
-        output: priceMap["output"] ?? 0,
-        cacheRead: priceMap["cacheRead"] ?? null,
-        cacheWrite: priceMap["cacheWrite"] ?? null,
-        cacheWrite1h: priceMap["cacheWrite1h"] ?? null,
-        long:
-          threshold == null
-            ? null
-            : {
-                threshold,
-                prices: {
-                  input: priceMap["input_long"] ?? null,
-                  output: priceMap["output_long"] ?? null,
-                  cacheRead: priceMap["cacheRead_long"] ?? null,
-                  cacheWrite: priceMap["cacheWrite_long"] ?? null,
-                  cacheWrite1h: priceMap["cacheWrite1h_long"] ?? null,
-                },
-              },
+    return toCachedModel(
+      {
+        modelName: m.modelName,
+        matchPattern: m.matchPattern,
+        regionalPremium: m.regionalPremium == null ? null : Number(m.regionalPremium),
+        longContextThreshold: m.longContextThreshold ?? null,
       },
-      tierRates: tierRatesFrom(priceMap),
-    };
+      priceMap,
+    );
   });
 
   return cache;
@@ -209,18 +263,11 @@ function cardForPrompt(pricing: ModelPricing, promptTokens: number): ModelPricin
   };
 }
 
-/**
- * Look up pricing for a model by name.
- * Tries exact match on modelName first, then regex matchPattern fallback.
- * Returns prices in USD per token, or null if not found. With a service tier, the
- * card carries that tier's rates where the row lists them (Standard otherwise).
- */
-export async function getModelPricing(
+function findRates(
+  models: CachedModel[],
   modelId: string,
   serviceTier?: ServiceTier | null,
-): Promise<ModelPricing | null> {
-  const models = await loadCache();
-
+): ModelPricing | null {
   // Exact match
   const exact = models.find((m) => m.modelName === modelId);
   if (exact) return ratesFor(modelId, exact, serviceTier);
@@ -232,6 +279,27 @@ export async function getModelPricing(
   }
 
   return null;
+}
+
+/**
+ * Look up pricing for a model by name.
+ * Tries exact match on modelName first, then regex matchPattern fallback.
+ * Returns prices in USD per token, or null if not found. With a service tier, the
+ * card carries that tier's rates where the row lists them (Standard otherwise).
+ *
+ * The price file this build ships is searched first. The price table is read only for
+ * a model the file does not cover, such as a row a later file dropped. Each process
+ * loads the table once and reloads it only after its own sync, so for a row the file
+ * has, the table can still hold an older card, or no row at all.
+ */
+export async function getModelPricing(
+  modelId: string,
+  serviceTier?: ServiceTier | null,
+): Promise<ModelPricing | null> {
+  return (
+    findRates(fileModels, modelId, serviceTier) ??
+    findRates(await loadCache(), modelId, serviceTier)
+  );
 }
 
 /**
@@ -314,16 +382,6 @@ export interface ReportedCall {
   cost: number;
 }
 
-type Rates = Record<string, number | null | undefined>;
-export type PriceFileRow = {
-  modelName: string;
-  matchPattern: string;
-  longContext?: { prices?: Rates } | null;
-  prices: Rates;
-};
-
-let priceFileMatchers: Array<[PriceFileRow, RegExp | null]> | null = null;
-
 /**
  * The shipped price file's row for `modelId`, found as getModelPricing finds one: the
  * exact name, else the first row whose match pattern accepts it (a dated snapshot such
@@ -333,11 +391,9 @@ export function priceFileRow(modelId: string): PriceFileRow | undefined {
   const rows = standardModels as PriceFileRow[];
   const exact = rows.find((row) => row.modelName === modelId);
   if (exact) return exact;
-  priceFileMatchers ??= rows.map((row) => [
-    row,
-    compileMatchPattern(row.matchPattern, row.modelName),
-  ]);
-  return priceFileMatchers.find(([, matcher]) => matcher?.test(modelId))?.[0];
+  // fileModels holds the same rows in the same order, with their patterns compiled.
+  const matched = fileModels.findIndex((m) => m.matcher?.test(modelId));
+  return matched < 0 ? undefined : rows[matched];
 }
 
 /** Whether a price-file row lists a Fast or Flex rate, on its short or long card. */

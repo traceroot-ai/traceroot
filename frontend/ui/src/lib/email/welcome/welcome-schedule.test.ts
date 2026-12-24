@@ -33,6 +33,7 @@ vi.mock("@traceroot/core", async (importOriginal) => {
   return {
     ...(await importOriginal<typeof import("@traceroot/core")>()),
     prisma: {
+      workspace: { findFirst: async () => null },
       user: {
         findUnique: async ({ where }: { where: { id: string } }) => {
           const user = db.users.find((u) => u.id === where.id);

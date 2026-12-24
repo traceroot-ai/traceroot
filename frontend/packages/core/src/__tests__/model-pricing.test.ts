@@ -88,8 +88,8 @@ describe("getModelPricing + calculateCost (prisma-backed)", () => {
   beforeEach(() => {
     (prisma.standardModel.findMany as ReturnType<typeof vi.fn>).mockResolvedValue([
       {
-        modelName: "claude-opus-4-7",
-        matchPattern: "^claude-opus-4-7$",
+        modelName: "opus-in-table-only",
+        matchPattern: "^opus-in-table-only$",
         prices: [
           { usageType: "input", price: 0.000005 },
           { usageType: "output", price: 0.000025 },
@@ -102,7 +102,7 @@ describe("getModelPricing + calculateCost (prisma-backed)", () => {
   });
 
   it("loads the 1h cache rate from the price table", async () => {
-    const pricing = await getModelPricing("claude-opus-4-7");
+    const pricing = await getModelPricing("opus-in-table-only");
     expect(pricing).not.toBeNull();
     expect(pricing!.cacheWrite).toBe(0.00000625);
     expect(pricing!.cacheWrite1h).toBe(0.00001);
@@ -110,7 +110,7 @@ describe("getModelPricing + calculateCost (prisma-backed)", () => {
 
   it("prices the 1-hour portion end-to-end via the async calculateCost", async () => {
     // 900 write: 600 @1h (-> cacheWrite1h), 300 remainder (-> cacheWrite).
-    const cost = await calculateCost("claude-opus-4-7", 100, 0, 0, 900, 600);
+    const cost = await calculateCost("opus-in-table-only", 100, 0, 0, 900, 600);
     const expected = 100 * 0.000005 + 300 * 0.00000625 + 600 * 0.00001;
     expect(cost).toBeCloseTo(expected, 12);
   });
@@ -123,12 +123,14 @@ describe("getModelPricing + calculateCost (prisma-backed)", () => {
 
 // lookup.ts caches the price table in module scope for the process lifetime, so a
 // fresh catalogue needs a fresh module instance — otherwise these fixtures are
-// shadowed by whichever describe loaded the cache first.
+// shadowed by whichever describe loaded the cache first. The shipped price file is
+// searched before the table, so it is emptied here: these rows are the whole catalogue.
 async function loadWithCatalogue(rows: unknown[]) {
   vi.resetModules();
   vi.doMock("../lib/prisma", () => ({
     prisma: { standardModel: { findMany: vi.fn().mockResolvedValue(rows) } },
   }));
+  vi.doMock("../standard-model-prices.json", () => ({ default: [] }));
   return import("../model-pricing/lookup.ts");
 }
 
