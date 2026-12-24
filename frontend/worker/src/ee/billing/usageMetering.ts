@@ -32,10 +32,10 @@ import {
   EVENT_QUOTAS,
   findPlanItem,
 } from "@traceroot/core";
-import { getWorkspaceUsageDetails } from "./clickhouse.js";
-import { addDeletedUsage, getDeletedUsage } from "./deletedUsage.js";
+import { billedProjectIds, getMeteredUsage } from "./meteredUsage.js";
 import { runUsageQuotaNotifications } from "./usageNotifications.js";
 import { meterLoopRuns, type LoopMeter, type LoopUsage } from "./loopMetering.js";
+import { isUsageLedgerEnabled, runUsageLedger } from "./usageLedger.js";
 
 const FAR_FUTURE_END = new Date("2100-01-01T00:00:00Z");
 
@@ -101,6 +101,16 @@ export async function runBillingJob(): Promise<void> {
     }
 
     console.log("[Billing] Job completed successfully");
+
+    // Usage ledger, in shadow: once every workspace is billed, so it can neither
+    // delay nor change a bill, and after billing's log line, so billing's
+    // duration excludes it. It reads the same projects billing did.
+    if (isUsageLedgerEnabled()) {
+      await runUsageLedger(
+        now,
+        workspaces.map((w) => ({ workspaceId: w.id, projectIds: billedProjectIds(w) })),
+      );
+    }
   } catch (error) {
     console.error("[Billing] Job failed:", error);
     throw error;
@@ -132,10 +142,7 @@ async function processWorkspace(
 ): Promise<void> {
   const plan = workspace.billingPlan as PlanType;
   const isFreePlan = plan === PlanType.FREE;
-  // Eligible projects remain in free-plan accounting after soft deletion.
-  const projectIds = workspace.projects
-    .filter((p) => (isFreePlan ? p.freeQuotaEligible : p.deleteTime === null))
-    .map((p) => p.id);
+  const projectIds = billedProjectIds(workspace);
 
   // =========================================================================
   // 1. Query event usage (traces + spans + detector runs) from ClickHouse
@@ -168,13 +175,9 @@ async function processWorkspace(
     ? ctx.now
     : (workspace.billingPeriodEnd ?? new Date(ctx.now.getFullYear(), ctx.now.getMonth() + 1, 1));
 
-  // Usage that trace deletions removed, read BEFORE the live counts below. A
-  // record is applied only once its rows are gone, so one applied before this
-  // read was already missing from the live reads: nothing is counted twice. A
-  // deletion that finishes between this read and the live ones can only
-  // undercount, and an overcount would stand on the meters Stripe receives
-  // only increases for.
-  const deleted = await getDeletedUsage({
+  // Stored rows plus the usage trace deletions removed, read in billing's order
+  // (meteredUsage.ts). The RCA records are read here too, before the live RCA count.
+  const { usage, deleted } = await getMeteredUsage({
     workspaceId: workspace.id,
     projectIds,
     start,
@@ -182,12 +185,6 @@ async function processWorkspace(
     rcaStart: aiPeriodStart,
     rcaEnd: aiPeriodEnd,
   });
-
-  // A projectless workspace short-circuits to zeros inside getWorkspaceUsageDetails.
-  const usage = addDeletedUsage(
-    await getWorkspaceUsageDetails({ projectIds, start, end }),
-    deleted,
-  );
 
   // Every stored row, whoever wrote it (747562e2). usage.bySource splits the
   // same total for display; it deliberately does not feed the cap, so blocking
