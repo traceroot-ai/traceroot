@@ -618,7 +618,7 @@ describe("CompareRunsView — changing runs keeps only the filters that still ap
       sort: { kind: "baseline" },
     };
     // With the baseline it replaces, so the trace panel can follow the table.
-    expect(onChangeBaseline).toHaveBeenCalledWith(CANDIDATE_RUN.id, kept, BASELINE_RUN.id);
+    expect(onChangeBaseline).toHaveBeenCalledWith(CANDIDATE_RUN.id, kept, BASELINE_RUN.id, null);
     expect(chips()).toEqual(["Errors · any metric · #2", "Unmatched · any run"]);
   });
 
@@ -634,6 +634,7 @@ describe("CompareRunsView — changing runs keeps only the filters that still ap
       CANDIDATE_RUN.id,
       { ...NO_ANALYSIS, filters: [{ kind: "regressed", scorer: QUALITY, runId: FAST_RUN.id }] },
       BASELINE_RUN.id,
+      null,
     );
     act(() => vi.advanceTimersByTime(300));
     expect(onChangeAnalysis).not.toHaveBeenCalled();

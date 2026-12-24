@@ -115,7 +115,12 @@ describe("CompareRunsView — run legend", () => {
     openMenu(/#2 candidate-v2/);
     fireEvent.click(await screen.findByRole("menuitem", { name: "Set as baseline" }));
     // With the table's search, filters and sort, which this comparison doesn't have.
-    expect(onChangeBaseline).toHaveBeenCalledWith(CANDIDATE_RUN.id, NO_ANALYSIS, BASELINE_RUN.id);
+    expect(onChangeBaseline).toHaveBeenCalledWith(
+      CANDIDATE_RUN.id,
+      NO_ANALYSIS,
+      BASELINE_RUN.id,
+      null,
+    );
   });
 
   it("keeps every run's colour when the baseline changes", () => {
