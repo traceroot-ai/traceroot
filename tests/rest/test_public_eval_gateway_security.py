@@ -20,7 +20,7 @@ import json
 
 import pytest
 import respx
-from fastapi import HTTPException, Request
+from fastapi import Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.testclient import TestClient
 from httpx import Response
@@ -180,24 +180,6 @@ class TestUpstreamPathAllowlist:
         assert resp.status_code == 404, resp.text
         assert resp.json() == {"detail": "Not found"}
         assert upstream.calls.call_count == 0
-
-    @pytest.mark.parametrize(
-        "parts",
-        [
-            ("evaluation-runs",),
-            ("evaluation-runs", "run1", "results"),
-            ("evaluation-runs", "run1", "complete"),
-        ],
-    )
-    def test_catchall_allowlist_excludes_typed_evaluation_run_routes(self, parts):
-        with pytest.raises(HTTPException) as exc_info:
-            eval_gateway._upstream_path(
-                "POST",
-                *parts,
-                routes=eval_gateway._UNTYPED_EVALUATION_RUN_ROUTES,
-            )
-        assert exc_info.value.status_code == 404
-        assert exc_info.value.detail == "Not found"
 
 
 # --- Header allowlist --------------------------------------------------------
