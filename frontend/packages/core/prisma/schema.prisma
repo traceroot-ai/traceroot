@@ -309,6 +309,8 @@ model Project {
   firstTraceReceiveTime DateTime?            @map("first_trace_receive_time") @db.Timestamp(6)
   // When the First look Loop was claimed.
   firstLookTime         DateTime?            @map("first_look_time") @db.Timestamp(6)
+  // Set when run rows are deleted, including runs that never created a session.
+  hasDeletedLoopRuns    Boolean              @default(false) @map("has_deleted_loop_runs")
 
   // A partial unique index uq_project_workspace_live_name on
   // (workspace_id, name) WHERE delete_time IS NULL backs the idempotent
