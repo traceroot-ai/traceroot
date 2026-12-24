@@ -179,13 +179,25 @@ function blocked(
  * The emission this job carries is the current one exactly when the rule still
  * reads as that emission left it: every emission stamps `alertedAt` with the
  * boundary it evaluated, which is what the compensation matches on too.
+ *
+ * One move leaves the row on a page's stamp under another severity: a window that
+ * reads NO_DATA (an empty window under HOLD or NOTIFY) moves a rule whose ALERT page
+ * is outstanding to NO_DATA and carries the page's `alertedAt` across the gap,
+ * emitting nothing. The state machine still holds that page as outstanding, so later
+ * breaching readings stay quiet unless renotify comes due, and the breach waits on
+ * this job: with renotify off, dropping it leaves the breach unannounced for as long
+ * as it lasts.
  */
 function isCurrentEmission(
   alert: { severity: string; alertedAt: Date | null },
   payload: AlertNotificationJob,
   emission: AlertEmissionClaim,
 ): boolean {
-  return alert.severity === payload.severity && alert.alertedAt?.getTime() === emission.evaluatedAt;
+  if (alert.alertedAt?.getTime() !== emission.evaluatedAt) return false;
+  return (
+    alert.severity === payload.severity ||
+    (payload.severity === "ALERT" && alert.severity === "NO_DATA")
+  );
 }
 
 /**

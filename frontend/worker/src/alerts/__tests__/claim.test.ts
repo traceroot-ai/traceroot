@@ -568,6 +568,131 @@ describe("revertAlertEmissionState", () => {
 
     expect(await revertAlertEmissionState(revertOf())).toBe(false);
   });
+
+  describe("an ALERT page an empty window has carried into NO_DATA", () => {
+    // The window after the emission read nothing: the rule moved to NO_DATA and kept
+    // the page's stamp, so the row still holds this page open.
+    const GAP_SINCE = new Date("2026-08-12T10:38:00.000Z");
+    const gapRow = (overrides: Record<string, unknown> = {}) =>
+      emittedRow({ severity: "NO_DATA", severityChangedAt: GAP_SINCE, ...overrides });
+
+    it("is taken back while the rule stays in the gap the evaluations since read", async () => {
+      rowUnderTest(gapRow());
+
+      expect(await revertAlertEmissionState(revertOf())).toBe(true);
+      expect(updateMany).toHaveBeenCalledTimes(2);
+      expect(updateMany.mock.calls[1][0]).toEqual({
+        where: {
+          id: "alert-1",
+          status: "ACTIVE",
+          severity: "NO_DATA",
+          alertedAt: EMITTED_AT,
+          AND: [
+            {
+              OR: [
+                { slackDeliveredEmissionAt: null },
+                { slackDeliveredEmissionAt: { not: EMITTED_AT } },
+              ],
+            },
+            {
+              OR: [
+                { emailDeliveredEmissionAt: null },
+                { emailDeliveredEmissionAt: { not: EMITTED_AT } },
+              ],
+            },
+          ],
+        },
+        data: {
+          alertedAt: null,
+          lastError: "notification not delivered (no-channel)",
+          lastErrorAt: REVERTED_AT,
+        },
+      });
+    });
+
+    it.each([
+      ["no longer ACTIVE", { status: "PAUSED" }],
+      ["re-stamped by a later emission", { alertedAt: new Date("2026-08-12T11:00:00.000Z") }],
+      ["already receipted", { slackDeliveredEmissionAt: EMITTED_AT }],
+    ])("is refused on a rule %s", async (_label, overrides) => {
+      rowUnderTest(gapRow(overrides));
+
+      expect(await revertAlertEmissionState(revertOf())).toBe(false);
+    });
+
+    it("is the only emission a gap carries: a recovery on that row is refused", async () => {
+      rowUnderTest(gapRow());
+
+      expect(await revertAlertEmissionState({ ...revertOf(), emittedSeverity: "OK" })).toBe(false);
+      expect(updateMany).toHaveBeenCalledTimes(1);
+    });
+
+    // What the state before the page leaves in the gap, asked of the real state machine.
+    const NEXT_TICK = new Date("2026-08-12T11:08:00.000Z");
+    const OFF: AlertRenotify = { mode: "OFF" };
+    const stateAfterRevert = async (priorState: AlertRuntimeState): Promise<AlertRuntimeState> => {
+      const stored: Record<string, unknown> = gapRow();
+      updateMany.mockImplementation(async (args) => {
+        const matches = matchesAlertWhere(stored, args.where as Record<string, unknown>);
+        if (matches) Object.assign(stored, args.data);
+        return { count: matches ? 1 : 0 };
+      });
+      expect(await revertAlertEmissionState({ ...revertOf(), priorState })).toBe(true);
+      return {
+        severity: stored.severity as AlertRuntimeState["severity"],
+        severityChangedAt: stored.severityChangedAt as Date | null,
+        alertedAt: stored.alertedAt as Date | null,
+      };
+    };
+
+    it("drops an earlier recovery's stamp: the next breach pages, an OK stays quiet", async () => {
+      // The rule paged and recovered before, and the recovery stamped `alertedAt`. Put
+      // back on NO_DATA, that stamp would read as a page still open, one nobody received.
+      const RECOVERED_AT = new Date("2026-08-12T10:10:00.000Z");
+      const state = await stateAfterRevert({
+        severity: "OK",
+        severityChangedAt: RECOVERED_AT,
+        alertedAt: RECOVERED_AT,
+      });
+
+      expect(state).toEqual({ severity: "NO_DATA", severityChangedAt: GAP_SINCE, alertedAt: null });
+      expect(applyAlertStateMachine(state, "ALERT", NEXT_TICK, OFF).emit).toBe(true);
+      expect(applyAlertStateMachine(state, "OK", NEXT_TICK, OFF).emit).toBe(false);
+    });
+
+    it("keeps a page the state before it still held open, as for a renotify", async () => {
+      const PAGED_AT = new Date("2026-08-12T10:05:00.000Z");
+      const state = await stateAfterRevert({
+        severity: "ALERT",
+        severityChangedAt: PAGED_AT,
+        alertedAt: PAGED_AT,
+      });
+
+      expect(state).toEqual({
+        severity: "NO_DATA",
+        severityChangedAt: GAP_SINCE,
+        alertedAt: PAGED_AT,
+      });
+      // That page went out, so its all-clear is still owed.
+      expect(applyAlertStateMachine(state, "OK", NEXT_TICK, OFF).emit).toBe(true);
+    });
+
+    it("lets a gap the state before it was already in go on from its own start", async () => {
+      // Under NOTIFY that gap was paged, and the page taken back was the breach ending it.
+      const GAP_OPENED = new Date("2026-08-12T10:00:00.000Z");
+      const GAP_PAGED = new Date("2026-08-12T10:05:00.000Z");
+      const prior = {
+        severity: "NO_DATA" as const,
+        severityChangedAt: GAP_OPENED,
+        alertedAt: GAP_PAGED,
+      };
+      const state = await stateAfterRevert(prior);
+
+      expect(state).toEqual(prior);
+      const breach = applyAlertStateMachine(state, "ALERT", NEXT_TICK, OFF, "NOTIFY", "1m");
+      expect(breach.emit).toBe(true);
+    });
+  });
 });
 
 describe("a compensation that lands while the tick it raced is still at the evaluator", () => {
