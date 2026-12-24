@@ -461,4 +461,63 @@ describe("Comparison case — a case past a run's result limit", () => {
     expect(within(inspector()).getAllByText("Not loaded").length).toBeGreaterThan(0);
     expect(inspector().textContent).not.toMatch(/No result in this run|has no result for/);
   });
+
+  it("names the run cut off when only one of two runs without the case was", () => {
+    // A third run holds the case, so it has a row though neither run in the pair has it.
+    const THIRD = fixtureRun("run-3", 3, "candidate-v3", "2026-11-03T10:00:00.000Z", { scorers });
+    const third: RunBundle = {
+      run: THIRD,
+      results: [
+        fixtureResult("run-3", "refund", "Refund me", []),
+        fixtureResult("run-3", "third-only", "Third only?", []),
+      ],
+    };
+    const cut = (bundle: RunBundle): RunBundle => ({
+      run: { ...bundle.run, caseCount: 1240, resultsTruncated: true },
+      // One case the other runs hold too, so the runs still have rows in common.
+      results: [
+        fixtureResult(bundle.run.id, "refund", "Refund me", []),
+        ...Array.from({ length: 999 }, (_, i) =>
+          fixtureResult(bundle.run.id, `early-${i}`, `Early ${i}`, []),
+        ),
+      ],
+    });
+    const messageWith = (bundles: RunBundle[]) => {
+      hooks.useEvaluationRunDetails.mockImplementation((_p: string, ids: string[]) =>
+        ids.map((id) => ({
+          data: bundles.find((b) => b.run.id === id),
+          isLoading: false,
+          isError: false,
+        })),
+      );
+      withQueries(
+        <CompareRunsView
+          projectId="p1"
+          runIds={[BASE.id, CAND.id, THIRD.id]}
+          baselineId={null}
+          onChangeBaseline={vi.fn()}
+          onChangeRuns={vi.fn()}
+          // Only that case's row, so the table doesn't draw a thousand.
+          analysis={{ ...NO_ANALYSIS, q: "Third only" }}
+          inspected={{ caseToken: "id:third-only", pair: [BASE.id, CAND.id] }}
+          onInspect={vi.fn()}
+        />,
+      );
+      const text = inspector().textContent;
+      cleanup();
+      return text;
+    };
+    expect(messageWith([cut(BUNDLES[0]), BUNDLES[1], third])).toContain(
+      "#1 has no result loaded for this case, and #2 has none.",
+    );
+    expect(messageWith([BUNDLES[0], cut(BUNDLES[1]), third])).toContain(
+      "#2 has no result loaded for this case, and #1 has none.",
+    );
+    expect(messageWith([BUNDLES[0], BUNDLES[1], third])).toContain(
+      "Neither run has a result for this case.",
+    );
+    expect(messageWith([cut(BUNDLES[0]), cut(BUNDLES[1]), third])).toContain(
+      "Neither run has a result loaded for this case.",
+    );
+  });
 });

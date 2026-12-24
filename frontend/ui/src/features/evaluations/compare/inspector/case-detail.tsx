@@ -200,10 +200,14 @@ export function CaseDetail({
   const baseline = side("Baseline", baselineId, baselineResult);
   const candidate = side("Candidate", candidateId, candidateResult);
   if (!baseline.result && !candidate.result) {
-    const loaded = pair.some((runId) => cutAtLimit(bundleOf(runId))) ? " loaded" : "";
-    return (
-      <p className="text-muted-foreground">{`Neither run has a result${loaded} for this case.`}</p>
-    );
+    const cut = [baseline, candidate].filter((s) => cutAtLimit(bundleOf(s.runId)));
+    // When only one run stopped at the result limit, name it: the other truly has none.
+    const other = cut[0] === baseline ? candidate : baseline;
+    const text =
+      cut.length === 1
+        ? `${cut[0].tag} has no result loaded for this case, and ${other.tag} has none.`
+        : `Neither run has a result${cut.length ? " loaded" : ""} for this case.`;
+    return <p className="text-muted-foreground">{text}</p>;
   }
 
   // The candidate is held to the expected output its own result recorded, even when that is
