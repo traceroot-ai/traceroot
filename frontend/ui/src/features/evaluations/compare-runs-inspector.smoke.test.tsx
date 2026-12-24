@@ -530,4 +530,32 @@ describe("CompareRunsPage — the trace panel's two runs after a reload", () => 
       cleanup();
     }
   });
+
+  it("shows the default pair, as a reload does, on an entry that names no pair it can use", () => {
+    for (const pair of ["", "&pair=run-gone,run-3"]) {
+      const at = (rest: string) =>
+        window.history.replaceState(
+          null,
+          "",
+          `${PATH}?runs=${RUN_IDS.join(",")}&baseline=${BASE}&case=id:case-3${rest}`,
+        );
+      at(`&pair=${BASE},${FAST}`);
+      const client = new QueryClient();
+      const page = () => (
+        <QueryClientProvider client={client}>
+          <CompareRunsPage />
+        </QueryClientProvider>
+      );
+      const { rerender } = render(page());
+      expect(shown()).toEqual(["#1 baseline-v1", "#3 fast-v3"]);
+      // Back onto an entry that names no pair, or one it can't use.
+      at(pair);
+      rerender(page());
+      expect(shown()).toEqual(["#1 baseline-v1", "#2 candidate-v2"]);
+      cleanup();
+      render(page());
+      expect(shown()).toEqual(["#1 baseline-v1", "#2 candidate-v2"]);
+      cleanup();
+    }
+  });
 });

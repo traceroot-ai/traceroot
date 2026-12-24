@@ -41,9 +41,10 @@ export function useCaseInspector({
     [model.cases, token],
   );
 
-  // The candidate last shown, so the next case opened without naming a run keeps it.
+  // The candidate last shown, so the next case opened without naming a run keeps it. Opening
+  // a case writes its pair, so the URL alone decides the pair shown.
   const lastCandidate = React.useRef<string | null>(null);
-  const pair = openRow ? resolvePair(model, inspected?.pair ?? null, lastCandidate.current) : null;
+  const pair = openRow ? resolvePair(model, inspected?.pair ?? null) : null;
   const candidate = pair?.[1] ?? null;
   React.useEffect(() => {
     if (candidate) lastCandidate.current = candidate;
