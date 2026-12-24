@@ -32,13 +32,14 @@ import {
   SDK_COPY_KEYS,
 } from "./messages.js";
 import { forEachSpanRow, formatSpanHeader, present, spanLine } from "./span-line.js";
+import type { TranscriptStats } from "./trace-transcript.js";
 import type { JsonValue } from "./typesafe-client.js";
 
 /** Same hard cap the judge input had as raw JSONL. */
 export const JUDGE_INPUT_BUDGET_CHARS = 150_000;
 
 /** The fewest characters a shortened text keeps at each end; long metadata values always keep this many. */
-const SHORTEN_KEEP_CHARS = 500;
+export const SHORTEN_KEEP_CHARS = 500;
 
 /** Lines at the top of the text that line sampling never drops. */
 const PRESERVE_HEADER_LINES = 3;
@@ -73,25 +74,44 @@ interface SpanBlock {
 /** Plain text of a span's input and output, whitespace-normalized, for spotting repeats. */
 type SideTexts = Partial<Record<Side, string>>;
 
-export interface JudgeInput {
-  text: string;
-  stats: {
-    span_count: number;
-    skipped_lines: number;
-    /** 1: everything fits; 2: long texts shortened; 3: also LLM outputs; 4: line sampling. */
-    pass: number;
-    /** Characters each shortened text kept at each end; 0 when nothing was shortened. */
-    keep_chars: number;
-    dropped_metadata_values: number;
-    /** Inputs and outputs replaced by a "(same as ... of [n])" marker. */
-    collapsed_fields: number;
-    shortened_texts: number;
-    raw_chars: number;
-    final_chars: number;
-  };
+interface CommonStats {
+  span_count: number;
+  skipped_lines: number;
+  /** Characters each shortened text kept at each end; 0 when nothing was shortened. */
+  keep_chars: number;
+  dropped_metadata_values: number;
+  shortened_texts: number;
+  raw_chars: number;
+  final_chars: number;
 }
 
-function shorten(text: string, keep = SHORTEN_KEEP_CHARS): string {
+/** Stats of a judge input with one block per span. */
+interface SpansInputStats extends CommonStats {
+  input_mode: "spans";
+  /** 1: everything fits; 2: long texts shortened; 3: also LLM outputs; 4: line sampling. */
+  pass: number;
+  /** Inputs and outputs replaced by a "(same as ... of [n])" marker. */
+  collapsed_fields: number;
+}
+
+/** Stats of a judge input that shows the trace's transcript (transcript-judge-input.ts). */
+export interface TranscriptInputStats extends CommonStats {
+  input_mode: "transcript";
+  /** The pass that fitted the text into the budget, from the least cut to the most. */
+  pass: "whole" | "shorten_context" | "shorten_all" | "omit_turns" | "sample_lines";
+  /** Turns dropped from the middle of the conversation. */
+  omitted_turns: number;
+  transcript: TranscriptStats;
+}
+
+export interface JudgeInput<Stats = SpansInputStats | TranscriptInputStats> {
+  text: string;
+  /** Explains the text's format and markers, for the judge's system prompt. */
+  formatNote: string;
+  stats: Stats;
+}
+
+export function shorten(text: string, keep = SHORTEN_KEEP_CHARS): string {
   if (text.length <= 2 * keep) return text;
   const removed = text.length - 2 * keep;
   return `${text.slice(0, keep)}\n... (${removed} chars truncated) ...\n${text.slice(-keep)}`;
@@ -278,8 +298,26 @@ export function sampleLines(text: string, budget: number): string {
   return text.length <= budget ? text : sampleLineList(text.split("\n"), budget);
 }
 
+/**
+ * The largest whole number from `low` to `high` that `fits`, or null when `low`
+ * does not. A binary search: it assumes a smaller number never fits worse.
+ */
+export function largestFitting(
+  low: number,
+  high: number,
+  fits: (value: number) => boolean,
+): number | null {
+  if (!fits(low)) return null;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (fits(mid)) low = mid;
+    else high = mid - 1;
+  }
+  return low;
+}
+
 /** sampleLines over a text already split into lines; numbers only the lines it keeps. */
-function sampleLineList(lines: string[], budget: number): string {
+export function sampleLineList(lines: string[], budget: number): string {
   const total = lines.length;
   const width = String(total).length;
   const numbered = (i: number) => `L${String(i + 1).padStart(width, "0")}: ${lines[i]}`;
@@ -312,7 +350,7 @@ export function buildJudgeInput(
   traceId: string,
   spansJsonl: string,
   opts?: { budgetChars?: number },
-): JudgeInput {
+): JudgeInput<SpansInputStats> {
   const budget = opts?.budgetChars ?? JUDGE_INPUT_BUDGET_CHARS;
   const rows: Record<string, unknown>[] = [];
   const skippedLines = forEachSpanRow(spansJsonl, (row) => rows.push(row));
@@ -321,9 +359,16 @@ export function buildJudgeInput(
   const { blocks, collapsedFields } = buildBlocks(rows, counters);
   const preamble = `TRACE ${traceId} · ${rows.length} spans, in start order`;
 
-  const stats = (pass: number, keep: number, text: string, shortened: number): JudgeInput => ({
+  const stats = (
+    pass: number,
+    keep: number,
+    text: string,
+    shortened: number,
+  ): JudgeInput<SpansInputStats> => ({
     text,
+    formatNote: JUDGE_INPUT_FORMAT_NOTE,
     stats: {
+      input_mode: "spans",
       span_count: rows.length,
       skipped_lines: skippedLines,
       pass,
@@ -347,16 +392,14 @@ export function buildJudgeInput(
   }
   const tryPass = (pass: number, shortenField: (field: Field) => boolean) => {
     const at = (keep: number) => render(preamble, blocks, shortenField, keep);
-    if (at(SHORTEN_KEEP_CHARS).length > budget) return null;
-    let low = SHORTEN_KEEP_CHARS;
-    let high = Math.max(low, Math.ceil(longest / 2));
-    while (low < high) {
-      const mid = Math.ceil((low + high) / 2);
-      if (at(mid).length <= budget) low = mid;
-      else high = mid - 1;
-    }
-    const best = at(low);
-    return stats(pass, low, best.pieces.join("\n"), best.shortened);
+    const keep = largestFitting(
+      SHORTEN_KEEP_CHARS,
+      Math.ceil(longest / 2),
+      (chars) => at(chars).length <= budget,
+    );
+    if (keep === null) return null;
+    const best = at(keep);
+    return stats(pass, keep, best.pieces.join("\n"), best.shortened);
   };
 
   return (
