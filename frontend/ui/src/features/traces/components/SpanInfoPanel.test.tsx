@@ -16,7 +16,9 @@ vi.mock("../hooks", () => ({
 }));
 
 vi.mock("@/components/ui/copy-button", () => ({
-  CopyButton: () => <button data-testid="copy-button" />,
+  CopyButton: React.forwardRef<HTMLButtonElement, Record<string, unknown>>((props, ref) => (
+    <button ref={ref} data-testid="copy-button" {...props} />
+  )),
 }));
 
 vi.mock("@/components/ui/expandable-section", () => ({
@@ -178,6 +180,11 @@ describe("SpanInfoPanel - Error box source location badges", () => {
 
     expect(screen.queryByText("Error")).toBeNull();
     expect(screen.queryByText("TimeoutError")).toBeNull();
+  });
+
+  it("labels the copy-ID action for assistive technology", () => {
+    render(<SpanInfoPanel projectId="proj-123" trace={mockTrace} selection={mockSelection} />);
+    expect(screen.getByRole("button", { name: "Copy ID" })).toBeTruthy();
   });
 
   it("renders the model_name pill with its icon", () => {

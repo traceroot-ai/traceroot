@@ -97,7 +97,8 @@ function ControlledPicker({ initialFlips = [] }: { initialFlips?: FixedColumnId[
   );
 }
 
-const getTrigger = () => screen.getByRole("button", { name: /^Columns/ });
+const getTrigger = () =>
+  screen.getByRole("button", { name: /^Choose which fields appear as columns/ });
 
 function openPicker(): HTMLElement {
   fireEvent.click(getTrigger());
@@ -127,7 +128,9 @@ describe("ColumnPicker trigger", () => {
   it("labels the trigger Columns and says what it does", () => {
     renderPicker();
     expect(getTrigger().textContent).toContain("Columns");
-    expect(getTrigger().getAttribute("title")).toBe("Choose which fields appear as columns");
+    expect(getTrigger().getAttribute("aria-label")).toBe(
+      `Choose which fields appear as columns, ${DEFAULT_SHOWN_COUNT} of ${TOTAL_COLUMN_COUNT} shown`,
+    );
   });
 
   it("reads the default-on count over the registry total, where the user has turned nothing off", () => {
