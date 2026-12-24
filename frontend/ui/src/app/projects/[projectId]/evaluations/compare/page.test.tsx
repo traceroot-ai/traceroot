@@ -167,6 +167,17 @@ describe("CompareRunsPage — the open case in the URL", () => {
     expect(now()).toEqual({ runs: "a,b,c", baseline: "c", case: "id:tc_1", pair: "c,b" });
   });
 
+  it("keeps the URL's pair while a run it names is still loading", () => {
+    // Until the run loads, the panel shows a stand-in pair; the URL's own pair still stands.
+    mount("runs=a,b,c,d&baseline=a&case=id:tc_1&pair=b,d");
+    props().onChangeBaseline("c", undefined, "a", ["a", "b"]);
+    expect(now()).toEqual({ runs: "a,b,c,d", baseline: "c", case: "id:tc_1", pair: "b,d" });
+    cleanup();
+    mount("runs=a,b,c,d&baseline=a&case=id:tc_1&pair=a,d");
+    props().onChangeBaseline("c", undefined, "a", ["a", "b"]);
+    expect(now()).toEqual({ runs: "a,b,c,d", baseline: "c", case: "id:tc_1", pair: "c,d" });
+  });
+
   it("drops the pair once its candidate is the new baseline, so the panel opens on the default", () => {
     mount("runs=a,b,c&baseline=a&case=id:tc_1&pair=a,c");
     props().onChangeBaseline("c", undefined, "a", ["a", "c"]);
