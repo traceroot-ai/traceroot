@@ -521,6 +521,33 @@ describe("CompareRunsPage — the trace panel's two runs after a reload", () => 
     }
   });
 
+  it("keeps the panel's candidate when its baseline is removed, as Set as baseline does", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      `${PATH}?runs=${RUN_IDS.join(",")}&case=id:case-3&pair=${BASE},${FAST}`,
+    );
+    const client = new QueryClient();
+    const page = () => (
+      <QueryClientProvider client={client}>
+        <CompareRunsPage />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(page());
+    fireEvent.pointerDown(within(runsLegendNow()).getByRole("button", { name: /#1 baseline-v1/ }), {
+      button: 0,
+      ctrlKey: false,
+    });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove from comparison" }));
+    rerender(page());
+    // #2 takes over as the oldest run left, against the candidate the panel showed.
+    expect(new URLSearchParams(window.location.search).get("pair")).toBe(`${CAND},${FAST}`);
+    expect(shown()).toEqual(["#2 candidate-v2", "#3 fast-v3"]);
+    cleanup();
+    render(page());
+    expect(shown()).toEqual(["#2 candidate-v2", "#3 fast-v3"]);
+  });
+
   it("shows the default pair, as a reload does, on an entry that names no pair it can use", () => {
     for (const pair of ["", "&pair=run-gone,run-3"]) {
       const at = (rest: string) =>
