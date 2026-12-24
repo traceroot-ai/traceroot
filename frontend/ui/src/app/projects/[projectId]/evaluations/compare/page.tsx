@@ -45,14 +45,23 @@ export default function CompareRunsPage() {
 
   // Runs and the baseline add a history entry, with the table's search, filters and sort as
   // the view hands them over (less any the change leaves with nothing to pick). The trace
-  // panel's pair follows the table onto a new baseline when it was on the one replaced; a
-  // pair picked in the panel stays.
-  const setBaseline = (baseline: string | null, analysis?: CaseAnalysis, replaced?: string) =>
-    write("push", (before) => ({
-      baseline,
-      ...analysis,
-      pair: before.pair && before.pair[0] === replaced ? null : before.pair,
-    }));
+  // panel's pair follows the table onto a new baseline when it was on the one replaced,
+  // keeping the candidate it showed, so a reload or a shared link shows the same two runs;
+  // once that candidate is the new baseline, the panel opens on the default pair. A pair
+  // picked in the panel stays.
+  const setBaseline = (
+    baseline: string | null,
+    analysis?: CaseAnalysis,
+    replaced?: string,
+    shown?: [string, string] | null,
+  ) =>
+    write("push", (before) => {
+      // The pair the panel shows, which the URL doesn't name when it opened on the default.
+      const pair = shown ?? before.pair;
+      const followed: [string, string] | null =
+        baseline && pair && pair[1] !== baseline ? [baseline, pair[1]] : null;
+      return { baseline, ...analysis, pair: pair && pair[0] === replaced ? followed : pair };
+    });
   // The view names the baseline it compared against, so adding an older run can't move it.
   // A baseline no longer compared leaves the URL, so the oldest run takes over. A pair
   // naming a run that left leaves it too, and the open case shows on the default pair.
