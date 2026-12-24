@@ -15,6 +15,10 @@ BACKEND = Path(__file__).resolve().parents[2] / "backend"
 # Readers that MUST NOT filter by source, and why.
 ALLOW_UNFILTERED = {
     "rest/routers/internal/usage.py": "billing totals count every stored row (747562e2)",
+    "rest/services/trace_deletion.py": (
+        "deletes one user's trace data and records the usage billing counted for it; "
+        "both cover every row of those traces whoever wrote them, as billing does"
+    ),
     "rest/routers/live.py": "per-trace liveness keyed by trace_id; cannot cross sources",
     "worker/ingest_tasks.py": "write path",
     "rest/routers/internal/ingest.py": "write path",

@@ -2,10 +2,12 @@ import { withImpersonationPolicy } from "@/lib/support/route-guard";
 import { NextRequest } from "next/server";
 import { prisma, Role } from "@traceroot/core";
 import { errorResponse, successResponse } from "@/lib/auth-helpers";
+import { DEMO_VIEWER_FORBIDDEN, isDemoViewer } from "@/lib/demo-workspace";
 import { parseJsonObject, requireProjectAuth } from "@/lib/route-helpers";
 import {
   ALERT_CAP_MESSAGE,
   alertCreateData,
+  alertChannelProblem,
   validateAlertCreate,
 } from "@/lib/write-services/alerts";
 import { MAX_ALERTS_PER_PROJECT } from "./schema";
@@ -61,7 +63,9 @@ async function handleGET(req: NextRequest, { params }: RouteParams) {
 async function handlePOST(req: NextRequest, { params }: RouteParams) {
   const auth = await requireProjectAuth(params, Role.MEMBER);
   if (auth.error) return auth.error;
-  const { user } = auth;
+  const { user, membership } = auth;
+  if (isDemoViewer(membership.workspaceId, membership.role))
+    return errorResponse(DEMO_VIEWER_FORBIDDEN, 403);
   const { projectId } = auth.params;
 
   const parsed = await parseJsonObject(req);
@@ -73,6 +77,8 @@ async function handlePOST(req: NextRequest, { params }: RouteParams) {
   const validated = validateAlertCreate(parsed.body);
   if (!validated.ok) return errorResponse(validated.error, 400);
   const { rule } = validated;
+  const channelProblem = await alertChannelProblem(projectId, rule.channels);
+  if (channelProblem) return errorResponse(channelProblem, 400);
 
   // Advisory, not enforced: racing creates can both pass this count and leave a
   // project a slot or two over, which this cap tolerates.

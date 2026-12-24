@@ -133,8 +133,9 @@ describe("every follow-up", () => {
         `<a href="${UNSUB}" style="color:#5F646B;text-decoration:underline">Unsubscribe from product emails</a>`,
       );
       expect(html).toContain("Best,<br>Xinwei He<br>traceroot | CEO");
-      // One wordmark, at the top; no second logo by the signature.
-      expect(html.match(/<img /g) ?? []).toHaveLength(1);
+      expect(html).toContain("<!-- header:start -->");
+      expect(html.indexOf("<!-- header:end -->")).toBeLessThan(html.indexOf("Hi "));
+      expect(html).not.toContain("<img ");
       // The provider fills the postal address in, under the opt-out line.
       expect(html.indexOf("<!--traceroot:postal-address-->")).toBeGreaterThan(
         html.indexOf("Unsubscribe from product emails"),

@@ -8,7 +8,10 @@ to pick which project the credential resolves to; the service, the rewriter, the
 views and the account are all real.
 
 Every client the service uses is wrapped in a spy, so a test that expects a request to
-be refused can also prove it never reached ClickHouse.
+be refused can also prove it never reached ClickHouse. The spy also records the query id
+each statement was sent with, and every test here ends by checking that each one names
+the project it ran for: the public views admit rows by that id, so a statement sent
+without it would answer nothing rather than fail.
 
 What this does not exercise: the execution-time and memory caps. They are CONST on the
 read-only profile at 30 s and 4 GiB, which is checked here against the application's
@@ -18,6 +21,7 @@ cap is exercised, through the service, and so is the way every cap error is repo
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -48,7 +52,8 @@ SQL_URL = "/api/v1/public/sql"
 AUTH_HEADER = {"Authorization": "Bearer tr_integration"}
 OPEN_BOUNDS = (
     "start_time = toDateTime64('1970-01-01 00:00:00.000', 3), "
-    "end_time = toDateTime64('2149-06-06 23:59:59.999', 3)"
+    "end_time = toDateTime64('2149-06-06 23:59:59.999', 3), "
+    "trace_ids = []"
 )
 
 #: Nothing a caller receives may contain these. The raw ClickHouse errors do, which is
@@ -65,20 +70,81 @@ LEAK_MARKERS = (
 
 
 class SpyClient:
-    """Delegates to the read-only client and records every statement sent."""
+    """Delegates to the read-only client and records every statement sent.
+
+    ``calls`` and ``query_ids`` line up one to one. ``tenants`` records, for each
+    statement, the project the service was running for when it sent it, and
+    ``authenticated`` the project the route's credential resolved to, if a route sent it.
+    """
 
     def __init__(self, inner: Any) -> None:
         self.inner = inner
         self.calls: list[str] = []
+        self.query_ids: list[str | None] = []
+        self.tenants: list[str | None] = []
+        self.running_for: str | None = None
+        self.authenticated: str | None = None
 
-    def query(self, sql: str, parameters: dict | None = None, settings: dict | None = None):
+    def query(
+        self,
+        sql: str,
+        parameters: dict | None = None,
+        settings: dict | None = None,
+        *,
+        query_id: str | None = None,
+    ):
         self.calls.append(sql)
-        return self.inner.query(sql, parameters=parameters, settings=settings)
+        self.query_ids.append(query_id)
+        self.tenants.append(self.running_for)
+        return self.inner.query(sql, parameters=parameters, settings=settings, query_id=query_id)
 
 
 @pytest.fixture()
 def spy(gateway: Gateway) -> SpyClient:
     return SpyClient(gateway.ro)
+
+
+def _tenant_query_id(project: str) -> re.Pattern[str]:
+    """The id ``tenant_query_id`` builds for *project*, and nothing looser."""
+    return re.compile(rf"^{re.escape(project)}:[0-9a-f-]{{36}}$")
+
+
+def _assert_every_statement_names_its_tenant(spy: SpyClient) -> None:
+    for sql, query_id, tenant in zip(spy.calls, spy.query_ids, spy.tenants, strict=True):
+        statement = sql.lstrip().split(None, 1)[0]
+        assert tenant is not None, f"a {statement} was sent outside SqlQueryService.run"
+        if spy.authenticated is not None:
+            assert tenant == spy.authenticated, (
+                f"a {statement} ran for {tenant!r}, not the credential's {spy.authenticated!r}"
+            )
+        assert query_id is not None and _tenant_query_id(tenant).fullmatch(query_id), (
+            f"a {statement} for {tenant!r} was sent with query id {query_id!r}"
+        )
+    # ClickHouse refuses a second running query with an id already in use.
+    assert len(set(spy.query_ids)) == len(spy.query_ids), "a query id was reused"
+
+
+@pytest.fixture(autouse=True)
+def every_statement_carries_the_tenant_query_id(spy: SpyClient, monkeypatch):
+    """After every test, every statement the spy saw must carry its project's query id.
+
+    Checked here rather than in chosen tests so that a statement path added later is
+    covered without anyone remembering to cover it. The project each statement ran for
+    is read off ``SqlQueryService.run`` itself, which covers services the tests build
+    directly as well as the one the route builds.
+    """
+    run = SqlQueryService.run
+
+    def tracked(self, query, project_id, **kwargs):
+        spy.running_for = project_id
+        try:
+            return run(self, query, project_id, **kwargs)
+        finally:
+            spy.running_for = None
+
+    monkeypatch.setattr(SqlQueryService, "run", tracked)
+    yield
+    _assert_every_statement_names_its_tenant(spy)
 
 
 @pytest.fixture()
@@ -93,6 +159,7 @@ def http(spy: SpyClient, monkeypatch):
     monkeypatch.setattr(sql_router, "SqlQueryService", lambda: SqlQueryService(client=spy))
 
     def as_project(project: str) -> TestClient:
+        spy.authenticated = project
         app.dependency_overrides[authenticate_public_caller] = lambda: AuthResult(
             project_id=project,
             workspace_id="ws-integration",
@@ -190,6 +257,51 @@ def test_the_route_answers_only_for_the_credential_s_project(http, gateway, proj
     assert traces.status_code == 200 and count.status_code == 200
     assert {row[0] for row in traces.json()["rows"]} == seeded.traces[project]
     assert count.json()["rows"] == [[len(seeded.spans[project])]]
+
+
+@pytest.mark.parametrize(
+    "table,time_column", [("spans", "span_start_time"), ("traces", "trace_start_time")]
+)
+@pytest.mark.parametrize(
+    "predicate",
+    ["", " WHERE {time_column} >= now() - INTERVAL 1 DAY", " WHERE name = 'zzz-nonexistent-zzz'"],
+)
+def test_an_empty_project_cannot_read_shared_scan_statistics(
+    http, gateway, table, time_column, predicate
+):
+    assert gateway.seeded.spans[PROJECT_B]
+    query = f"SELECT count() FROM {table}" + predicate.format(time_column=time_column)
+    response = http("proj_empty_sql").post(SQL_URL, json={"query": query}, headers=AUTH_HEADER)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["rows"] == [[0]]
+    assert body["row_count"] == 1
+    assert "statistics" not in body
+
+
+def test_an_empty_result_is_described_under_the_credential_s_query_id(http, spy):
+    """Both statements an empty answer costs carry the credential's project in their id.
+
+    The query comes back with no rows, so the service asks the server to describe it: a
+    second statement, which needs the same tenant id as the first. The autouse check
+    asserts this for every test; this one makes sure the describe path is among them.
+    """
+    resp = http(PROJECT_B).post(
+        SQL_URL,
+        json={"query": "SELECT span_id, name FROM spans WHERE name = 'zzz-nonexistent-zzz'"},
+        headers=AUTH_HEADER,
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["rows"] == []
+    assert body["columns"] == [
+        {"name": "span_id", "type": "String"},
+        {"name": "name", "type": "String"},
+    ], "the describe failed, so its answer was dropped"
+    assert [sql.lstrip().split(None, 1)[0] for sql in spy.calls] == ["SELECT", "DESCRIBE"]
+    for query_id in spy.query_ids:
+        assert query_id is not None and _tenant_query_id(PROJECT_B).fullmatch(query_id), query_id
+    assert len(set(spy.query_ids)) == 2
 
 
 # ---------------------------------------------------------------------------
@@ -335,6 +447,59 @@ def test_a_value_the_declared_type_cannot_hold_is_a_client_error(http, label, sq
     )
     _assert_no_leak(resp.text)
     assert value not in resp.text, f"{label}: the refused value came back"
+
+
+#: Mistakes in the caller's own aggregates or calls. Each one fails while
+#: ClickHouse analyses the query, before any row is read, so the result does not
+#: depend on what the fixture inserted. Run live because the code is the contract.
+MISPLACED_AGGREGATE = (
+    "Query uses an aggregate function where one is not allowed, such as in WHERE "
+    "or inside another aggregate. An alias with the same name as a column does this "
+    "too, because later uses of that name refer to the aggregate."
+)
+
+CALLER_MISTAKES = [
+    (
+        "a column neither aggregated nor grouped",
+        "SELECT name, count() FROM spans",
+        "Query uses a column that is neither aggregated nor listed in GROUP BY.",
+    ),
+    (
+        "an ungrouped column in ORDER BY",
+        "SELECT count() FROM spans ORDER BY name",
+        "Query uses a column that is neither aggregated nor listed in GROUP BY.",
+    ),
+    (
+        "an aggregate inside an aggregate",
+        "SELECT sum(count()) FROM spans",
+        MISPLACED_AGGREGATE,
+    ),
+    (
+        "an aggregate in WHERE",
+        "SELECT count() FROM spans WHERE count() > 1",
+        MISPLACED_AGGREGATE,
+    ),
+    (
+        "an alias that shadows the column it aggregates",
+        "SELECT sum(cost) AS cost, sum(cost) FROM spans",
+        MISPLACED_AGGREGATE,
+    ),
+    (
+        "a call with too many arguments",
+        "SELECT round(duration_ms, 1, 2) FROM spans",
+        "Query calls a function with the wrong number of arguments.",
+    ),
+]
+
+
+@pytest.mark.parametrize("label,sql,detail", CALLER_MISTAKES, ids=[m[0] for m in CALLER_MISTAKES])
+def test_a_mistake_in_the_caller_s_aggregates_or_calls_is_a_client_error(http, label, sql, detail):
+    # These used to answer 500 with a generic message, so the caller could not tell
+    # a typo in their GROUP BY from an outage, and every one paged the gateway.
+    resp = http(PROJECT_A).post(SQL_URL, json={"query": sql}, headers=AUTH_HEADER)
+    assert resp.status_code == 400, f"{label}: {resp.status_code} {resp.text}"
+    assert resp.json()["detail"] == detail
+    _assert_no_leak(resp.text)
 
 
 # ---------------------------------------------------------------------------
