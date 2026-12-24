@@ -45,6 +45,7 @@ vi.mock("@/components/ui/select", () => ({
 import {
   SaveResultToDatasetDrawer,
   type ResultDatasetAction,
+  type ResultForDataset,
 } from "./components/save-result-to-dataset-drawer";
 
 const RESULT = {
@@ -85,7 +86,7 @@ function stubFetch(postResponse?: { ok: boolean; status: number; body: unknown }
 function mount(
   action: ResultDatasetAction,
   onOpenChange = () => {},
-  result: typeof RESULT = RESULT,
+  result: ResultForDataset = RESULT,
 ) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -106,6 +107,7 @@ function mount(
 }
 
 async function lastPost(fetchMock: ReturnType<typeof stubFetch>) {
+  await waitFor(() => expect(fetchMock.mock.calls.some((c) => c[1]?.method === "POST")).toBe(true));
   const call = fetchMock.mock.calls.find(
     (c) => (c[1] as RequestInit | undefined)?.method === "POST",
   );
@@ -192,6 +194,48 @@ describe("SaveResultToDatasetDrawer", () => {
     expect(save.hasAttribute("disabled")).toBe(false);
   });
 
+  it.each([
+    { candidateOutput: "Reference answer", disabled: true },
+    { candidateOutput: "Corrected answer", disabled: false },
+    { candidateOutput: null, disabled: false },
+  ])(
+    "compares candidate $candidateOutput with the existing reference before enabling Save",
+    ({ candidateOutput, disabled }) => {
+      mount("update_existing_case", () => {}, {
+        ...RESULT,
+        expectedOutput: "Reference answer",
+        candidateOutput,
+      });
+      fireEvent.click(screen.getByRole("switch"));
+      expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(disabled);
+    },
+  );
+
+  it.each([null, "Reference answer"])(
+    "omits an older run's untouched expected answer (%j) when updating only the input",
+    async (expectedOutput) => {
+      const fetchMock = stubFetch();
+      mount("update_existing_case", () => {}, { ...RESULT, expectedOutput });
+      fireEvent.change(screen.getByLabelText("Input"), { target: { value: "Updated question" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      const { body } = await lastPost(fetchMock);
+      expect(body.input).toBe("Updated question");
+      expect(body).not.toHaveProperty("expected");
+    },
+  );
+
+  it("still submits both displayed fields when duplicating a result", async () => {
+    const fetchMock = stubFetch();
+    mount("duplicate_as_variant", () => {}, { ...RESULT, expectedOutput: "Reference answer" });
+    const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    await waitFor(() => expect(save.disabled).toBe(false));
+    fireEvent.click(save);
+
+    const { body } = await lastPost(fetchMock);
+    expect(body).toMatchObject({ input: RESULT.input, expected: "Reference answer" });
+  });
+
   it("never copies the candidate output into expected unless explicitly toggled on", async () => {
     const fetchMock = stubFetch();
     mount("update_existing_case");
@@ -200,14 +244,12 @@ describe("SaveResultToDatasetDrawer", () => {
     fireEvent.change(expected, { target: { value: "A concise Q2 summary." } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    await waitFor(() =>
-      expect(fetchMock.mock.calls.some((c) => (c[1] as RequestInit)?.method === "POST")).toBe(true),
-    );
     const { url, body } = await lastPost(fetchMock);
     expect(url).toBe("/api/projects/p1/evaluations/results/res1/dataset-case");
     expect(body.action).toBe("update_existing_case");
     expect(body.use_candidate_as_expected).toBe(false);
     expect(body.expected).toBe("A concise Q2 summary.");
+    expect(body).not.toHaveProperty("input");
     // The candidate's own text must not leak into `expected`.
     expect(body.expected).not.toBe(RESULT.candidateOutput);
   });
@@ -220,11 +262,9 @@ describe("SaveResultToDatasetDrawer", () => {
     expect(screen.getByText(RESULT.candidateOutput)).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    await waitFor(() =>
-      expect(fetchMock.mock.calls.some((c) => (c[1] as RequestInit)?.method === "POST")).toBe(true),
-    );
     const { body } = await lastPost(fetchMock);
     expect(body.use_candidate_as_expected).toBe(true);
+    expect(body).not.toHaveProperty("input");
     // `expected` is NOT sent — the server derives it from the candidate under the flag.
     expect(body.expected).toBeUndefined();
   });
