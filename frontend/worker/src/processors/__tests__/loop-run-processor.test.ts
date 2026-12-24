@@ -42,8 +42,14 @@ describe("outcomeOf: what the agent's answer means for the run", () => {
     });
   });
 
-  it("finishes quiet when the budget ran out after a summary", () => {
-    expect(outcomeOf(answer({ status: "budget_exhausted" }), TIMEOUT_MS).status).toBe("quiet");
+  it("finishes quiet when the budget ran out after a summary, and records that it did", () => {
+    expect(outcomeOf(answer({ status: "budget_exhausted" }), TIMEOUT_MS)).toEqual({
+      status: "quiet",
+      summary: "Nothing recurring in the last 24 hours.",
+      tracesRead: 7,
+      costUsd: 0.42,
+      metadata: { toolCalls: 12, agentStatus: "budget_exhausted" },
+    });
   });
 
   it("fails a submitted or budget-stopped run whose summary is blank", () => {
