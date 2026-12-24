@@ -6,10 +6,11 @@
  * can cite it by number.
  */
 
-import { INPUT_COPY_PREFERENCE, isObject, leftover } from "./messages.js";
+import { compact, INPUT_COPY_PREFERENCE, isObject, leftover } from "./messages.js";
 import { spanEvents, type TimedSpan } from "./span-events.js";
 import { forEachSpanRow, type SpanLine, spanLine, timeMs } from "./span-line.js";
 import { type ThreadInput, Threads } from "./threads.js";
+import { type CallMatch, readToolRun, ToolLedger, type ToolRun } from "./tool-ledger.js";
 import {
   inputMessages,
   type Msg,
@@ -51,6 +52,7 @@ export interface TranscriptStats {
   replayed_messages_dropped: number;
   /** Tool results matched to a call by name alone: the weakest match. */
   tool_results_by_name: number;
+  /** TOOL spans the agent's code ran, with no model call asking for them. */
   tool_results_unmatched: number;
   metadata_values_dropped: number;
 }
@@ -190,7 +192,7 @@ function threadSpan(spans: SpanData[], threads: Threads, index: number): number 
   return index;
 }
 
-function inputTurns(span: number, input: ThreadInput): Turn[] {
+function inputTurns(span: number, input: ThreadInput, tools: ToolLedger): Turn[] {
   const { thread } = input;
   const turns: Turn[] = [];
   if (input.newTools !== undefined)
@@ -203,6 +205,20 @@ function inputTurns(span: number, input: ThreadInput): Turn[] {
       kind: "span-context",
     });
   for (const { msg, systemChange } of input.newMessages) {
+    const replay = msg.resultsOnly ? tools.compareReplay(msg.results, thread) : "unknown";
+    // Its TOOL span's turn shows it.
+    if (replay === "same") continue;
+    if (replay === "differs") {
+      turns.push({
+        role: msg.role,
+        text: msg.text,
+        span,
+        label: "tool result as sent to model",
+        thread,
+        kind: "tool-replay",
+      });
+      continue;
+    }
     const text = systemChange
       ? `(system prompt changed from the one in [${systemChange.previousSpan}]; the rest is the same)\n` +
         `was: ${systemChange.was}\nnow: ${systemChange.now}`
@@ -216,6 +232,31 @@ function outputTurns(span: number, thread: number, output: Msg[]): Turn[] {
   return output
     .filter((msg) => !msg.empty)
     .map((msg) => ({ role: msg.role, text: msg.text, span, thread, kind: "llm-output" }));
+}
+
+/** A TOOL span's result. One no model call asked for also shows its input, which no call shows. */
+function toolTurn(
+  line: SpanLine,
+  run: ToolRun,
+  match: CallMatch | undefined,
+  parent: SpanLine | undefined,
+): Turn {
+  const error = line.status_message ? ` error: ${line.status_message}` : "";
+  const output = run.result === undefined ? `(no output)${error}` : compact(run.result);
+  const turn: Turn = { role: "tool", text: output, span: line.index, kind: "tool-result" };
+  if (match) {
+    const { call } = match;
+    turn.thread = call.thread;
+    turn.label = `${call.name} result, for the call in [${call.span}]`;
+    return turn;
+  }
+  if (run.args !== undefined) turn.text = `input: ${compact(run.args)}\noutput: ${output}`;
+  const caller = parent ? `[${parent.index}] ${parent.name}` : "";
+  if (run.insideTool) turn.label = `${run.names[0]} result, called inside ${caller}`;
+  else
+    turn.label =
+      `${run.names[0]} result, not requested by a model call` + (caller && `; called by ${caller}`);
+  return turn;
 }
 
 /** Null when no LLM span's input parses as messages. */
@@ -236,6 +277,7 @@ export function buildTraceTranscript(spansJsonl: string): TraceTranscript | null
     metadata_values_dropped: 0,
   };
   const threads = new Threads();
+  const tools = new ToolLedger(threads.calls);
   const turns: Turn[] = [];
   let inputsRead = 0;
   // A loop, not push(...turns): one span can hold more messages than the stack takes arguments.
@@ -254,7 +296,7 @@ export function buildTraceTranscript(spansJsonl: string): TraceTranscript | null
     const { index } = span.line;
     const recorded = threads.recordInput(index, input.messages, input.tools);
     stats.replayed_messages_dropped += recorded.replayed;
-    add(inputTurns(index, recorded));
+    add(inputTurns(index, recorded, tools));
   };
 
   const endLlm = (span: SpanData, { output, outputFrom }: LlmCall) => {
@@ -264,11 +306,23 @@ export function buildTraceTranscript(spansJsonl: string): TraceTranscript | null
     add(outputTurns(index, thread, output));
   };
 
+  const endTool = (span: SpanData) => {
+    const { line } = span;
+    const parent = line.parent === undefined ? undefined : spans[line.parent - 1].line;
+    const run = readToolRun(span, parent?.kind === "TOOL");
+    const match = tools.answer(run);
+    if (match?.how === "name") stats.tool_results_by_name++;
+    if (!match && !run.insideTool) stats.tool_results_unmatched++;
+    add([toolTurn(line, run, match, parent)]);
+  };
+
   // Inputs are read at a span's start and outputs at its end.
   for (const { end, span } of spanEvents(spans)) {
     if (span.llm) {
       if (end) endLlm(span, span.llm);
       else startLlm(span, span.llm);
+    } else if (span.line.kind === "TOOL") {
+      if (end) endTool(span);
     }
   }
 

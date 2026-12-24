@@ -41,6 +41,26 @@ const llm = (
     start,
   );
 
+const tool = (
+  id: string,
+  start: number,
+  name: string,
+  input: unknown,
+  output: unknown,
+  extra: Record<string, unknown> = {},
+) =>
+  row(
+    {
+      span_id: id,
+      name,
+      span_kind: "TOOL",
+      input: input === undefined ? null : JSON.stringify(input),
+      output: output === undefined ? null : JSON.stringify(output),
+      ...extra,
+    },
+    start,
+  );
+
 const sys = (content: string) => ({ role: "system", content });
 const user = (content: string) => ({ role: "user", content });
 const assistant = (content: string) => ({ role: "assistant", content });
@@ -120,7 +140,7 @@ describe("buildTraceTranscript — replayed history", () => {
       llm("l2", 2, input, assistant("Done")),
     ]);
     expect(lines(t.turns)).toEqual(["system: S", "user: Do it", "assistant: Done"]);
-    expect(t.spans[0].status).toBe("ERROR");
+    expect(t.spans[0].status_message).toBe("rate limited");
   });
 
   it("shows a genuinely different system prompt whole", () => {
@@ -452,8 +472,8 @@ describe("buildTraceTranscript — output shapes", () => {
   });
 });
 
-describe("buildTraceTranscript — replayed tool results", () => {
-  it("shows a tool message once, as a message", () => {
+describe("buildTraceTranscript — tool results", () => {
+  it("shows a tool message no TOOL span recorded once, as a message", () => {
     const asked = calling(call("c1", "weather", { city: "Oslo" }));
     const history = [user("Weather?"), asked, toolMsg("c1", "5C")];
     const t = build([
@@ -470,6 +490,364 @@ describe("buildTraceTranscript — replayed tool results", () => {
       "assistant: Bye",
     ]);
     expect(t.turns[2]).toMatchObject({ span: 2, kind: "message", thread: 1 });
+  });
+
+  it("attaches a TOOL span by the AI SDK call id, read from the parent's child", () => {
+    const prompt = [{ role: "user", content: "Weather?" }];
+    const stepTwo = [
+      ...prompt,
+      {
+        role: "assistant",
+        content: [{ type: "tool-call", toolCallId: "c9", toolName: "weather", args: { q: 1 } }],
+      },
+      {
+        role: "tool",
+        content: [{ type: "tool-result", toolCallId: "c9", toolName: "weather", result: "5C" }],
+      },
+    ];
+    const t = build([
+      row(
+        {
+          span_id: "g",
+          name: "ai.generateText",
+          span_kind: "LLM",
+          input: null,
+          output: null,
+          metadata: JSON.stringify({
+            "ai.prompt": JSON.stringify({ messages: prompt }),
+            "ai.response.text": "It is 5C.",
+          }),
+        },
+        0,
+        10,
+      ),
+      row(
+        {
+          span_id: "d1",
+          parent_span_id: "g",
+          name: "ai.generateText.doGenerate",
+          span_kind: "LLM",
+          metadata: JSON.stringify({
+            "ai.prompt.messages": JSON.stringify(prompt),
+            "ai.response.toolCalls": JSON.stringify([
+              { toolCallType: "function", toolCallId: "c9", toolName: "weather", args: '{"q":1}' },
+            ]),
+          }),
+        },
+        1,
+      ),
+      row(
+        {
+          span_id: "tc",
+          parent_span_id: "g",
+          name: "ai.toolCall",
+          span_kind: "TOOL",
+          metadata: JSON.stringify({
+            "ai.toolCall.id": "c9",
+            "ai.toolCall.name": "weather",
+            "ai.toolCall.args": '{"q":1}',
+            "ai.toolCall.result": '"5C"',
+          }),
+        },
+        3,
+      ),
+      row(
+        {
+          span_id: "d2",
+          parent_span_id: "g",
+          name: "ai.generateText.doGenerate",
+          span_kind: "LLM",
+          metadata: JSON.stringify({
+            "ai.prompt.messages": JSON.stringify(stepTwo),
+            "ai.response.text": "It is 5C.",
+          }),
+        },
+        5,
+      ),
+    ]);
+
+    expect(lines(t.turns)).toEqual([
+      "user: Weather?",
+      'assistant: [tool call] weather({"q":1})',
+      "tool: 5C",
+      "assistant: It is 5C.",
+    ]);
+    expect(t.turns[2]).toMatchObject({
+      span: 3,
+      kind: "tool-result",
+      label: "weather result, for the call in [2]",
+    });
+    expect(t.stats).toMatchObject({ tool_results_by_name: 0, tool_results_unmatched: 0 });
+  });
+
+  it("attaches a TOOL span by name, and shows its replay to the model once", () => {
+    const first = [user("Weather?")];
+    const t = build([
+      llm("l1", 0, first, calling(call("c1", "get_weather", { city: "Oslo" }))),
+      tool("t1", 2, "running tool: get_weather", { city: "Oslo" }, "5C"),
+      llm(
+        "l2",
+        4,
+        [...first, calling(call("c1", "get_weather", { city: "Oslo" })), toolMsg("c1", "5C")],
+        assistant("5C in Oslo."),
+      ),
+    ]);
+    expect(lines(t.turns)).toEqual([
+      "user: Weather?",
+      'assistant: [tool call] get_weather({"city":"Oslo"})',
+      "tool: 5C",
+      "assistant: 5C in Oslo.",
+    ]);
+    expect(t.stats).toMatchObject({ tool_results_by_name: 0, tool_results_unmatched: 0 });
+  });
+
+  it("reads the recorded chat-completions shape: request body, envelope, spaced tool args", () => {
+    const body = (messages: unknown[]) => ({
+      model: "gpt-x",
+      messages,
+      parallel_tool_calls: true,
+      reasoning_effort: "low",
+    });
+    const first = [sys("You are a support agent."), user("Where is A-1?")];
+    const asked = calling(call("call_1", "lookup_order", { order_id: "A-1" }));
+    const envelope = (message: unknown) => ({
+      id: "chatcmpl-1",
+      created: 1,
+      model: "gpt-x",
+      choices: [
+        {
+          index: 0,
+          finish_reason: "stop",
+          message: { refusal: null, annotations: [], ...(message as object) },
+        },
+      ],
+    });
+    const t = build([
+      llm("l1", 0, body(first), envelope(asked)),
+      // The SDK records the arguments with spaces; the model's call has none.
+      row(
+        {
+          span_id: "t1",
+          name: "lookup_order",
+          span_kind: "TOOL",
+          input: '{"order_id": "A-1"}',
+          output: '{"status": "shipped"}',
+          metadata: JSON.stringify({ "traceroot.span.path": ["agent", "lookup_order"] }),
+        },
+        2,
+      ),
+      llm(
+        "l2",
+        4,
+        body([...first, asked, toolMsg("call_1", '{"status":"shipped"}')]),
+        envelope(assistant("It has shipped.")),
+      ),
+    ]);
+    expect(lines(t.turns)).toEqual([
+      "system: You are a support agent.",
+      "user: Where is A-1?",
+      'assistant: [tool call] lookup_order({"order_id":"A-1"})',
+      'tool: {"status":"shipped"}',
+      "assistant: It has shipped.",
+    ]);
+    expect(t.stats).toMatchObject({ tool_results_by_name: 0, tool_results_unmatched: 0 });
+    expect(t.stats.replayed_messages_dropped).toBe(3);
+  });
+
+  it("matches two parallel same-name calls in order, or by their arguments", () => {
+    const out = calling(call("a", "lookup", { id: 1 }), call("b", "lookup", { id: 2 }));
+    const inOrder = build([
+      llm("l1", 0, [user("Both")], out),
+      tool("t1", 2, "lookup", undefined, "one"),
+      tool("t2", 2.5, "lookup", undefined, "two"),
+    ]);
+    expect(inOrder.turns.slice(2).map((turn) => turn.label)).toEqual([
+      "lookup result, for the call in [1]",
+      "lookup result, for the call in [1]",
+    ]);
+    expect(inOrder.stats.tool_results_by_name).toBe(2);
+
+    // The second call's span starts first: its arguments, not its order, decide.
+    const byArgs = build([
+      llm("l1", 0, [user("Both")], out),
+      tool("t1", 2, "lookup", { id: 2 }, "two"),
+      tool("t2", 2.5, "lookup", { id: 1 }, "one"),
+      llm(
+        "l2",
+        5,
+        [user("Both"), out, toolMsg("a", "one"), toolMsg("b", "two")],
+        assistant("Done"),
+      ),
+    ]);
+    expect(byArgs.stats).toMatchObject({ tool_results_by_name: 0, tool_results_unmatched: 0 });
+    // Neither replay is shown: each matches its own call's TOOL span.
+    expect(byArgs.turns.filter((turn) => turn.role === "tool")).toHaveLength(2);
+    expect(lines(byArgs.turns).at(-1)).toBe("assistant: Done");
+  });
+
+  it("does not bind a TOOL span to a call from a model call that started after it", () => {
+    const t = build([
+      llm("l1", 0, [user("Go")], assistant("Starting")),
+      // Starts before l2 and ends after it: l2's call is not the one it answers.
+      row(
+        {
+          span_id: "t1",
+          name: "lookup",
+          span_kind: "TOOL",
+          input: '{"id":1}',
+          output: '"found"',
+        },
+        2,
+        5,
+      ),
+      llm("l2", 3, [user("Go"), assistant("Starting")], calling(call("x", "lookup", { id: 1 }))),
+    ]);
+    expect(t.stats.tool_results_unmatched).toBe(1);
+    const result = t.turns.find((turn) => turn.kind === "tool-result");
+    expect(result?.label).toBe("lookup result, not requested by a model call");
+    expect(result?.text).toBe('input: {"id":1}\noutput: found');
+  });
+
+  it("labels a tool the agent's code ran, and one another tool ran, without a model call", () => {
+    const t = build([
+      row({ span_id: "a", name: "support_agent", span_kind: "AGENT" }, 0, 20),
+      tool("pre", 1, "get_customer", { id: "C-1" }, { tier: "gold" }, { parent_span_id: "a" }),
+      llm("l1", 2, [user("Track A-1")], calling(call("c1", "get_tracking", { order: "A-1" })), {
+        parent_span_id: "a",
+      }),
+      row(
+        {
+          span_id: "track",
+          parent_span_id: "a",
+          name: "get_tracking",
+          span_kind: "TOOL",
+          input: '{"order": "A-1"}',
+          output: '"in transit"',
+        },
+        4,
+        5,
+      ),
+      // get_tracking looks the order up itself; the model's lookup_order call is not this one.
+      tool(
+        "inner",
+        5,
+        "lookup_order",
+        { order: "A-1" },
+        { status: "shipped" },
+        {
+          parent_span_id: "track",
+        },
+      ),
+    ]);
+
+    const labels = t.turns.filter((turn) => turn.kind === "tool-result").map((turn) => turn.label);
+    expect(labels).toEqual([
+      "get_customer result, not requested by a model call; called by [1] support_agent",
+      "lookup_order result, called inside [4] get_tracking",
+      "get_tracking result, for the call in [3]",
+    ]);
+    expect(t.stats).toMatchObject({ tool_results_by_name: 0, tool_results_unmatched: 1 });
+  });
+
+  it("does not let a tool inside another tool take the model's call of the same name", () => {
+    const t = build([
+      llm("l1", 0, [user("Refund A-1")], calling(call("c1", "lookup_order", { order: "A-1" }))),
+      row({ span_id: "refund", name: "issue_refund", span_kind: "TOOL", output: '"ok"' }, 2, 4),
+      tool("inner", 3, "lookup_order", { order: "A-1" }, "found", { parent_span_id: "refund" }),
+      tool("outer", 7, "lookup_order", { order: "A-1" }, "found"),
+    ]);
+    const label = (span: number) => t.turns.find((turn) => turn.span === span)?.label;
+    expect(label(3)).toBe("lookup_order result, called inside [2] issue_refund");
+    expect(label(4)).toBe("lookup_order result, for the call in [1]");
+    expect(label(2)).toBe("issue_refund result, not requested by a model call");
+  });
+
+  it("keeps the replayed error text of a failed tool that recorded no output", () => {
+    const first = [user("Weather?")];
+    const t = build([
+      llm("l1", 0, first, calling(call("c1", "weather", {}))),
+      tool("t1", 2, "weather", {}, undefined, { status: "ERROR", status_message: "timeout" }),
+      llm(
+        "l2",
+        4,
+        [...first, calling(call("c1", "weather", {})), toolMsg("c1", "Error: upstream timeout")],
+        assistant("Sorry"),
+      ),
+    ]);
+    expect(t.turns.map((turn) => [turn.kind, turn.text])).toEqual([
+      ["message", "Weather?"],
+      ["llm-output", "[tool call] weather({})"],
+      ["tool-result", "(no output) error: timeout"],
+      ["tool-replay", "Error: upstream timeout"],
+      ["llm-output", "Sorry"],
+    ]);
+    expect(t.turns[3].label).toBe("tool result as sent to model");
+  });
+
+  it("checks a replay with a call id only against the result of that call", () => {
+    const first = [user("Refund O-1")];
+    const asked = calling(call("cB", "refund", { order: "O-1" }));
+    const t = build([
+      llm("l1", 0, first, asked),
+      // The agent's own code ran a check that timed out; no model call asked for it.
+      tool("tA", 1, "audit", { order: "O-1" }, "error: timeout"),
+      tool("tB", 2, "refund", { order: "O-1" }, "OK"),
+      llm("l2", 4, [...first, asked, toolMsg("cB", "error: timeout")], assistant("Retrying")),
+    ]);
+    const replay = t.turns.find((turn) => turn.span === 4 && turn.role === "tool");
+    expect(replay?.kind).toBe("tool-replay");
+    expect(replay?.text).toBe("error: timeout");
+  });
+
+  it("checks a replay without a call id only against its own thread's results", () => {
+    const main = [sys("You plan trips."), user("Book")];
+    const sub = [sys("You book hotels."), user("Find a hotel")];
+    const asked = calling(call("c1", "search", { q: "hotel" }));
+    const t = build([
+      llm("s1", 0, sub, asked),
+      tool("t1", 1, "search", { q: "hotel" }, "no rooms"),
+      llm("m1", 2, main, assistant("Asking")),
+      // The main agent's replay carries no id, and only the sub-agent's tool returned this text.
+      llm(
+        "m2",
+        4,
+        [...main, assistant("Asking"), { role: "tool", content: "no rooms" }],
+        assistant("No rooms"),
+      ),
+      llm("s2", 6, [...sub, asked, { role: "tool", content: "no rooms" }], assistant("None left")),
+    ]);
+    expect(t.stats.threads).toBe(2);
+    expect(t.turns.filter((turn) => turn.text === "no rooms").map((turn) => turn.span)).toEqual([
+      2, 4,
+    ]);
+  });
+
+  it("keeps a parallel call's result its own when the other call is retried", () => {
+    const asked = calling(call("A", "lookup", { id: 1 }), call("B", "lookup", { id: 2 }));
+    const run = (span: string, start: number, id: string, output: string) =>
+      tool(span, start, "lookup", undefined, output, {
+        metadata: JSON.stringify({ tool_call_id: id }),
+      });
+    const history = [user("Both"), asked, toolMsg("A", "one"), toolMsg("B", "two")];
+    const t = build([
+      llm("l0", 0, [user("Both")], assistant("Looking")),
+      llm("l1", 2, [user("Both"), assistant("Looking")], asked),
+      run("t1", 4, "A", "timeout"),
+      run("t2", 5, "A", "one"),
+      row(
+        { span_id: "t3", name: "lookup", span_kind: "TOOL", input: '{"id":2}', output: '"two"' },
+        6,
+      ),
+      llm("l2", 8, history, assistant("Done")),
+    ]);
+    expect(
+      t.turns.filter((turn) => turn.role === "tool").map((turn) => [turn.text, turn.label]),
+    ).toEqual([
+      ["timeout", "lookup result, for the call in [2]"],
+      ["one", "lookup result, for the call in [2]"],
+      ["two", "lookup result, for the call in [2]"],
+    ]);
+    expect(t.stats).toMatchObject({ tool_results_by_name: 0, tool_results_unmatched: 0 });
   });
 });
 
@@ -644,7 +1022,7 @@ describe("buildTraceTranscript — fallback and limits", () => {
       history.push(user(`q${i}`));
       jsonl.push(llm(`l${i}`, 2 * i, history, assistant(`a${i}`)));
       history.push(assistant(`a${i}`));
-      jsonl.push(row({ span_id: `s${i}`, name: "step", span_kind: "SPAN" }, 2 * i + 1));
+      jsonl.push(tool(`t${i}`, 2 * i + 1, "noop", undefined, `r${i}`));
     }
     const deep = "[".repeat(20_000) + "]".repeat(20_000);
     jsonl.push(llm("deep", 2_000, history, undefined, { output: deep }));
