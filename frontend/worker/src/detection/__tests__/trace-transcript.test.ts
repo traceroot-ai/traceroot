@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { formatSpanHeader, formatSpanLine } from "../span-line.js";
 import { buildTraceTranscript, type TraceTranscript, type Turn } from "../trace-transcript.js";
 
 /** A spans row starting `start` seconds into the trace and lasting `seconds`. */
@@ -76,8 +77,8 @@ const calling = (...calls: ReturnType<typeof call>[]) => ({
 });
 const toolMsg = (id: string, content: string) => ({ role: "tool", tool_call_id: id, content });
 
-function build(rows: string[]): TraceTranscript {
-  const transcript = buildTraceTranscript(rows.join("\n"));
+function build(rows: string[], opts?: { redact?: boolean }): TraceTranscript {
+  const transcript = buildTraceTranscript(rows.join("\n"), opts);
   if (!transcript) throw new Error("no LLM span's input parsed as messages");
   return transcript;
 }
@@ -851,6 +852,195 @@ describe("buildTraceTranscript — tool results", () => {
   });
 });
 
+describe("buildTraceTranscript — other spans", () => {
+  it("keeps a root agent's answer that differs from the last model output", () => {
+    const t = build([
+      row(
+        {
+          span_id: "a",
+          name: "agent",
+          span_kind: "AGENT",
+          input: '"Refund O-1?"',
+          output: '"Refund issued (ticket 77)"',
+        },
+        0,
+        10,
+      ),
+      llm("l1", 1, [user("Refund O-1?")], assistant("I will refund it."), { parent_span_id: "a" }),
+    ]);
+    expect(t.turns.map((turn) => [turn.role, turn.text, turn.kind])).toEqual([
+      ["user", "Refund O-1?", "message"],
+      ["assistant", "I will refund it.", "llm-output"],
+      ["span", "Refund issued (ticket 77)", "span-context"],
+    ]);
+    expect(t.turns[2].label).toBe("agent · AGENT output");
+  });
+
+  it("puts a parent's answer after its children's work when a span has no times", () => {
+    const untimed = { span_start_time: null, span_end_time: null };
+    const t = build([
+      row({
+        span_id: "a",
+        name: "agent",
+        span_kind: "AGENT",
+        input: '"Refund O-1?"',
+        output: '"Refund issued (ticket 77)"',
+        ...untimed,
+      }),
+      row({ span_id: "s", name: "plan", span_kind: "SPAN", parent_span_id: "a", ...untimed }),
+      llm("l1", 1, [user("Refund O-1?")], calling(call("c1", "refund", { order: "O-1" })), {
+        parent_span_id: "s",
+      }),
+      tool("t1", 2, "refund", { order: "O-1" }, "ok", { parent_span_id: "a" }),
+    ]);
+    expect(t.turns.map((turn) => [turn.span, turn.kind])).toEqual([
+      [3, "message"],
+      [3, "llm-output"],
+      [4, "tool-result"],
+      [1, "span-context"],
+    ]);
+    expect(t.turns[3].text).toBe("Refund issued (ticket 77)");
+  });
+
+  it("adds no turn for a span whose text a turn already shows", () => {
+    const t = build([
+      row(
+        { span_id: "a", name: "agent", span_kind: "AGENT", input: '"Hi"', output: '"Hello"' },
+        0,
+        9,
+      ),
+      llm("l1", 1, [user("Hi")], assistant("Hello"), { parent_span_id: "a" }),
+    ]);
+    expect(lines(t.turns)).toEqual(["user: Hi", "assistant: Hello"]);
+  });
+
+  it("shows an LLM input that is not messages as context", () => {
+    const t = build([
+      llm("l1", 0, { query: "vectors", k: 3 }, "ranked"),
+      llm("l2", 2, [user("Hi")], assistant("Hello")),
+    ]);
+    expect(t.stats.llm_spans_unparsed).toBe(1);
+    expect(t.turns[0]).toMatchObject({
+      role: "span",
+      text: '{"query":"vectors","k":3}',
+      kind: "span-context",
+    });
+  });
+
+  it("keeps an input's place in the order, though it is checked when its span ends", () => {
+    const t = build([
+      row(
+        {
+          span_id: "a",
+          name: "agent",
+          span_kind: "AGENT",
+          input: JSON.stringify({ ticket: 77 }),
+          output: JSON.stringify([user("Refund O-1?"), assistant("Refunded, code 5")]),
+        },
+        0,
+        10,
+      ),
+      llm("l1", 1, [user("Refund O-1?")], assistant("On it."), { parent_span_id: "a" }),
+    ]);
+    expect(t.turns.map((turn) => [turn.span, turn.text])).toEqual([
+      [1, '{"ticket":77}'],
+      [2, "Refund O-1?"],
+      [2, "On it."],
+      // Only the message no turn shows.
+      [1, "assistant: Refunded, code 5"],
+    ]);
+  });
+});
+
+describe("buildTraceTranscript — fields beside a span's messages", () => {
+  const shownByModel = [user("Refund O-1?"), assistant("Checking.")];
+  /** The context turns of an agent around one model call that shows `shownByModel`. */
+  const context = (io: { input?: unknown; output?: unknown }) =>
+    build([
+      row(
+        {
+          span_id: "a",
+          name: "agent",
+          span_kind: "AGENT",
+          input: io.input === undefined ? null : JSON.stringify(io.input),
+          output: io.output === undefined ? null : JSON.stringify(io.output),
+        },
+        0,
+        10,
+      ),
+      llm("l1", 1, [user("Refund O-1?")], assistant("Checking."), { parent_span_id: "a" }),
+    ])
+      .turns.filter((turn) => turn.kind === "span-context")
+      .map((turn) => turn.text);
+
+  it("shows a final answer beside replayed messages, without the messages", () => {
+    const output = { messages: shownByModel, final_answer: "REFUND DENIED" };
+    expect(context({ output })).toEqual(['{"final_answer":"REFUND DENIED"}']);
+  });
+
+  it("shows a final answer after the messages no turn shows", () => {
+    const messages = [...shownByModel, assistant("Denied, too late.")];
+    expect(context({ output: { messages, final_answer: "REFUND DENIED" } })).toEqual([
+      'assistant: Denied, too late.\n{"final_answer":"REFUND DENIED"}',
+    ]);
+  });
+
+  it("shows the other fields of an input, one a request body would not read among them", () => {
+    const [message] = shownByModel;
+    expect(context({ input: { messages: [message], customer_id: 7 } })).toEqual([
+      '{"customer_id":7}',
+    ]);
+    // Only `messages` is read as the conversation, `system` as its prompt.
+    const input = {
+      messages: [message],
+      input: "O-2 too",
+      system: "S",
+      instructions: "I",
+      prompt: "P",
+      tools: [{ name: "refund" }],
+    };
+    expect(context({ input })).toEqual([
+      'system: S\n{"input":"O-2 too","instructions":"I","prompt":"P","tools":[{"name":"refund"}]}',
+    ]);
+    expect(context({ input: { prompt: { order: 1 }, messages: [message] } })).toEqual([
+      '{"prompt":{"order":1}}',
+    ]);
+  });
+
+  it("shows the other fields of a single message", () => {
+    const output = { ...assistant("Checking."), refusal: null, final_answer: "REFUND DENIED" };
+    expect(context({ output })).toEqual(['{"final_answer":"REFUND DENIED"}']);
+    // With no body, the message is shown whole, fields included.
+    expect(context({ output: { role: "assistant", final_answer: "NO" } })).toEqual([
+      'assistant: {"role":"assistant","final_answer":"NO"}',
+    ]);
+  });
+
+  it("adds no turn when every message is shown and there is no other field", () => {
+    const [message, answer] = shownByModel;
+    expect(context({ input: { messages: [message] }, output: shownByModel })).toEqual([]);
+    expect(context({ input: { system: null, prompt: "Refund O-1?" } })).toEqual([]);
+    expect(context({ output: { ...answer, refusal: null, annotations: [] } })).toEqual([]);
+  });
+
+  it("shows messages and fields only nested spans hold once", () => {
+    const value = JSON.stringify({ messages: [user("From the queue")], customer_id: 7 });
+    const t = build([
+      row({ span_id: "a", name: "outer", span_kind: "AGENT", output: value }, 0, 10),
+      row(
+        { span_id: "b", name: "inner", span_kind: "SPAN", output: value, parent_span_id: "a" },
+        1,
+        2,
+      ),
+      llm("l1", 4, [user("Hi")], assistant("Hello"), { parent_span_id: "a" }),
+    ]);
+    const shown = t.turns.filter((turn) => turn.kind === "span-context");
+    expect(shown.map((turn) => [turn.span, turn.text])).toEqual([
+      [2, 'user: From the queue\n{"customer_id":7}'],
+    ]);
+  });
+});
+
 describe("buildTraceTranscript — parent and child LLM spans", () => {
   const outer = (output: unknown) =>
     row(
@@ -897,7 +1087,9 @@ describe("buildTraceTranscript — parent and child LLM spans", () => {
   const answeredOnce = (spans: string[], answeredBy: number) => {
     const t = build([...spans, followUp]);
     const next = spans.length + 1;
-    expect(t.turns.map((turn) => [turn.span, turn.text, turn.thread])).toEqual([
+    // An input that is not messages is shown too, as context.
+    const conversation = t.turns.filter((turn) => turn.kind !== "span-context");
+    expect(conversation.map((turn) => [turn.span, turn.text, turn.thread])).toEqual([
       [1, "Weather?", 1],
       [answeredBy, "Cold.", 1],
       [next, "Thanks", 1],
@@ -986,14 +1178,6 @@ describe("buildTraceTranscript — fallback and limits", () => {
     expect(buildTraceTranscript("")).toBeNull();
   });
 
-  it("counts an LLM input that is not messages", () => {
-    const t = build([
-      llm("l1", 0, { query: "vectors", k: 3 }, "ranked"),
-      llm("l2", 2, [user("Hi")], assistant("Hello")),
-    ]);
-    expect(t.stats).toMatchObject({ llm_spans: 2, llm_spans_unparsed: 1 });
-  });
-
   it("sanitises roles, and keeps a fake turn header inside the turn's text", () => {
     const t = build([
       llm(
@@ -1025,13 +1209,24 @@ describe("buildTraceTranscript — fallback and limits", () => {
       jsonl.push(tool(`t${i}`, 2 * i + 1, "noop", undefined, `r${i}`));
     }
     const deep = "[".repeat(20_000) + "]".repeat(20_000);
-    jsonl.push(llm("deep", 2_000, history, undefined, { output: deep }));
+    jsonl.push(row({ span_id: "deep", name: "deep", span_kind: "SPAN", output: deep }, 2_000));
 
     const t = build(jsonl);
     expect(t.stats.span_count).toBe(1_001);
     expect(t.spans).toHaveLength(1_001);
     expect(t.turns.filter((turn) => turn.kind === "message")).toHaveLength(500);
     expect(t.turns.at(-1)?.text).toBe("(value nested too deep to show)");
+  });
+
+  it("adds no turn for a span echoing a message 2,000 turns back", () => {
+    const messages = Array.from({ length: 2_000 }, (_, i) => user(`message ${i}`));
+    const jsonl = [llm("l", 0, messages, assistant("done"))];
+    for (let i = 0; i < 2_000; i++)
+      jsonl.push(
+        row({ span_id: `s${i}`, name: "step", span_kind: "SPAN", output: `"message ${i}"` }, 2 + i),
+      );
+    const t = build(jsonl);
+    expect(t.turns).toHaveLength(2_001);
   });
 
   it("walks 3,000 nested spans without times without overflowing the stack", () => {
@@ -1049,5 +1244,169 @@ describe("buildTraceTranscript — fallback and limits", () => {
       );
     const t = build(jsonl);
     expect(lines(t.turns)).toEqual(["user: Hi", "assistant: Hello"]);
+  });
+});
+
+describe("buildTraceTranscript — span metadata", () => {
+  it("keeps the span's own attributes and environment, not SDK bookkeeping or I/O copies", () => {
+    const t = build([
+      llm("l1", 0, [user("Hi")], "Hello", {
+        environment: "production",
+        metadata: JSON.stringify({
+          user_tier: "gold",
+          retry_count: 2,
+          "traceroot.span.path": ["agent", "chat"],
+          "traceroot.span.ids_path": ["a1"],
+          "traceroot.sdk.name": "traceroot-py",
+          "ai.prompt.messages": JSON.stringify([user("Hi")]),
+          echo: JSON.stringify([user("Hi")]),
+          long: "x".repeat(3_000),
+        }),
+      }),
+    ]);
+    const meta = t.spans[0].metadata ?? [];
+
+    expect(t.spans[0].environment).toBe("production");
+    expect(meta.slice(0, 2)).toEqual(["user_tier: gold", "retry_count: 2"]);
+    expect(meta).toHaveLength(3);
+    expect(meta[2]).toMatch(/^long: x{500} \.\.\. \(2000 chars truncated\) \.\.\. x{500}$/);
+    expect(t.stats.metadata_values_dropped).toBe(5);
+    expect(formatSpanLine(t.spans[0])).toContain(" · environment: production");
+  });
+
+  it("shows a metadata entry an earlier span already shows only there", () => {
+    const meta = (temperature: number) =>
+      JSON.stringify({ "llm.provider": "openai", "llm.temperature": temperature });
+    const t = build([
+      llm("l1", 0, [user("Hi")], "Hello", { metadata: meta(0) }),
+      llm("l2", 2, [user("Hi"), { role: "assistant", content: "Hello" }, user("More")], "Sure", {
+        metadata: meta(1),
+      }),
+    ]);
+
+    expect(t.spans[0].metadata).toEqual(["llm.provider: openai", "llm.temperature: 0"]);
+    expect(t.spans[1].metadata).toEqual(["llm.temperature: 1"]);
+  });
+});
+
+describe("buildTraceTranscript — redaction", () => {
+  it("redacts a credential-shaped key inside tool-call arguments", () => {
+    const secret = "test-not-a-real-key-0000000000";
+    const jsonl = [
+      llm("l1", 0, [user("Call the API")], calling(call("c1", "http", { api_key: secret, q: 1 }))),
+    ];
+    const plain = build(jsonl);
+    expect(JSON.stringify(plain.turns)).toContain(secret);
+    const redacted = build(jsonl, { redact: true });
+    expect(JSON.stringify(redacted.turns)).not.toContain(secret);
+    expect(redacted.turns[1].text).toContain("[REDACTED]");
+  });
+
+  it("redacts a credential-shaped metadata key before it becomes text", () => {
+    const rows = [
+      llm("l1", 0, [user("Hi")], "Hello", {
+        metadata: JSON.stringify({ config: { api_key: "not-a-real-key" }, user_tier: "gold" }),
+      }),
+    ];
+    expect(JSON.stringify(build(rows).spans)).toContain("not-a-real-key");
+    const redacted = build(rows, { redact: true });
+    expect(JSON.stringify(redacted.spans)).not.toContain("not-a-real-key");
+    expect(redacted.spans[0].metadata).toContain("user_tier: gold");
+  });
+
+  it("redacts by keys the text patterns do not know, in arguments and metadata", () => {
+    const rows = [
+      llm("l1", 0, [user("Hi")], calling(call("c1", "http", { apiToken: "opaque-1" })), {
+        metadata: JSON.stringify({ config: JSON.stringify({ dbPassword: "opaque-2" }) }),
+      }),
+      tool("t1", 2, "http", { apiToken: "opaque-1" }, { sessionToken: "opaque-3" }),
+    ];
+    expect(JSON.stringify(build(rows)).match(/opaque-[123]/g)).toHaveLength(3);
+    expect(JSON.stringify(build(rows, { redact: true }))).not.toContain("opaque");
+  });
+
+  it("redacts what only reads as a secret once key and value are one text, however long", () => {
+    const long = "k".repeat(1_500);
+    const rows = [
+      llm("l1", 0, [user("Hi")], "Hello", {
+        metadata: JSON.stringify({ license_key: "abc", signing_license_key: long, tier: "gold" }),
+      }),
+    ];
+    expect(build(rows).spans[0].metadata?.[0]).toBe("license_key: abc");
+    expect(build(rows, { redact: true }).spans[0].metadata).toEqual([
+      "license_key: [REDACTED]",
+      "signing_license_key: [REDACTED]",
+      "tier: gold",
+    ]);
+  });
+
+  it("redacts every string of a span's line, and the turns that quote it", () => {
+    const secret = (n: number) => `sk-notarealkey000000000${n}`;
+    const rows = [
+      llm("l1", 0, [user("Hi")], "Hello", {
+        name: `chat ${secret(1)}`,
+        model_name: secret(2),
+        status: secret(3),
+        status_message: secret(4),
+        git_source_file: secret(5),
+        git_source_line: secret(6),
+        git_source_function: secret(7),
+        environment: secret(8),
+      }),
+      tool("t1", 2, `run ${secret(9)}`, undefined, undefined, { status_message: secret(1) }),
+      row({ span_id: "s", name: secret(2), span_kind: "SPAN", output: `"${secret(3)}"` }, 4),
+    ];
+    // 11 in the span lines, 4 in the turns.
+    expect(JSON.stringify(build(rows)).match(/notarealkey/g)).toHaveLength(15);
+    const redacted = build(rows, { redact: true });
+    expect(JSON.stringify(redacted)).not.toContain("notarealkey");
+    expect(redacted.spans[0].model).toBe("sk-[REDACTED]");
+  });
+
+  it("still reads messages held in metadata when an argument is named `key`", () => {
+    const messages = [user("Hi"), { role: "user", content: [{ type: "data", key: "abc" }] }];
+    const rows = [
+      row({
+        span_id: "l1",
+        name: "ai.generateText.doGenerate",
+        span_kind: "LLM",
+        metadata: JSON.stringify({
+          "ai.prompt.messages": JSON.stringify(messages),
+          "ai.response.text": '{"answer":1}',
+        }),
+      }),
+    ];
+    expect(lines(build(rows, { redact: true }).turns)).toEqual([
+      "user: Hi",
+      'user: {"type":"data","key":[REDACTED]}',
+      'assistant: {"answer":1}',
+    ]);
+  });
+});
+
+describe("buildTraceTranscript — span lines", () => {
+  it("formats the spans-mode header, then the status message and source on one line", () => {
+    const t = build([
+      row({ span_id: "a", name: "agent", span_kind: "AGENT" }, 0, 5),
+      llm("l1", 1, [user("Hi")], "Hello", {
+        parent_span_id: "a",
+        model_name: "gpt-x",
+        status: "ERROR",
+        status_message: "bad\n  request",
+        total_tokens: 79,
+        cost: 0.0012,
+        git_source_file: "agent.py",
+        git_source_line: 42,
+        git_source_function: "run",
+      }),
+    ]);
+    expect(formatSpanHeader(t.spans[1])).toBe(
+      "[2] chat · LLM · gpt-x · ERROR · 1.00s · 79 tokens · $0.0012 · parent [1]",
+    );
+    expect(formatSpanLine(t.spans[1])).toBe(
+      "[2] chat · LLM · gpt-x · ERROR · 1.00s · 79 tokens · $0.0012 · parent [1]" +
+        " · status message: bad request · source: agent.py:42 (run)",
+    );
+    expect(formatSpanLine(t.spans[0])).toBe("[1] agent · AGENT · OK · 5.00s");
   });
 });

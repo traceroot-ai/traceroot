@@ -56,6 +56,10 @@ export function present(value: unknown): value is string | number {
   return (typeof value === "string" && value !== "") || typeof value === "number";
 }
 
+function text(value: unknown): string | undefined {
+  return present(value) ? String(value) : undefined;
+}
+
 /** A row's timestamp in epoch ms; a time without a zone is UTC. NaN when absent or unparsable. */
 export function timeMs(value: unknown): number {
   if (typeof value !== "string" || !value) return NaN;
@@ -81,13 +85,17 @@ export function spanLine(
     index,
     name: present(row.name) ? String(row.name) : "(unnamed)",
     kind: present(row.span_kind) ? String(row.span_kind) : "SPAN",
-    model: present(row.model_name) ? String(row.model_name) : undefined,
+    model: text(row.model_name),
     status: present(row.status) ? String(row.status) : "OK",
     duration: durationText(row),
     tokens: tokens > 0 ? tokens : undefined,
     cost: cost > 0 ? cost : undefined,
     parent: typeof row.parent_span_id === "string" ? indexById.get(row.parent_span_id) : undefined,
-    status_message: present(row.status_message) ? String(row.status_message) : undefined,
+    status_message: text(row.status_message),
+    git_source_file: text(row.git_source_file),
+    git_source_line: text(row.git_source_line),
+    git_source_function: text(row.git_source_function),
+    environment: text(row.environment)?.replace(/\s+/g, " ").trim() || undefined,
   };
 }
 

@@ -335,6 +335,45 @@ export function inputMessages(value: JsonValue): { messages: Msg[]; tools: strin
 }
 
 /**
+ * The fields of `value` that inputMessages does not read as messages, such as
+ * an agent's final answer beside its history. A null request or message field
+ * says nothing, and neither does a message's empty one.
+ */
+export function otherFields(value: JsonValue, messages: Msg[]): Record<string, JsonValue> {
+  if (!isObject(value)) return {};
+  const fields = Object.entries(value);
+  if (typeof value.role === "string") {
+    // A message with no body is shown whole.
+    if (messages[0].text === messageJson(value)) return {};
+    const read = ["role", "content", "tool_call_id", "toolCallId"];
+    if (Array.isArray(value.parts)) read.push("parts");
+    if (Array.isArray(value.tool_calls)) read.push("tool_calls");
+    if (isObject(value.function_call)) read.push("function_call");
+    return Object.fromEntries(
+      fields.filter(
+        ([key, field]) =>
+          !read.includes(key) &&
+          field !== null &&
+          field !== "" &&
+          !(Array.isArray(field) && field.length === 0),
+      ),
+    );
+  }
+  const read = [
+    Array.isArray(value.messages) ? "messages" : "input",
+    (value.system ?? null) === null ? "instructions" : "system",
+  ];
+  if (typeof value.prompt === "string" && fields.every(([key]) => PROMPT_KEYS.includes(key)))
+    read.push("prompt");
+  const requestKeys = [...PROMPT_KEYS, "input", "instructions", "tools"];
+  return Object.fromEntries(
+    fields.filter(
+      ([key, field]) => !read.includes(key) && !(field === null && requestKeys.includes(key)),
+    ),
+  );
+}
+
+/**
  * What an LLM span returned, as assistant messages: a provider response
  * (`choices[].message`, a Responses API `output` list), a message or a list
  * of them, or plain text. Any other value is one assistant message showing it.
