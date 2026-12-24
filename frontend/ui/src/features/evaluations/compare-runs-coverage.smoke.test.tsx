@@ -418,6 +418,8 @@ describe("CompareRunsView — runs that couldn’t be loaded", () => {
       [BASELINE_RUN.id, CANDIDATE_RUN.id],
       CANDIDATE_RUN.id,
       NO_ANALYSIS,
+      null,
+      CANDIDATE_RUN.id,
     );
   });
 
