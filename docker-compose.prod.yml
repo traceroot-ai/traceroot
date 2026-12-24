@@ -312,6 +312,9 @@ services:
       NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
       AUTH_GOOGLE_CLIENT_ID: ${AUTH_GOOGLE_CLIENT_ID:-}
       AUTH_GOOGLE_CLIENT_SECRET: ${AUTH_GOOGLE_CLIENT_SECRET:-}
+      # CIDRs of the proxies in front of web, comma-separated, so rate limits see
+      # the real caller. Blank trusts no proxy.
+      AUTH_TRUSTED_PROXY_CIDRS: ${AUTH_TRUSTED_PROXY_CIDRS:-}
       AUTH_AGENTID_CLIENT_ID: ${AUTH_AGENTID_CLIENT_ID:-}
       AUTH_AGENTID_CLIENT_SECRET: ${AUTH_AGENTID_CLIENT_SECRET:-}
       AUTH_GITHUB_CLIENT_ID: ${AUTH_GITHUB_CLIENT_ID:-}
@@ -326,6 +329,8 @@ services:
       # but also lists "none". Off unless set to "true".
       MCP_OAUTH_UNSIGNED_CLIENTS: ${MCP_OAUTH_UNSIGNED_CLIENTS:-false}
       # --- Content-Security-Policy ---
+      # "report-only" reports what the policy would block without blocking it.
+      CSP_MODE: ${CSP_MODE:-enforce}
       # HTTPS origins the trace viewer may load span image and video previews
       # from, comma-separated. Read at request time, so no rebuild is needed.
       CSP_MEDIA_ORIGINS: ${CSP_MEDIA_ORIGINS:-}

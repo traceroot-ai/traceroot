@@ -82,7 +82,13 @@ Object.assign(globalThis, {
       findMany: async () => (openSignals ? [{ id: "p1" }] : []),
     },
     signal: { groupBy: async () => [{ projectId: "p1", _count: { _all: openSignals } }] },
-    workspace: { findFirst: async () => ({ id: "w1" }) },
+    workspace: {
+      findFirst: async () => ({
+        id: "w1",
+        slackIntegration: null,
+        _count: { githubInstallations: 0 },
+      }),
+    },
   },
 });
 const transport = mailer.createTransport({

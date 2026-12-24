@@ -35,7 +35,8 @@ from pydantic import BaseModel
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="LangGraph Code Agent")
+# FastAPI can record its own request spans. Off, so a trace shows only the agent.
+app = FastAPI(title="LangGraph Code Agent", telemetry={"tracing": False})
 
 DEFAULT_QUERY = (
     "Given an array of integers nums and an integer target, return indices of "
