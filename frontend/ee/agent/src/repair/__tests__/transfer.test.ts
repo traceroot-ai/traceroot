@@ -68,6 +68,12 @@ describe("tar writer and reader", () => {
     }
   });
 
+  it("gives each file memory of its own, so holding one keeps nothing else", () => {
+    for (const { data } of parseTar(packTar(tree), { maxEntries: 100 }).entries) {
+      if (data?.length) expect(data.buffer.byteLength).toBe(data.length);
+    }
+  });
+
   it("packs the same tree to the same bytes", () => {
     expect(packTar(tree).equals(packTar(tree))).toBe(true);
   });
