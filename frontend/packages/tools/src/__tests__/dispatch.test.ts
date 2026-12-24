@@ -80,7 +80,7 @@ describe("dispatch", () => {
     expect(parsed.searchParams.has("project_id")).toBe(false);
   });
 
-  it("JSON-serializes non-scalar args into the query string", async () => {
+  it("JSON-serializes object-array args and empty object arrays into the query string", async () => {
     const fetchImpl = fakeFetch(200, { data: [] });
     const client = new ApiClient({ baseUrl: "http://x", headers: {}, fetchImpl });
     const listEntry: RegistryEntry = {
@@ -90,17 +90,55 @@ describe("dispatch", () => {
       path: "/api/v1/public/traces",
       inputSchema: {
         type: "object",
-        properties: { filters: { type: "array" }, limit: { type: "integer" } },
+        properties: {
+          filters: { type: "array", items: { type: "object" } },
+          limit: { type: "integer" },
+        },
         required: [],
         additionalProperties: false,
       },
     };
     const filters = [{ field: "model_name", op: "in", value: ["gpt-4o"] }];
     await dispatch(listEntry, { filters, limit: 5 }, client);
-    const [url] = fetchImpl.mock.calls[0]!;
-    const parsed = new URL(String(url));
+    const parsed = new URL(String(fetchImpl.mock.calls[0]![0]));
     expect(JSON.parse(parsed.searchParams.get("filters")!)).toEqual(filters);
     expect(parsed.searchParams.get("limit")).toBe("5");
+
+    await dispatch(listEntry, { filters: [] }, client);
+    const emptyParsed = new URL(String(fetchImpl.mock.calls[1]![0]));
+    expect(emptyParsed.searchParams.get("filters")).toBe("[]");
+  });
+
+  it("sends scalar-array args as repeated keys, omits empty scalar arrays, and drops null", async () => {
+    const fetchImpl = fakeFetch(200, { data: [] });
+    const client = new ApiClient({ baseUrl: "http://x", headers: {}, fetchImpl });
+    const listEntry: RegistryEntry = {
+      name: "list_labels",
+      description: "List labels.",
+      method: "get",
+      path: "/api/v1/public/labels",
+      inputSchema: {
+        type: "object",
+        properties: {
+          trace_id: { type: "array", items: { type: "string" } },
+          filters: { type: "array", items: { type: "object" } },
+        },
+        required: [],
+        additionalProperties: false,
+      },
+    };
+    await dispatch(listEntry, { trace_id: ["t1", "t2"], filters: null }, client);
+    const populated = new URL(String(fetchImpl.mock.calls[0]![0]));
+    expect(populated.searchParams.getAll("trace_id")).toEqual(["t1", "t2"]);
+    expect(populated.searchParams.has("filters")).toBe(false);
+
+    await dispatch(listEntry, { trace_id: [] }, client);
+    const empty = new URL(String(fetchImpl.mock.calls[1]![0]));
+    expect(empty.searchParams.has("trace_id")).toBe(false);
+
+    await dispatch(listEntry, { trace_id: null }, client);
+    const dropped = new URL(String(fetchImpl.mock.calls[2]![0]));
+    expect(dropped.searchParams.has("trace_id")).toBe(false);
   });
 
   it("forwards the caller's abort signal to fetch", async () => {
