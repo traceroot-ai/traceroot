@@ -199,6 +199,9 @@ _KNOWN_ATTRIBUTE_EXACT = frozenset(
         # -> cost column (OpenInference caller-reported total). Consumed on any
         # non-wrapper span, with or without a model name.
         "llm.cost.total",
+        # -> usage_details (1-hour cache write). Exact, so the compaction counts
+        # under anthropic.usage.*, which nothing extracts, still reach metadata.
+        "anthropic.usage.cache_creation.ephemeral_1h_input_tokens",
     }
 )
 

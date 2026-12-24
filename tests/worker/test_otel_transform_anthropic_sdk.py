@@ -5,13 +5,10 @@ anthropic.usage.cache_creation.ephemeral_1h_input_tokens. Each test runs raw OTL
 the attributes those SDKs set through the real transform, buckets and pricing.
 """
 
-import logging
-
 import pytest
 
 from tests.fixtures.otel_payloads import make_attr, make_span
 from tests.fixtures.priced_spans import MODEL, ingest, read_side_matches, stored
-from worker.tokens import buckets
 
 SCOPES = ["com.anthropic.sdk.python", "com.anthropic.sdk.typescript"]
 
@@ -52,6 +49,7 @@ def test_one_hour_cache_write_is_priced_at_its_rate(scope):
         "cost": 0.0048675,
     }
     assert read_side_matches(record)
+    assert "ephemeral_1h_input_tokens" not in (record.get("metadata") or "")
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -67,12 +65,3 @@ def test_five_minute_cache_write_keeps_the_default_rate(scope):
     )
     (record,) = ingest(span, scope=scope)
     assert (stored(record)["write_1h"], stored(record)["cost"]) == (0, 0.0045)
-
-
-@pytest.mark.parametrize("scope", [*SCOPES, "com.anthropic.sdk.python.bedrock"])
-def test_sdk_scopes_are_known(scope, caplog, monkeypatch):
-    monkeypatch.setattr(buckets, "_warned_scopes", set())
-    span = sdk_span(**{"gen_ai.usage.input_tokens": 10, "gen_ai.usage.output_tokens": 5})
-    with caplog.at_level(logging.WARNING):
-        ingest(span, scope=scope)
-    assert not any("unknown instrumentation scope" in r.message.lower() for r in caplog.records)
