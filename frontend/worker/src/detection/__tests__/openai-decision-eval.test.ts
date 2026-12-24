@@ -23,6 +23,7 @@ import {
   openAIDecisionModel,
   runOpenAIDecisionDetection,
 } from "../openai-decision-eval.js";
+import { createJudgeTrace } from "../judge-trace.js";
 import type { DetectorConfig } from "../sandbox-eval.js";
 
 const DETECTOR: DetectorConfig = {
@@ -73,7 +74,7 @@ function result(gate: number, probabilities: Record<string, number>) {
 
 function run(overrides: Partial<Parameters<typeof runOpenAIDecisionDetection>[0]> = {}) {
   return runOpenAIDecisionDetection({
-    spansJsonl: SPANS,
+    trace: createJudgeTrace("t-1", SPANS),
     detector: DETECTOR,
     providerConfig: PROVIDER_CONFIG,
     timeoutMs: 5_000,
@@ -231,7 +232,7 @@ describe("runOpenAIDecisionDetection", () => {
         input: JSON.stringify(Array.from({ length: 12_000 }, () => 0)),
       });
 
-    await run({ spansJsonl });
+    await run({ trace: createJudgeTrace("t-1", spansJsonl) });
 
     const data = sentOptions().input[0].content[0].data;
     const spans = data.trace.spans as { input: unknown }[];
@@ -373,5 +374,100 @@ describe("runOpenAIDecisionDetection", () => {
     expect((err as Error).message).toBe("OpenAI decisions returned 401");
     expect(decisionsCostFromError(err)).toBeNull();
     expect(mockCalculateCost).not.toHaveBeenCalled();
+  });
+});
+
+describe("runOpenAIDecisionDetection with a transcript", () => {
+  const FAKE_KEY = "sk-test-0000-not-a-real-key";
+  const SPANS_WITH_KEY = JSON.stringify({
+    trace_id: "t-1",
+    span_id: "s1",
+    name: "chat",
+    span_kind: "LLM",
+    status: "OK",
+    input: JSON.stringify([{ role: "user", content: "Deploy it" }]),
+    output: JSON.stringify({
+      role: "assistant",
+      content: "",
+      tool_calls: [
+        {
+          id: "c1",
+          type: "function",
+          function: { name: "deploy", arguments: JSON.stringify({ api_key: FAKE_KEY }) },
+        },
+      ],
+    }),
+  });
+  const transcriptTrace = () => createJudgeTrace("t-1", SPANS_WITH_KEY, { transcript: true });
+  const meta = () =>
+    mockTracedDecision.mock.calls.at(-1)![0] as unknown as {
+      input: { state_preview: unknown; state_stats: Record<string, number> };
+    };
+
+  beforeEach(() => {
+    mockCallDecisions.mockReset();
+    mockCallDecisions.mockResolvedValue(result(0.2, FAILURE_PROBS));
+    mockTracedDecision.mockClear();
+    mockCalculateCost.mockResolvedValue(0.000042);
+  });
+
+  it("sends the turns, and previews a redacted transcript of the same trace", async () => {
+    mockScope.mockReturnValueOnce({ projectId: "proj-1" });
+
+    await run({ trace: transcriptTrace() });
+
+    const data = sentOptions().input[0].content[0].data;
+    expect(data.trace.turns.map((t: { role: string }) => t.role)).toEqual(["user", "assistant"]);
+    // The request reads the real trace; only the recorded preview is redacted.
+    expect(JSON.stringify(data)).toContain(FAKE_KEY);
+    const preview = String(meta().input.state_preview);
+    expect(preview).toContain("turns");
+    expect(preview).toContain("deploy");
+    expect(preview).not.toContain(FAKE_KEY);
+    expect(meta().input.state_stats).toMatchObject({
+      transcript_input: 1,
+      json_collapsed_containers: 0,
+    });
+  });
+
+  it("asks for the preview only when a self-trace will record it", async () => {
+    const trace = transcriptTrace();
+    const redactedPreview = vi.spyOn(trace, "redactedPreview");
+
+    await run({ trace });
+    expect(redactedPreview).not.toHaveBeenCalled();
+
+    mockScope.mockReturnValueOnce({ projectId: "proj-1" });
+    await run({ trace });
+    expect(redactedPreview).toHaveBeenCalledTimes(1);
+  });
+
+  it("records no preview, and still judges the trace, when it can't be built", async () => {
+    mockScope.mockReturnValueOnce({ projectId: "proj-1" });
+
+    const res = await run({ trace: { ...transcriptTrace(), redactedPreview: () => null } });
+
+    expect(res.identified).toBe(false);
+    expect(meta().input.state_preview).toBe("null");
+  });
+
+  it("reads the spans when the transcript is off", async () => {
+    await run();
+
+    expect(sentOptions().input[0].content[0].data.trace.turns).toBeUndefined();
+    expect(meta().input.state_stats.transcript_input).toBe(0);
+  });
+
+  it("leaves the state its detectors share as it was when fitting it to the API", async () => {
+    const trace = createJudgeTrace(
+      "t-1",
+      JSON.stringify({ span_id: "s1", name: "b", input: JSON.stringify(Array(12_000).fill(0)) }),
+    );
+    const before = structuredClone(trace.decisionState());
+
+    await run({ trace });
+
+    expect(meta().input.state_stats.json_collapsed_containers).toBe(1);
+    expect(trace.decisionState()).toEqual(before);
   });
 });
