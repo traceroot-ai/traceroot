@@ -264,6 +264,37 @@ def test_a_dotted_versions_dash_spelling_is_compared_with_the_row_that_prices_it
     assert "gpt-g-5 (priced as gpt-g)         input  1.00  → 5.00" in format_report(report)
 
 
+def test_a_catalog_model_is_compared_only_with_rows_of_its_own_provider():
+    # Mistral also serves Z.ai's and DeepSeek's models at its own prices, at times under
+    # their bare IDs. Production prices by model ID alone, so their rows price such a span
+    # either way, and Mistral's price is no reason to change their rates.
+    rows = [
+        row("glm-5.2", "zai", cache_read=2.6e-7, pattern=r"(?i)^(zai\/)?glm-5[.-]2(-[\d-]+)?$"),
+        row(
+            "deepseek-v4-flash",
+            "deepseek",
+            input_=1.5e-7,
+            output=6e-7,
+            cache_read=3e-9,
+            pattern=r"(?i)^(deepseek\/)?deepseek-v4-flash(-[\d-]+)?$",
+        ),
+        # Prices only the dash spelling of glm-9.1.
+        row("glm-9-1", "zai", pattern=r"(?i)^glm-9-1$"),
+    ]
+    litellm = {
+        "zai/glm-5.2": ll_entry("zai", cache_read=2.6e-7),
+        "mistral/glm-5-2": ll_entry("mistral", cache_read=1.4e-7),
+        "mistral/deepseek-v4-flash-1017": ll_entry(
+            "mistral", input_=3e-7, output=1.2e-6, cache_read=7e-9
+        ),
+        "mistral/glm-9.1": ll_entry("mistral", input_=2e-6),
+    }
+    report = report_for(rows, litellm, md_catalog())
+
+    assert report["compared_rows"] == ["glm-5.2"]
+    assert report["flagged"] == []
+
+
 def test_a_catalog_id_that_differs_only_in_case_is_compared_with_the_row_that_prices_it():
     # The exact-name match is case-sensitive, so GPT-U is priced through gpt-u's pattern.
     rows = [row("gpt-u", "openai")]
