@@ -30,6 +30,10 @@ export function PairPicker({
   onChange: (pair: [string, string]) => void;
 }) {
   const [baseline, candidate] = pair;
+  const nameOf = (runId: string) => {
+    const run = runs.find((r) => r.run.id === runId)?.run;
+    return run ? `${tagOf(runId)} ${run.candidateVersion}` : tagOf(runId);
+  };
   const side = (label: "Baseline" | "Candidate", value: string, other: string) => (
     <div className="flex items-center gap-1.5">
       <span className="text-muted-foreground">{label}</span>
@@ -39,7 +43,14 @@ export function PairPicker({
           onChange(label === "Baseline" ? [runId, candidate] : [baseline, runId])
         }
       >
-        <SelectTrigger aria-label={`${label} run`} className="h-7 w-[140px] text-[12px]">
+        <SelectTrigger
+          aria-label={`${label} run`}
+          title={nameOf(value)}
+          // The value's box (Radix's, so styled from here) shrinks to the picker as a plain
+          // block, so a long run name ends in an ellipsis. Left as the trigger's line-clamp
+          // box, it keeps the name's full width and cuts it off mid-letter instead.
+          className="h-7 w-[140px] text-[12px] [&>span]:line-clamp-none [&>span]:min-w-0"
+        >
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -48,9 +59,7 @@ export function PairPicker({
             <SelectItem key={run.id} value={run.id} disabled={run.id === other}>
               <span className="flex min-w-0 items-center gap-1.5">
                 <Dot color={dotFor(run.id)} />
-                <span className="truncate">
-                  {tagOf(run.id)} {run.candidateVersion}
-                </span>
+                <span className="truncate">{nameOf(run.id)}</span>
               </span>
             </SelectItem>
           ))}
