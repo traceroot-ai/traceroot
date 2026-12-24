@@ -206,8 +206,7 @@ export function SaveResultToDatasetDrawer({
           ? result.candidateOutput === null
             ? result.expectedOutput !== null
             : result.expectedOutput === null ||
-              encodeEditedText(result.expectedOutput, result.candidateOutput) !==
-                encodeEditedText(result.expectedOutput, result.expectedOutput)
+              isEdited(result.expectedOutput, result.candidateOutput)
           : expectedEdited)
       : true;
 

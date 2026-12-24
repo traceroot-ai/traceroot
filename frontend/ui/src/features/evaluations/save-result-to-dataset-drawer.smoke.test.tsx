@@ -279,6 +279,25 @@ describe("SaveResultToDatasetDrawer", () => {
       expect(await saved("duplicate_as_variant", scalar)).not.toHaveProperty("input");
     });
 
+    it("lets an update take a candidate output that reads as the same number", async () => {
+      const flip = () => fireEvent.click(screen.getByRole("switch"));
+      const result = { ...RESULT, expectedOutput: "1.0", candidateOutput: "1.00" };
+      expect((await saved("update_existing_case", result, flip)).use_candidate_as_expected).toBe(
+        true,
+      );
+      // The same text, or the same object laid out differently, is still no change.
+      for (const [expectedOutput, candidateOutput] of [
+        ["1.0", "1.0"],
+        ['{"a":1}', '{ "a": 1 }'],
+      ]) {
+        mount("update_existing_case", () => {}, { ...RESULT, expectedOutput, candidateOutput });
+        flip();
+        const saveButton = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+        expect(saveButton.disabled).toBe(true);
+        cleanup();
+      }
+    });
+
     it("sends none for an expected answer that was cleared", async () => {
       const result = { ...STRUCTURED, expectedOutput: "Yes" };
       const clear = type("Expected answer", "");
