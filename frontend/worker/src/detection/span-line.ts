@@ -87,6 +87,7 @@ export function spanLine(
     tokens: tokens > 0 ? tokens : undefined,
     cost: cost > 0 ? cost : undefined,
     parent: typeof row.parent_span_id === "string" ? indexById.get(row.parent_span_id) : undefined,
+    status_message: present(row.status_message) ? String(row.status_message) : undefined,
   };
 }
 
