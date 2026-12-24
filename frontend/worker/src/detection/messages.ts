@@ -20,7 +20,7 @@ export const SDK_COPY_KEYS = new Map<string, "input" | "output">([
 /** Which input copy stands in for an empty input column, most structured first. */
 export const INPUT_COPY_PREFERENCE = ["ai.prompt.messages", "ai.toolCall.args", "ai.prompt"];
 /** Keys of the Vercel AI SDK prompt object (ai.generateText's input), in reading order. */
-const PROMPT_KEYS = ["system", "prompt", "messages"];
+export const PROMPT_KEYS = ["system", "prompt", "messages"];
 /** A parent's text and its child's count as the same when the shorter is this share of the longer. */
 const SAME_TEXT_MIN_RATIO = 0.9;
 
@@ -76,7 +76,7 @@ function partText(part: JsonValue): string {
 }
 
 /** A message as JSON, without the bytes of an OpenTelemetry GenAI `blob` part (an inline file). */
-function messageJson(message: Record<string, JsonValue>): string {
+export function messageJson(message: Record<string, JsonValue>): string {
   if (!Array.isArray(message.parts)) return JSON.stringify(message);
   const parts = message.parts.map((part) =>
     isObject(part) && part.type === "blob" && typeof part.content === "string"
