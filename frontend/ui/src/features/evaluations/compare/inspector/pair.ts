@@ -25,11 +25,11 @@ export function openingCandidate(
 }
 
 /** The `[baseline, candidate]` to show: the requested pair while both are compared runs
- *  and differ, else the table's baseline with the opening candidate. */
+ *  and differ, else the table's baseline with the first run after it. Only the URL decides,
+ *  so a reload or a shared link shows the same two runs. */
 export function resolvePair(
   model: CompareModel,
   requested: readonly [string, string] | null,
-  last: string | null,
 ): [string, string] | null {
   if (
     requested &&
@@ -39,6 +39,6 @@ export function resolvePair(
   ) {
     return [requested[0], requested[1]];
   }
-  const candidate = openingCandidate(model, null, last);
+  const candidate = openingCandidate(model, null, null);
   return candidate ? [model.baselineRunId, candidate] : null;
 }
