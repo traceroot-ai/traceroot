@@ -21,10 +21,10 @@ export default function ProjectsPage() {
   const user = session?.user;
 
   useEffect(() => {
-    if (!user) {
+    if (!isPending && !user) {
       router.push("/");
     }
-  }, [user, router]);
+  }, [isPending, user, router]);
 
   // Get workspace with projects
   const { data: workspace, isLoading } = useWorkspace(workspaceId, !!session, {

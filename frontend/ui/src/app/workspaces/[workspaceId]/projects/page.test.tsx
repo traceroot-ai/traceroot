@@ -5,6 +5,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const mocks = vi.hoisted(() => ({
+  push: vi.fn(),
+  session: {
+    data: { user: { id: "user-1" } } as { user: { id: string } } | null,
+    isPending: false,
+  },
   workspace: {
     id: "ws-1",
     name: "Acme",
@@ -46,10 +51,10 @@ vi.mock("@/lib/auth-helpers", () => ({
   successResponse: (data: unknown) => NextResponse.json(data),
 }));
 vi.mock("@/lib/auth-client", () => ({
-  authClient: { useSession: () => ({ data: { user: { id: "user-1" } } }) },
+  authClient: { useSession: () => mocks.session },
 }));
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push: mocks.push }),
   useParams: () => ({ workspaceId: "ws-1" }),
 }));
 vi.mock("@/features/workspaces/components", () => ({ WorkspaceBreadcrumb: () => null }));
@@ -64,6 +69,8 @@ import ProjectsPage from "./page";
 let queryClient: QueryClient;
 
 beforeEach(() => {
+  mocks.push.mockReset();
+  mocks.session = { data: { user: { id: "user-1" } }, isPending: false };
   mocks.workspace.projects[0].lastIngestedAt = new Date("2026-11-13T12:34:56Z");
   queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: 60_000 } },
@@ -128,5 +135,27 @@ describe("Projects Updated column", () => {
     mocks.workspace.projects[0].lastIngestedAt = new Date("2026-11-14T12:34:56Z");
     const cell = (await renderDateCells())[2];
     await waitFor(() => expect(cell.textContent).toBe(formatDate("2026-11-14T12:34:56Z")));
+  });
+});
+
+describe("Projects session redirect", () => {
+  it("does not redirect while the session is loading", () => {
+    mocks.session = { data: null, isPending: true };
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ProjectsPage />
+      </QueryClientProvider>,
+    );
+    expect(mocks.push).not.toHaveBeenCalled();
+  });
+
+  it("redirects to / once the user is known to be signed out", () => {
+    mocks.session = { data: null, isPending: false };
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ProjectsPage />
+      </QueryClientProvider>,
+    );
+    expect(mocks.push).toHaveBeenCalledWith("/");
   });
 });
