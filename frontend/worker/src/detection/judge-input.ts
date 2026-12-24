@@ -18,7 +18,20 @@
  * the system prompt explains.
  */
 
-import { parseJsonString } from "./jev-state.js";
+import {
+  canonical,
+  compact,
+  INPUT_COPY_PREFERENCE,
+  isMessage,
+  isObject,
+  leftover,
+  messageText,
+  parseDeep,
+  parseJsonString,
+  plainText,
+  SDK_COPY_KEYS,
+} from "./messages.js";
+import { forEachSpanRow, formatSpanHeader, present, spanLine } from "./span-line.js";
 import type { JsonValue } from "./typesafe-client.js";
 
 /** Same hard cap the judge input had as raw JSONL. */
@@ -31,23 +44,6 @@ const SHORTEN_KEEP_CHARS = 500;
 const PRESERVE_HEADER_LINES = 3;
 const SAMPLING_MAX_ITERATIONS = 10;
 const SAMPLING_REDUCTION_FACTOR = 0.9;
-
-/** Vercel AI SDK attributes that hold copies of the span's input or output, and which one. */
-const SDK_COPY_KEYS = new Map<string, "input" | "output">([
-  ["ai.prompt", "input"],
-  ["ai.prompt.messages", "input"],
-  ["ai.response.text", "output"],
-  ["ai.response.object", "output"],
-  ["ai.response.toolCalls", "output"],
-  ["ai.toolCall.args", "input"],
-  ["ai.toolCall.result", "output"],
-]);
-/** Which input copy stands in for an empty input column, most structured first. */
-const INPUT_COPY_PREFERENCE = ["ai.prompt.messages", "ai.toolCall.args", "ai.prompt"];
-/** Keys of the Vercel AI SDK prompt object (ai.generateText's input), in reading order. */
-const PROMPT_KEYS = ["system", "prompt", "messages"];
-/** A parent's text and its child's count as the same when the shorter is this share of the longer. */
-const SAME_TEXT_MIN_RATIO = 0.9;
 
 /** Explains the text format and its markers; appended to the judge's system prompt. */
 export const JUDGE_INPUT_FORMAT_NOTE = `TRACE FORMAT:
@@ -101,79 +97,6 @@ function shorten(text: string, keep = SHORTEN_KEEP_CHARS): string {
   return `${text.slice(0, keep)}\n... (${removed} chars truncated) ...\n${text.slice(-keep)}`;
 }
 
-/** Parse JSON held in a string, twice at most: some SDKs store JSON text as a JSON string. */
-function parseDeep(value: unknown): JsonValue {
-  let parsed = value as JsonValue;
-  for (let i = 0; i < 2 && typeof parsed === "string"; i++) {
-    const next = parseJsonString(parsed);
-    if (next === parsed) break;
-    parsed = next;
-  }
-  return parsed;
-}
-
-function isObject(value: unknown): value is Record<string, JsonValue> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function isMessage(value: unknown): value is Record<string, JsonValue> {
-  return isObject(value) && typeof value.role === "string";
-}
-
-function compact(value: JsonValue): string {
-  return typeof value === "string" ? value : JSON.stringify(value);
-}
-
-/** Text of one content part: OpenAI, Anthropic and Vercel AI SDK shapes. */
-function partText(part: JsonValue): string {
-  if (!isObject(part)) return compact(part);
-  if (typeof part.text === "string") return part.text;
-  const tool = part.toolName ?? part.name;
-  if (part.type === "tool-call" || part.type === "tool_use") {
-    return `[tool call] ${compact(tool ?? "")}(${compact(part.args ?? part.input ?? "")})`;
-  }
-  if (part.type === "tool-result" || part.type === "tool_result") {
-    return `[tool result${tool ? ` ${compact(tool)}` : ""}] ${compact(part.result ?? part.output ?? part.content ?? "")}`;
-  }
-  if (part.type === "image" || part.type === "image_url" || part.type === "file") {
-    return `[${part.type}]`;
-  }
-  return JSON.stringify(part);
-}
-
-/** A message as JSON, without the bytes of an OpenTelemetry GenAI `blob` part (an inline file). */
-function messageJson(message: Record<string, JsonValue>): string {
-  if (!Array.isArray(message.parts)) return JSON.stringify(message);
-  const parts = message.parts.map((part) =>
-    isObject(part) && part.type === "blob" && typeof part.content === "string"
-      ? { ...part, content: "[blob]" }
-      : part,
-  );
-  return JSON.stringify({ ...message, parts });
-}
-
-function messageText(message: Record<string, JsonValue>): string {
-  const { content } = message;
-  const pieces: string[] = [];
-  if (Array.isArray(content)) pieces.push(...content.map(partText));
-  else if (content !== null && content !== undefined) pieces.push(compact(content));
-  const calls = message.tool_calls;
-  if (Array.isArray(calls)) {
-    for (const call of calls) {
-      const fn = isObject(call) && isObject(call.function) ? call.function : null;
-      pieces.push(
-        fn
-          ? `[tool call] ${compact(fn.name ?? "")}(${compact(fn.arguments ?? "")})`
-          : compact(call),
-      );
-    }
-  }
-  const text = pieces.join("\n");
-  // No text under `content` or `tool_calls`: a record that happens to have a `role` field, or a
-  // message whose body is elsewhere (`parts`, `function_call`). Shown whole, not as empty text.
-  return text.trim() ? text : messageJson(message);
-}
-
 /** Messages become one field each, so a pass shortens each message on its own. */
 function valueFields(label: string, value: JsonValue, llmOutput: boolean): Field[] {
   const messages = Array.isArray(value) && value.length > 0 && value.every(isMessage);
@@ -189,62 +112,13 @@ function valueFields(label: string, value: JsonValue, llmOutput: boolean): Field
   return [{ label, text: compact(value), llmOutput }];
 }
 
-/** The text a value shows, without JSON shape, so a prompt object and a messages array compare. */
-function plainText(value: JsonValue): string {
-  if (Array.isArray(value) && value.length > 0 && value.every(isMessage))
-    return value.map(messageText).join("\n");
-  if (isMessage(value)) return messageText(value);
-  const keys = isObject(value) ? Object.keys(value) : [];
-  if (isObject(value) && keys.length > 0 && keys.every((k) => PROMPT_KEYS.includes(k))) {
-    return PROMPT_KEYS.filter((k) => value[k] !== undefined && value[k] !== null)
-      .map((k) => plainText(value[k]))
-      .join("\n");
-  }
-  return compact(value);
-}
-
-function canonical(value: JsonValue): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (isObject(value)) {
-    const keys = Object.keys(value).sort();
-    return `{${keys.map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`).join(",")}}`;
-  }
-  return JSON.stringify(value);
-}
-
-function durationText(row: Record<string, unknown>): string | null {
-  const parse = (v: unknown) => {
-    if (typeof v !== "string" || !v) return NaN;
-    const iso = v.replace(" ", "T");
-    return Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : `${iso}Z`);
-  };
-  const ms = parse(row.span_end_time) - parse(row.span_start_time);
-  if (!Number.isFinite(ms) || ms < 0) return null;
-  return ms < 1_000 ? `${Math.round(ms)}ms` : `${(ms / 1_000).toFixed(ms < 10_000 ? 2 : 1)}s`;
-}
-
-function present(value: unknown): value is string | number {
-  return (typeof value === "string" && value !== "") || typeof value === "number";
-}
-
 function buildBlock(
   row: Record<string, unknown>,
   index: number,
   indexById: Map<string, number>,
   counters: { droppedMetadataValues: number },
 ): { block: SpanBlock; texts: SideTexts } {
-  const kind = present(row.span_kind) ? String(row.span_kind) : "SPAN";
-  const parts = [`[${index}] ${present(row.name) ? row.name : "(unnamed)"}`, kind];
-  if (present(row.model_name)) parts.push(String(row.model_name));
-  parts.push(present(row.status) ? String(row.status) : "OK");
-  const duration = durationText(row);
-  if (duration) parts.push(duration);
-  if (present(row.total_tokens) && Number(row.total_tokens) > 0)
-    parts.push(`${row.total_tokens} tokens`);
-  if (present(row.cost) && Number(row.cost) > 0) parts.push(`$${Number(row.cost)}`);
-  const parent =
-    typeof row.parent_span_id === "string" ? indexById.get(row.parent_span_id) : undefined;
-  if (parent !== undefined) parts.push(`parent [${parent}]`);
+  const line = spanLine(row, index, indexById);
 
   const fields: Field[] = [];
   const sides: Record<Side, JsonValue[]> = { input: [], output: [] };
@@ -264,7 +138,7 @@ function buildBlock(
     row.output === null || row.output === undefined || row.output === ""
       ? undefined
       : parseDeep(row.output);
-  const llmOutput = kind === "LLM";
+  const llmOutput = line.kind === "LLM";
   if (input !== undefined) add("input", input, "input", false);
   if (output !== undefined) add("output", output, "output", llmOutput);
 
@@ -308,25 +182,7 @@ function buildBlock(
     const text = sides[of].map(plainText).join("\n").replace(/\s+/g, " ").trim();
     if (text) texts[of] = text;
   }
-  return { block: { header: parts.join(" · "), fields, parent }, texts };
-}
-
-/**
- * What of `text` is not in `other` when the two count as the same text (one
- * contains the other and the shorter is SAME_TEXT_MIN_RATIO of the longer);
- * null when they do not.
- */
-function leftover(text: string, other: string | undefined): string | null {
-  if (!other) return null;
-  const [short, long] = text.length <= other.length ? [text, other] : [other, text];
-  if (short.length < SAME_TEXT_MIN_RATIO * long.length) return null;
-  const at = long.indexOf(short);
-  if (at < 0) return null;
-  if (long === other) return "";
-  return [text.slice(0, at), text.slice(at + short.length)]
-    .map((piece) => piece.trim())
-    .filter(Boolean)
-    .join("\n");
+  return { block: { header: formatSpanHeader(line), fields, parent: line.parent }, texts };
 }
 
 /**
@@ -459,17 +315,7 @@ export function buildJudgeInput(
 ): JudgeInput {
   const budget = opts?.budgetChars ?? JUDGE_INPUT_BUDGET_CHARS;
   const rows: Record<string, unknown>[] = [];
-  let skippedLines = 0;
-  for (const line of spansJsonl.split("\n")) {
-    if (!line.trim()) continue;
-    try {
-      const row: unknown = JSON.parse(line);
-      if (isObject(row)) rows.push(row);
-      else skippedLines++;
-    } catch {
-      skippedLines++;
-    }
-  }
+  const skippedLines = forEachSpanRow(spansJsonl, (row) => rows.push(row));
 
   const counters = { droppedMetadataValues: 0 };
   const { blocks, collapsedFields } = buildBlocks(rows, counters);
