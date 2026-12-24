@@ -141,7 +141,7 @@ describe("CompareRunsPage — the open case in the URL", () => {
     expect(now()).toEqual({ runs: "a,b", baseline: "a", case: "id:tc_1", pair: "b,a" });
   });
 
-  it("drops the pair once one of its runs leaves, keeping the case", () => {
+  it("drops the pair once its candidate leaves, keeping the case", () => {
     mount("runs=a,b,c&baseline=a&case=id:tc_1&pair=a,c");
     props().onChangeRuns(["a", "b"], "a");
     expect(now()).toEqual({ runs: "a,b", baseline: "a", case: "id:tc_1" });
@@ -151,6 +151,30 @@ describe("CompareRunsPage — the open case in the URL", () => {
     mount("runs=a,b&baseline=a&case=id:tc_1&pair=a,b");
     props().onChangeRuns(["a", "b", "c"], "a");
     expect(now()).toEqual({ runs: "a,b,c", baseline: "a", case: "id:tc_1", pair: "a,b" });
+  });
+
+  it("moves a pair whose baseline leaves onto the table's baseline, keeping its candidate", () => {
+    // The baseline removed: the run taking over gets the pair, as Set as baseline gives it.
+    mount("runs=a,b,c,d&case=id:tc_1&pair=a,d");
+    props().onChangeRuns(["b", "c", "d"], null, undefined, ["a", "d"], "b");
+    expect(now()).toEqual({ runs: "b,c,d", case: "id:tc_1", pair: "b,d" });
+    cleanup();
+    // A pair picked in the panel, on a run that isn't the table's baseline.
+    mount("runs=a,b,c,d&baseline=a&case=id:tc_1&pair=b,d");
+    props().onChangeRuns(["a", "c", "d"], "a", undefined, ["b", "d"], "a");
+    expect(now()).toEqual({ runs: "a,c,d", baseline: "a", case: "id:tc_1", pair: "a,d" });
+    cleanup();
+    // Once its candidate is the run taking over, the panel opens on the default pair.
+    mount("runs=a,b,c&case=id:tc_1&pair=a,b");
+    props().onChangeRuns(["b", "c"], null, undefined, ["a", "b"], "b");
+    expect(now()).toEqual({ runs: "b,c", case: "id:tc_1" });
+  });
+
+  it("writes the pair the trace panel shows when a run is added and the URL names none", () => {
+    // An older run would otherwise become the default candidate.
+    mount("runs=b,c&baseline=b&case=id:tc_1");
+    props().onChangeRuns(["b", "c", "a"], "b", undefined, ["b", "c"], "b");
+    expect(now()).toEqual({ runs: "b,c,a", baseline: "b", case: "id:tc_1", pair: "b,c" });
   });
 
   it("moves a pair on the baseline being replaced onto the new one, keeping its candidate", () => {
