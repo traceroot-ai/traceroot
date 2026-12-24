@@ -399,7 +399,7 @@ describe("createDetector", () => {
     const r = await run();
     expect(r).toEqual({ ok: true, created: false, data: createdRow });
     expect(tx.detector.findFirst).toHaveBeenCalledWith({
-      where: { projectId: "p1", name: "Latency spike" },
+      where: { projectId: "p1", name: "Latency spike", owner: "user" },
       select: { id: true, name: true, projectId: true, enabled: true, sampleRate: true },
     });
     expect(tx.detector.create).not.toHaveBeenCalled();
@@ -414,7 +414,7 @@ describe("createDetector", () => {
     const r = await run();
     expect(r).toEqual({ ok: true, created: false, data: createdRow });
     expect(root.detector.findFirst).toHaveBeenCalledWith({
-      where: { projectId: "p1", name: "Latency spike" },
+      where: { projectId: "p1", name: "Latency spike", owner: "user" },
       select: { id: true, name: true, projectId: true, enabled: true, sampleRate: true },
     });
     expect(root.auditLog.create).not.toHaveBeenCalled();
@@ -427,6 +427,40 @@ describe("createDetector", () => {
     root.detector.findFirst.mockResolvedValue(null);
     await expect(run()).rejects.toMatchObject({ code: "P2002" });
     expect(root.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it("answers a name held by a Loop's hidden detector with 409, never that detector", async () => {
+    // The fast path reads user detectors only, so the insert is what meets the
+    // hidden detector's name, and the re-read finds no user detector to return.
+    mockAccess();
+    tx.detector.findFirst.mockResolvedValue(null);
+    tx.detector.create.mockRejectedValue(
+      Object.assign(p2002(), { meta: { target: "uq_detector_project_name" } }),
+    );
+    root.detector.findFirst.mockResolvedValue(null);
+    const r = await run({ name: "loop:d-hidden" });
+    expect(r).toEqual({
+      ok: false,
+      status: 409,
+      error: "A detector with this name already exists",
+    });
+    expect(root.detector.findFirst).toHaveBeenCalledWith({
+      where: { projectId: "p1", name: "loop:d-hidden", owner: "user" },
+      select: { id: true, name: true, projectId: true, enabled: true, sampleRate: true },
+    });
+    expect(tx.detector.create).toHaveBeenCalledTimes(1);
+    expect(root.auditLog.create).not.toHaveBeenCalled();
+    expect(captureServerEvent).not.toHaveBeenCalled();
+  });
+
+  it("creates a user detector whose name starts with loop: when no detector holds it", async () => {
+    mockAccess();
+    tx.detector.findFirst.mockResolvedValue(null);
+    const row = { ...createdRow, name: "loop:my-check" };
+    tx.detector.create.mockResolvedValue(row);
+    const r = await run({ name: "loop:my-check" });
+    expect(r).toEqual({ ok: true, created: true, data: row });
+    expect(tx.detector.create.mock.calls[0][0].data.name).toBe("loop:my-check");
   });
 
   it("propagates non-P2002 transaction failures without a re-read", async () => {

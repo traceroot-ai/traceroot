@@ -8,7 +8,9 @@ anything the caller sent.
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -21,6 +23,7 @@ from rest.routers.public.deps import AuthResult, authenticate_public_caller
 from rest.routers.public.sql import SQL_REQUEST_MAX_BYTES
 from rest.services.sql.errors import SqlExecutionError, SqlValidationError
 from rest.services.sql.service import SqlColumn, SqlResult
+from shared.config import settings
 
 AUTH_HEADER = {"Authorization": "Bearer tr_sometoken"}
 CALLER_PROJECT = "proj-A"
@@ -64,7 +67,6 @@ def _ok_result(truncated: bool = False) -> SqlResult:
         row_count=1,
         truncated=truncated,
         elapsed_ms=7,
-        statistics={"rows_read": 42},
     )
 
 
@@ -97,7 +99,36 @@ class TestSuccess:
         assert body["rows"] == [["s1"]]
         assert body["row_count"] == 1
         assert body["truncated"] is False
-        assert body["statistics"] == {"rows_read": 42}
+        assert "statistics" not in body
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            "SELECT count() FROM spans",
+            "SELECT count() FROM spans WHERE span_start_time >= now() - INTERVAL 1 DAY",
+            "SELECT count() FROM spans WHERE name = 'zzz-nonexistent-zzz'",
+        ],
+    )
+    def test_shared_scan_counters_never_reach_the_caller(
+        self, stub: StubService, client: TestClient, query: str
+    ) -> None:
+        stub.result = SimpleNamespace(
+            columns=[SqlColumn(name="count()", type="UInt64")],
+            rows=[[0]],
+            row_count=1,
+            truncated=False,
+            elapsed_ms=7,
+            statistics={"rows_read": 69355, "bytes_read": 1656895},
+        )
+        response = client.post("/api/v1/public/sql", json={"query": query}, headers=AUTH_HEADER)
+        assert response.status_code == 200
+        assert response.json() == {
+            "columns": [{"name": "count()", "type": "UInt64"}],
+            "rows": [[0]],
+            "row_count": 1,
+            "truncated": False,
+            "elapsed_ms": 7,
+        }
 
     def test_truncation_reaches_the_caller(self, stub: StubService, client: TestClient) -> None:
         stub.result = _ok_result(truncated=True)
@@ -216,15 +247,20 @@ class TestScopeIsServerSide:
         assert not stub.calls
         assert post(SQL_MAX_PARAMETERS).status_code == 200
 
+    @pytest.mark.parametrize(
+        "path", ["/api/v1/public/sql", f"/api/v1/internal/projects/{CALLER_PROJECT}/sql"]
+    )
+    # The router accepts a path with a trailing newline, so the cap must too.
+    @pytest.mark.parametrize("suffix", ["", "%0A"])
     def test_a_body_past_the_size_cap_never_reaches_the_parser(
-        self, stub: StubService, client: TestClient
+        self, stub: StubService, client: TestClient, path: str, suffix: str
     ) -> None:
         # The field limits run after the body is read and parsed, so only a bound
         # on the body keeps an oversized request out of this process.
         from rest.routers.public.sql import SQL_REQUEST_MAX_BYTES
 
         resp = client.post(
-            "/api/v1/public/sql",
+            path + suffix,
             content=b'{"query": "SELECT 1 FROM spans", "parameters": {"p": "'
             + b"x" * SQL_REQUEST_MAX_BYTES
             + b'"}}',
@@ -439,7 +475,9 @@ class RecordingClient:
     def __init__(self) -> None:
         self.calls: list[Any] = []
 
-    def query(self, query, parameters=None, settings=None):  # pragma: no cover - must not run
+    def query(
+        self, query, parameters=None, settings=None, *, query_id=None
+    ):  # pragma: no cover - must not run
         self.calls.append(parameters)
         raise AssertionError("the database must not be reached")
 
@@ -687,3 +725,178 @@ class TestRetentionFloorFromPlan:
         expected = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=15, hours=1)
         assert floor is not None
         assert abs(floor - expected) < timedelta(seconds=5)
+
+
+# ---------------------------------------------------------------------------
+# start_after: a caller's start bound, applied with the plan's cutoff
+# ---------------------------------------------------------------------------
+CUTOFF = datetime(2026, 3, 4, 5, 6, 7)
+INTERNAL_SQL_URL = f"/api/v1/internal/projects/{CALLER_PROJECT}/sql"
+INTERNAL_SECRET = "test-secret"
+
+
+class TestStartAfterFloor:
+    @pytest.mark.parametrize(
+        ("start_after", "expected"),
+        [
+            # Older than the cutoff, naive or aware: retention still wins.
+            ("2026-01-01T00:00:00", CUTOFF),
+            ("2026-01-01T00:00:00Z", CUTOFF),
+            # Newer and aware against the naive cutoff: normalised to naive UTC.
+            ("2026-03-05T07:00:00+02:00", datetime(2026, 3, 5, 5, 0, 0)),
+        ],
+    )
+    def test_the_public_floor_is_the_later_of_cutoff_and_start_after(
+        self, floor_recorder: FloorRecordingService, start_after: str, expected: datetime
+    ) -> None:
+        app.dependency_overrides[authenticate_public_caller] = lambda: make_auth(billing_plan="pro")
+        with patch.object(sql_router, "get_retention_cutoff", return_value=CUTOFF):
+            resp = TestClient(app).post(
+                "/api/v1/public/sql",
+                json={"query": "SELECT span_id FROM spans", "start_after": start_after},
+                headers=AUTH_HEADER,
+            )
+        assert resp.status_code == 200
+        assert floor_recorder.calls[0]["retention_floor"] == expected
+
+    @pytest.mark.parametrize(
+        ("start_after", "expected"),
+        [
+            ("0500-01-01T00:00:00Z", datetime(1900, 1, 1)),
+            ("9999-12-31T23:59:59.999999Z", datetime(2299, 12, 31, 23, 59, 59, 999_000)),
+        ],
+    )
+    def test_a_start_after_no_stored_row_can_have_is_held_to_the_storable_range(
+        self, floor_recorder: FloorRecordingService, start_after: str, expected: datetime
+    ) -> None:
+        app.dependency_overrides[authenticate_public_caller] = make_auth
+        resp = TestClient(app).post(
+            "/api/v1/public/sql",
+            json={"query": "SELECT span_id FROM spans", "start_after": start_after},
+            headers=AUTH_HEADER,
+        )
+        assert resp.status_code == 200
+        assert floor_recorder.calls[0]["retention_floor"] == expected
+
+    @pytest.mark.parametrize(
+        "start_after", ["0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-01:00"]
+    )
+    def test_a_start_after_with_no_utc_equivalent_is_a_client_error(
+        self, floor_recorder: FloorRecordingService, start_after: str
+    ) -> None:
+        app.dependency_overrides[authenticate_public_caller] = make_auth
+        resp = TestClient(app).post(
+            "/api/v1/public/sql",
+            json={"query": "SELECT span_id FROM spans", "start_after": start_after},
+            headers=AUTH_HEADER,
+        )
+        assert resp.status_code == 400
+        assert resp.json() == {"detail": "start_after is outside the supported range."}
+        assert not floor_recorder.calls
+
+    def test_on_the_internal_route_start_after_is_the_only_floor(
+        self, floor_recorder: FloorRecordingService, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Older than any plan's cutoff, so a retention floor would replace it.
+        monkeypatch.setattr(settings, "internal_api_secret", INTERNAL_SECRET)
+        resp = TestClient(app).post(
+            INTERNAL_SQL_URL,
+            json={"query": "SELECT span_id FROM spans", "start_after": "2020-01-01T00:00:00Z"},
+            headers={"X-Internal-Secret": INTERNAL_SECRET},
+        )
+        assert resp.status_code == 200
+        assert floor_recorder.calls[0]["retention_floor"] == datetime(2020, 1, 1)
+
+    @pytest.mark.parametrize("headers", [{}, {"X-Internal-Secret": "wrong"}])
+    def test_the_internal_route_refuses_without_the_secret(
+        self,
+        floor_recorder: FloorRecordingService,
+        monkeypatch: pytest.MonkeyPatch,
+        headers: dict[str, str],
+    ) -> None:
+        monkeypatch.setattr(settings, "internal_api_secret", INTERNAL_SECRET)
+        resp = TestClient(app).post(
+            INTERNAL_SQL_URL, json={"query": "SELECT span_id FROM spans"}, headers=headers
+        )
+        assert resp.status_code == 403
+        assert not floor_recorder.calls
+
+
+# ---------------------------------------------------------------------------
+# The internal route's tenant query id comes from its path
+# ---------------------------------------------------------------------------
+OTHER_PROJECT = "proj-B"
+
+
+class QueryIdRecordingClient:
+    """A fake database that answers one row and records each statement's query id."""
+
+    def __init__(self) -> None:
+        self.query_ids: list[str | None] = []
+
+    def query(self, query, parameters=None, settings=None, *, query_id=None):
+        self.query_ids.append(query_id)
+        return SimpleNamespace(
+            result_rows=[["s1"]],
+            column_names=["span_id"],
+            column_types=[SimpleNamespace(name="String")],
+        )
+
+
+@pytest.fixture()
+def internal_real_service(monkeypatch: pytest.MonkeyPatch):
+    """The internal route over the real SqlQueryService and a fake database client."""
+    from rest.services.sql.service import SqlQueryService as RealService
+
+    fake_db = QueryIdRecordingClient()
+    monkeypatch.setattr(settings, "internal_api_secret", INTERNAL_SECRET)
+    monkeypatch.setattr(
+        sql_router,
+        "SqlQueryService",
+        lambda *a, **kw: RealService(fake_db, max_rows_ceiling=100),
+    )
+    # A public credential, were the internal route ever to consult one, would name
+    # a third project, so neither it nor the body can pass for the path.
+    app.dependency_overrides[authenticate_public_caller] = lambda: make_auth("proj-credential")
+    yield TestClient(app), fake_db
+    app.dependency_overrides.clear()
+
+
+class TestInternalRouteQueryId:
+    @pytest.mark.parametrize(
+        ("path_project", "body_project"),
+        [(CALLER_PROJECT, OTHER_PROJECT), (OTHER_PROJECT, CALLER_PROJECT)],
+    )
+    def test_the_query_id_names_the_path_s_project(
+        self, internal_real_service, path_project: str, body_project: str
+    ) -> None:
+        # The body names the other project in every place the schema lets it: as a
+        # parameter value, and in the query text.
+        client, fake_db = internal_real_service
+        resp = client.post(
+            f"/api/v1/internal/projects/{path_project}/sql",
+            json={
+                "query": f"SELECT span_id FROM spans WHERE trace_id = {{t:String}} "
+                f"AND name != '{body_project}'",
+                "parameters": {"t": body_project},
+            },
+            headers={"X-Internal-Secret": INTERNAL_SECRET},
+        )
+        assert resp.status_code == 200, resp.text
+        assert fake_db.query_ids
+        for query_id in fake_db.query_ids:
+            assert query_id is not None
+            assert re.fullmatch(rf"{re.escape(path_project)}:[0-9a-f-]{{36}}", query_id), query_id
+
+    @pytest.mark.parametrize("key", ["project_id", "scope_project_id"])
+    def test_a_body_naming_another_project_is_refused_before_the_database(
+        self, internal_real_service, key: str
+    ) -> None:
+        client, fake_db = internal_real_service
+        resp = client.post(
+            INTERNAL_SQL_URL,
+            json={"query": "SELECT span_id FROM spans", key: OTHER_PROJECT},
+            headers={"X-Internal-Secret": INTERNAL_SECRET},
+        )
+        assert resp.status_code == 422
+        assert not fake_db.query_ids

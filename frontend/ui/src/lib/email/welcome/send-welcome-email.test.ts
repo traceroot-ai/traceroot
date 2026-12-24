@@ -8,6 +8,7 @@ const core = vi.hoisted(() => ({
   resendConfig: vi.fn(),
   signUnsubscribeToken: vi.fn(),
   unsubscribeHeaders: vi.fn(),
+  PRODUCT_FOOTER_SLOT: "<!--traceroot:postal-address-->",
   UNSUBSCRIBE_PATH: "/api/email/unsubscribe",
 }));
 vi.mock("@traceroot/core/email", () => core);
@@ -19,6 +20,14 @@ vi.mock("@traceroot/core", () => ({
   EMAIL_FONT_STACK: "sans-serif",
   emailLogoImg: (height: number) => `<img src="https://example.com/logo.png" height="${height}">`,
   EMAIL_PIXEL_WORDMARK_URL: "https://example.com/pixel.png",
+  EMAIL_BUTTON: { background: "#14B8B0", label: "#0B1015" },
+  EMAIL_HEADER_HEAD: "",
+  emailHeaderLines: {
+    welcome: (variant: string) => ({ line1: "HELLO", line2: `HEADER ${variant.toUpperCase()}` }),
+    selfHostedWelcome: () => ({ line1: "SELF-HOSTED", line2: "HEADER SELF-HOSTED" }),
+  },
+  renderEmailHeaderRow: (h: { line1: string; line2: string }) =>
+    `<tr><td>${h.line1} / ${h.line2}</td></tr>`,
 }));
 
 const deployment = vi.hoisted(() => ({ cloud: false, mode: "off" }));
@@ -61,6 +70,7 @@ it("self-hosted: sends the original welcome, signed by the team", async () => {
   expect(core.unsubscribeHeaders).toHaveBeenCalledWith({ url: unsubscribeUrl, mailto: replyTo });
   expect(email.text).toContain("Hi new,");
   expect(email.text).toContain("Best,\nThe traceroot Devs\n");
+  expect(email.html.split(core.PRODUCT_FOOTER_SLOT)).toHaveLength(2);
   expect(email.text).toContain(unsubscribeUrl);
   const other = { emailSend: {} } as never;
   const fetchImpl = vi.fn() as never;
@@ -96,7 +106,8 @@ describe("on the cloud service", () => {
     expect(email.subject).toBe("A trace you can explore");
     expect(email.text).toContain(
       "Open the demo project: https://app.example.com/projects/demo/traces",
-    );
+    ); // The header names the version it heads.
+    expect(email.html).toContain("HELLO / HEADER EXPLORING");
   });
 
   it.each([

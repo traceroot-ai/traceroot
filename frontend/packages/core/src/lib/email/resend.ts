@@ -3,6 +3,8 @@
 // contact calls never throw: they log one `[resend]` line (never the key) and return {ok:false}.
 // Product mail needs a topic (opt-out) and a reply-to, and always carries the postal footer (legal).
 
+import type { EmailHeader } from "../email-header.ts";
+import { prepareEmailHeader } from "./prepare-header.ts";
 import { normalizeEmail, unsubscribeSecrets } from "./unsubscribe.ts";
 
 const RESEND_API_URL = "https://api.resend.com";
@@ -92,9 +94,10 @@ export interface OutboundEmail {
   subject: string;
   text: string;
   html?: string;
+  header?: EmailHeader;
   kind: EmailKind;
   replyTo?: string;
-  /** Resend returns the original id for a repeat within 24h, so a retry cannot double-deliver. */
+  /** Resend replays the original response for an identical request within 24 hours. */
   idempotencyKey?: string;
   tags?: Record<string, string>;
   headers?: Record<string, string>;
@@ -122,7 +125,7 @@ function withProductFooter(email: Pick<OutboundEmail, "text" | "html">): {
       html: email.html.replace(PRODUCT_FOOTER_SLOT, `traceroot, Inc. · ${POSTAL_ADDRESS}`),
     };
   }
-  const footer = `<p style="font-size:12px;color:#777">traceroot, Inc. · ${POSTAL_ADDRESS}</p>`;
+  const footer = `<p style="font-size:12px;color:#5F646B">traceroot, Inc. · ${POSTAL_ADDRESS}</p>`;
   const close = email.html.lastIndexOf("</body>");
   const html =
     close === -1
@@ -164,7 +167,17 @@ export async function sendEmail(
     subject: email.subject,
     text,
   };
-  if (html) body.html = html;
+  if (html) {
+    const prepared = await prepareEmailHeader({ html, header: email.header }, email.idempotencyKey);
+    body.html = prepared.html;
+    if (prepared.attachments) {
+      body.attachments = prepared.attachments.map(({ filename, content, cid }) => ({
+        filename,
+        content: content.toString("base64"),
+        content_id: cid,
+      }));
+    }
+  }
   if (replyTo) body.reply_to = replyTo;
   if (email.headers && Object.keys(email.headers).length > 0) body.headers = email.headers;
   if (email.tags && Object.keys(email.tags).length > 0) {

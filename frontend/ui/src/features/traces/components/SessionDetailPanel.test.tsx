@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
     | undefined,
 }));
 
-vi.mock("@/components/layout/app-layout", () => ({
+vi.mock("@/components/layout/layout-context", () => ({
   useLayout: () => ({
     aiPanelOpen: false,
     setAiPanelOpen: vi.fn(),

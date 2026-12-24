@@ -17,6 +17,7 @@ import { getModel } from "@earendil-works/pi-ai/compat";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { prisma } from "./lib/prisma.ts";
 import { decryptKey } from "./lib/encryption.ts";
+import { assertPublicProviderUrl, InvalidProviderUrlError } from "./provider-url.ts";
 import standardModels from "./standard-model-prices.json" with { type: "json" };
 import {
   SYSTEM_MODELS,
@@ -61,27 +62,72 @@ export function isSystemModelId(modelId: string): boolean {
 }
 
 // These hosted models are absent from the pinned pi-ai registry.
-type HostedFallback = Pick<Model<Api>, "contextWindow" | "reasoning" | "compat" | "headers">;
+type HostedFallback = Pick<
+  Model<Api>,
+  "contextWindow" | "reasoning" | "compat" | "headers" | "thinkingLevelMap"
+>;
 const openAIHostedFallback = { contextWindow: 1_050_000, reasoning: true };
+// Omit legacy thinking modes and beta headers so Claude 5.5 uses adaptive thinking.
+const anthropicAdaptiveHostedFallback = {
+  contextWindow: 1_000_000,
+  reasoning: false,
+  headers: { "anthropic-beta": "" },
+  compat: { supportsTemperature: false },
+};
 const hostedFallbacks: Partial<Record<string, HostedFallback>> = {
   "gpt-5.6-sol": openAIHostedFallback,
   "gpt-5.6-terra": openAIHostedFallback,
   "gpt-6-sol": openAIHostedFallback,
-  "claude-sonnet-5-5": {
-    contextWindow: 1_000_000,
-    // The Agent SDK sends an unsupported explicit thinking mode for reasoning
-    // models. Omit it so Sonnet uses the provider's adaptive thinking default.
-    reasoning: false,
-    // Both pinned SDKs otherwise opt into the legacy interleaved-thinking beta.
-    headers: { "anthropic-beta": "" },
-    compat: { supportsTemperature: false },
-  },
+  "claude-opus-5-5": anthropicAdaptiveHostedFallback,
+  "claude-sonnet-5-5": anthropicAdaptiveHostedFallback,
 };
+// BYOK-only models absent from the pinned registry; "off" maps to effort "low" here.
+const byokFallbacks: Partial<Record<string, HostedFallback>> = {
+  "gpt-6.3-astra": { ...openAIHostedFallback, thinkingLevelMap: { off: "low" } },
+};
+
+function catalogHasLongContext(modelId: string): boolean {
+  return (standardModels as Array<{ modelName: string; longContext?: unknown }>).some(
+    (row) => row.modelName === modelId && row.longContext != null,
+  );
+}
+
+/** Flat zeros so pi-ai's calculateCost still runs and reports total 0. */
+const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+
+/**
+ * The exact catalogue row's flat rates in dollars per million tokens, as pi-ai
+ * expects (the row is per token). Zeros for a row with a long-context tier, so
+ * the price file prices each call. Undefined when no row has this name.
+ */
+function catalogRowCost(modelId: string): typeof ZERO_COST | undefined {
+  const row = (
+    standardModels as Array<{
+      modelName: string;
+      longContext?: unknown;
+      prices: Record<string, number | null | undefined>;
+    }>
+  ).find((entry) => entry.modelName === modelId);
+  if (!row) return undefined;
+  if (row.longContext != null) return { ...ZERO_COST };
+  return {
+    input: (row.prices.input ?? 0) * 1_000_000,
+    output: (row.prices.output ?? 0) * 1_000_000,
+    cacheRead: (row.prices.cacheRead ?? 0) * 1_000_000,
+    cacheWrite: (row.prices.cacheWrite ?? 0) * 1_000_000,
+  };
+}
 
 /**
  * Build a pi-ai Model object with the correct `api` protocol while preserving
  * pi-ai registry data (pricing, context window) when available.
  * Falls back to a manual object for models not in the registry.
+ *
+ * A catalogue row with a long-context tier must not carry pi-ai's flat short
+ * rates. Those rates make usage.cost.total positive, and callers that keep any
+ * positive total never ask the price file. Zero the rates instead of deleting
+ * `cost`: pi-ai's calculateCost reads model.cost.input and throws if it is
+ * missing.
  */
 function buildFallbackModel(
   modelId: string,
@@ -94,7 +140,11 @@ function buildFallbackModel(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const registryModel = getModel(provider as any, modelId as any);
   if (registryModel) {
-    return { ...registryModel, api: apiProtocol } as Model<Api>;
+    const model = { ...registryModel, api: apiProtocol } as Model<Api>;
+    if (catalogHasLongContext(modelId)) {
+      (model as { cost: typeof ZERO_COST }).cost = { ...ZERO_COST };
+    }
+    return model;
   }
   // Standard prices are per token; pi-ai expects dollars per million tokens.
   const prices = hostedFallback
@@ -108,12 +158,14 @@ function buildFallbackModel(
     baseUrl: hostedFallback ? ADAPTER_DEFAULT_BASE_URL[provider] : "",
     reasoning: false,
     input: ["text", "image"] as ("text" | "image")[],
-    cost: {
-      input: (prices?.input ?? 0) * 1_000_000,
-      output: (prices?.output ?? 0) * 1_000_000,
-      cacheRead: (prices?.cacheRead ?? 0) * 1_000_000,
-      cacheWrite: (prices?.cacheWrite ?? 0) * 1_000_000,
-    },
+    cost: catalogHasLongContext(modelId)
+      ? { ...ZERO_COST }
+      : {
+          input: (prices?.input ?? 0) * 1_000_000,
+          output: (prices?.output ?? 0) * 1_000_000,
+          cacheRead: (prices?.cacheRead ?? 0) * 1_000_000,
+          cacheWrite: (prices?.cacheWrite ?? 0) * 1_000_000,
+        },
     contextWindow: 200000,
     maxTokens: hostedFallback ? 128_000 : 64_000,
     ...hostedFallback,
@@ -161,6 +213,7 @@ export function resolvePiModel(
 
   // 1. BYOK
   if (providerConfig) {
+    if (providerConfig.baseUrl) assertPublicProviderUrl(providerConfig.baseUrl);
     // A decision adapter has no chat model; falling through would silently run
     // a system model on the workspace's behalf.
     if (isDecisionAdapter(providerConfig.adapter)) {
@@ -199,7 +252,19 @@ export function resolvePiModel(
         modelProtocols?.[fallbackModelId] ||
         defaultApiProtocol(providerConfig.adapter, fallbackModelId) ||
         "openai-completions";
-      const model = buildFallbackModel(fallbackModelId, apiProtocol, piAIProvider);
+      const model = buildFallbackModel(
+        fallbackModelId,
+        apiProtocol,
+        piAIProvider,
+        providerConfig.adapter === "openai" ? byokFallbacks[fallbackModelId] : undefined,
+      );
+      // A BYOK model with a catalogue row carries that row's rates, not pi-ai's
+      // registry rates, which can differ. Hosted models keep their rates: their
+      // recorded cost is what overage billing charges.
+      const rowCost = catalogRowCost(fallbackModelId);
+      if (rowCost) {
+        (model as { cost: typeof ZERO_COST }).cost = rowCost;
+      }
       const baseUrl = providerConfig.baseUrl || ADAPTER_DEFAULT_BASE_URL[providerConfig.adapter];
       if (baseUrl) {
         (model as { baseUrl: string }).baseUrl = baseUrl;
@@ -231,12 +296,17 @@ export function resolvePiModel(
   return getModel("anthropic" as any, "claude-sonnet-4-5" as any) as Model<Api>;
 }
 
+/** The user-facing error for a BYOK provider that fetchProviderConfig cannot resolve. */
+export function byokProviderMissingMessage(providerName: string): string {
+  return `BYOK provider "${providerName}" not found or disabled in workspace settings`;
+}
+
 const configCache = new Map<string, { config: ProviderModelConfig; expiresAt: number }>();
 const CONFIG_CACHE_TTL_MS = 60_000;
 
 /**
  * Resolve full BYOK provider config (decrypted key + adapter + baseUrl + config).
- * Cached for 60s. Returns null when row missing, disabled, its key is blank, or DB error.
+ * Cached for 60s. Unsafe URLs throw; missing, disabled or blank-key rows and DB errors return null.
  */
 export async function fetchProviderConfig(
   workspaceId: string,
@@ -245,6 +315,7 @@ export async function fetchProviderConfig(
   const cacheKey = `${workspaceId}:${providerName}`;
   const cached = configCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
+    if (cached.config.baseUrl) assertPublicProviderUrl(cached.config.baseUrl);
     return cached.config;
   }
 
@@ -261,6 +332,7 @@ export async function fetchProviderConfig(
     });
 
     if (row?.enabled && row.keyCipher) {
+      if (row.baseUrl) assertPublicProviderUrl(row.baseUrl);
       const key = decryptKey(row.keyCipher);
       // A blank key must never reach pi-ai: it fills a blank key from this
       // process's environment, which holds the platform's own provider keys.
@@ -283,6 +355,7 @@ export async function fetchProviderConfig(
       return providerConfig;
     }
   } catch (err) {
+    if (err instanceof InvalidProviderUrlError) throw err;
     console.error(`[model-resolver] Failed to fetch BYOK config for ${providerName}:`, err);
   }
 
@@ -320,8 +393,12 @@ export async function findByokKeyForPiProvider(
         ? row.adapter === piProvider
         : ADAPTER_TO_PI_AI[row.adapter] === piProvider;
       if (matches) {
-        const cfg = await fetchProviderConfig(workspaceId, row.provider);
-        if (cfg) return cfg.key;
+        try {
+          const cfg = await fetchProviderConfig(workspaceId, row.provider);
+          if (cfg) return cfg.key;
+        } catch (err) {
+          if (!(err instanceof InvalidProviderUrlError)) throw err;
+        }
       }
     }
   } catch (err) {
