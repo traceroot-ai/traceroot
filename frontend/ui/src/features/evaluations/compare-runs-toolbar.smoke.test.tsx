@@ -130,6 +130,8 @@ describe("CompareRunsView — the Runs menu", () => {
       [BASELINE_RUN.id, CANDIDATE_RUN.id],
       BASELINE_RUN.id,
       NO_ANALYSIS,
+      null,
+      BASELINE_RUN.id,
     );
     fireEvent.pointerDown(within(await runsLegend()).getByRole("button", { name: /#3 fast-v3/ }), {
       button: 0,

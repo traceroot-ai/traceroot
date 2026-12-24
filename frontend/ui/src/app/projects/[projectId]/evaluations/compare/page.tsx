@@ -45,10 +45,23 @@ export default function CompareRunsPage() {
 
   // Runs and the baseline add a history entry, with the table's search, filters and sort as
   // the view hands them over (less any the change leaves with nothing to pick). The trace
-  // panel's pair follows the table onto a new baseline when it was on the one replaced,
-  // keeping the candidate it showed, so a reload or a shared link shows the same two runs;
-  // once that candidate is the new baseline, the panel opens on the default pair. A pair
-  // picked in the panel stays.
+  // panel's pair is written along, so a reload or a shared link shows the same two runs.
+  // It is the URL's pair while that names two of the runs, though one may still be loading;
+  // else the pair the panel shows, which is the default the URL leaves to it.
+  const panelPair = (before: CompareUrlState, shown?: [string, string] | null) => {
+    const named =
+      before.pair &&
+      before.pair[0] !== before.pair[1] &&
+      before.pair.every((id) => before.runs.includes(id));
+    return named ? before.pair : (shown ?? before.pair);
+  };
+  // A pair whose baseline goes keeps its candidate against the table's new baseline; once
+  // that candidate is the new baseline, the panel opens on the default pair.
+  const onto = (baseline: string | null | undefined, pair: [string, string]) =>
+    baseline && pair[1] !== baseline ? ([baseline, pair[1]] as [string, string]) : null;
+
+  // A pair on the baseline being replaced follows the table to the new one. A pair picked
+  // in the panel stays.
   const setBaseline = (
     baseline: string | null,
     analysis?: CaseAnalysis,
@@ -56,27 +69,34 @@ export default function CompareRunsPage() {
     shown?: [string, string] | null,
   ) =>
     write("push", (before) => {
-      // The URL's pair while it names two of the runs, though one may still be loading; else
-      // the pair the panel shows, which is the default the URL leaves to it.
-      const named =
-        before.pair &&
-        before.pair[0] !== before.pair[1] &&
-        before.pair.every((id) => before.runs.includes(id));
-      const pair = named ? before.pair : (shown ?? before.pair);
-      const followed: [string, string] | null =
-        baseline && pair && pair[1] !== baseline ? [baseline, pair[1]] : null;
-      return { baseline, ...analysis, pair: pair && pair[0] === replaced ? followed : pair };
+      const pair = panelPair(before, shown);
+      return {
+        baseline,
+        ...analysis,
+        pair: pair && pair[0] === replaced ? onto(baseline, pair) : pair,
+      };
     });
   // The view names the baseline it compared against, so adding an older run can't move it.
-  // A baseline no longer compared leaves the URL, so the oldest run takes over. A pair
-  // naming a run that left leaves it too, and the open case shows on the default pair.
-  const setRuns = (runs: string[], baseline: string | null, analysis?: CaseAnalysis) =>
-    write("push", (before) => ({
-      runs,
-      baseline: baseline && runs.includes(baseline) ? baseline : null,
-      ...analysis,
-      pair: before.pair?.every((id) => runs.includes(id)) ? before.pair : null,
-    }));
+  // A baseline no longer compared leaves the URL, so the oldest run takes over, as `next`,
+  // the table's baseline after the change. A pair whose baseline leaves moves onto `next`;
+  // one whose candidate leaves goes, and the open case shows on the default pair.
+  const setRuns = (
+    runs: string[],
+    baseline: string | null,
+    analysis?: CaseAnalysis,
+    shown?: [string, string] | null,
+    next?: string,
+  ) =>
+    write("push", (before) => {
+      const pair = panelPair(before, shown);
+      const stays = pair !== null && runs.includes(pair[1]);
+      return {
+        runs,
+        baseline: baseline && runs.includes(baseline) ? baseline : null,
+        ...analysis,
+        pair: stays ? (runs.includes(pair[0]) ? pair : onto(next, pair)) : null,
+      };
+    });
 
   // Opening, stepping through and closing cases replaces the entry instead of adding one,
   // so walking a hundred cases doesn't take a hundred presses of Back to leave the page.
