@@ -64,9 +64,15 @@ export function DetectorRunsTable({
             <IdCell
               id={run.run_id}
               title={run.run_id}
+              copyTitle="Copy run ID"
               onOpen={run.self_traced ? () => onRunClick(run) : undefined}
             />
-            <IdCell id={run.trace_id} title={run.trace_id} onOpen={() => onTraceClick(run)} />
+            <IdCell
+              id={run.trace_id}
+              title={run.trace_id}
+              copyTitle="Copy trace ID"
+              onOpen={() => onTraceClick(run)}
+            />
             {run.signal_id ? (
               <td className={cn(DETECTOR_TD, "max-w-[9rem] truncate text-muted-foreground")}>
                 <Link
@@ -93,6 +99,7 @@ export function DetectorRunsTable({
               <IdCell
                 id={run.agent_trace_id}
                 title={`${run.agent_trace_id} — open the root cause analysis of this trace`}
+                copyTitle="Copy agent run ID"
                 onOpen={() => onAgentRunClick(run)}
               />
             ) : (
