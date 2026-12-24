@@ -6,10 +6,12 @@
  * can cite it by number.
  */
 
+import { redactValue } from "@traceroot/core/capture-policy";
 import { compact, INPUT_COPY_PREFERENCE, isObject, leftover } from "./messages.js";
 import { ShownText } from "./shown-text.js";
 import { spanEvents, type TimedSpan } from "./span-events.js";
 import { forEachSpanRow, type SpanLine, spanLine, timeMs } from "./span-line.js";
+import { metadataEntries, shortenEntry } from "./span-metadata.js";
 import { type ThreadInput, Threads } from "./threads.js";
 import { type CallMatch, readToolRun, ToolLedger, type ToolRun } from "./tool-ledger.js";
 import {
@@ -55,6 +57,7 @@ export interface TranscriptStats {
   tool_results_by_name: number;
   /** TOOL spans the agent's code ran, with no model call asking for them. */
   tool_results_unmatched: number;
+  /** Copies of the input or output, and SDK bookkeeping. */
   metadata_values_dropped: number;
 }
 
@@ -108,8 +111,29 @@ function readLlmCall(span: SpanData): LlmCall {
   };
 }
 
-/** One SpanData per row, numbered in file (start) order. */
-function readSpans(spansJsonl: string): {
+/**
+ * A span's metadata, each value parsed, so redaction sees the keys inside it.
+ * The AI SDK's response text stays as the model wrote it.
+ */
+function readMetadata(value: unknown): Record<string, JsonValue> {
+  const metadata = column(value);
+  if (!isObject(metadata)) return {};
+  return Object.fromEntries(
+    Object.entries(metadata).map(([key, raw]) => [
+      key,
+      key === "ai.response.text" ? raw : parsed(raw),
+    ]),
+  );
+}
+
+/**
+ * One SpanData per row, numbered in file (start) order. `redact` works on the
+ * parsed columns: once a value is text, a key no longer marks it as a secret.
+ */
+function readSpans(
+  spansJsonl: string,
+  redact: boolean,
+): {
   spans: SpanData[];
   traceId: string | null;
   skippedLines: number;
@@ -122,15 +146,15 @@ function readSpans(spansJsonl: string): {
     if (typeof row.span_id === "string") indexById.set(row.span_id, i + 1);
   });
 
+  const clean = <T>(value: T): T => (redact ? (redactValue(value) as T) : value);
   const spans: SpanData[] = [];
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
-    const metadata = column(row.metadata);
     const span: SpanData = {
       line: spanLine(row, i + 1, indexById),
-      input: column(row.input),
-      output: column(row.output),
-      metadata: isObject(metadata) ? metadata : {},
+      input: clean(column(row.input)),
+      output: clean(column(row.output)),
+      metadata: clean(readMetadata(row.metadata)),
       start: timeMs(row.span_start_time),
       end: timeMs(row.span_end_time),
     };
@@ -296,8 +320,12 @@ function contextTurn(
 }
 
 /** Null when no LLM span's input parses as messages. */
-export function buildTraceTranscript(spansJsonl: string): TraceTranscript | null {
-  const { spans, traceId, skippedLines } = readSpans(spansJsonl);
+export function buildTraceTranscript(
+  spansJsonl: string,
+  opts?: { redact?: boolean },
+): TraceTranscript | null {
+  const redact = opts?.redact ?? false;
+  const { spans, traceId, skippedLines } = readSpans(spansJsonl, redact);
   findCopies(spans);
 
   const stats: TranscriptStats = {
@@ -382,8 +410,20 @@ export function buildTraceTranscript(spansJsonl: string): TraceTranscript | null
   }
 
   if (inputsRead === 0) return null;
+  const shownEntries = new Set<string>();
+  for (const span of spans) {
+    const { entries, dropped } = metadataEntries(span, shownEntries);
+    if (entries.length > 0) span.line.metadata = entries;
+    stats.metadata_values_dropped += dropped;
+  }
   const turns = places.filter((turn) => turn !== null);
   stats.turns = turns.length;
   stats.threads = threads.count;
-  return { trace_id: traceId, turns, spans: spans.map((span) => span.line), stats };
+  const whole = { trace_id: traceId, turns, spans: spans.map((span) => span.line), stats };
+  // Again over every string: the patterns also find secrets in columns not
+  // redacted above, and ones that only show once a key and value are joined.
+  const transcript = redact ? (redactValue(whole) as TraceTranscript) : whole;
+  // Shortened last: a pattern would miss the tail of a secret already cut in two.
+  for (const line of transcript.spans) line.metadata = line.metadata?.map(shortenEntry);
+  return transcript;
 }

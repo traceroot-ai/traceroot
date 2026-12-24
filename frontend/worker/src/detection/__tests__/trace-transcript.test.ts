@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { formatSpanHeader, formatSpanLine } from "../span-line.js";
 import { buildTraceTranscript, type TraceTranscript, type Turn } from "../trace-transcript.js";
 
 /** A spans row starting `start` seconds into the trace and lasting `seconds`. */
@@ -76,8 +77,8 @@ const calling = (...calls: ReturnType<typeof call>[]) => ({
 });
 const toolMsg = (id: string, content: string) => ({ role: "tool", tool_call_id: id, content });
 
-function build(rows: string[]): TraceTranscript {
-  const transcript = buildTraceTranscript(rows.join("\n"));
+function build(rows: string[], opts?: { redact?: boolean }): TraceTranscript {
+  const transcript = buildTraceTranscript(rows.join("\n"), opts);
   if (!transcript) throw new Error("no LLM span's input parsed as messages");
   return transcript;
 }
@@ -1152,5 +1153,169 @@ describe("buildTraceTranscript — fallback and limits", () => {
       );
     const t = build(jsonl);
     expect(lines(t.turns)).toEqual(["user: Hi", "assistant: Hello"]);
+  });
+});
+
+describe("buildTraceTranscript — span metadata", () => {
+  it("keeps the span's own attributes and environment, not SDK bookkeeping or I/O copies", () => {
+    const t = build([
+      llm("l1", 0, [user("Hi")], "Hello", {
+        environment: "production",
+        metadata: JSON.stringify({
+          user_tier: "gold",
+          retry_count: 2,
+          "traceroot.span.path": ["agent", "chat"],
+          "traceroot.span.ids_path": ["a1"],
+          "traceroot.sdk.name": "traceroot-py",
+          "ai.prompt.messages": JSON.stringify([user("Hi")]),
+          echo: JSON.stringify([user("Hi")]),
+          long: "x".repeat(3_000),
+        }),
+      }),
+    ]);
+    const meta = t.spans[0].metadata ?? [];
+
+    expect(t.spans[0].environment).toBe("production");
+    expect(meta.slice(0, 2)).toEqual(["user_tier: gold", "retry_count: 2"]);
+    expect(meta).toHaveLength(3);
+    expect(meta[2]).toMatch(/^long: x{500} \.\.\. \(2000 chars truncated\) \.\.\. x{500}$/);
+    expect(t.stats.metadata_values_dropped).toBe(5);
+    expect(formatSpanLine(t.spans[0])).toContain(" · environment: production");
+  });
+
+  it("shows a metadata entry an earlier span already shows only there", () => {
+    const meta = (temperature: number) =>
+      JSON.stringify({ "llm.provider": "openai", "llm.temperature": temperature });
+    const t = build([
+      llm("l1", 0, [user("Hi")], "Hello", { metadata: meta(0) }),
+      llm("l2", 2, [user("Hi"), { role: "assistant", content: "Hello" }, user("More")], "Sure", {
+        metadata: meta(1),
+      }),
+    ]);
+
+    expect(t.spans[0].metadata).toEqual(["llm.provider: openai", "llm.temperature: 0"]);
+    expect(t.spans[1].metadata).toEqual(["llm.temperature: 1"]);
+  });
+});
+
+describe("buildTraceTranscript — redaction", () => {
+  it("redacts a credential-shaped key inside tool-call arguments", () => {
+    const secret = "test-not-a-real-key-0000000000";
+    const jsonl = [
+      llm("l1", 0, [user("Call the API")], calling(call("c1", "http", { api_key: secret, q: 1 }))),
+    ];
+    const plain = build(jsonl);
+    expect(JSON.stringify(plain.turns)).toContain(secret);
+    const redacted = build(jsonl, { redact: true });
+    expect(JSON.stringify(redacted.turns)).not.toContain(secret);
+    expect(redacted.turns[1].text).toContain("[REDACTED]");
+  });
+
+  it("redacts a credential-shaped metadata key before it becomes text", () => {
+    const rows = [
+      llm("l1", 0, [user("Hi")], "Hello", {
+        metadata: JSON.stringify({ config: { api_key: "not-a-real-key" }, user_tier: "gold" }),
+      }),
+    ];
+    expect(JSON.stringify(build(rows).spans)).toContain("not-a-real-key");
+    const redacted = build(rows, { redact: true });
+    expect(JSON.stringify(redacted.spans)).not.toContain("not-a-real-key");
+    expect(redacted.spans[0].metadata).toContain("user_tier: gold");
+  });
+
+  it("redacts by keys the text patterns do not know, in arguments and metadata", () => {
+    const rows = [
+      llm("l1", 0, [user("Hi")], calling(call("c1", "http", { apiToken: "opaque-1" })), {
+        metadata: JSON.stringify({ config: JSON.stringify({ dbPassword: "opaque-2" }) }),
+      }),
+      tool("t1", 2, "http", { apiToken: "opaque-1" }, { sessionToken: "opaque-3" }),
+    ];
+    expect(JSON.stringify(build(rows)).match(/opaque-[123]/g)).toHaveLength(3);
+    expect(JSON.stringify(build(rows, { redact: true }))).not.toContain("opaque");
+  });
+
+  it("redacts what only reads as a secret once key and value are one text, however long", () => {
+    const long = "k".repeat(1_500);
+    const rows = [
+      llm("l1", 0, [user("Hi")], "Hello", {
+        metadata: JSON.stringify({ license_key: "abc", signing_license_key: long, tier: "gold" }),
+      }),
+    ];
+    expect(build(rows).spans[0].metadata?.[0]).toBe("license_key: abc");
+    expect(build(rows, { redact: true }).spans[0].metadata).toEqual([
+      "license_key: [REDACTED]",
+      "signing_license_key: [REDACTED]",
+      "tier: gold",
+    ]);
+  });
+
+  it("redacts every string of a span's line, and the turns that quote it", () => {
+    const secret = (n: number) => `sk-notarealkey000000000${n}`;
+    const rows = [
+      llm("l1", 0, [user("Hi")], "Hello", {
+        name: `chat ${secret(1)}`,
+        model_name: secret(2),
+        status: secret(3),
+        status_message: secret(4),
+        git_source_file: secret(5),
+        git_source_line: secret(6),
+        git_source_function: secret(7),
+        environment: secret(8),
+      }),
+      tool("t1", 2, `run ${secret(9)}`, undefined, undefined, { status_message: secret(1) }),
+      row({ span_id: "s", name: secret(2), span_kind: "SPAN", output: `"${secret(3)}"` }, 4),
+    ];
+    // 11 in the span lines, 4 in the turns.
+    expect(JSON.stringify(build(rows)).match(/notarealkey/g)).toHaveLength(15);
+    const redacted = build(rows, { redact: true });
+    expect(JSON.stringify(redacted)).not.toContain("notarealkey");
+    expect(redacted.spans[0].model).toBe("sk-[REDACTED]");
+  });
+
+  it("still reads messages held in metadata when an argument is named `key`", () => {
+    const messages = [user("Hi"), { role: "user", content: [{ type: "data", key: "abc" }] }];
+    const rows = [
+      row({
+        span_id: "l1",
+        name: "ai.generateText.doGenerate",
+        span_kind: "LLM",
+        metadata: JSON.stringify({
+          "ai.prompt.messages": JSON.stringify(messages),
+          "ai.response.text": '{"answer":1}',
+        }),
+      }),
+    ];
+    expect(lines(build(rows, { redact: true }).turns)).toEqual([
+      "user: Hi",
+      'user: {"type":"data","key":[REDACTED]}',
+      'assistant: {"answer":1}',
+    ]);
+  });
+});
+
+describe("buildTraceTranscript — span lines", () => {
+  it("formats the spans-mode header, then the status message and source on one line", () => {
+    const t = build([
+      row({ span_id: "a", name: "agent", span_kind: "AGENT" }, 0, 5),
+      llm("l1", 1, [user("Hi")], "Hello", {
+        parent_span_id: "a",
+        model_name: "gpt-x",
+        status: "ERROR",
+        status_message: "bad\n  request",
+        total_tokens: 79,
+        cost: 0.0012,
+        git_source_file: "agent.py",
+        git_source_line: 42,
+        git_source_function: "run",
+      }),
+    ]);
+    expect(formatSpanHeader(t.spans[1])).toBe(
+      "[2] chat · LLM · gpt-x · ERROR · 1.00s · 79 tokens · $0.0012 · parent [1]",
+    );
+    expect(formatSpanLine(t.spans[1])).toBe(
+      "[2] chat · LLM · gpt-x · ERROR · 1.00s · 79 tokens · $0.0012 · parent [1]" +
+        " · status message: bad request · source: agent.py:42 (run)",
+    );
+    expect(formatSpanLine(t.spans[0])).toBe("[1] agent · AGENT · OK · 5.00s");
   });
 });
