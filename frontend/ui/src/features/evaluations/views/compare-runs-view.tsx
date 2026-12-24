@@ -10,6 +10,7 @@ import { EmptyState } from "@/features/offline-eval/components";
 import { ProjectBreadcrumb } from "@/features/projects/components";
 import { pctFraction, changeSentiment, SENTIMENT_CLASS } from "@/features/offline-eval/utils";
 import { cn } from "@/lib/utils";
+import { formatCaseCost } from "./cost-format";
 import { useEvaluationRunDetails } from "../hooks";
 import type { ResultRow, RunDetail, ScoreRow } from "../types";
 
@@ -45,7 +46,7 @@ const fmtScoreDelta = (delta: number, value: number, base: number) =>
     : // Round off float noise (4.1 - 3.1 = 0.9999999999999996) so a whole point reads "1".
       fmtPlainNumber(Math.round(delta * 100) / 100);
 const fmtMs = (n: number) => (n < 1000 ? `${Math.round(n)}ms` : `${(n / 1000).toFixed(1)}s`);
-const fmtCost = (n: number) => `$${n.toFixed(4)}`;
+const fmtCost = formatCaseCost;
 /** A scorer's value as a comparable number (booleans/pass-fail fold to 1/0). */
 function scoreNumeric(s: ScoreRow | undefined): number | null {
   if (!s || s.error) return null;
