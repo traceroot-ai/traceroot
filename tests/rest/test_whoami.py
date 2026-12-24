@@ -11,11 +11,11 @@ from httpx import Response
 
 from rest.main import app
 from rest.routers.public.deps import (
-    ApiKeyScope,
     AuthResult,
     authenticate_api_key,
     authenticate_public_caller,
 )
+from rest.routers.public.key_scope import ApiKeyScope
 from rest.schemas.public import WhoamiResponse
 
 BASE_URL = "http://localhost:3000"
@@ -64,7 +64,7 @@ class TestWhoami:
         assert data["key_name"] == "CI key"
         assert data["key_hint"] == "tr_ab…yz"
 
-    @pytest.mark.parametrize("scope", ["ingest", "admin"])
+    @pytest.mark.parametrize("scope", ["read", "ingest", "admin"])
     def test_reports_the_keys_scope(self, scope):
         """A key holder can ask what their key is allowed to do."""
         app.dependency_overrides[authenticate_api_key] = lambda: make_identity_auth(scope)

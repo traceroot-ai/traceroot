@@ -35,7 +35,7 @@ class WhoamiResponse(BaseModel):
     # module reaches into a router, and a response schema should not be what
     # makes it start. The two are asserted identical by
     # tests/rest/test_whoami.py::test_reported_scopes_are_the_auth_layers_scopes.
-    key_scope: Literal["ingest", "admin"]
+    key_scope: Literal["read", "ingest", "admin"]
     host: str
     ui_base_url: str
     integrations_url: str = Field(
@@ -910,3 +910,27 @@ class PublicSignalListResponse(BaseModel):
 
     data: list[SignalSummary]
     meta: PaginationMeta
+
+
+# ── labels ──────────────────────────────────────────────────────────────
+
+
+class PublicLabel(BaseModel):
+    """One label assignment. ``span_id`` is null for a trace label."""
+
+    id: str
+    trace_id: str
+    span_id: str | None
+    value: str
+    source: Literal["human", "sdk"] = Field(
+        description="`human` for a label a project member applied in TraceRoot, `sdk` for "
+        "one sent with a project API key."
+    )
+    create_time: datetime
+
+
+class PublicLabelListResponse(BaseModel):
+    """A keyset page of label assignments ordered by ``(create_time, id)``."""
+
+    data: list[PublicLabel]
+    next_cursor: str | None
