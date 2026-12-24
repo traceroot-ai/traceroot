@@ -18,6 +18,7 @@ import {
   reproduceRunCodeTs,
   scoreDisplay,
   signed,
+  visibleChange,
   signedPoints,
   truncate,
 } from "./utils";
@@ -162,5 +163,24 @@ describe("parseMetadata", () => {
   it("returns an empty record for valid JSON that is not an object", () => {
     expect(parseMetadata("42")).toEqual({});
     expect(parseMetadata("null")).toEqual({});
+  });
+});
+
+describe("visibleChange", () => {
+  const percent = (n: number) => pctFraction(n);
+  const ms = (n: number) => `${Math.round(n)}ms`;
+
+  it("shows a change that survives formatting", () => {
+    expect(visibleChange(-0.05, percent)).toBe("5.0%");
+    expect(visibleChange(12, ms)).toBe("12ms");
+  });
+
+  it("hides a change that formats the same as no change", () => {
+    // Means of the same scores summed in another order differ by float noise.
+    const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+    expect(visibleChange(mean([0.3, 0.2, 0.1]) - mean([0.1, 0.2, 0.3]), percent)).toBeNull();
+    expect(visibleChange(0.0004, percent)).toBeNull();
+    expect(visibleChange(0.3, ms)).toBeNull();
+    expect(visibleChange(0, ms)).toBeNull();
   });
 });
