@@ -22,20 +22,24 @@ const LINE_TERMINATOR = /[\n\r\u2028\u2029]/;
 /** What a message with no text at all is shown and stored as. */
 const PUBLIC_ERROR_FALLBACK = "unknown error";
 
+// Not after `page`, in any case, so a paging token (`nextPageToken`) stays as
+// CREDENTIAL_KEY leaves it.
+const NOT_PAGE = String.raw`(?<![Pp]age|PAGE)`;
+
 // A credential name whose last word nothing sets off. boundedText's text
 // patterns need `_`, `-` or `.` before it (`api_key`, `x-api-key`), and its
 // key walk needs the whole line to be one JSON document. Here the word may
-// also start at a change of case (`apiToken`, `ClientSecret`, `APIKey`) or be
-// glued on in one case (`accesstoken`, `DBPASSWORD`). A glued `key` counts
-// only after a word that makes it a credential (`apikey`, `secretkey`), so
-// `monkey` and `hotkey` stay, and a paging token (`nextPageToken`) stays as
-// CREDENTIAL_KEY leaves it.
+// follow any letter or digit, in lower case, in capitals or capitalised
+// (`accesstoken`, `APItoken`, `dbPASSWORD`, `apiToken`, `ClientSecret`).
+// `Key` may too (`apiKey`, `APIKey`), and `KEY` after a lowercase letter
+// (`apiKEY`). A glued `key` or `KEY` counts only after a word that makes it a
+// credential (`apikey`, `Secretkey`, `APIkey`, `APIKEY`), so `monkey` and
+// `HOTKEY` stay.
 const GLUED_CREDENTIAL_NAME = [
-  String.raw`[A-Za-z0-9](?<![Pp]age)(?:Key|Token|Secret|Passw(?:or)?d|Credentials?)`,
-  String.raw`[a-z0-9](?<!page)(?:token|secret|passw(?:or)?d|credentials?)`,
-  String.raw`[A-Z0-9](?<!PAGE)(?:TOKEN|SECRET|PASSW(?:OR)?D|CREDENTIALS?)`,
-  String.raw`(?:api|access|private|secret|signing|encryption)key`,
-  String.raw`(?:API|ACCESS|PRIVATE|SECRET|SIGNING|ENCRYPTION)KEY`,
+  String.raw`[A-Za-z0-9]${NOT_PAGE}(?:[Tt]oken|TOKEN|[Ss]ecret|SECRET|[Pp]ass[Ww](?:or)?d|PASSW(?:OR)?D|[Cc]redentials?|CREDENTIALS?)`,
+  String.raw`[A-Za-z0-9]${NOT_PAGE}Key`,
+  String.raw`[a-z0-9]${NOT_PAGE}KEY`,
+  String.raw`(?:[Aa]pi|API|[Aa]ccess|ACCESS|[Pp]rivate|PRIVATE|[Ss]ecret|SECRET|[Ss]igning|SIGNING|[Ee]ncryption|ENCRYPTION)(?:key|KEY)`,
 ].join("|");
 
 // The value after `name:` or `name=`, with the scheme word in front of it if
@@ -52,13 +56,20 @@ const GLUED_CREDENTIAL = new RegExp(
   "g",
 );
 
-// An `Authorization` header's value. The patterns know only a Bearer or a
-// Basic one, and leave `Authorization: <key>` and `Token <key>` as they are.
-const AUTHORIZATION = new RegExp(String.raw`\b(authorization)(["']?)(\s*[:=]\s*)(${VALUE})`, "gi");
+// An `Authorization` header's value, also after a `_` (`HTTP_AUTHORIZATION=`)
+// and as the first string of a header array (`"authorization": ["…"]`). The
+// patterns know only a Bearer or a Basic one, and leave
+// `Authorization: <key>` and `Token <key>` as they are.
+const AUTHORIZATION = new RegExp(
+  String.raw`(?<![A-Za-z0-9])(authorization)(["']?)(\s*[:=]\s*(?:\[(?=\s*["'])\s*)?)(${VALUE})`,
+  "gi",
+);
 
 // Nothing left to blank: the marker, quoted or not, behind the Bearer or
-// Basic scheme boundedText keeps.
-const ALREADY_REDACTED = /^(["']?)(?:(?:bearer|basic)\s+)?\[REDACTED\]\1$/i;
+// Basic scheme boundedText keeps. Its end may be the cap's `…`, which is how a
+// second pass over this function's own result sees a value blanked at the cap,
+// so applying it again (as the worker does) changes nothing.
+const ALREADY_REDACTED = /^(["']?)(?:(?:bearer|basic)\s+)?\[REDACTED\](?:\1|…)$/i;
 
 function blankValue(
   match: string,

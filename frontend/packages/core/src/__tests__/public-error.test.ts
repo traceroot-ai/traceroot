@@ -126,6 +126,18 @@ describe("publicErrorMessage credential names with nothing before the last word"
     [`apikey: ${SECRET}`, "apikey: [REDACTED]"],
     [`accesstoken=${SECRET}`, "accesstoken=[REDACTED]"],
     [`DBPASSWORD=${SECRET}`, "DBPASSWORD=[REDACTED]"],
+    // A capital or an acronym before a glued word, and a word in capitals
+    // after a lowercase letter.
+    [`Apikey: ${SECRET}`, "Apikey: [REDACTED]"],
+    [`Accesskey=${SECRET}`, "Accesskey=[REDACTED]"],
+    [`"Secretkey": "${SECRET}"`, '"Secretkey": "[REDACTED]"'],
+    [`Privatekey: ${SECRET}`, "Privatekey: [REDACTED]"],
+    [`APIkey=${SECRET}`, "APIkey=[REDACTED]"],
+    [`APItoken: ${SECRET}`, "APItoken: [REDACTED]"],
+    [`apiKEY=${SECRET}`, "apiKEY=[REDACTED]"],
+    [`ApiKEY: ${SECRET}`, "ApiKEY: [REDACTED]"],
+    [`dbPASSWORD: ${SECRET}`, "dbPASSWORD: [REDACTED]"],
+    [`ApiPassWord=${SECRET}`, "ApiPassWord=[REDACTED]"],
     // A scheme word in front of the value.
     [`apiToken: Token ${SECRET}`, "apiToken: [REDACTED]"],
   ])("redacts %j", (line, expected) => {
@@ -142,6 +154,21 @@ describe("publicErrorMessage credential names with nothing before the last word"
       '401 {"headers":{"authorization":"[REDACTED]"}}',
     ],
   ])("redacts an Authorization value with no Bearer or Basic scheme: %j", (line, expected) => {
+    expect(publicErrorMessage(new Error(line))).toBe(expected);
+  });
+
+  it.each([
+    [`HTTP_AUTHORIZATION=${SECRET}`, "HTTP_AUTHORIZATION=[REDACTED]"],
+    [`http_authorization: ${SECRET}`, "http_authorization: [REDACTED]"],
+    [
+      `401 {"headers":{"Authorization":["${SECRET}"]}}`,
+      '401 {"headers":{"Authorization":["[REDACTED]"]}}',
+    ],
+    [
+      `"http.request.header.authorization": ["${SECRET}"]`,
+      '"http.request.header.authorization": ["[REDACTED]"]',
+    ],
+  ])("redacts an Authorization value after a `_` or in a header array: %j", (line, expected) => {
     expect(publicErrorMessage(new Error(line))).toBe(expected);
   });
 
@@ -184,7 +211,11 @@ describe("publicErrorMessage credential names with nothing before the last word"
     "keyboard: us",
     "monkey=business",
     "hotkey: ctrl+k",
+    "HOTKEY: ctrl+k",
+    "Turnkey: yes",
     "nextPageToken: c2tpcC0xMDA",
+    "nextPagetoken: c2tpcC0xMDA",
+    "grant_type=authorization_code",
     "passwordHash: bcrypt",
     "No API key for provider: anthropic",
     "Authorization failed for user u1",
@@ -215,6 +246,47 @@ describe("publicErrorMessage credential names with nothing before the last word"
       const out = publicErrorMessage(new Error(line));
       expect(out).toBe(expected);
       expect(Buffer.byteLength(out, "utf8")).toBeLessThanOrEqual(200);
+    }
+  });
+
+  it("gives the same text when applied to its own result, as the worker does", () => {
+    const token = "Zq7Xw9KpLm4Vb8Nr".repeat(3);
+    const shown = (raw: string) => publicErrorMessage(new Error(raw));
+    // A Bearer value the cap cut through comes out as `[REDACTED]…`.
+    for (const [raw, expected] of [
+      [
+        `${".".repeat(171)} Authorization: Bearer ${token}`,
+        `${".".repeat(171)} Authorization: [REDACTED]…`,
+      ],
+      [
+        `${".".repeat(173)} accessToken: Bearer ${token}`,
+        `${".".repeat(173)} accessToken: [REDACTED]…`,
+      ],
+      [
+        `${"中".repeat(57)} Authorization: Bearer ${token}`,
+        `${"中".repeat(57)} Authorization: [REDACTED]…`,
+      ],
+    ]) {
+      expect(shown(raw)).toBe(expected);
+      expect(shown(expected)).toBe(expected);
+    }
+    // And any other cut across the cap.
+    for (const line of [
+      `Authorization: Bearer ${token}`,
+      `accessToken: Bearer ${token}`,
+      `Authorization: ${token}`,
+      `"apiToken": "${token}"`,
+      `apiToken=${token}`,
+      `"authorization": ["${token}"]`,
+      `HTTP_AUTHORIZATION=${token}`,
+      `Apikey: ${token}`,
+    ]) {
+      for (const pad of [".", "中"]) {
+        for (let n = 0; n * Buffer.byteLength(pad, "utf8") <= 205; n++) {
+          const once = shown(`${pad.repeat(n)} ${line}`);
+          expect(shown(once)).toBe(once);
+        }
+      }
     }
   });
 });
