@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/select";
 import { Dot } from "../cells";
 import type { RunBundle } from "../model";
+import { runLabeler } from "../run-tags";
 
 /** The trace panel's two runs: a Baseline and a Candidate picked from the runs compared,
  *  and a swap between them. Local to the panel; the table's baseline stays as it is. */
@@ -30,10 +31,7 @@ export function PairPicker({
   onChange: (pair: [string, string]) => void;
 }) {
   const [baseline, candidate] = pair;
-  const nameOf = (runId: string) => {
-    const run = runs.find((r) => r.run.id === runId)?.run;
-    return run ? `${tagOf(runId)} ${run.candidateVersion}` : tagOf(runId);
-  };
+  const nameOf = runLabeler(runs, tagOf);
   const side = (label: "Baseline" | "Candidate", value: string, other: string) => (
     <div className="flex items-center gap-1.5">
       <span className="text-muted-foreground">{label}</span>
