@@ -38,7 +38,7 @@ The first line of the run shows which agent, judge and reporting mode are active
 
 ## Test the number matcher
 
-Run `pnpm test` from this directory with Node.js 22.6 or later. These tests need no package installation, API keys or model calls.
+With Node.js 24, run `node --test mentions.test.mjs` from this directory. The tests need no package installation, API keys or model calls.
 
 ## What it does
 

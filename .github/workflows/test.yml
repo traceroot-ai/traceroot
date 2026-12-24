@@ -142,7 +142,7 @@ jobs:
           cache-dependency-path: frontend/pnpm-lock.yaml
 
       - name: Test TypeScript agent eval number matching
-        run: pnpm --dir examples/typescript/agent-eval test
+        run: node --test examples/typescript/agent-eval/mentions.test.mjs
 
       - name: Docs regression tests
         run: node --test tests/docs-*.test.mjs
