@@ -11,8 +11,9 @@
  * Score rows are read by the engine's own helper (`readScore`), so a run's summary and its
  * in-app comparison agree on what a stored score means.
  *
- * Never zero-filled: a result that did not report a value is left out of that mean, and a
- * mean nothing reported is null. "No data" and "measured zero" are different facts.
+ * Never zero-filled: a result that stored no value is left out of that mean, and a mean
+ * over no values is null. A score or a case duration of 0 is a measured zero and counts.
+ * The metrics derived from the trace store 0 as NULL, so a 0 there is left out as well.
  */
 import {
   defaultDirection,
@@ -46,10 +47,14 @@ export interface SummaryResult {
  * (embedding and decision calls included), and
  * `llm_duration` (time inside the task's model calls, not the whole case). Each is averaged
  * over the results that stored a value for it: a task that made no LLM call stores NULL for
- * all of them, and one whose calls reported no usage stores NULL tokens but still counts its
- * calls, so the metrics' observed counts can differ. NULL is left out, never averaged in as
- * zero. All are `lower_is_better`, carried on the response rather than
- * assumed, so a client that disagrees can re-read the sign itself.
+ * its token, call and LLM-time metrics, and one whose calls' counts for a token metric are
+ * missing or add up to 0 stores NULL for that metric but still counts its calls, so the
+ * metrics' observed counts can differ. A call that reported no token counts takes them
+ * from its nearest model-call wrapper when that wrapper reported them and wraps no other
+ * call, and otherwise usually carries ingest's estimate. NULL is left out, never averaged
+ * in as zero.
+ * All are `lower_is_better`, carried on the response rather than assumed, so a client that
+ * disagrees can re-read the sign itself.
  */
 export const RUN_METRICS = [
   { key: "duration", field: "durationMs", unit: "ms" },
