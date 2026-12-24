@@ -118,7 +118,10 @@ describe("coverageNotes", () => {
   });
 
   it("says nothing of repeated inputs in runs lined up by case, which are all compared", () => {
+    // The baseline is lined up by its own case ids.
     expect(notes(bundle(1, "ds1", ["hi", "hi"]), bundle(2, "ds2", ["hi"]))).toEqual([]);
+    // So is a run on the baseline's dataset, whatever its inputs.
+    expect(notes(bundle(1, "ds1", ["hi", "yo"]), bundle(2, "ds1", ["hi", "hi", "yo"]))).toEqual([]);
   });
 });
 
