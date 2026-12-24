@@ -1,3 +1,5 @@
+import { createCleanup } from "./cleanup.js";
+
 /**
  * Reload safety for the dev runner.
  *
@@ -29,7 +31,10 @@ interface HotState {
   listener?: ReloadableListener;
   signalHandlers?: Array<[NodeJS.Signals, () => void]>;
   executors?: ExecutorPool;
+  stopLoopConsumer?: () => Promise<void>;
   stopRepairReclaimer?: () => void;
+  cleanup?: () => Promise<void>;
+  closing?: Promise<void>;
 }
 
 const SLOT = "__traceRootAgentHotState";
@@ -57,6 +62,15 @@ export function rememberRepairReclaimer(stop: () => void): void {
   hotState().stopRepairReclaimer = stop;
 }
 
+/** Retain this module generation's full cleanup, including private workers. */
+export function rememberCleanup(cleanup: () => Promise<void>): void {
+  hotState().cleanup = cleanup;
+}
+
+export function rememberLoopConsumer(stop: () => Promise<void>): void {
+  hotState().stopLoopConsumer = stop;
+}
+
 /**
  * Tear down what the previous execution left running: its repair reclaimer and
  * sandbox executors, then the listener holding the port, if any.
@@ -65,36 +79,51 @@ export function rememberRepairReclaimer(stop: () => void): void {
  * rather than swallowed: the alternative is a stale server still bound to the
  * port while the new code believes it is serving.
  */
-export async function closePreviousListener(): Promise<void> {
-  hotState().stopRepairReclaimer?.();
-  hotState().stopRepairReclaimer = undefined;
-
-  const executors = hotState().executors;
-  hotState().executors = undefined;
-  // destroyAll also stops the previous registry's idle sweep, whose timer would
-  // otherwise keep firing against a module instance nothing uses any more.
-  await executors?.destroyAll().catch((error: unknown) => {
-    console.error("[Agent] Failed to destroy the previous execution's executors:", error);
-  });
-
-  const previous = hotState().listener;
-  if (!previous) return;
-  hotState().listener = undefined;
-
-  await new Promise<void>((resolve) => {
-    // Without this, an idle keep-alive connection (a browser tab, an SSE
-    // reader) holds `close` open and the reload stalls instead of rebinding.
-    previous.closeAllConnections?.();
-    previous.close((error) => {
-      if (error) {
-        console.error(
-          "[Agent] Failed to close the previous listener — this process may still be serving stale code on the old port:",
-          error,
-        );
-      }
-      resolve();
+export function closePreviousListener(): Promise<void> {
+  const state = hotState();
+  if (state.closing) return state.closing;
+  // Capture this generation before awaiting anything. A new listener may be
+  // registered while the old generation's cleanup is still settling.
+  const { stopRepairReclaimer, stopLoopConsumer, executors, cleanup, listener: previous } = state;
+  state.stopRepairReclaimer = undefined;
+  stopRepairReclaimer?.();
+  state.stopLoopConsumer = undefined;
+  state.executors = undefined;
+  state.cleanup = undefined;
+  state.listener = undefined;
+  const closing = Promise.resolve().then(async () => {
+    const drain =
+      cleanup ??
+      createCleanup({
+        consumer: () => stopLoopConsumer?.() ?? Promise.resolve(),
+        executors: () => executors?.destroyAll() ?? Promise.resolve(),
+      });
+    await Promise.resolve()
+      .then(drain)
+      .catch((error: unknown) => {
+        console.error("[Agent] Failed to destroy the previous execution's executors:", error);
+      });
+    if (!previous) return;
+    await new Promise<void>((resolve) => {
+      previous.closeAllConnections?.();
+      previous.close((error) => {
+        if (error) {
+          console.error(
+            "[Agent] Failed to close the previous listener — this process may still be serving stale code on the old port:",
+            error,
+          );
+        }
+        resolve();
+      });
     });
   });
+  state.closing = closing;
+  void closing
+    .finally(() => {
+      if (state.closing === closing) state.closing = undefined;
+    })
+    .catch(() => {});
+  return closing;
 }
 
 /**

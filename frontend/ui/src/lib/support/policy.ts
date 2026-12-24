@@ -14,7 +14,7 @@ export function impersonationDenial(
     return "Exit impersonation before managing accounts or credentials";
   }
   if (
-    (/^\/api\/(github|slack)\//.test(path) && !/^\/api\/github\/status\/?$/.test(path)) ||
+    (/^\/api\/(github|slack)\//.test(path) && !/^\/api\/github\/(status|stars)\/?$/.test(path)) ||
     /^\/api\/workspaces\/[^/]+\/slack(\/|$)/.test(path)
   ) {
     return "Integration authorization is unavailable while impersonating";

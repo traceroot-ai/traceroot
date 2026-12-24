@@ -1,3 +1,4 @@
+import { startLoopConsumer } from "./loop-consumer.js";
 import { randomUUID } from "crypto";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
@@ -41,6 +42,8 @@ import { repairRoute } from "./repair-route.js";
 import { getSystemPrompt } from "./prompts/system.js";
 import { createExecutor, sandboxProvider } from "./executors/index.js";
 import { reclaimOrphanedSandboxes } from "./executors/docker.js";
+import { closeDaytonaV2Client } from "./executors/daytona-v2.js";
+import { createCleanup } from "./cleanup.js";
 import { attemptLeaseView } from "./repair/attempt-leases.js";
 import { startRepairReclaimer } from "./repair/reclaimer.js";
 import {
@@ -55,11 +58,14 @@ import {
   markSessionDeleted,
 } from "./executors/deleted-session-fence.js";
 import { createTools } from "./tools/index.js";
+import { closeCloneWorkers } from "./tools/isolated-clone.js";
 import {
   closePreviousListener,
   registerSignalHandlers,
   rememberExecutors,
+  rememberCleanup,
   rememberListener,
+  rememberLoopConsumer,
   rememberRepairReclaimer,
 } from "./hot-reload.js";
 import { parseQueryWindow } from "./tools/query-window.js";
@@ -304,6 +310,8 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
     workspaceId: ownedSession.workspaceId,
     agentSessionId: sessionId,
     executor,
+    createCloneExecutor: () =>
+      createExecutor({ sessionId: `clone-${randomUUID()}`, ownerId: INSTANCE_ID }),
     window,
   });
 
@@ -424,17 +432,26 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
 
 // Graceful shutdown
 let isShuttingDown = false;
+let stopLoopConsumer: () => Promise<void> = async () => undefined;
+const cleanupSandboxes = createCleanup(
+  {
+    consumer: () => stopLoopConsumer(),
+    clones: closeCloneWorkers,
+    sessions: () => sessionExecutors.destroyAll(),
+  },
+  { daytona: closeDaytonaV2Client },
+);
 
 async function shutdown(signal: string): Promise<void> {
   if (isShuttingDown) return;
   isShuttingDown = true;
   console.log(`\n[Agent] Received ${signal}, shutting down...`);
   try {
-    // Destroy all active executors (sandbox containers) concurrently — N
-    // sequential `docker rm -f` calls can outlast compose's stop grace period,
-    // and everything still alive when SIGKILL lands is leaked.
-    await sessionExecutors.destroyAll();
-    await prisma.$disconnect();
+    try {
+      await cleanupSandboxes();
+    } finally {
+      await createCleanup({ database: () => prisma.$disconnect() })();
+    }
     console.log("[Agent] Cleanup complete");
     process.exit(0);
   } catch (error) {
@@ -457,6 +474,7 @@ async function main(): Promise<void> {
     void shutdown(signal);
   });
   rememberExecutors(sessionExecutors);
+  rememberCleanup(cleanupSandboxes);
 
   // Verify DB connection
   try {
@@ -473,6 +491,8 @@ async function main(): Promise<void> {
   rememberListener(
     serve({ fetch: app.fetch, port: PORT }, (info) => {
       console.log(`[Agent] Listening on http://localhost:${info.port}`);
+      stopLoopConsumer = startLoopConsumer();
+      rememberLoopConsumer(stopLoopConsumer);
       // Reclaim sandboxes left behind by an earlier instance, then expire the
       // ones this instance stops using. Between them these replace `make reset`
       // as the only sweeper in the repo. This waits for the port: a duplicate
