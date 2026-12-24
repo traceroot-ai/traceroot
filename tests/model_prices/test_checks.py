@@ -50,6 +50,27 @@ def test_flags_only_when_every_catalog_disagrees():
     assert flag["pricing_page"] == PRICING_PAGES["openai"]
 
 
+def test_mistral_rows_are_compared_and_flagged_with_mistrals_pricing_page():
+    rows = [row("mistral-large-x", "mistral", input_=1e-6)]
+    # LiteLLM prefixes Mistral keys; models.dev lists them under its mistral provider.
+    litellm = {
+        "mistral/mistral-large-x": ll_entry("mistral", input_=2e-6),
+        "mistral/mistral-new": ll_entry("mistral"),
+    }
+    modelsdev = md_catalog(mistral={"mistral-large-x": md_model(input_=2e-6)})
+    report = report_for(rows, litellm, modelsdev)
+
+    assert report["compared_rows"] == ["mistral-large-x"]
+    assert report["unmapped_providers"] == []
+    [flag] = report["flagged"]
+    assert (flag["model"], flag["field"], flag["litellm"]) == ("mistral-large-x", "input", 2e-6)
+    assert flag["modelsdev"] == pytest.approx(2e-6)
+    assert flag["pricing_page"] == PRICING_PAGES["mistral"]
+    # A Mistral model no row prices is listed too, under the name people write.
+    assert report["missing"] == [{"model": "mistral-new", "provider": "mistral", "in": ["litellm"]}]
+    assert "Mistral 1" in _block_text(build_payload(report)["blocks"][1])
+
+
 def test_one_catalog_is_enough_when_the_other_lacks_the_model():
     rows = [row("gemini-c", "google", output=2e-6)]
     # LiteLLM prefixes Gemini keys; the prefix is stripped to get the model ID.

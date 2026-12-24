@@ -55,6 +55,13 @@ ROWS = [
         "provider": "google",
         "prices": {"input": 1.25e-6, "output": 1e-5, "cacheRead": 1.25e-7, "cacheWrite": None},
     },
+    {
+        "id": "tr-mistral-large-latest",
+        "modelName": "mistral-large-latest",
+        "matchPattern": r"(?i)^(mistral\/)?mistral-large-(latest|4)(-[\d-]+)?$",
+        "provider": "mistral",
+        "prices": {"input": 7e-7, "output": 2.1e-6, "cacheRead": 7e-8, "cacheWrite": None},
+    },
 ]
 
 
@@ -113,12 +120,12 @@ def test_rows_with_neither_field_get_the_pinned_report():
         "rate.\n"
         "gpt-5.5 over 272K, gemini-2.5-pro over 200K\n"
         "\n"
-        "_Checked 4 of 4 rows against LiteLLM and models.dev._"
+        "_Checked 5 of 5 rows against LiteLLM and models.dev._"
     )
 
 
 def test_a_premium_and_long_context_on_the_same_rows_price_what_the_catalogs_list():
-    sonnet_45, sonnet_55, gpt, gemini = ROWS
+    sonnet_45, sonnet_55, gpt, gemini, mistral = ROWS
     rows = [
         {**sonnet_45, "regionalPremium": 1.1},
         {**sonnet_55, "regionalPremium": 1.1},
@@ -138,6 +145,7 @@ def test_a_premium_and_long_context_on_the_same_rows_price_what_the_catalogs_lis
                 "prices": {"input": 2.5e-6, "output": 1.5e-5, "cacheRead": 2.5e-7},
             },
         },
+        mistral,
     ]
 
     report = report_for(rows, LITELLM, MODELSDEV)

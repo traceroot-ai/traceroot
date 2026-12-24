@@ -57,6 +57,8 @@ PRICING_PAGES = {
     "deepseek": "https://api-docs.deepseek.com/quick_start/pricing.md",
     "zai": "https://docs.z.ai/guides/overview/pricing",
     "moonshot": "https://platform.kimi.ai/docs/pricing/chat",
+    # Its tables render client-side: each model's rates and API IDs are in the page source.
+    "mistral": "https://docs.mistral.ai/inference/pricing",
 }
 
 # Regex syntax Python accepts that JavaScript's RegExp rejects or reads differently, so
