@@ -7,6 +7,7 @@
  */
 
 import { compact, INPUT_COPY_PREFERENCE, isObject, leftover } from "./messages.js";
+import { ShownText } from "./shown-text.js";
 import { spanEvents, type TimedSpan } from "./span-events.js";
 import { forEachSpanRow, type SpanLine, spanLine, timeMs } from "./span-line.js";
 import { type ThreadInput, Threads } from "./threads.js";
@@ -259,6 +260,41 @@ function toolTurn(
   return turn;
 }
 
+/** The input a span shows as context, if any: a TOOL span's goes with its result. */
+function contextInput(span: SpanData): { value: JsonValue; label: string } | undefined {
+  const { name, kind } = span.line;
+  if (kind === "TOOL" || span.llm?.input) return undefined;
+  const value = span.llm ? llmInput(span) : span.input;
+  if (value === undefined) return undefined;
+  const label = span.llm ? "LLM input (not parsed as messages)" : `${kind} input`;
+  return { value, label: `${name} · ${label}` };
+}
+
+/** What of `value` no turn shows yet; null when turns show all of it. */
+function contextTurn(
+  shown: ShownText,
+  span: number,
+  { value, label }: { value: JsonValue; label: string },
+): Turn | null {
+  const read = typeof value === "string" ? null : inputMessages(value);
+  if (read) {
+    const unshown = shown.unshownMessages(read.messages);
+    if (unshown.length === 0) return null;
+    const text = unshown.map((msg) => `${msg.role}: ${msg.text}`).join("\n");
+    return { role: "span", text, span, label, kind: "span-context" };
+  }
+  const unshown = shown.unshown(compact(value));
+  if (!unshown) return null;
+  const { text, beyond } = unshown;
+  return {
+    role: "span",
+    text,
+    span,
+    label: beyond === undefined ? label : `${label}, beyond what [${beyond}] shows`,
+    kind: "span-context",
+  };
+}
+
 /** Null when no LLM span's input parses as messages. */
 export function buildTraceTranscript(spansJsonl: string): TraceTranscript | null {
   const { spans, traceId, skippedLines } = readSpans(spansJsonl);
@@ -278,11 +314,13 @@ export function buildTraceTranscript(spansJsonl: string): TraceTranscript | null
   };
   const threads = new Threads();
   const tools = new ToolLedger(threads.calls);
-  const turns: Turn[] = [];
+  const shown = new ShownText();
+  /** The turns in reading order; null is a place held for a context input. */
+  const places: (Turn | null)[] = [];
   let inputsRead = 0;
-  // A loop, not push(...turns): one span can hold more messages than the stack takes arguments.
-  const add = (added: Turn[]) => {
-    for (const turn of added) turns.push(turn);
+  const show = (turn: Turn, place = places.length) => {
+    places[place] = turn;
+    shown.addTurn(turn);
   };
 
   const startLlm = (span: SpanData, { input, inputFrom }: LlmCall) => {
@@ -296,14 +334,16 @@ export function buildTraceTranscript(spansJsonl: string): TraceTranscript | null
     const { index } = span.line;
     const recorded = threads.recordInput(index, input.messages, input.tools);
     stats.replayed_messages_dropped += recorded.replayed;
-    add(inputTurns(index, recorded, tools));
+    for (const { msg } of recorded.newMessages) shown.addMessage(msg);
+    for (const turn of inputTurns(index, recorded, tools)) show(turn);
   };
 
   const endLlm = (span: SpanData, { output, outputFrom }: LlmCall) => {
     if (outputFrom !== undefined || output.length === 0) return;
     const { index } = span.line;
     const thread = threads.recordOutput(index, output, threadSpan(spans, threads, index));
-    add(outputTurns(index, thread, output));
+    for (const msg of output) if (!msg.empty) shown.addMessage(msg);
+    for (const turn of outputTurns(index, thread, output)) show(turn);
   };
 
   const endTool = (span: SpanData) => {
@@ -313,20 +353,36 @@ export function buildTraceTranscript(spansJsonl: string): TraceTranscript | null
     const match = tools.answer(run);
     if (match?.how === "name") stats.tool_results_by_name++;
     if (!match && !run.insideTool) stats.tool_results_unmatched++;
-    add([toolTurn(line, run, match, parent)]);
+    show(toolTurn(line, run, match, parent));
   };
 
-  // Inputs are read at a span's start and outputs at its end.
+  // Inputs are read at a span's start and outputs at its end. A context input
+  // keeps its place from the start but is checked at the end: an agent's input
+  // is usually the message its first model call shows next.
+  const heldPlaces = new Map<number, number>();
   for (const { end, span } of spanEvents(spans)) {
+    const { index, name, kind } = span.line;
+    const input = contextInput(span);
+    if (!end) {
+      if (span.llm) startLlm(span, span.llm);
+      if (input) heldPlaces.set(index, places.push(null) - 1);
+      continue;
+    }
+    const inputTurn = input && contextTurn(shown, index, input);
+    if (inputTurn) show(inputTurn, heldPlaces.get(index));
     if (span.llm) {
-      if (end) endLlm(span, span.llm);
-      else startLlm(span, span.llm);
-    } else if (span.line.kind === "TOOL") {
-      if (end) endTool(span);
+      endLlm(span, span.llm);
+    } else if (kind === "TOOL") {
+      endTool(span);
+    } else if (span.output !== undefined) {
+      const label = `${name} · ${kind} output`;
+      const outputTurn = contextTurn(shown, index, { value: span.output, label });
+      if (outputTurn) show(outputTurn);
     }
   }
 
   if (inputsRead === 0) return null;
+  const turns = places.filter((turn) => turn !== null);
   stats.turns = turns.length;
   stats.threads = threads.count;
   return { trace_id: traceId, turns, spans: spans.map((span) => span.line), stats };

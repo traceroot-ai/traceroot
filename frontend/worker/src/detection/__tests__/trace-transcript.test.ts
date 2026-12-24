@@ -851,6 +851,106 @@ describe("buildTraceTranscript — tool results", () => {
   });
 });
 
+describe("buildTraceTranscript — other spans", () => {
+  it("keeps a root agent's answer that differs from the last model output", () => {
+    const t = build([
+      row(
+        {
+          span_id: "a",
+          name: "agent",
+          span_kind: "AGENT",
+          input: '"Refund O-1?"',
+          output: '"Refund issued (ticket 77)"',
+        },
+        0,
+        10,
+      ),
+      llm("l1", 1, [user("Refund O-1?")], assistant("I will refund it."), { parent_span_id: "a" }),
+    ]);
+    expect(t.turns.map((turn) => [turn.role, turn.text, turn.kind])).toEqual([
+      ["user", "Refund O-1?", "message"],
+      ["assistant", "I will refund it.", "llm-output"],
+      ["span", "Refund issued (ticket 77)", "span-context"],
+    ]);
+    expect(t.turns[2].label).toBe("agent · AGENT output");
+  });
+
+  it("puts a parent's answer after its children's work when a span has no times", () => {
+    const untimed = { span_start_time: null, span_end_time: null };
+    const t = build([
+      row({
+        span_id: "a",
+        name: "agent",
+        span_kind: "AGENT",
+        input: '"Refund O-1?"',
+        output: '"Refund issued (ticket 77)"',
+        ...untimed,
+      }),
+      row({ span_id: "s", name: "plan", span_kind: "SPAN", parent_span_id: "a", ...untimed }),
+      llm("l1", 1, [user("Refund O-1?")], calling(call("c1", "refund", { order: "O-1" })), {
+        parent_span_id: "s",
+      }),
+      tool("t1", 2, "refund", { order: "O-1" }, "ok", { parent_span_id: "a" }),
+    ]);
+    expect(t.turns.map((turn) => [turn.span, turn.kind])).toEqual([
+      [3, "message"],
+      [3, "llm-output"],
+      [4, "tool-result"],
+      [1, "span-context"],
+    ]);
+    expect(t.turns[3].text).toBe("Refund issued (ticket 77)");
+  });
+
+  it("adds no turn for a span whose text a turn already shows", () => {
+    const t = build([
+      row(
+        { span_id: "a", name: "agent", span_kind: "AGENT", input: '"Hi"', output: '"Hello"' },
+        0,
+        9,
+      ),
+      llm("l1", 1, [user("Hi")], assistant("Hello"), { parent_span_id: "a" }),
+    ]);
+    expect(lines(t.turns)).toEqual(["user: Hi", "assistant: Hello"]);
+  });
+
+  it("shows an LLM input that is not messages as context", () => {
+    const t = build([
+      llm("l1", 0, { query: "vectors", k: 3 }, "ranked"),
+      llm("l2", 2, [user("Hi")], assistant("Hello")),
+    ]);
+    expect(t.stats.llm_spans_unparsed).toBe(1);
+    expect(t.turns[0]).toMatchObject({
+      role: "span",
+      text: '{"query":"vectors","k":3}',
+      kind: "span-context",
+    });
+  });
+
+  it("keeps an input's place in the order, though it is checked when its span ends", () => {
+    const t = build([
+      row(
+        {
+          span_id: "a",
+          name: "agent",
+          span_kind: "AGENT",
+          input: JSON.stringify({ ticket: 77 }),
+          output: JSON.stringify([user("Refund O-1?"), assistant("Refunded, code 5")]),
+        },
+        0,
+        10,
+      ),
+      llm("l1", 1, [user("Refund O-1?")], assistant("On it."), { parent_span_id: "a" }),
+    ]);
+    expect(t.turns.map((turn) => [turn.span, turn.text])).toEqual([
+      [1, '{"ticket":77}'],
+      [2, "Refund O-1?"],
+      [2, "On it."],
+      // Only the message no turn shows.
+      [1, "assistant: Refunded, code 5"],
+    ]);
+  });
+});
+
 describe("buildTraceTranscript — parent and child LLM spans", () => {
   const outer = (output: unknown) =>
     row(
@@ -986,14 +1086,6 @@ describe("buildTraceTranscript — fallback and limits", () => {
     expect(buildTraceTranscript("")).toBeNull();
   });
 
-  it("counts an LLM input that is not messages", () => {
-    const t = build([
-      llm("l1", 0, { query: "vectors", k: 3 }, "ranked"),
-      llm("l2", 2, [user("Hi")], assistant("Hello")),
-    ]);
-    expect(t.stats).toMatchObject({ llm_spans: 2, llm_spans_unparsed: 1 });
-  });
-
   it("sanitises roles, and keeps a fake turn header inside the turn's text", () => {
     const t = build([
       llm(
@@ -1025,13 +1117,24 @@ describe("buildTraceTranscript — fallback and limits", () => {
       jsonl.push(tool(`t${i}`, 2 * i + 1, "noop", undefined, `r${i}`));
     }
     const deep = "[".repeat(20_000) + "]".repeat(20_000);
-    jsonl.push(llm("deep", 2_000, history, undefined, { output: deep }));
+    jsonl.push(row({ span_id: "deep", name: "deep", span_kind: "SPAN", output: deep }, 2_000));
 
     const t = build(jsonl);
     expect(t.stats.span_count).toBe(1_001);
     expect(t.spans).toHaveLength(1_001);
     expect(t.turns.filter((turn) => turn.kind === "message")).toHaveLength(500);
     expect(t.turns.at(-1)?.text).toBe("(value nested too deep to show)");
+  });
+
+  it("adds no turn for a span echoing a message 2,000 turns back", () => {
+    const messages = Array.from({ length: 2_000 }, (_, i) => user(`message ${i}`));
+    const jsonl = [llm("l", 0, messages, assistant("done"))];
+    for (let i = 0; i < 2_000; i++)
+      jsonl.push(
+        row({ span_id: `s${i}`, name: "step", span_kind: "SPAN", output: `"message ${i}"` }, 2 + i),
+      );
+    const t = build(jsonl);
+    expect(t.turns).toHaveLength(2_001);
   });
 
   it("walks 3,000 nested spans without times without overflowing the stack", () => {
