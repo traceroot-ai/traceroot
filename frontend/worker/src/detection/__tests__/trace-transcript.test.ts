@@ -140,7 +140,7 @@ describe("buildTraceTranscript — replayed history", () => {
       llm("l2", 2, input, assistant("Done")),
     ]);
     expect(lines(t.turns)).toEqual(["system: S", "user: Do it", "assistant: Done"]);
-    expect(t.spans[0].status_message).toBe("rate limited");
+    expect(t.spans[0]).toMatchObject({ status: "ERROR", status_message: "rate limited" });
   });
 
   it("shows a genuinely different system prompt whole", () => {
