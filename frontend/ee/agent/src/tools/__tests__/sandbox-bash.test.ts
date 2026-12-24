@@ -21,11 +21,18 @@ describe("sandbox bash output", () => {
   it.each(["", "\n"])(
     "keeps the end of an oversized last line, with final newline %j",
     async (newline) => {
-      const output = await bash("x".repeat(DEFAULT_MAX_BYTES * 2) + newline);
-      expect(output.startsWith("x".repeat(DEFAULT_MAX_BYTES) + "\n\n[")).toBe(true);
-      expect(output).toContain("[Showing last 50.0KB of line 1 (line is 100.0KB).]");
+      const start = "a".repeat(DEFAULT_MAX_BYTES);
+      const end = "z".repeat(DEFAULT_MAX_BYTES);
+      expect(await bash(start + end + newline)).toBe(
+        `${end}\n\n[Showing last 50.0KB of line 1 (line is 100.0KB).]`,
+      );
     },
   );
+
+  it("does not count the final newline as a byte at the byte limit", async () => {
+    const content = "x".repeat(DEFAULT_MAX_BYTES) + "\n";
+    expect(await bash(content)).toBe(content);
+  });
 
   it("does not count the final newline as a line at the line limit", async () => {
     const content = numbered(DEFAULT_MAX_LINES).join("\n") + "\n";

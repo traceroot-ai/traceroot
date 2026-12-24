@@ -137,8 +137,10 @@ export function truncateTail(content: string, options: TruncationOptions = {}): 
   const totalBytes = Buffer.byteLength(content, "utf-8");
   const lines = splitTailLines(content);
   const totalLines = lines.length;
+  // The final newline counts toward neither limit.
+  const bytesToFit = content.endsWith("\n") ? totalBytes - 1 : totalBytes;
 
-  if (totalLines <= maxLines && totalBytes <= maxBytes) {
+  if (totalLines <= maxLines && bytesToFit <= maxBytes) {
     return {
       content,
       truncated: false,
