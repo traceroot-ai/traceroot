@@ -64,6 +64,7 @@ export function build(overrides: Partial<LoopToolsParams> = {}) {
     maxNewFindingKeys: 2,
     dryRun: false,
     db: db as never,
+    persist: (write) => write(db as never),
     signalHttp: signalHttp as unknown as ApiClient,
     ...overrides,
   });

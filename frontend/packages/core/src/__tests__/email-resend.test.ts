@@ -74,7 +74,7 @@ describe("sendEmail", () => {
       to: ["a@x.io"],
       subject: "Hi",
       text: "hello\n\ntraceroot, Inc. · 989 Market St, San Francisco, CA 94103",
-      html: '<body><p>hello</p><p style="font-size:12px;color:#777">traceroot, Inc. · 989 Market St, San Francisco, CA 94103</p></body>',
+      html: '<body><p>hello</p><p style="font-size:12px;color:#5F646B">traceroot, Inc. · 989 Market St, San Francisco, CA 94103</p></body>',
       topic_id: "topic-123",
       headers,
       tags: [{ name: "t", value: "a_b" }],

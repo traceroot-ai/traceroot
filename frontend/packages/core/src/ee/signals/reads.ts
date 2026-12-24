@@ -173,14 +173,14 @@ export type SignalSource =
   | { kind: "deleted_loop" };
 
 /** A signal's source, and its detector's name: null for a Loop's or a deleted detector. */
-type SourceFields = { source: SignalSource; detectorName: string | null };
+export type SourceFields = { source: SignalSource; detectorName: string | null };
 
 /**
  * Detector id -> its signals' source fields, in one read; signals have no
  * relation to detectors in the schema. A detector that is gone was a user's:
  * a Loop's outlives its Loop.
  */
-async function signalSources(db: Pick<PrismaClient, "detector">, detectorIds: string[]) {
+export async function signalSources(db: Pick<PrismaClient, "detector">, detectorIds: string[]) {
   const detectors =
     detectorIds.length === 0
       ? []

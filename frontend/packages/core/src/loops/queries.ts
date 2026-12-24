@@ -19,7 +19,13 @@ import { scheduleFromColumns } from "./schedule.ts";
 
 type Db = Prisma.TransactionClient;
 
-export function loopToDto(loop: Loop): LoopDto {
+/** A Loop row with the RCA setting of its hidden detector. */
+export type LoopWithDetector = Loop & { detector: { enableRca: boolean } };
+
+/** Include this on a Loop read that goes to loopToDto. */
+export const LOOP_DETECTOR_INCLUDE = { detector: { select: { enableRca: true } } } as const;
+
+export function loopToDto(loop: LoopWithDetector): LoopDto {
   return {
     id: loop.id,
     projectId: loop.projectId,
@@ -30,6 +36,7 @@ export function loopToDto(loop: Loop): LoopDto {
     schedule: scheduleFromColumns(loop),
     status: loop.status as LoopStatus,
     dryRun: loop.dryRun,
+    enableRca: loop.detector.enableRca,
     model: loop.model,
     provider: loop.provider,
     source: loop.source as "system" | "byok" | null,
@@ -79,9 +86,12 @@ export function runToPublic(run: LoopRunDto) {
   };
 }
 
-/** A Loop as the public API answers it: no creator, and its last run as runToPublic shapes it. */
+/**
+ * A Loop as the public API answers it: no creator or RCA setting, and its last
+ * run as runToPublic shapes it.
+ */
 export function loopToPublic(loop: LoopSummaryDto) {
-  const { createdBy: _createdBy, lastRun, ...rest } = loop;
+  const { createdBy: _createdBy, enableRca: _enableRca, lastRun, ...rest } = loop;
   return { ...rest, lastRun: lastRun ? runToPublic(lastRun) : null };
 }
 
@@ -90,7 +100,7 @@ export function loopToPublic(loop: LoopSummaryDto) {
  * run is one indexed lookup per Loop (a project has at most five), so the read
  * never scans a Loop's whole run history.
  */
-async function summarize(db: Db, loops: Loop[]): Promise<LoopSummaryDto[]> {
+async function summarize(db: Db, loops: LoopWithDetector[]): Promise<LoopSummaryDto[]> {
   if (loops.length === 0) return [];
   const loopIds = loops.map((l) => l.id);
   const detectorIds = loops.map((l) => l.detectorId);
@@ -143,6 +153,7 @@ export async function listLoops(
       orderBy: [{ createTime: "asc" }, { id: "asc" }],
       skip: input.page * input.limit,
       take: input.limit,
+      include: LOOP_DETECTOR_INCLUDE,
     }),
     db.loop.count({ where }),
   ]);
@@ -157,7 +168,10 @@ export async function getLoopSummary(
   projectId: string,
   loopId: string,
 ): Promise<LoopSummaryDto | null> {
-  const loop = await db.loop.findFirst({ where: { id: loopId, projectId } });
+  const loop = await db.loop.findFirst({
+    where: { id: loopId, projectId },
+    include: LOOP_DETECTOR_INCLUDE,
+  });
   if (!loop) return null;
   return (await summarize(db, [loop]))[0];
 }

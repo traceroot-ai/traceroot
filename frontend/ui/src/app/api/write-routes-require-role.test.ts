@@ -97,15 +97,35 @@ function importedFile(routeFile: string, src: string, name: string): [string, st
   return null;
 }
 
+// The function an exported handler runs: `withImpersonationPolicy(fn)`, or an
+// arrow whose whole body is one call, `(request, context) => fn(request, context, "read")`.
+function delegate(src: string, method: string): string | null {
+  const file = ts.createSourceFile("route.ts", src, ts.ScriptTarget.Latest, true);
+  for (const statement of file.statements) {
+    if (!ts.isVariableStatement(statement)) continue;
+    for (const declaration of statement.declarationList.declarations) {
+      if (declaration.name.getText(file) !== method || !declaration.initializer) continue;
+      let expression = declaration.initializer;
+      while (
+        ts.isCallExpression(expression) &&
+        expression.expression.getText(file) === "withImpersonationPolicy"
+      )
+        expression = expression.arguments[0];
+      if (ts.isArrowFunction(expression) && ts.isCallExpression(expression.body))
+        expression = expression.body.expression;
+      return ts.isIdentifier(expression) ? expression.text : null;
+    }
+  }
+  return null;
+}
+
 function handlerBody(routeFile: string, src: string, method: string): string | null {
-  const exported = new RegExp(`export\\s+const\\s+${method}\\s*=\\s*([^;\\n]+)`).exec(src);
-  if (!exported) {
+  if (!new RegExp(`export\\s+const\\s+${method}\\s*=`).test(src)) {
     return new RegExp(`export\\s+(?:async\\s+)?function\\s+${method}\\b`).test(src)
       ? bodyOf(src, method)
       : null;
   }
-  const names = exported[1].match(/\b\w+\b/g) ?? [];
-  const handler = names.filter((n) => n !== "withImpersonationPolicy").pop();
+  const handler = delegate(src, method);
   if (!handler) return null;
   const local = bodyOf(src, handler);
   if (local) return local;
@@ -133,6 +153,17 @@ describe("write routes require a minimum role", () => {
     expect(hasRoleCheck('const role = Role.MEMBER; log("ADMIN");')).toBe(false);
     expect(hasRoleCheck("await requireProjectAccess(uid, pid, Role.MEMBER);")).toBe(true);
     expect(hasRoleCheck('await requireWorkspaceMembership(uid, wid, "ADMIN");')).toBe(true);
+  });
+  it("follows a wrapped handler or a one-call arrow, and nothing else", () => {
+    expect(delegate("export const POST = withImpersonationPolicy(handlePOST);", "POST")).toBe(
+      "handlePOST",
+    );
+    const arrow =
+      'export const POST = withImpersonationPolicy(\n  (r: R, c: C) =>\n    create(r, c, "read"),\n);';
+    expect(delegate(arrow, "POST")).toBe("create");
+    const block =
+      "export const POST = withImpersonationPolicy(async (r: R) => {\n  await write(r);\n  return create(r);\n});";
+    expect(delegate(block, "POST")).toBeNull();
   });
   it("finds the write handlers it guards", () => {
     expect(writeHandlers.length).toBeGreaterThan(30);

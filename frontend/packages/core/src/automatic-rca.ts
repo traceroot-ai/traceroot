@@ -28,7 +28,19 @@ interface AutomaticRcaEvidence {
 
 /** The worker sends a readable message, including the task for older agent versions. */
 export function formatAutomaticRcaRequest(mode: RcaMode, evidence: AutomaticRcaEvidence): string {
-  return `${headers[mode]}\n${JSON.stringify(evidence)}\n\n${instructions(mode)}`;
+  // Preserve every numbered finding: a cap on the joined evidence can erase
+  // later hits and break the positional root-cause parser.
+  const bounded = {
+    ...evidence,
+    findings: evidence.findings.map((finding) => ({
+      ...finding,
+      summary:
+        finding.summary.length > 8_000
+          ? `${finding.summary.slice(0, 8_000)}\n[${finding.summary.length - 8_000} chars omitted]`
+          : finding.summary,
+    })),
+  };
+  return `${headers[mode]}\n${JSON.stringify(bounded)}\n\n${instructions(mode)}`;
 }
 
 /** Select a code-owned task from the header. Only the JSON evidence line goes into the tool result. */
