@@ -4554,6 +4554,87 @@
         "title": "PublicFindingListResponse",
         "type": "object"
       },
+      "PublicLabel": {
+        "description": "One label assignment. ``span_id`` is null for a trace label.",
+        "properties": {
+          "create_time": {
+            "format": "date-time",
+            "title": "Create Time",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "source": {
+            "description": "`human` for a label a project member applied in TraceRoot, `sdk` for one sent with a project API key.",
+            "enum": [
+              "human",
+              "sdk"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "span_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Span Id"
+          },
+          "trace_id": {
+            "title": "Trace Id",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "trace_id",
+          "span_id",
+          "value",
+          "source",
+          "create_time"
+        ],
+        "title": "PublicLabel",
+        "type": "object"
+      },
+      "PublicLabelListResponse": {
+        "description": "A keyset page of label assignments ordered by ``(create_time, id)``.",
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/PublicLabel"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "data",
+          "next_cursor"
+        ],
+        "title": "PublicLabelListResponse",
+        "type": "object"
+      },
       "PublicLoopListResponse": {
         "description": "Paginated list of the project's Loops (oldest first).",
         "properties": {
@@ -6992,6 +7073,19 @@
             "minLength": 1,
             "title": "Query",
             "type": "string"
+          },
+          "start_after": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Earliest start time the query may read, applied to every table it references. A start bound only; the plan's retention cutoff still applies",
+            "title": "Start After"
           }
         },
         "required": [
@@ -8510,6 +8604,7 @@
           },
           "key_scope": {
             "enum": [
+              "read",
               "ingest",
               "admin"
             ],
@@ -9318,7 +9413,7 @@
         }
       },
       "post": {
-        "description": "Create a threshold alert in a project the authenticated user can write to.\n\nRequires MEMBER role or higher in the project's workspace (the write\nservice decides). Strict create \u2014 alerts have no unique name, so every\ncall inserts and ``created`` is always ``true`` on success.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    payload (CreateAlertRequest): The alert rule to create.\n    _live (None): Write-path liveness gate (blocks a revoked JWT session).\n\nReturns:\n    CreateAlertResponse: The created alert with its full rule.",
+        "description": "Create a threshold alert in a project the authenticated user can write to.\n\nRequires MEMBER role or higher in the project's workspace (the write\nservice decides). Strict create \u2014 alerts have no unique name, so every\ncall inserts and ``created`` is always ``true`` on success.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    payload (CreateAlertRequest): The alert rule to create.\n\nReturns:\n    CreateAlertResponse: The created alert with its full rule.",
         "operationId": "create_alert",
         "requestBody": {
           "content": {
@@ -9435,7 +9530,7 @@
     },
     "/api/v1/public/alerts/{alert_id}": {
       "delete": {
-        "description": "Hard-delete an alert.\n\nRequires MEMBER role or higher in the project's workspace (the write\nservice decides). An outstanding page is discarded, not resolved: the\nresponse reports ``page_cleared`` when one was open.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    alert_id (str): The alert to delete.\n    project_id (str): The project the alert belongs to.\n    reason (str): Why it is being deleted; recorded on the audit row.\n    _live (None): Write-path liveness gate (blocks a revoked JWT session).\n\nReturns:\n    DeleteAlertResponse: The removed alert and whether a page was cleared.\n\nRaises:\n    HTTPException: The write service's 400/403/404 verbatim, or a 503\n        when its response is ambiguous.",
+        "description": "Hard-delete an alert.\n\nRequires MEMBER role or higher in the project's workspace (the write\nservice decides). An outstanding page is discarded, not resolved: the\nresponse reports ``page_cleared`` when one was open.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    alert_id (str): The alert to delete.\n    project_id (str): The project the alert belongs to.\n    reason (str): Why it is being deleted; recorded on the audit row.\n\nReturns:\n    DeleteAlertResponse: The removed alert and whether a page was cleared.\n\nRaises:\n    HTTPException: The write service's 400/403/404 verbatim, or a 503\n        when its response is ambiguous.",
         "operationId": "delete_alert",
         "parameters": [
           {
@@ -9664,7 +9759,7 @@
         }
       },
       "patch": {
-        "description": "Edit an alert's rule in a project the authenticated user can write to.\n\nRequires MEMBER role or higher in the project's workspace (the write\nservice decides). The patch is validated merged with the stored rule; an\nedit to any evaluated field resets the evaluation state, clears an open\npage, and re-arms a parked alert \u2014 the response reports the first two.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    alert_id (str): The alert to edit.\n    payload (UpdateAlertRequest): The project and the rule fields to change.\n    _live (None): Write-path liveness gate (blocks a revoked JWT session).\n\nReturns:\n    UpdateAlertResponse: The updated alert, the changed fields, and the\n        state flags.\n\nRaises:\n    HTTPException: The write service's 400/403/404 verbatim, or a 503\n        when its response is ambiguous.",
+        "description": "Edit an alert's rule in a project the authenticated user can write to.\n\nRequires MEMBER role or higher in the project's workspace (the write\nservice decides). The patch is validated merged with the stored rule; an\nedit to any evaluated field resets the evaluation state, clears an open\npage, and re-arms a parked alert \u2014 the response reports the first two.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    alert_id (str): The alert to edit.\n    payload (UpdateAlertRequest): The project and the rule fields to change.\n\nReturns:\n    UpdateAlertResponse: The updated alert, the changed fields, and the\n        state flags.\n\nRaises:\n    HTTPException: The write service's 400/403/404 verbatim, or a 503\n        when its response is ambiguous.",
         "operationId": "update_alert",
         "parameters": [
           {
@@ -9782,7 +9877,7 @@
     },
     "/api/v1/public/alerts/{alert_id}/status": {
       "patch": {
-        "description": "Pause or resume an alert without touching its rule.\n\nRequires MEMBER role or higher in the project's workspace (the write\nservice decides). Pausing keeps the severity it stopped at; resuming is a\ncold start (state reset, due now). Setting the status the alert already\nhas is a 200 with nothing changed.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    alert_id (str): The alert to pause or resume.\n    payload (AlertStatusRequest): The project and the target status.\n    _live (None): Write-path liveness gate (blocks a revoked JWT session).\n\nReturns:\n    UpdateAlertResponse: The alert with its new status and the state flags.\n\nRaises:\n    HTTPException: The write service's 400/403/404/409 verbatim, or a\n        503 when its response is ambiguous.",
+        "description": "Pause or resume an alert without touching its rule.\n\nRequires MEMBER role or higher in the project's workspace (the write\nservice decides). Pausing keeps the severity it stopped at; resuming is a\ncold start (state reset, due now). Setting the status the alert already\nhas is a 200 with nothing changed.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    alert_id (str): The alert to pause or resume.\n    payload (AlertStatusRequest): The project and the target status.\n\nReturns:\n    UpdateAlertResponse: The alert with its new status and the state flags.\n\nRaises:\n    HTTPException: The write service's 400/403/404/409 verbatim, or a\n        503 when its response is ambiguous.",
         "operationId": "set_alert_status",
         "parameters": [
           {
@@ -9990,7 +10085,7 @@
         }
       },
       "post": {
-        "description": "Create a dashboard in a project the authenticated user can write to.\n\nRequires MEMBER role or higher in the project's workspace (the write\nservice decides). Idempotent on the dashboard name within the project.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    payload (CreateDashboardRequest): The dashboard to create.\n    _live (None): Write-path liveness gate (blocks a revoked JWT session).\n\nReturns:\n    CreateDashboardResponse: The created (or matched) dashboard.",
+        "description": "Create a dashboard in a project the authenticated user can write to.\n\nRequires MEMBER role or higher in the project's workspace (the write\nservice decides). Idempotent on the dashboard name within the project.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    payload (CreateDashboardRequest): The dashboard to create.\n\nReturns:\n    CreateDashboardResponse: The created (or matched) dashboard.",
         "operationId": "create_dashboard",
         "requestBody": {
           "content": {
@@ -10097,7 +10192,7 @@
     },
     "/api/v1/public/dashboards/{dashboard_id}": {
       "delete": {
-        "description": "Hard-delete a dashboard together with its widgets.\n\nRequires MEMBER role or higher in the project's workspace (the write\nservice decides). A project's last dashboard cannot be deleted.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    dashboard_id (str): The dashboard to delete.\n    project_id (str): The project the dashboard belongs to.\n    reason (str): Why it is being deleted; recorded on the audit row.\n    _live (None): Write-path liveness gate (blocks a revoked JWT session).\n\nReturns:\n    DeleteDashboardResponse: The removed dashboard and its widget count.\n\nRaises:\n    HTTPException: The write service's 400/403/404/409 verbatim, or a\n        503 when its response is ambiguous.",
+        "description": "Hard-delete a dashboard together with its widgets.\n\nRequires MEMBER role or higher in the project's workspace (the write\nservice decides). A project's last dashboard cannot be deleted.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    dashboard_id (str): The dashboard to delete.\n    project_id (str): The project the dashboard belongs to.\n    reason (str): Why it is being deleted; recorded on the audit row.\n\nReturns:\n    DeleteDashboardResponse: The removed dashboard and its widget count.\n\nRaises:\n    HTTPException: The write service's 400/403/404/409 verbatim, or a\n        503 when its response is ambiguous.",
         "operationId": "delete_dashboard",
         "parameters": [
           {
@@ -10336,7 +10431,7 @@
         }
       },
       "patch": {
-        "description": "Edit a dashboard's name or description.\n\nRequires MEMBER role or higher in the project's workspace (the write\nservice decides). A null ``description`` clears it.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    dashboard_id (str): The dashboard to edit.\n    payload (UpdateDashboardRequest): The project and the fields to change.\n    _live (None): Write-path liveness gate (blocks a revoked JWT session).\n\nReturns:\n    UpdateDashboardResponse: The updated dashboard and the changed fields.\n\nRaises:\n    HTTPException: The write service's 400/403/404/409 verbatim, or a\n        503 when its response is ambiguous.",
+        "description": "Edit a dashboard's name or description.\n\nRequires MEMBER role or higher in the project's workspace (the write\nservice decides). A null ``description`` clears it.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    dashboard_id (str): The dashboard to edit.\n    payload (UpdateDashboardRequest): The project and the fields to change.\n\nReturns:\n    UpdateDashboardResponse: The updated dashboard and the changed fields.\n\nRaises:\n    HTTPException: The write service's 400/403/404/409 verbatim, or a\n        503 when its response is ambiguous.",
         "operationId": "update_dashboard",
         "parameters": [
           {
@@ -11414,7 +11509,7 @@
         }
       },
       "post": {
-        "description": "Create a detector in a project the authenticated user can write to.\n\nRequires MEMBER role or higher in the project's workspace (the write\nservice decides). Idempotent on the detector name within the project.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    payload (CreateDetectorRequest): The detector to create.\n    _live (None): Write-path liveness gate (blocks a revoked JWT session).\n\nReturns:\n    CreateDetectorResponse: The created (or matched) detector.",
+        "description": "Create a detector in a project the authenticated user can write to.\n\nRequires MEMBER role or higher in the project's workspace (the write\nservice decides). Idempotent on the detector name within the project.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    payload (CreateDetectorRequest): The detector to create.\n\nReturns:\n    CreateDetectorResponse: The created (or matched) detector.",
         "operationId": "create_detector",
         "requestBody": {
           "content": {
@@ -11923,7 +12018,7 @@
     },
     "/api/v1/public/detectors/{detector_id}": {
       "delete": {
-        "description": "Hard-delete a detector; its existing findings stay readable.\n\nRequires MEMBER role or higher in the project's workspace (the write\nservice decides). Not idempotent: a second delete of the same id is a 404.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    detector_id (str): The detector to delete.\n    project_id (str): The project the detector belongs to.\n    reason (str): Why it is being deleted; recorded on the audit row.\n    _live (None): Write-path liveness gate (blocks a revoked JWT session).\n\nReturns:\n    DeleteDetectorResponse: The removed detector.\n\nRaises:\n    HTTPException: The write service's 400/403/404 verbatim, or a 503\n        when its response is ambiguous.",
+        "description": "Hard-delete a detector; its existing findings stay readable.\n\nRequires MEMBER role or higher in the project's workspace (the write\nservice decides). Not idempotent: a second delete of the same id is a 404.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    detector_id (str): The detector to delete.\n    project_id (str): The project the detector belongs to.\n    reason (str): Why it is being deleted; recorded on the audit row.\n\nReturns:\n    DeleteDetectorResponse: The removed detector.\n\nRaises:\n    HTTPException: The write service's 400/403/404 verbatim, or a 503\n        when its response is ambiguous.",
         "operationId": "delete_detector",
         "parameters": [
           {
@@ -12162,7 +12257,7 @@
         }
       },
       "patch": {
-        "description": "Edit a detector in a project the authenticated user can write to.\n\nRequires MEMBER role or higher in the project's workspace (the write\nservice decides). Only the sent fields change; ``template`` is immutable.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    detector_id (str): The detector to edit.\n    payload (UpdateDetectorRequest): The project and the fields to change.\n    _live (None): Write-path liveness gate (blocks a revoked JWT session).\n\nReturns:\n    UpdateDetectorResponse: The updated detector and the changed fields.\n\nRaises:\n    HTTPException: The write service's 400/403/404/409 verbatim, or a\n        503 when its response is ambiguous.",
+        "description": "Edit a detector in a project the authenticated user can write to.\n\nRequires MEMBER role or higher in the project's workspace (the write\nservice decides). Only the sent fields change; ``template`` is immutable.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    detector_id (str): The detector to edit.\n    payload (UpdateDetectorRequest): The project and the fields to change.\n\nReturns:\n    UpdateDetectorResponse: The updated detector and the changed fields.\n\nRaises:\n    HTTPException: The write service's 400/403/404/409 verbatim, or a\n        503 when its response is ambiguous.",
         "operationId": "update_detector",
         "parameters": [
           {
@@ -13118,6 +13213,202 @@
       }
     },
     "/api/v1/public/labels": {
+      "get": {
+        "description": "List the project's label assignments, oldest applied first.\n\nKeep reading until `next_cursor` is null. Pages may contain fewer than `limit`\nitems while `next_cursor` is set when traces are skipped (evaluations, out of\nretention, or deleted). Labels from the last 30 seconds are held back; poll with\nan overlapping `created_after` and dedupe on `id`.\nRemoved labels do not appear in the feed.",
+        "operationId": "list_labels",
+        "parameters": [
+          {
+            "description": "Only labels on these traces (repeatable, at most 100).",
+            "in": "query",
+            "name": "trace_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "maxLength": 128,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "maxItems": 100,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only labels on these traces (repeatable, at most 100).",
+              "title": "Trace Id"
+            }
+          },
+          {
+            "description": "Only labels applied at or after this time (ISO 8601, inclusive; UTC when no offset is given).",
+            "in": "query",
+            "name": "created_after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only labels applied at or after this time (ISO 8601, inclusive; UTC when no offset is given).",
+              "title": "Created After"
+            }
+          },
+          {
+            "description": "Only labels applied before this time (ISO 8601, exclusive; UTC when no offset is given).",
+            "in": "query",
+            "name": "created_before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only labels applied before this time (ISO 8601, exclusive; UTC when no offset is given).",
+              "title": "Created Before"
+            }
+          },
+          {
+            "description": "Only labels with exactly this name.",
+            "in": "query",
+            "name": "value",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "minLength": 1,
+                  "pattern": "^\\S(?:.*\\S)?$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only labels with exactly this name.",
+              "title": "Value"
+            }
+          },
+          {
+            "description": "Most labels to return in one page.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "Most labels to return in one page.",
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The next_cursor of the previous page. Send the same filters with it.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The next_cursor of the previous page. Send the same filters with it.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicLabelListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication failed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication service unavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List label assignments",
+        "tags": [
+          "Labels"
+        ],
+        "x-tool": {
+          "description": "List the project's label assignments (id, trace_id, span_id or null for a whole-trace label, label value, source human or sdk, create_time), oldest applied first. Filter by trace_id (repeatable, up to 100), value (exact label name) and created_after / created_before (when the label was applied, not when the trace ran). Pass next_cursor back as cursor with the same filters and keep going until it is null; a page can be short or empty before the end. Labels on evaluation traces, on traces outside retention and on deleted traces are left out. Labels from the last 30 seconds appear on a later read.",
+          "enabled": true,
+          "name": "list_labels"
+        }
+      },
       "post": {
         "description": "Apply a project label to a production trace or one of its spans.\n\nUse a project API key and the same idempotency key on retry. Retrying the\nsame trace, span, author and value returns the original assignment ID.",
         "operationId": "write_label",
@@ -14606,7 +14897,7 @@
         }
       },
       "post": {
-        "description": "Create a project in a workspace the authenticated user can write to.\n\nRequires MEMBER role or higher in the workspace (the write service decides).\nIdempotent on the project name within the workspace.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    payload (CreateProjectRequest): The project to create.\n    _live (None): Write-path liveness gate (blocks a revoked JWT session).\n\nReturns:\n    CreateProjectResponse: The created (or matched) project.",
+        "description": "Create a project in a workspace the authenticated user can write to.\n\nRequires MEMBER role or higher in the workspace (the write service decides).\nIdempotent on the project name within the workspace.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    payload (CreateProjectRequest): The project to create.\n\nReturns:\n    CreateProjectResponse: The created (or matched) project.",
         "operationId": "create_project",
         "requestBody": {
           "content": {
@@ -14716,7 +15007,7 @@
     },
     "/api/v1/public/projects/{project_id}": {
       "delete": {
-        "description": "Soft-delete a project.\n\nRequires ADMIN role in the project's workspace (the write service\ndecides). The project drops out of every list and read and its access\nkeys stop authenticating; its data stays for the retention window.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    project_id (str): The project to delete.\n    reason (str): Why it is being deleted; recorded on the audit row.\n    _live (None): Write-path liveness gate (blocks a revoked JWT session).\n\nReturns:\n    DeleteProjectResponse: The removed project.\n\nRaises:\n    HTTPException: The write service's 400/403/404 verbatim, or a 503\n        when its response is ambiguous.",
+        "description": "Soft-delete a project.\n\nRequires ADMIN role in the project's workspace (the write service\ndecides). The project drops out of every list and read and its access\nkeys stop authenticating; its data stays for the retention window.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    project_id (str): The project to delete.\n    reason (str): Why it is being deleted; recorded on the audit row.\n\nReturns:\n    DeleteProjectResponse: The removed project.\n\nRaises:\n    HTTPException: The write service's 400/403/404 verbatim, or a 503\n        when its response is ambiguous.",
         "operationId": "delete_project",
         "parameters": [
           {
@@ -14835,7 +15126,7 @@
         }
       },
       "patch": {
-        "description": "Edit a project's name or trace retention.\n\nRequires ADMIN role in the project's workspace (the write service\ndecides). A null ``trace_ttl_days`` returns retention to the plan default.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    project_id (str): The project to edit.\n    payload (UpdateProjectRequest): The fields to change.\n    _live (None): Write-path liveness gate (blocks a revoked JWT session).\n\nReturns:\n    UpdateProjectResponse: The updated project and the changed fields.\n\nRaises:\n    HTTPException: The write service's 400/403/404/409 verbatim, or a\n        503 when its response is ambiguous.",
+        "description": "Edit a project's name or trace retention.\n\nRequires ADMIN role in the project's workspace (the write service\ndecides). A null ``trace_ttl_days`` returns retention to the plan default.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    project_id (str): The project to edit.\n    payload (UpdateProjectRequest): The fields to change.\n\nReturns:\n    UpdateProjectResponse: The updated project and the changed fields.\n\nRaises:\n    HTTPException: The write service's 400/403/404/409 verbatim, or a\n        503 when its response is ambiguous.",
         "operationId": "update_project",
         "parameters": [
           {
@@ -15529,7 +15820,7 @@
     },
     "/api/v1/public/signals/{signal_id}/status": {
       "patch": {
-        "description": "Resolve or reopen a signal. Dismissing is not possible here.\n\nRequires MEMBER role or higher in the project's workspace (the write\nservice decides). Resolving needs a ``reason``; the reason ``other`` also\nneeds a ``note``. A resolved signal opens again by itself when its\ndetector finds the problem in a trace that started after the resolve. Send\n``expected_status`` to refuse the change when someone else changed the\nstatus first. Setting the status the signal already has changes nothing.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    signal_id (str): The signal to change.\n    payload (SignalStatusRequest): The project, the target status, and\n        the reason, note and expected status.\n    _live (None): Write-path liveness gate (blocks a revoked JWT session).\n\nReturns:\n    SignalStatusResponse: The signal with its new status.\n\nRaises:\n    HTTPException: The write service's 400/403/404/409 verbatim, or a\n        503 when its response is ambiguous.",
+        "description": "Resolve or reopen a signal. Dismissing is not possible here.\n\nRequires MEMBER role or higher in the project's workspace (the write\nservice decides). Resolving needs a ``reason``; the reason ``other`` also\nneeds a ``note``. A resolved signal opens again by itself when its\ndetector finds the problem in a trace that started after the resolve. Send\n``expected_status`` to refuse the change when someone else changed the\nstatus first. Setting the status the signal already has changes nothing.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    signal_id (str): The signal to change.\n    payload (SignalStatusRequest): The project, the target status, and\n        the reason, note and expected status.\n\nReturns:\n    SignalStatusResponse: The signal with its new status.\n\nRaises:\n    HTTPException: The write service's 400/403/404/409 verbatim, or a\n        503 when its response is ambiguous.",
         "operationId": "set_signal_status",
         "parameters": [
           {
@@ -15657,7 +15948,7 @@
     },
     "/api/v1/public/sql": {
       "post": {
-        "description": "Run one read-only SQL query scoped to the caller's project.\n\nArgs:\n    auth (DualStampedAuth): Resolved credential context. Its ``project_id``\n        is the only project this query can ever see.\n    body (SqlRequest): The query, optional parameter values, and an optional\n        row cap that the service clamps down to the server ceiling.\n\nReturns:\n    SqlResponse: Columns, rows, and whether more rows matched than were\n        returned.\n\nRaises:\n    HTTPException: 400 when the query breaks the read-only contract or asks\n        for more than the server allows, 429 when no query slot is free,\n        500 when execution fails for a reason the caller cannot act on.",
+        "description": "Run one read-only SQL query scoped to the caller's project.\n\nArgs:\n    auth (DualStampedAuth): Resolved credential context. Its ``project_id``\n        is the only project this query can ever see.\n    body (SqlRequest): The query, optional parameter values, an optional\n        row cap that the service clamps down to the server ceiling, and an\n        optional start bound.\n\nReturns:\n    SqlResponse: Columns, rows, and whether more rows matched than were\n        returned.\n\nRaises:\n    HTTPException: 400 when the query breaks the read-only contract or asks\n        for more than the server allows, 429 when no query slot is free,\n        500 when execution fails for a reason the caller cannot act on.",
         "operationId": "run_sql",
         "parameters": [
           {
@@ -15917,7 +16208,7 @@
     },
     "/api/v1/public/trace-deletions": {
       "post": {
-        "description": "Request the deletion of one user's trace data in this project. Needs an `admin` API key.\n\nThe request covers only the user's traces stored when it is made, including any that are\nrewritten later, with their spans, detector runs and findings, signal assignments, RCAs,\nsignal hits and labels. It also deletes the agent traces of the detectors and RCAs that\nran on those traces, and of the follow-up turns in those RCAs' chat sessions. The turns\nthemselves stay, with their text blanked.\n\nNothing is deleted until the traces have had nothing written to them for 6 hours and no\ndetector or RCA work on them is pending. Usage that was already counted stays counted by\nthe hour: a period that starts and ends on the hour, after the last write to these traces,\nreads the same as before, and any other period can read lower afterwards. Two rare cases\ncan read higher: data sent for these traces after deletion starts, and a trace id that\nanother project in the workspace also stores.\n\nThe request leaves this data in place:\n\n- Raw ingest batches. By default, batches under `events/ingest/` expire after 7 days and\n  failed ones under `events/failed/` after 30. Batches that older versions stored under\n  `events/otel/` are kept.\n- Attachments.\n- `spans_old`.\n- Signal titles, criteria and anchor text taken from the user's hits.\n- Dataset test cases copied from the user's traces.\n- Chat sessions, Loop runs and memories, and their agent traces.\n- The digest's agent trace.\n- SDK label receipts.\n\nIf a request for the same user is already open, the response is that request. Traces\nsent after a request is made are not covered by it. Once it is done, make a new request\nfor them.\n\nOnly a hash of the user id is kept, and it is cleared once the request is done.\n\nThe response is `202 Accepted`. Poll `GET /api/v1/public/trace-deletions/{id}` for progress.",
+        "description": "Request the deletion of one user's trace data in this project. Needs an `admin` API key.\n\nThe request covers only the user's traces stored when it is made, including any that are\nrewritten later, with their spans, detector runs and findings, signal assignments, RCAs,\nsignal hits and labels. It also deletes the agent traces of the detectors and RCAs that\nran on those traces, and of the follow-up turns in those RCAs' chat sessions. The turns\nthemselves stay, with their text blanked.\n\nNothing is deleted until the traces have had nothing written to them for 6 hours and no\ndetector or RCA work on them is pending. Usage that was already counted stays counted by\nthe hour: a period that starts and ends on the hour, after the last write to these traces,\nreads the same as before, and any other period can read lower afterwards. Two rare cases\ncan read higher: data sent for these traces after deletion starts, and a trace id that\nanother project in the workspace also stores.\n\nThe request leaves this data in place:\n\n- Raw ingest batches. By default, batches under `events/ingest/` expire after 7 days and\n  failed ones under `events/failed/` after 30. Batches that older versions stored under\n  `events/otel/` are kept.\n- Attachments.\n- `spans_old`.\n- `usage_log`, which keeps each span's project, source, trace id and span id for about\n  62 days (it expires a whole UTC day at a time), with no user id or content, so that usage\n  already counted stays counted.\n- Signal titles, criteria and anchor text taken from the user's hits.\n- Dataset test cases copied from the user's traces.\n- Chat sessions, Loop runs and memories, and their agent traces.\n- The digest's agent trace.\n- SDK label receipts.\n\nIf a request for the same user is already open, the response is that request. Traces\nsent after a request is made are not covered by it. Once it is done, make a new request\nfor them.\n\nOnly a hash of the user id is kept, and it is cleared once the request is done.\n\nThe response is `202 Accepted`. Poll `GET /api/v1/public/trace-deletions/{id}` for progress.",
         "operationId": "request_trace_deletion",
         "requestBody": {
           "content": {
@@ -16802,16 +17093,6 @@
             },
             "description": "Validation Error"
           },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Storage error"
-          },
           "503": {
             "content": {
               "application/json": {
@@ -16820,10 +17101,10 @@
                 }
               }
             },
-            "description": "Authentication service unavailable, or the batch could not be queued",
+            "description": "Authentication service unavailable, or the batch could not be stored or queued",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before sending the batch again. Sent only when the batch could not be queued.",
+                "description": "Seconds to wait before sending the batch again. Sent only when the batch could not be stored or queued.",
                 "schema": {
                   "type": "integer"
                 }
@@ -17336,7 +17617,7 @@
     },
     "/api/v1/public/widgets": {
       "post": {
-        "description": "Create a widget on a dashboard the authenticated user can write to.\n\nRequires MEMBER role or higher in the project's workspace (the write\nservice decides). Strict create \u2014 never idempotent, ``created`` is always\n``true`` on success.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    payload (CreateWidgetRequest): The widget to create.\n    _live (None): Write-path liveness gate (blocks a revoked JWT session).\n\nReturns:\n    CreateWidgetResponse: The created widget.",
+        "description": "Create a widget on a dashboard the authenticated user can write to.\n\nRequires MEMBER role or higher in the project's workspace (the write\nservice decides). Strict create \u2014 never idempotent, ``created`` is always\n``true`` on success.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    payload (CreateWidgetRequest): The widget to create.\n\nReturns:\n    CreateWidgetResponse: The created widget.",
         "operationId": "create_widget",
         "requestBody": {
           "content": {
@@ -17541,7 +17822,7 @@
     },
     "/api/v1/public/widgets/{widget_id}": {
       "delete": {
-        "description": "Hard-delete a widget and its entry in the dashboard's layout.\n\nRequires MEMBER role or higher in the project's workspace (the write\nservice decides).\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    widget_id (str): The widget to delete.\n    project_id (str): The project the widget's dashboard belongs to.\n    reason (str): Why it is being deleted; recorded on the audit row.\n    _live (None): Write-path liveness gate (blocks a revoked JWT session).\n\nReturns:\n    DeleteWidgetResponse: The removed widget.\n\nRaises:\n    HTTPException: The write service's 400/403/404 verbatim, or a 503\n        when its response is ambiguous.",
+        "description": "Hard-delete a widget and its entry in the dashboard's layout.\n\nRequires MEMBER role or higher in the project's workspace (the write\nservice decides).\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    widget_id (str): The widget to delete.\n    project_id (str): The project the widget's dashboard belongs to.\n    reason (str): Why it is being deleted; recorded on the audit row.\n\nReturns:\n    DeleteWidgetResponse: The removed widget.\n\nRaises:\n    HTTPException: The write service's 400/403/404 verbatim, or a 503\n        when its response is ambiguous.",
         "operationId": "delete_widget",
         "parameters": [
           {
@@ -17770,7 +18051,7 @@
         }
       },
       "patch": {
-        "description": "Edit a widget's title, spec, or display config.\n\nRequires MEMBER role or higher in the project's workspace (the write\nservice decides). A sent ``spec`` replaces the whole spec and is checked\nagainst the widget's stored type by the service; ``type`` is immutable.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    widget_id (str): The widget to edit.\n    payload (UpdateWidgetRequest): The project and the fields to change.\n    _live (None): Write-path liveness gate (blocks a revoked JWT session).\n\nReturns:\n    UpdateWidgetResponse: The updated widget and the changed fields.\n\nRaises:\n    HTTPException: The write service's 400/403/404 verbatim, or a 503\n        when its response is ambiguous.",
+        "description": "Edit a widget's title, spec, or display config.\n\nRequires MEMBER role or higher in the project's workspace (the write\nservice decides). A sent ``spec`` replaces the whole spec and is checked\nagainst the widget's stored type by the service; ``type`` is immutable.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    widget_id (str): The widget to edit.\n    payload (UpdateWidgetRequest): The project and the fields to change.\n\nReturns:\n    UpdateWidgetResponse: The updated widget and the changed fields.\n\nRaises:\n    HTTPException: The write service's 400/403/404 verbatim, or a 503\n        when its response is ambiguous.",
         "operationId": "update_widget",
         "parameters": [
           {
@@ -18113,7 +18394,7 @@
         }
       },
       "post": {
-        "description": "Create a workspace administered by the authenticated user.\n\nIdempotent: re-creating a workspace the user already administers under the\nsame name returns that workspace with ``created: false``.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    payload (CreateWorkspaceRequest): The workspace to create.\n    _live (None): Write-path liveness gate (blocks a revoked JWT session).\n\nReturns:\n    CreateWorkspaceResponse: The created (or matched) workspace.",
+        "description": "Create a workspace administered by the authenticated user.\n\nIdempotent: re-creating a workspace the user already administers under the\nsame name returns that workspace with ``created: false``.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    payload (CreateWorkspaceRequest): The workspace to create.\n\nReturns:\n    CreateWorkspaceResponse: The created (or matched) workspace.",
         "operationId": "create_workspace",
         "requestBody": {
           "content": {
@@ -18230,7 +18511,7 @@
     },
     "/api/v1/public/workspaces/{workspace_id}": {
       "delete": {
-        "description": "Hard-delete a workspace and everything in it.\n\nRequires ADMIN role in the workspace (the write service decides); a\nworkspace outside the caller's memberships is a 403, as on the update.\nThe cascade removes every project, its data references, access keys,\nmemberships and invites; the typed ``name`` must equal the workspace's\ncurrent name, and the caller's only workspace cannot be deleted.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    workspace_id (str): The workspace to delete.\n    name (str): The workspace's current name, as a typed confirmation.\n    reason (str): Why it is being deleted; recorded on the audit row.\n    _live (None): Write-path liveness gate (blocks a revoked JWT session).\n\nReturns:\n    DeleteWorkspaceResponse: The removed workspace and the cascade counts.\n\nRaises:\n    HTTPException: The write service's 400/403/404/409 verbatim, or a\n        503 when its response is ambiguous.",
+        "description": "Hard-delete a workspace and everything in it.\n\nRequires ADMIN role in the workspace (the write service decides); a\nworkspace outside the caller's memberships is a 403, as on the update.\nThe cascade removes every project, its data references, access keys,\nmemberships and invites; the typed ``name`` must equal the workspace's\ncurrent name, and the caller's only workspace cannot be deleted.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    workspace_id (str): The workspace to delete.\n    name (str): The workspace's current name, as a typed confirmation.\n    reason (str): Why it is being deleted; recorded on the audit row.\n\nReturns:\n    DeleteWorkspaceResponse: The removed workspace and the cascade counts.\n\nRaises:\n    HTTPException: The write service's 400/403/404/409 verbatim, or a\n        503 when its response is ambiguous.",
         "operationId": "delete_workspace",
         "parameters": [
           {
@@ -18370,7 +18651,7 @@
         }
       },
       "patch": {
-        "description": "Rename a workspace the authenticated user administers.\n\nRequires ADMIN role in the workspace (the write service decides).\nWorkspace membership is the tenancy here, so a workspace outside the\ncaller's memberships is a 403 rather than a 404, as on the project\ncreate; a name the caller already administers a workspace under is a\n409.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    workspace_id (str): The workspace to edit.\n    payload (UpdateWorkspaceRequest): The fields to change.\n    _live (None): Write-path liveness gate (blocks a revoked JWT session).\n\nReturns:\n    UpdateWorkspaceResponse: The updated workspace and the changed fields.\n\nRaises:\n    HTTPException: The write service's 400/403/404/409 verbatim, or a\n        503 when its response is ambiguous.",
+        "description": "Rename a workspace the authenticated user administers.\n\nRequires ADMIN role in the workspace (the write service decides).\nWorkspace membership is the tenancy here, so a workspace outside the\ncaller's memberships is a 403 rather than a 404, as on the project\ncreate; a name the caller already administers a workspace under is a\n409.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    workspace_id (str): The workspace to edit.\n    payload (UpdateWorkspaceRequest): The fields to change.\n\nReturns:\n    UpdateWorkspaceResponse: The updated workspace and the changed fields.\n\nRaises:\n    HTTPException: The write service's 400/403/404/409 verbatim, or a\n        503 when its response is ambiguous.",
         "operationId": "update_workspace",
         "parameters": [
           {

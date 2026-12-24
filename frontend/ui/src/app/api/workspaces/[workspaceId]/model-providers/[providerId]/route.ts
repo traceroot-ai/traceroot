@@ -16,6 +16,8 @@ import {
   errorResponse,
   successResponse,
 } from "@/lib/auth-helpers";
+import { auditProviderEndpoint } from "../audit";
+import { baseUrlSchema } from "../base-url";
 import { isPrismaKnownError } from "@/lib/eval/prisma-errors";
 
 const AGENT_SERVICE_URL = process.env.AGENT_SERVICE_URL || "http://localhost:8100";
@@ -35,7 +37,7 @@ async function invalidateAgentProviderCache(workspaceId: string, providerName: s
 const updateSchema = z.object({
   provider: z.string().min(1).max(100).optional(), // rename label
   apiKey: z.string().trim().min(1, "API key is required").optional(),
-  baseUrl: z.string().url().nullable().optional(),
+  baseUrl: baseUrlSchema.url().nullable().optional(),
   customModels: z.array(z.string().min(1)).optional(),
   withDefaultModels: z.boolean().optional(),
   config: z.record(z.string(), z.unknown()).optional(),
@@ -98,7 +100,8 @@ async function handlePATCH(request: NextRequest, { params }: RouteParams) {
     useDefaultCredentials,
   } = result.data;
 
-  if (baseUrl && baseUrl !== existing.baseUrl) {
+  const endpointChanged = baseUrl !== undefined && baseUrl !== existing.baseUrl;
+  if (endpointChanged && baseUrl) {
     try {
       assertPublicProviderUrl(baseUrl);
     } catch (error) {
@@ -153,7 +156,7 @@ async function handlePATCH(request: NextRequest, { params }: RouteParams) {
     data.keyPreview = maskKey(apiKey);
   }
 
-  if (baseUrl !== undefined && baseUrl !== existing.baseUrl && data.keyCipher === undefined) {
+  if (endpointChanged && data.keyCipher === undefined) {
     return errorResponse("Re-enter credentials when changing the Base URL.", 400);
   }
 
@@ -186,6 +189,15 @@ async function handlePATCH(request: NextRequest, { params }: RouteParams) {
     // Invalidate agent cache so the new key takes effect immediately
     await invalidateAgentProviderCache(workspaceId, existing.provider);
 
+    if (endpointChanged) {
+      await auditProviderEndpoint({
+        actorUserId: authResult.user.id,
+        workspaceId,
+        providerId,
+        previousBaseUrl: existing.baseUrl,
+        baseUrl,
+      });
+    }
     return successResponse(updated);
   } catch (error) {
     if (isPrismaKnownError(error, "P2025")) {

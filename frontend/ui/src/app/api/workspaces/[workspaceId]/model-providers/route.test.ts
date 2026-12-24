@@ -8,11 +8,13 @@ vi.mock("@/lib/support/route-guard", () => ({
 }));
 
 const workspaceFindUniqueMock = vi.fn();
+const auditCreate = vi.fn();
 const modelProviderFindUniqueMock = vi.fn();
 const modelProviderCreateMock = vi.fn();
 
 vi.mock("@traceroot/core", () => ({
   prisma: {
+    auditLog: { create: (...args: unknown[]) => auditCreate(...args) },
     workspace: { findUnique: (...args: unknown[]) => workspaceFindUniqueMock(...args) },
     modelProvider: {
       findUnique: (...args: unknown[]) => modelProviderFindUniqueMock(...args),
@@ -65,6 +67,7 @@ function makeParams() {
 }
 
 beforeEach(() => {
+  auditCreate.mockReset();
   vi.stubEnv("PROVIDER_ALLOWED_PRIVATE_ENDPOINTS", "");
   workspaceFindUniqueMock.mockReset();
   modelProviderFindUniqueMock.mockReset();
@@ -240,5 +243,61 @@ describe("POST model-providers - local address protection", () => {
     );
     expect(res.status).toBe(201);
     expect(modelProviderCreateMock.mock.calls[0][0].data.baseUrl).toBe(baseUrl);
+  });
+
+  it("rejects a Base URL longer than 2048 characters without saving it", async () => {
+    const baseUrl = `https://h.example/${"a".repeat(2031)}`;
+    const res = await POST(
+      makeRequest({ adapter: "openai", provider: "Long", apiKey: "test-key", baseUrl }),
+      makeParams(),
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "Base URL must be at most 2048 characters" });
+    expect(modelProviderCreateMock).not.toHaveBeenCalled();
+  });
+
+  it("reports the length limit, not the URL format, without parsing an over-length value", async () => {
+    const canParse = vi.spyOn(URL, "canParse");
+    const res = await POST(
+      makeRequest({
+        adapter: "openai",
+        provider: "Long",
+        apiKey: "test-key",
+        baseUrl: "h".repeat(2049),
+      }),
+      makeParams(),
+    );
+    const urlChecks = canParse.mock.calls.length;
+    canParse.mockRestore();
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "Base URL must be at most 2048 characters" });
+    // The length check stops validation, so the URL format check never runs.
+    expect(urlChecks).toBe(0);
+    expect(modelProviderCreateMock).not.toHaveBeenCalled();
+  });
+});
+
+it("audits a new custom provider origin without recording credentials or URL parameters", async () => {
+  const res = await POST(
+    makeRequest({
+      adapter: "openai",
+      provider: "Team proxy",
+      apiKey: "test-secret",
+      baseUrl: "https://proxy.test:8443/team/private?token=hidden#ignored",
+    }),
+    makeParams(),
+  );
+  expect(res.status).toBe(201);
+  expect(auditCreate).toHaveBeenCalledTimes(1);
+  expect(auditCreate.mock.calls[0][0].data).toMatchObject({
+    actorUserId: "user-1",
+    workspaceId: "ws-1",
+    resourceId: "mp-1",
+    operation: "set_model_provider_endpoint",
+    transport: "ui",
+  });
+  expect(auditCreate.mock.calls[0][0].data.summary).toEqual({
+    previousOrigin: null,
+    origin: "https://proxy.test:8443",
   });
 });

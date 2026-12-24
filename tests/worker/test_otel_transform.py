@@ -156,6 +156,13 @@ class TestExtractAttributeValue:
         )
         assert result == {"k1": "v1"}
 
+    def test_kvlist_entry_without_value_or_key(self):
+        # MessageToDict omits an unset value and an empty key.
+        result = extract_attribute_value(
+            {"kvlistValue": {"values": [{"key": "a"}, {"value": {"stringValue": "x"}}]}}
+        )
+        assert result == {"a": None, "": "x"}
+
     def test_unknown_returns_none(self):
         assert extract_attribute_value({}) is None
 
@@ -270,6 +277,43 @@ class TestTransformOtelToClickhouse:
         assert len(traces) == 1  # Only root creates trace
         assert len(spans) == 2
         assert traces[0]["name"] == "root"
+
+    @pytest.mark.parametrize("outer_first", [False, True])
+    def test_placeholder_uses_earliest_child_start(self, outer_first):
+        # The inner call ends first. Using its start would put the outer call
+        # outside the trace reader's one-hour lookback while the root is pending.
+        trace_id = "aa" * 16
+        start = 1_705_320_000_000_000_000
+        minute = 60_000_000_000
+        outer = make_span(
+            trace_id,
+            "bb" * 8,
+            parent_span_id_hex="cc" * 8,
+            start_nanos=start,
+            end_nanos=start + 92 * minute,
+        )
+        inner = make_span(
+            trace_id,
+            "dd" * 8,
+            parent_span_id_hex="bb" * 8,
+            start_nanos=start + 90 * minute,
+            end_nanos=start + 91 * minute,
+        )
+        payload = make_otel_payload([outer, inner] if outer_first else [inner, outer])
+        traces, spans = transform_otel_to_clickhouse(payload, "proj-1")
+
+        assert len(spans) == 2
+        assert traces[0]["trace_start_time"] == nanos_to_datetime(outer["startTimeUnixNano"])
+
+    @pytest.mark.parametrize("root_first", [False, True])
+    def test_root_start_wins_even_when_child_clock_is_behind(self, root_first):
+        trace_id = "aa" * 16
+        root = make_span(trace_id, "bb" * 8, start_nanos=1_705_320_000_500_000_000)
+        child = make_span(trace_id, "cc" * 8, parent_span_id_hex="bb" * 8)
+        payload = make_otel_payload([root, child] if root_first else [child, root])
+        traces, _ = transform_otel_to_clickhouse(payload, "proj-1")
+
+        assert traces[0]["trace_start_time"] == nanos_to_datetime(root["startTimeUnixNano"])
 
     def test_root_span_input_output_propagates_to_trace(self):
         trace_hex = "aa" * 16
@@ -651,6 +695,13 @@ class TestTransformOtelToClickhouse:
                 "gen_ai.usage.input_tokens",
                 "gen_ai.usage.cache_read.input_tokens",
                 "gen_ai.usage.cache_creation.input_tokens",
+            ),
+            # OTel GenAI semantic conventions keys.
+            (
+                "otel-genai",
+                "gen_ai.usage.input_tokens",
+                "gen_ai.usage.cache_read.input_tokens",
+                "gen_ai.usage.cache_write.input_tokens",
             ),
             # pydantic-ai version variants whose cache key names differ — must
             # still be detected so cache isn't silently missed (then overcharged).
@@ -1107,6 +1158,69 @@ class TestTransformOtelToClickhouse:
         expected = 100 * prices["input"] + 300 * prices["cacheWrite"] + 600 * prices["cacheWrite1h"]
         assert spans[0]["cost"] == pytest.approx(expected)
 
+    @pytest.mark.parametrize(
+        ("scope", "input_key", "output_key"),
+        [
+            (
+                "traceroot.claude-agent-sdk",
+                "llm.token_count.prompt",
+                "llm.token_count.completion",
+            ),
+            (
+                "@traceroot-ai/claude-agent-sdk",
+                "llm.token_count.prompt",
+                "llm.token_count.completion",
+            ),
+            (
+                "traceroot-mastra",
+                "gen_ai.usage.input_tokens",
+                "gen_ai.usage.output_tokens",
+            ),
+        ],
+    )
+    def test_a_summed_total_stays_on_the_short_card(self, scope, input_key, output_key):
+        """These scopes can put the usage of several calls on one span.
+
+        A total past 100K stays on the short card. The same counts from another
+        scope are one call and use the long card.
+        """
+        from unittest.mock import patch
+
+        prices = {
+            "input": 0.0000001,
+            "output": 0.0000005,
+            "long": {
+                "threshold": 100_000,
+                "prices": {"input": 0.0000005, "output": 0.0000025},
+            },
+        }
+        short = 150_000 * prices["input"] + 2_000 * prices["output"]
+        long = (
+            150_000 * prices["long"]["prices"]["input"] + 2_000 * prices["long"]["prices"]["output"]
+        )
+
+        def cost_for(scope_name: str) -> float:
+            payload = make_otel_payload(
+                [
+                    make_span(
+                        "aa" * 16,
+                        "bb" * 8,
+                        attributes=[
+                            make_attr("gen_ai.request.model", "claude-haiku-5-5"),
+                            make_attr(input_key, 150_000),
+                            make_attr(output_key, 2_000),
+                        ],
+                    )
+                ],
+                scope_name=scope_name,
+            )
+            with patch("worker.tokens.pricing.get_model_price", return_value=prices):
+                _, spans = transform_otel_to_clickhouse(payload, "proj-1")
+            return spans[0]["cost"]
+
+        assert cost_for(scope) == pytest.approx(short)
+        assert cost_for("openinference.instrumentation.anthropic") == pytest.approx(long)
+
     def test_no_1h_portion_omits_key_and_prices_at_combined_rate(self):
         """Regression guard: a span with no 1-hour portion keeps an identical
         usage_details map (key absent, not zero) and the whole write total prices at
@@ -1237,6 +1351,26 @@ class TestGetSpanKindGenAI:
 
     def test_gen_ai_operation_name_invoke_agent_is_agent(self):
         assert get_span_kind({"gen_ai.operation.name": "invoke_agent"}, None) == "AGENT"
+
+    def test_mcp_method_name_tools_call_is_tool(self):
+        assert get_span_kind({"mcp.method.name": "tools/call"}, None) == "TOOL"
+
+    def test_mcp_method_name_non_tool_is_span(self):
+        for method in ("tools/list", "resources/read", "prompts/get", "initialize", "", None):
+            assert get_span_kind({"mcp.method.name": method}, None) == "SPAN"
+
+    def test_traceroot_type_takes_priority_over_mcp_method(self):
+        assert (
+            get_span_kind({"traceroot.span.type": "SPAN", "mcp.method.name": "tools/call"}, None)
+            == "SPAN"
+        )
+
+    def test_mcp_tools_call_wins_over_gen_ai_operation_name(self):
+        for op in ("chat", "embeddings", "invoke_agent"):
+            assert (
+                get_span_kind({"mcp.method.name": "tools/call", "gen_ai.operation.name": op}, None)
+                == "TOOL"
+            )
 
     def test_invoke_agent_wins_over_model_presence(self):
         # Semconv agent-invocation roots carry gen_ai.request.model too; the
@@ -1663,6 +1797,26 @@ class TestGenAIInputOutputFallback:
         )
         _, spans = transform_otel_to_clickhouse(payload, "proj-1")
         assert spans[0]["name"] == "get_stock_price"
+
+    def test_mcp_tools_call_classified_as_tool_with_name(self):
+        trace_hex = "aa" * 16
+        span_hex = "bb" * 8
+        payload = make_otel_payload(
+            [
+                make_span(
+                    trace_hex,
+                    span_hex,
+                    name="tools/call get_weather",
+                    attributes=[
+                        make_attr("mcp.method.name", "tools/call"),
+                        make_attr("gen_ai.tool.name", "get_weather"),
+                    ],
+                )
+            ]
+        )
+        _, spans = transform_otel_to_clickhouse(payload, "proj-1")
+        assert spans[0]["span_kind"] == "TOOL"
+        assert spans[0]["name"] == "get_weather"
 
     def test_non_tool_span_name_not_overridden(self):
         # tool.name present but span is LLM kind — name should not change
