@@ -59,6 +59,12 @@ async def get_usage_total(
     if not project_id_list:
         return UsageTotalResponse(total_events=0)
 
+    return await asyncio.to_thread(_read_usage_total, project_id_list, start, end)
+
+
+def _read_usage_total(
+    project_id_list: list[str], start: datetime, end: datetime
+) -> UsageTotalResponse:
     ch = get_clickhouse_client()
 
     # Format datetime without timezone for ClickHouse
@@ -109,6 +115,12 @@ async def get_usage_details(
             traces=0, spans=0, detector_runs=0, by_source=_empty_breakdown()
         )
 
+    return await asyncio.to_thread(_read_usage_details, project_id_list, start, end)
+
+
+def _read_usage_details(
+    project_id_list: list[str], start: datetime, end: datetime
+) -> UsageDetailsResponse:
     ch = get_clickhouse_client()
 
     # Format datetime without timezone for ClickHouse
