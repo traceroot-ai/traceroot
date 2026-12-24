@@ -27,6 +27,7 @@ describe("downloadOneTrace", () => {
       }),
     });
     vi.stubGlobal("fetch", fetchMock);
+    const controller = new AbortController();
 
     const result = await downloadOneTrace(
       "tid-1",
@@ -34,15 +35,40 @@ describe("downloadOneTrace", () => {
       "proj-1",
       "user-1",
       executor,
+      controller.signal,
     );
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    const url = fetchMock.mock.calls[0][0] as string;
+    const [requestUrl, requestInit] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const url = new URL(requestUrl);
     // The agent must opt into full fidelity so spans carry per-span I/O — the
     // internal read defaults to a lightweight skeleton otherwise (#1040).
-    expect(url).toContain("/api/v1/projects/proj-1/traces/tid-1");
-    expect(url).toContain("?fields=full");
+    expect(url.pathname).toBe("/api/v1/projects/proj-1/traces/tid-1");
+    expect([...url.searchParams]).toEqual([["fields", "full"]]);
+    expect(requestInit.method).toBe("GET");
+    expect(requestInit.headers).toMatchObject({
+      "X-Internal-Secret": expect.any(String),
+      "x-user-id": "user-1",
+    });
+    const requestSignal = requestInit.signal as AbortSignal;
+    expect(requestSignal).not.toBe(controller.signal);
+    expect(requestSignal.aborted).toBe(false);
+    controller.abort();
+    expect(requestSignal.aborted).toBe(true);
     expect(result.spanCount).toBe(1);
+  });
+
+  it("uses the shared API error details for failed trace reads", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 404,
+      text: async () => JSON.stringify({ detail: "trace not found" }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      downloadOneTrace("tid-1", "/workspace/traces", "proj-1", "user-1", executor),
+    ).rejects.toThrow("API error 404: trace not found");
   });
 
   it.each([
