@@ -430,11 +430,11 @@ jobs:
           cd frontend/worker
           pnpm exec vitest run .db.test.ts --coverage --coverage.reportsDirectory=./coverage-postgres
 
-      - name: Run invitation seat tests on Postgres
+      - name: Run UI Postgres tests
         working-directory: frontend/ui
         env:
           WORKSPACE_SEATS_TEST_DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
-        run: pnpm exec vitest run src/app/api/invites/seats.db.test.ts --coverage --coverage.reportsDirectory=./coverage-postgres
+        run: pnpm exec vitest run .db.test.ts --coverage --coverage.reportsDirectory=./coverage-postgres
 
       - name: Fix lcov source paths
         if: always()

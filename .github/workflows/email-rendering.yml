@@ -1,0 +1,63 @@
+name: Product email rendering
+
+on:
+  pull_request:
+    paths:
+      - "frontend/**"
+      - ".github/workflows/email-rendering.yml"
+  push:
+    branches: [main]
+    paths:
+      - "frontend/**"
+      - ".github/workflows/email-rendering.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir packages/core db:generate
+      - name: Test image composition, fallback and transport retries
+        run: |
+          pnpm --dir packages/core exec vitest run --maxWorkers=2 src/__tests__/email
+          pnpm --dir ui exec vitest run src/lib/lifecycle/follow-up-job.retry.test.ts
+      - name: Check the fixture registry and capture serialized messages offline
+        run: |
+          pnpm exec tsc -p scripts/email-check/tsconfig.json
+          pnpm exec tsx --tsconfig scripts/email-check/tsconfig.json scripts/email-check/capture.mts "$RUNNER_TEMP/email-check" --variants
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - run: node --test scripts/email-check/visual.test.mjs
+      - name: Check widths, contrast and image loading in Chromium
+        run: node scripts/email-check/visual.mjs "$RUNNER_TEMP/email-check"
+      - name: Check image failures and layout in WebKit
+        run: node scripts/email-check/visual.mjs --webkit "$RUNNER_TEMP/email-check"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: product-email-previews
+          path: |
+            ${{ runner.temp }}/email-check/manifest.json
+            ${{ runner.temp }}/email-check/visual*.json
+            ${{ runner.temp }}/email-check/shots/*.png
+          if-no-files-found: error
+          retention-days: 7
