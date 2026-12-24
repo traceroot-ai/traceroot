@@ -129,6 +129,8 @@ The gate holds every metric in the file to its scorer's pass mark, so write the 
   </Tab>
 </Tabs>
 
+The task is your application's router, `route_ticket` in Python and `routeTicket` in TypeScript. It takes a ticket's text and returns what the scorers read: the `queue` it chose, the `tool` it called (`None` or `null` when it called none, otherwise the tool's `name` and its `args`), and its `reply`.
+
 `tool_call` gives two true/false metrics under their own names, and `reply_quality` gives one number under its scorer's name, which its threshold judges. The greeting is a healthy control: any working router passes it.
 
 ## Record the baseline
@@ -408,6 +410,8 @@ A passing check holds for the base commit it ran against. A later change to the 
 ### Give the gate a key
 
 The example needs no secret. If your task calls a model, or you add `--upload`, pass the keys to the gate step only, as `env:` entries such as `TRACEROOT_API_KEY: ${{ secrets.TRACEROOT_API_KEY }}`, and keep the `pull_request` trigger.
+
+With `--upload`, each run also publishes the evaluation's cases to the project's dataset with the same key, as its new current version when they changed, even when the gate refuses the pull request. The gate still compares against the committed baseline, but an unreviewed pull request can change the cases everyone in that project sees. Upload pull-request runs to a project of their own.
 
 Required review doesn't protect those keys. On `pull_request` the job runs before anyone reviews the code, so anyone who can push a branch to the repository can read a key from the code they push.
 

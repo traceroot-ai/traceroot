@@ -101,7 +101,7 @@ traceroot evals run evals/capitals_eval.py --baseline <run-id>
 `--upload` also sends the run and each case's trace to traceroot, where the rest of the team can see it. The run is still saved under `.traceroot/eval/runs`, and the summary ends with the run's link and the `traceroot evals runs get` command that reads it.
 
 - It needs a project API key, from `--api-key`, `--env-file`, `TRACEROOT_API_KEY`, the config file `traceroot login --api-key` writes, or `./.env`. A browser login can't upload. The key is checked before any case runs: a key traceroot rejects exits `3`, and a host it can't reach exits `5`.
-- The cases have to be a `Dataset`, which the runner publishes first if traceroot doesn't have it. An evaluation whose cases are a plain list exits `17` before its cases run.
+- The cases have to be a `Dataset`, which the runner publishes first: to the project's dataset with the same key, as its new current version when the cases changed. An evaluation whose cases are a plain list exits `17` before its cases run.
 - An evaluation defined with `local=True` (`local: true` in TypeScript) finishes without a traceroot run id, and exits `17`.
 - When every case ran but traceroot didn't confirm completing the run, traceroot 0.5.3 and @traceroot-ai/traceroot 0.8.4 keep the run. The command says it was saved on this machine, and that traceroot didn't confirm completing the run it registered: its results may already be there, shown as running, or as completed if only the reply was lost. It exits `17`.
 
