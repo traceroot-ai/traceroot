@@ -30,6 +30,14 @@ export function forEachSpanRow(
   return skippedLines;
 }
 
+/** One line break, including the ones only some readers, such as a model, take for one. */
+export const LINE_BREAK = /\r\n|[\r\n\v\f\u0085\u2028\u2029]/;
+const LINE_BREAKS = new RegExp(`(?:${LINE_BREAK.source})+`, "g");
+
+export function oneLine(text: string): string {
+  return text.replace(LINE_BREAKS, " ");
+}
+
 /** What a span's header line shows. */
 export interface SpanLine {
   /** The span's number in start order, from 1. */
