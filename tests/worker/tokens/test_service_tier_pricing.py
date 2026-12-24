@@ -94,7 +94,8 @@ EXPECTED = {
 }
 # The same page's long-context columns (prompts over 272,000 input tokens, the only
 # threshold the page states): Standard, Fast and Flex, for every OpenAI row the page
-# lists long rates for. Every other OpenAI row has no longContext.
+# lists long rates for. Only these rows are checked against the page: a row the page
+# doesn't list, such as a GovCloud copy with its own long card, isn't.
 STANDARD = ""
 EXPECTED_LONG = {
     "gpt-6.3-astra": card(STANDARD, 16, 60, 0.80, 20) | card(FAST, 32, 120, 1.60, 40),
@@ -143,7 +144,7 @@ EXPECTED_LONG = {
     "gpt-6-astra-law": card(STANDARD, 20, 75, 2),
 }
 ENTRIES = catalog_entries()
-OPENAI_ENTRIES = [entry for entry in ENTRIES if entry["provider"] == "openai"]
+ENTRIES_BY_NAME = {entry["modelName"]: entry for entry in ENTRIES}
 
 
 def _tier_rates(prices: dict) -> dict:
@@ -218,17 +219,15 @@ class TestCatalogTierRates:
         expected_long = EXPECTED_LONG.get(entry["modelName"], {})
         assert _tier_rates(long) == pytest.approx(_tier_rates(expected_long))
 
-    @pytest.mark.parametrize("entry", OPENAI_ENTRIES, ids=[e["modelName"] for e in OPENAI_ENTRIES])
-    def test_each_openai_long_card_is_the_page(self, entry):
+    @pytest.mark.parametrize("name", sorted(EXPECTED_LONG))
+    def test_each_listed_long_card_is_the_page(self, name):
         # Standard and tier long rates together, at the page's 272,000-token threshold.
-        long = entry.get("longContext")
-        expected = EXPECTED_LONG.get(entry["modelName"])
-        if expected is None:
-            assert long is None
-            return
+        assert name in ENTRIES_BY_NAME
+        long = ENTRIES_BY_NAME[name].get("longContext")
+        assert long is not None, f"{name} has no long-context card"
         assert long["thresholdTokens"] == 272_000
         listed = {key: rate for key, rate in long["prices"].items() if rate is not None}
-        assert listed == pytest.approx(expected)
+        assert listed == pytest.approx(EXPECTED_LONG[name])
 
     @pytest.mark.parametrize("entry", ENTRIES, ids=[e["modelName"] for e in ENTRIES])
     def test_no_row_has_an_unknown_rate_key(self, entry):
