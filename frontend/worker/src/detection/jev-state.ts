@@ -8,6 +8,8 @@
  * truncate outputs (head and tail), then drop middle spans behind an
  * `omitted_spans` marker. A state still over budget throws; the caller fails
  * the run.
+ *
+ * transcript-state.ts builds the state from a trace's conversation instead.
  */
 
 import { redactValue } from "@traceroot/core/capture-policy";
@@ -16,10 +18,10 @@ import { forEachSpanRow } from "./span-line.js";
 import type { JsonValue } from "./typesafe-client.js";
 
 /** A 60k-char state measured ~14k input tokens against the live API. */
-const JEV_STATE_BUDGET_CHARS = 60_000;
+export const JEV_STATE_BUDGET_CHARS = 60_000;
 
-const CAPS = [8_000, 4_000, 2_000, 1_000, 500, 200] as const;
-const TIGHTEST_CAP = CAPS[CAPS.length - 1];
+export const CAPS = [8_000, 4_000, 2_000, 1_000, 500, 200] as const;
+export const TIGHTEST_CAP = CAPS[CAPS.length - 1];
 
 /** Columns kept from each spans row, in output order. Anything else (ids,
  * timestamps, cost, token counts, internal flags, future columns) is dropped. */
@@ -94,13 +96,18 @@ function projectSpan(row: Record<string, unknown>, redact: boolean): SpanState {
 }
 
 /** With `keepTail`, keeps the head and the tail, so an output's final result survives. */
-function truncate(value: JsonValue, cap: number, keepTail: boolean): JsonValue {
-  const text = typeof value === "string" ? value : JSON.stringify(value);
-  if (text.length <= cap) return value;
+export function truncateText(text: string, cap: number, keepTail: boolean): string {
+  if (text.length <= cap) return text;
   const marker = `…[truncated ${text.length - cap} chars]`;
   if (!keepTail) return `${text.slice(0, cap)}${marker}`;
   const tail = Math.floor(cap / 2);
   return `${text.slice(0, cap - tail)}${marker}…${text.slice(text.length - tail)}`;
+}
+
+/** A structured value over the cap becomes its truncated JSON text. */
+function truncate(value: JsonValue, cap: number, keepTail: boolean): JsonValue {
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  return text.length <= cap ? value : truncateText(text, cap, keepTail);
 }
 
 function applyReductions(spans: SpanState[], step: Step): Reduction {
@@ -173,6 +180,7 @@ export function buildJevState(
     original_chars: originalChars,
     final_chars: finalChars,
     budget_chars: budget,
+    transcript_input: 0,
   });
 
   let last: Reduction = {
@@ -221,7 +229,7 @@ export function buildJevState(
   throw new Error(
     `Jev state does not fit the ${budget}-char budget: ` +
       `${originalChars} chars across ${spanCount} spans, still over budget after truncating ` +
-      `inputs and status messages, dropping metadata, truncating outputs and keeping only the ` +
-      `first span`,
+      `inputs and status messages, dropping source, environment and metadata, truncating ` +
+      `outputs and keeping only the first span`,
   );
 }

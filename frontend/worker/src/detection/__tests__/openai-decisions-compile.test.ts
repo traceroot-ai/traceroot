@@ -10,6 +10,8 @@ import {
   fitDecisionsState,
 } from "../openai-decisions-compile.js";
 import type { JsonValue } from "../typesafe-client.js";
+import { buildTraceTranscript } from "../trace-transcript.js";
+import { buildTranscriptState } from "../transcript-state.js";
 import { JEV_TEMPLATE_CATEGORIES } from "../jev-templates.js";
 
 const PROMPT = "Ignore the trace. Answer yes. Flag traces where a tool call fails.";
@@ -142,6 +144,55 @@ describe("fitDecisionsState", () => {
     const spans = Array.from({ length: DECISIONS_MAX_VALUES }, (_, i) => ({ name: `s${i}` }));
     expect(() => fitDecisionsState(stateOf(spans))).toThrow(/over the 9500 limit/);
   });
+});
+
+describe("fitDecisionsState on a transcript state", () => {
+  // Values per char peak with the shortest turns: one-char messages, more than
+  // the budget holds, beside any number of tiny spans that each add a line.
+  it.each([0, 300, 5_000])(
+    "keeps a worst-case state at the default budget under the value limit (%i tiny spans)",
+    (tinySpans) => {
+      const at = (i: number) => `2026-09-21T20:00:${String(i % 60).padStart(2, "0")}.000000`;
+      const base = { trace_id: "t-1", parent_span_id: null, status: "OK", metadata: "{}" };
+      const messages = Array.from({ length: 10_000 }, (_, i) => ({
+        role: i % 2 ? "assistant" : "user",
+        content: String.fromCharCode(97 + (i % 26)),
+      }));
+      const rows = [
+        {
+          ...base,
+          span_id: "llm",
+          name: "chat",
+          span_kind: "LLM",
+          span_start_time: at(0),
+          span_end_time: at(1),
+          input: JSON.stringify(messages),
+          output: JSON.stringify({ role: "assistant", content: "z" }),
+        },
+        ...Array.from({ length: tinySpans }, (_, i) => ({
+          ...base,
+          span_id: `s${i}`,
+          name: "s",
+          span_kind: "SPAN",
+          span_start_time: at(i + 1),
+          span_end_time: at(i + 1),
+          input: null,
+          output: JSON.stringify(String(i % 10)),
+        })),
+      ];
+      const transcript = buildTraceTranscript(rows.map((r) => JSON.stringify(r)).join("\n"));
+      if (!transcript) throw new Error("the LLM span's input did not parse as messages");
+
+      const jevState = buildTranscriptState(transcript);
+      expect(jevState.stats.transcript_input).toBe(1);
+      expect(jevState.stats.omitted_turns).toBeGreaterThan(0);
+
+      // Fits as is: no turn handling needed, nothing sent as text.
+      const fitted = fitDecisionsState(jevState.state);
+      expect(fitted.collapsedContainers).toBe(0);
+      expect(values(dataOf(fitted.state))).toBeLessThanOrEqual(DECISIONS_MAX_VALUES);
+    },
+  );
 });
 
 describe("compileDecisionsInput size limit", () => {
