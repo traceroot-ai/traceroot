@@ -3,7 +3,7 @@
 import { useMemo, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
-import { useLayout } from "@/components/layout/app-layout";
+import { useLayout } from "@/components/layout/layout-context";
 import { DOMAIN_ICONS } from "@/components/icons/domain-icons";
 import { LoadingState } from "@/components/ui/loading-state";
 import { SearchFilterBar } from "@/components/search-filter-bar";
@@ -293,6 +293,7 @@ export default function SessionsPage() {
         onOpenChange={retention.closePricing}
         workspaceId={retention.workspaceId}
         currentPlan={(retention.billingPlan as PlanType) || PlanType.FREE}
+        hasSubscription={retention.hasSubscription}
       />
     </div>
   );

@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
+vi.mock("@/lib/auth-client", () => ({ useSession: () => ({ data: { user: { id: "member" } } }) }));
+const layout = vi.hoisted(() => ({ loopsEnabled: true }));
+vi.mock("@/components/layout/layout-context", () => ({ useLayout: () => layout }));
 const api = vi.hoisted(() => ({ getProjectNextSteps: vi.fn() }));
 vi.mock("@/lib/api", () => api);
 vi.mock("next/link", () => ({
@@ -20,7 +23,10 @@ type Done = { first_trace: boolean; detector: boolean; signal: boolean; eval_run
 const NONE: Done = { first_trace: false, detector: false, signal: false, eval_run: false };
 
 let client: QueryClient;
-function renderChecklist(done: Done | Error, { projectId = "proj_1", readOnly = false } = {}) {
+function renderChecklist(
+  done: import("@/lib/api").ProjectNextSteps | Error,
+  { projectId = "proj_1", readOnly = false } = {},
+) {
   if (done instanceof Error) api.getProjectNextSteps.mockRejectedValue(done);
   else api.getProjectNextSteps.mockResolvedValue(done);
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -38,6 +44,8 @@ const count = () => screen.getByText(/of 4 done$/).textContent;
 beforeEach(() => window.localStorage.clear());
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
+  layout.loopsEnabled = true;
   api.getProjectNextSteps.mockReset();
 });
 
@@ -80,7 +88,11 @@ describe("Next steps, as figure 14 draws it", () => {
     expect(
       signal.getByRole("link", { name: "Receive your first signal" }).getAttribute("href"),
     ).toBe("/projects/proj_1/signals");
-    expect(signal.getByText("Shows up once a detector finds a pattern")).toBeDefined();
+    expect(
+      signal.getByText(
+        "A detector or Loop can surface a pattern. A Loop can finish without finding one.",
+      ),
+    ).toBeDefined();
     expect(signal.getByRole("button", { name: 'Skip "Receive your first signal"' })).toBeDefined();
 
     const evals = within(row("eval_run"));
@@ -270,6 +282,16 @@ describe("the end of the list", () => {
 });
 
 describe("when not to show it", () => {
+  it("keeps detector-only guidance when Loops are disabled", async () => {
+    layout.loopsEnabled = false;
+    renderChecklist({ ...NONE, first_trace: true });
+    await card();
+    expect(screen.queryByText(/loop/i)).toBeNull();
+    expect(
+      within(row("signal")).getByText("Shows up once a detector finds a pattern"),
+    ).toBeDefined();
+  });
+
   it("shows nothing to a read-only demo visitor, and reads nothing", async () => {
     const { container } = renderChecklist(NONE, { readOnly: true });
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -285,4 +307,73 @@ describe("when not to show it", () => {
 
     expect(container.innerHTML).toBe("");
   });
+});
+
+describe("Loop polling", () => {
+  const base = { ...NONE, first_trace: true };
+  const running = { ...base, loop: { active: true, done: false, target: null } };
+  const unavailable = { ...base, loop: null };
+  const advance = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  it("keeps the other steps and recovers after a failed poll", async () => {
+    api.getProjectNextSteps.mockResolvedValueOnce(running).mockResolvedValueOnce(unavailable);
+    renderChecklist({ ...base, loop: { active: false, done: true, target: null } });
+    await advance(10_001);
+    expect(api.getProjectNextSteps).toHaveBeenCalledTimes(2);
+    expect(count()).toBe("1 of 4 done");
+    await advance(10_000);
+    expect(row("loop").dataset.state).toBe("done");
+    await advance(60_000);
+    expect(api.getProjectNextSteps).toHaveBeenCalledTimes(3);
+  });
+
+  it("allows two retries per outage and resets the budget after a successful read", async () => {
+    api.getProjectNextSteps.mockResolvedValueOnce(unavailable).mockResolvedValueOnce(running);
+    renderChecklist(unavailable);
+    await advance(9_999);
+    expect(api.getProjectNextSteps).toHaveBeenCalledTimes(1);
+    await advance(90_000);
+    // Failed read, recovery, then another failed read and its two retries.
+    expect(api.getProjectNextSteps).toHaveBeenCalledTimes(5);
+    expect(count()).toBe("1 of 4 done");
+  });
+
+  it("stops polling when Loop data is omitted", async () => {
+    api.getProjectNextSteps.mockResolvedValueOnce(running);
+    renderChecklist(base);
+    await advance(60_000);
+    expect(api.getProjectNextSteps).toHaveBeenCalledTimes(2);
+  });
+});
+
+it.each([
+  ["new", "/new?from=next-steps"],
+  ["list", ""],
+  [{ id: "one" }, "/one"],
+] as const)("offers %j after trace and counts only completion", async (target, path) => {
+  const base = { ...NONE, first_trace: true };
+  renderChecklist({ ...base, loop: { target, active: false, done: false } });
+  await card();
+  expect(row("first_trace").nextElementSibling).toBe(row("loop"));
+  expect(within(row("loop")).getByRole("link").getAttribute("href")).toBe(
+    "/projects/proj_1/loops" + path,
+  );
+  fireEvent.click(within(row("loop")).getByText("Skip"));
+  expect(screen.getByText("1 of 5 done")).toBeDefined();
+  fireEvent.click(within(row("loop")).getByText("Undo"));
+  expect(row("loop").dataset.state).toBe("todo");
+  api.getProjectNextSteps.mockResolvedValue({
+    ...base,
+    loop: { done: true, target: null, active: false },
+  });
+  await client.invalidateQueries({ queryKey: ["project-next-steps"] });
+  await screen.findByText("2 of 5 done");
+  expect(row("signal").dataset.state).toBe("todo");
 });

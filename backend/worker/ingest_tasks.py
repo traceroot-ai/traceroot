@@ -81,6 +81,10 @@ def _publish_live_spans(spans: list[dict], project_id: str) -> None:
 # The span kinds that are model calls. Ingest prices both: it sets the model, tokens and cost.
 _MODEL_CALL_KINDS = frozenset({SpanKind.LLM, SpanKind.DECISION})
 
+# The span kinds that run work of their own. A model call beneath one is another call, not a
+# second view of the model-call span above it.
+_NESTED_WORK_KINDS = frozenset({SpanKind.TOOL, SpanKind.AGENT})
+
 
 @dataclass(frozen=True)
 class TaskMetrics:
@@ -109,21 +113,28 @@ def _task_metrics_by_trace(rows) -> dict[str, TaskMetrics]:
     different number from the system under test's. Summing the trace naively would
     silently bill the candidate for grading itself.
 
-    Calls, tokens and LLM time come from model-call spans (LLM or DECISION) with no
-    model-call descendant, so each model call is counted once. Two instrumentors on one
-    call (LangChain's ChatOpenAI span around the OpenAI client's span) nest one LLM span in
-    another with the same tokens, and an LLM-kind step wrapper (``agent_step``) spans
-    several calls. Counting every LLM span would count both of those twice. Cost is summed
-    as before.
+    Calls, tokens and LLM time count each model call once. A model-call span (LLM or
+    DECISION) wraps a call only when that call is reached without passing a TOOL or AGENT
+    span. A span that wraps a call is not a call of its own: two instrumentors on one call
+    (LangChain's ChatOpenAI span around the OpenAI client's span) count once, and a step
+    around several calls (``agent_step``) counts as those calls. A call beneath a tool or an
+    agent is another call, made while the span above it stayed open (Google ADK runs its
+    tools and sub-agents that way), so that span is a call of its own if it reported usage
+    or a price, and isn't counted if it reported neither. The LLM time of a call left open
+    this way leaves out the moments a call beneath it was running, which are that call's.
+    Cost is summed as before.
 
-    A counted call that reported no usage takes its tokens from the nearest LLM ancestor
-    that did, provided that ancestor wraps no other counted call. Streaming often leaves
-    the client span without usage while the framework span around it has it; an ancestor
-    around several calls has a total for all of them, so it is never borrowed from.
+    A counted call that reported no usage takes its tokens from its nearest model-call
+    ancestor, provided that ancestor reported usage and wraps this call and no other.
+    Streaming often leaves the client span without usage while the framework span around it
+    has it; an ancestor around several calls has a total for all of them, so it is never
+    borrowed from. Ingest estimates the tokens of most spans that reported none from their
+    text. Such an estimate is a call's own only when there is nothing to borrow, and is
+    never lent.
 
     ``rows`` are ``(trace_id, span_id, parent_span_id, span_kind, cost, input_tokens,
-    output_tokens, total_tokens, span_start_time, span_end_time)``. A trace with no model
-    call folds to all-zero, which the writer turns back into NULL.
+    output_tokens, total_tokens, span_start_time, span_end_time, usage_details)``. A trace
+    with no model call folds to all-zero, which the writer turns back into NULL.
     """
     per_trace: dict[str, dict] = defaultdict(
         lambda: {"children": defaultdict(list), "parents": {}, "spans": {}}
@@ -139,6 +150,7 @@ def _task_metrics_by_trace(rows) -> dict[str, TaskMetrics]:
         total_tokens,
         span_start_time,
         span_end_time,
+        usage_details,
     ) in rows:
         t = per_trace[trace_id]
         t["spans"][span_id] = {
@@ -147,6 +159,9 @@ def _task_metrics_by_trace(rows) -> dict[str, TaskMetrics]:
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
             "total_tokens": total_tokens,
+            # Ingest fills this map whenever the span reported its tokens, and leaves it
+            # empty when it estimated them.
+            "reported": bool(usage_details),
             "start": span_start_time,
             "end": span_end_time,
         }
@@ -165,35 +180,45 @@ def _task_metrics_by_trace(rows) -> dict[str, TaskMetrics]:
             excluded.add(sid)
             stack.extend(t["children"].get(sid, ()))
 
-        # Every span with a counted model-call span somewhere beneath it. A model-call span
-        # in this set wraps a call that is already counted, so it is not a call of its own.
-        wraps_llm: set[str] = set()
-        for sid, sp in t["spans"].items():
-            if sid in excluded or sp["kind"] not in _MODEL_CALL_KINDS:
-                continue
-            parent = t["parents"].get(sid)
-            while parent is not None and parent not in wraps_llm:
-                wraps_llm.add(parent)
-                parent = t["parents"].get(parent)
-
-        # How many counted calls each span wraps, so a usage-less call only borrows from
-        # an ancestor whose usage is that call's alone.
+        # Each model-call span with its ancestors, nearest first.
+        spans = t["spans"]
+        ancestors = {
+            sid: _ancestors(sid, t["parents"])
+            for sid, sp in spans.items()
+            if sid not in excluded and sp["kind"] in _MODEL_CALL_KINDS
+        }
+        # The deepest spans first, so every call beneath a span is known when its turn comes.
+        # ``calls_under`` is how many calls a span wraps, so a usage-less call only borrows
+        # from an ancestor whose usage is that call's alone. ``above_a_call`` also has the
+        # spans whose calls are all beneath a tool or an agent.
+        calls: set[str] = set()
         calls_under: dict[str, int] = defaultdict(int)
-        for sid, sp in t["spans"].items():
-            if sid in excluded or sp["kind"] not in _MODEL_CALL_KINDS or sid in wraps_llm:
+        above_a_call: set[str] = set()
+        for sid in sorted(ancestors, key=lambda sid: len(ancestors[sid]), reverse=True):
+            # A span on a loop of parent links, which no tracer sends, is its own ancestor.
+            if calls_under[sid] or sid in ancestors[sid]:
                 continue
-            parent = t["parents"].get(sid)
-            seen: set[str] = set()
-            while parent is not None and parent not in seen:
-                seen.add(parent)
-                calls_under[parent] += 1
-                parent = t["parents"].get(parent)
+            if sid in above_a_call and not (_has_usage(spans[sid]) or spans[sid]["cost"]):
+                continue
+            calls.add(sid)
+            wrapped = True
+            for ancestor in ancestors[sid]:
+                above_a_call.add(ancestor)
+                calls_under[ancestor] += wrapped
+                if ancestor in spans and spans[ancestor]["kind"] in _NESTED_WORK_KINDS:
+                    wrapped = False
+
+        # The calls nearest beneath each call.
+        within: dict[str, list[dict]] = defaultdict(list)
+        for sid in calls:
+            enclosing = next((a for a in ancestors[sid] if a in calls), None)
+            if enclosing is not None:
+                within[enclosing].append(spans[sid])
 
         cost = 0.0
         prompt_tokens = completion_tokens = total_tokens = 0
-        llm_calls = 0
         llm_duration_ms = 0
-        for sid, sp in t["spans"].items():
+        for sid, sp in spans.items():
             if sid in excluded:
                 continue
             if sp["cost"] is not None:
@@ -201,49 +226,77 @@ def _task_metrics_by_trace(rows) -> dict[str, TaskMetrics]:
             # Token counts and call/latency accounting are model-call-span facts. Keying
             # them on span_kind rather than "has tokens" keeps llm_calls honest for a model
             # call whose provider reported no usage.
-            if sp["kind"] not in _MODEL_CALL_KINDS or sid in wraps_llm:
+            if sid not in calls:
                 continue
-            llm_calls += 1
-            usage = _call_usage(sid, t["spans"], t["parents"], calls_under)
+            usage = _call_usage(sid, spans, ancestors[sid], calls_under)
             prompt_tokens += int(usage["input_tokens"] or 0)
             completion_tokens += int(usage["output_tokens"] or 0)
             total_tokens += int(usage["total_tokens"] or 0)
-            # An unfinished span has no end time; it contributes no duration rather than
-            # being treated as instantaneous.
-            if sp["start"] is not None and sp["end"] is not None:
-                llm_duration_ms += max(0, round((sp["end"] - sp["start"]).total_seconds() * 1000))
+            llm_duration_ms += _own_ms(sp, within[sid])
 
         result[trace_id] = TaskMetrics(
             cost=cost,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             total_tokens=total_tokens,
-            llm_calls=llm_calls,
+            llm_calls=len(calls),
             llm_duration_ms=llm_duration_ms,
         )
     return result
 
 
+def _ancestors(sid: str, parents: dict) -> list[str]:
+    """The ancestors of ``sid``, nearest first. Parent links that loop end the walk."""
+    found: dict[str, None] = {}
+    parent = parents.get(sid)
+    while parent is not None and parent not in found:
+        found[parent] = None
+        parent = parents.get(parent)
+    return list(found)
+
+
+def _own_ms(call: dict, within: list[dict]) -> int:
+    """The call's duration, less what the calls ``within`` it cover of it, each moment once.
+    Sub-agents can run at the same time, and can outlive the call that started them.
+
+    An unfinished span has no end time; it contributes no duration rather than being treated
+    as instantaneous, and covers nothing."""
+    if call["start"] is None or call["end"] is None:
+        return 0
+    own = call["end"] - call["start"]
+    covered_to = call["start"]
+    finished = [c for c in within if c["start"] is not None and c["end"] is not None]
+    for inner in sorted(finished, key=lambda c: c["start"]):
+        start, end = max(inner["start"], covered_to), min(inner["end"], call["end"])
+        if end > start:
+            own -= end - start
+            covered_to = end
+    return max(0, round(own.total_seconds() * 1000))
+
+
 def _has_usage(span: dict) -> bool:
+    """Whether the span has tokens, reported or estimated."""
     return any(span[k] for k in ("input_tokens", "output_tokens", "total_tokens"))
 
 
-def _call_usage(sid: str, spans: dict, parents: dict, calls_under: dict) -> dict:
+def _reported_usage(span: dict) -> bool:
+    return span["reported"] and _has_usage(span)
+
+
+def _call_usage(sid: str, spans: dict, ancestors: list[str], calls_under: dict) -> dict:
     """The span whose token counts stand for counted call ``sid``: the call itself if it
-    reported usage, else its nearest model-call ancestor when that ancestor wraps only
-    this call."""
+    reported usage, else its nearest model-call ancestor when that ancestor reported usage
+    and wraps this call and no other, else the call itself with what ingest estimated."""
     span = spans[sid]
-    if _has_usage(span):
+    if _reported_usage(span):
         return span
-    parent = parents.get(sid)
-    seen: set[str] = set()
-    while parent is not None and parent not in seen and calls_under[parent] == 1:
-        seen.add(parent)
-        ancestor = spans.get(parent)
-        if ancestor is not None and ancestor["kind"] in _MODEL_CALL_KINDS:
+    for ancestor in ancestors:
+        kind = spans[ancestor]["kind"] if ancestor in spans else None
+        if calls_under[ancestor] != 1 or kind in _NESTED_WORK_KINDS:
+            break
+        if kind in _MODEL_CALL_KINDS:
             # The nearest model-call ancestor decides; nothing above it is this call's alone.
-            return ancestor
-        parent = parents.get(parent)
+            return spans[ancestor] if _reported_usage(spans[ancestor]) else span
     return span
 
 
@@ -401,7 +454,7 @@ def _update_eval_result_costs(project_id: str, trace_ids: set[str], ch_client) -
                 rows = ch_client.query(
                     "SELECT trace_id, span_id, parent_span_id, span_kind, cost,"
                     " input_tokens, output_tokens, total_tokens,"
-                    " span_start_time, span_end_time FROM spans FINAL"
+                    " span_start_time, span_end_time, usage_details FROM spans FINAL"
                     " WHERE project_id = {pid:String} AND trace_id IN {ids:Array(String)}",
                     parameters={"pid": project_id, "ids": eval_trace_ids},
                 ).result_rows

@@ -1,11 +1,15 @@
 """Unit tests for Celery task logic with mocked S3 + ClickHouse."""
 
+import copy
+import json
 from datetime import UTC, datetime
 from unittest.mock import MagicMock
 
 import pytest
 
-from tests.fixtures.otel_payloads import make_otel_payload, make_span
+from shared.config import AttachmentSettings, settings
+from tests.fixtures.otel_payloads import make_attr, make_otel_payload, make_span
+from worker.attachment_extraction import TRUNCATION_MARKER
 from worker.ingest_tasks import _task_metrics_by_trace, process_s3_traces
 
 TRACE_HEX = "aa" * 16
@@ -201,6 +205,151 @@ class TestProcessS3TracesReportsTraceActivity:
         mock_trace_activity.assert_not_called()
 
 
+class TestProcessS3TracesRedaction:
+    """Every write path of a customer batch carries the transform's credential
+    redaction: the ClickHouse rows, the live Redis publish, and the attachment
+    step that cuts oversized rows."""
+
+    # Built at runtime so no literal here is a credential to a secret scanner.
+    API_KEY = "sk-" + "ant-" + "x" * 40
+    DB_PASSWORD = "hunter2" + "pass"
+    DB_URL = "postgres://u:" + DB_PASSWORD + "@db/app"
+    BEARER_TOKEN = "abcDEF123" * 4
+    RAW = (API_KEY, DB_PASSWORD, BEARER_TOKEN, "x" * 40)
+    SPAN_LIMIT = 256
+    ROOT_HEX = "11" * 8
+    CHILD_HEX = "22" * 8
+
+    @pytest.fixture()
+    def redis_client(self, monkeypatch):
+        """The client `_publish_live_spans` connects, so the real JSON it sends is visible."""
+        client = MagicMock()
+        monkeypatch.setattr("redis.from_url", lambda *args, **kwargs: client)
+        return client
+
+    @pytest.fixture()
+    def extraction_input(self, monkeypatch):
+        """Copies of the rows attachment extraction is handed, taken before it runs."""
+        import worker.attachment_extraction as extraction
+
+        monkeypatch.setattr(
+            settings,
+            "attachments",
+            AttachmentSettings(enabled=True, project_ids="", max_span_bytes=self.SPAN_LIMIT),
+        )
+        seen: dict[str, list[dict]] = {}
+        real = extraction.extract_attachments
+
+        def spy(s3_service, project_id, traces, spans, *args, **kwargs):
+            seen["traces"], seen["spans"] = copy.deepcopy(traces), copy.deepcopy(spans)
+            return real(s3_service, project_id, traces, spans, *args, **kwargs)
+
+        monkeypatch.setattr(extraction, "extract_attachments", spy)
+        return seen
+
+    def _payload(self) -> dict:
+        child = make_span(
+            TRACE_HEX,
+            self.CHILD_HEX,
+            name="llm-call",
+            parent_span_id_hex=self.ROOT_HEX,
+            attributes=[
+                make_attr("http.request.header.authorization", f"Bearer {self.BEARER_TOKEN}")
+            ],
+            status_code=2,
+        )
+        child["status"]["message"] = f"401 for key {self.API_KEY}"
+        return make_otel_payload(
+            [
+                make_span(
+                    TRACE_HEX,
+                    self.ROOT_HEX,
+                    name="agent",
+                    attributes=[
+                        make_attr(
+                            "traceroot.span.input", json.dumps({"prompt": f"use {self.API_KEY}"})
+                        ),
+                        # Over SPAN_LIMIT, so the attachment step cuts it.
+                        make_attr(
+                            "traceroot.span.output", f"connected to {self.DB_URL} " + "o" * 600
+                        ),
+                        make_attr("traceroot.trace.metadata", json.dumps({"dsn": self.DB_URL})),
+                    ],
+                ),
+                child,
+            ]
+        )
+
+    def _assert_no_raw_credential(self, text: str) -> None:
+        for raw in self.RAW:
+            assert raw not in text
+
+    def _run(self, mock_s3) -> dict:
+        mock_s3.download_json.return_value = self._payload()
+        return process_s3_traces(s3_key="test/key.json", project_id="proj-1")
+
+    def test_inserted_span_and_trace_rows_are_redacted(
+        self, mock_s3, mock_ch, redis_client, extraction_input
+    ):
+        result = self._run(mock_s3)
+        assert (result["traces"], result["spans"]) == (1, 2)
+
+        spans = mock_ch.insert_spans_batch.call_args.args[0]
+        (trace,) = mock_ch.insert_traces_batch.call_args.args[0]
+        self._assert_no_raw_credential(json.dumps([*spans, trace], default=str))
+
+        root, child = sorted(spans, key=lambda s: s["span_id"])
+        assert json.loads(root["input"]) == {"prompt": "use sk-ant-[REDACTED]"}
+        assert root["output"].startswith("connected to postgres://u:[REDACTED]@db/app ")
+        assert json.loads(child["metadata"]) == {
+            "http.request.header.authorization": "Bearer [REDACTED]"
+        }
+        assert child["status_message"] == "401 for key sk-ant-[REDACTED]"
+        assert json.loads(trace["input"]) == {"prompt": "use sk-ant-[REDACTED]"}
+        assert json.loads(trace["metadata"]) == {"dsn": "postgres://u:[REDACTED]@db/app"}
+        # Ids, names and times are not text the redaction touches.
+        assert [(s["trace_id"], s["span_id"], s["parent_span_id"], s["name"]) for s in spans] == [
+            (TRACE_HEX, self.ROOT_HEX, None, "agent"),
+            (TRACE_HEX, self.CHILD_HEX, self.ROOT_HEX, "llm-call"),
+        ]
+        assert root["span_start_time"] == datetime(2024, 1, 15, 12, 0)
+        assert (trace["trace_id"], trace["name"]) == (TRACE_HEX, "agent")
+
+    def test_live_redis_publish_is_redacted(self, mock_s3, mock_ch, redis_client, extraction_input):
+        self._run(mock_s3)
+
+        sent = [c.args for c in redis_client.publish.call_args_list]
+        assert sent, "the batch was not published to the live view"
+        assert {channel for channel, _ in sent} == {f"trace:live:proj-1:{TRACE_HEX}"}
+        for _, payload in sent:
+            self._assert_no_raw_credential(payload)
+
+        (spans_message,) = [json.loads(p) for _, p in sent if json.loads(p)["type"] == "spans"]
+        published = {s["span_id"]: s for s in spans_message["spans"]}
+        assert json.loads(published[self.ROOT_HEX]["input"]) == {"prompt": "use sk-ant-[REDACTED]"}
+        assert json.loads(published[self.CHILD_HEX]["metadata"]) == {
+            "http.request.header.authorization": "Bearer [REDACTED]"
+        }
+        assert published[self.CHILD_HEX]["status_message"] == "401 for key sk-ant-[REDACTED]"
+
+    def test_attachment_extraction_sees_only_redacted_text(
+        self, mock_s3, mock_ch, redis_client, extraction_input
+    ):
+        self._run(mock_s3)
+
+        assert extraction_input, "attachment extraction did not run"
+        self._assert_no_raw_credential(
+            json.dumps([*extraction_input["traces"], *extraction_input["spans"]], default=str)
+        )
+        seen_root = next(s for s in extraction_input["spans"] if s["span_id"] == self.ROOT_HEX)
+        assert seen_root["output"].startswith("connected to postgres://u:[REDACTED]@db/app ")
+        # The size cut then ran on that redacted text.
+        stored = mock_ch.insert_spans_batch.call_args.args[0]
+        stored_root = next(s for s in stored if s["span_id"] == self.ROOT_HEX)
+        assert stored_root["output"].endswith(TRUNCATION_MARKER.format(limit=self.SPAN_LIMIT))
+        assert stored_root["output"].startswith("connected to postgres://u:[REDACTED]@db/app ")
+
+
 class TestTaskCostByTrace:
     """`_task_metrics_by_trace` scopes derived eval cost to the CANDIDATE TASK, excluding
     the scorer subtree (an llm_judge or a code scorer that calls an LLM shares the trace).
@@ -211,8 +360,8 @@ class TestTaskCostByTrace:
         from worker.ingest_tasks import _task_metrics_by_trace
 
         rows = [
-            ("t1", "root", "", "EVALUATION", None, None, None, None, None, None),
-            ("t1", "task", "root", "TASK", None, None, None, None, None, None),
+            ("t1", "root", "", "EVALUATION", None, None, None, None, None, None, {}),
+            ("t1", "task", "root", "TASK", None, None, None, None, None, None, {}),
             (
                 "t1",
                 "task_llm",
@@ -224,8 +373,9 @@ class TestTaskCostByTrace:
                 None,
                 None,
                 None,
+                {},
             ),  # candidate cost
-            ("t1", "scorer", "root", "SCORER", None, None, None, None, None, None),
+            ("t1", "scorer", "root", "SCORER", None, None, None, None, None, None, {}),
             (
                 "t1",
                 "judge_llm",
@@ -237,6 +387,7 @@ class TestTaskCostByTrace:
                 None,
                 None,
                 None,
+                {},
             ),  # judge cost — excluded
         ]
         assert _task_metrics_by_trace(rows)["t1"].cost == pytest.approx(0.010)
@@ -245,11 +396,11 @@ class TestTaskCostByTrace:
 
         # Scorer -> wrapper span -> LLM: the whole subtree is excluded, not just direct children.
         rows = [
-            ("t1", "task", "root", "TASK", None, None, None, None, None, None),
-            ("t1", "task_llm", "task", "LLM", 0.02, None, None, None, None, None),
-            ("t1", "scorer", "root", "SCORER", None, None, None, None, None, None),
-            ("t1", "wrap", "scorer", "SPAN", None, None, None, None, None, None),
-            ("t1", "judge_llm", "wrap", "LLM", 0.05, None, None, None, None, None),
+            ("t1", "task", "root", "TASK", None, None, None, None, None, None, {}),
+            ("t1", "task_llm", "task", "LLM", 0.02, None, None, None, None, None, {}),
+            ("t1", "scorer", "root", "SCORER", None, None, None, None, None, None, {}),
+            ("t1", "wrap", "scorer", "SPAN", None, None, None, None, None, None, {}),
+            ("t1", "judge_llm", "wrap", "LLM", 0.05, None, None, None, None, None, {}),
         ]
         assert _task_metrics_by_trace(rows)["t1"].cost == pytest.approx(0.02)
 
@@ -257,30 +408,30 @@ class TestTaskCostByTrace:
 
         # A trivial code scorer (no LLM) — nothing to exclude; two task LLM calls sum.
         rows = [
-            ("t1", "task", "root", "TASK", None, None, None, None, None, None),
-            ("t1", "llm_a", "task", "LLM", 0.003, None, None, None, None, None),
-            ("t1", "llm_b", "task", "LLM", 0.004, None, None, None, None, None),
-            ("t1", "scorer", "root", "SCORER", None, None, None, None, None, None),
+            ("t1", "task", "root", "TASK", None, None, None, None, None, None, {}),
+            ("t1", "llm_a", "task", "LLM", 0.003, None, None, None, None, None, {}),
+            ("t1", "llm_b", "task", "LLM", 0.004, None, None, None, None, None, {}),
+            ("t1", "scorer", "root", "SCORER", None, None, None, None, None, None, {}),
         ]
         assert _task_metrics_by_trace(rows)["t1"].cost == pytest.approx(0.007)
 
     def test_costless_trace_is_zero(self):
 
         rows = [
-            ("t1", "root", "", "EVALUATION", None, None, None, None, None, None),
-            ("t1", "task", "root", "TASK", None, None, None, None, None, None),
+            ("t1", "root", "", "EVALUATION", None, None, None, None, None, None, {}),
+            ("t1", "task", "root", "TASK", None, None, None, None, None, None, {}),
         ]
         assert _task_metrics_by_trace(rows)["t1"].cost == 0.0
 
     def test_multiple_traces_kept_separate(self):
 
         rows = [
-            ("t1", "task1", "root1", "TASK", None, None, None, None, None, None),
-            ("t1", "llm1", "task1", "LLM", 0.01, None, None, None, None, None),
-            ("t2", "task2", "root2", "TASK", None, None, None, None, None, None),
-            ("t2", "llm2", "task2", "LLM", 0.02, None, None, None, None, None),
-            ("t2", "scorer2", "root2", "SCORER", None, None, None, None, None, None),
-            ("t2", "judge2", "scorer2", "LLM", 0.99, None, None, None, None, None),
+            ("t1", "task1", "root1", "TASK", None, None, None, None, None, None, {}),
+            ("t1", "llm1", "task1", "LLM", 0.01, None, None, None, None, None, {}),
+            ("t2", "task2", "root2", "TASK", None, None, None, None, None, None, {}),
+            ("t2", "llm2", "task2", "LLM", 0.02, None, None, None, None, None, {}),
+            ("t2", "scorer2", "root2", "SCORER", None, None, None, None, None, None, {}),
+            ("t2", "judge2", "scorer2", "LLM", 0.99, None, None, None, None, None, {}),
         ]
         assert _task_metrics_by_trace(rows)["t1"].cost == pytest.approx(0.01)
         assert _task_metrics_by_trace(rows)["t2"].cost == pytest.approx(0.02)
@@ -384,9 +535,21 @@ class TestUpdateEvalResultCosts:
         mock_ch = MagicMock()
         mock_ch.query.return_value = MagicMock(
             result_rows=[
-                ("t-costed", "task", "root", "TASK", None, None, None, None, None, None),
-                ("t-costed", "llm", "task", "LLM", 0.02, 11, 7, 18, None, None),
-                ("t-zero", "task", "root", "TASK", None, None, None, None, None, None),
+                ("t-costed", "task", "root", "TASK", None, None, None, None, None, None, {}),
+                (
+                    "t-costed",
+                    "llm",
+                    "task",
+                    "LLM",
+                    0.02,
+                    11,
+                    7,
+                    18,
+                    None,
+                    None,
+                    {"cache_read_tokens": 0},
+                ),
+                ("t-zero", "task", "root", "TASK", None, None, None, None, None, None, {}),
             ]
         )
 

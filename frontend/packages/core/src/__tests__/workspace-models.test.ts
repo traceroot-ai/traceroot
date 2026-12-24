@@ -7,6 +7,7 @@ vi.mock("../lib/prisma", () => ({
 import { prisma } from "../lib/prisma.ts";
 import { DETECTOR_SYSTEM_DEFAULT_MODEL_ID, SYSTEM_MODELS } from "../llm-providers.ts";
 import {
+  LOOP_MODEL_FIELDS,
   detectorModelProblem,
   listWorkspaceModels,
   type ModelProviderReader,
@@ -155,6 +156,24 @@ describe("detectorModelProblem", () => {
         'BYOK providers (detection_source "byok", detection_provider set to the name): "My OpenAI": "gpt-5.4". ' +
         `Leave detection_model unset for the default (${DETECTOR_SYSTEM_DEFAULT_MODEL_ID}).`,
     );
+  });
+
+  it("names the caller's own fields, as a Loop's are not a detector's", () => {
+    expect(detectorModelProblem({ detectionModel: "claude-9" }, models, LOOP_MODEL_FIELDS)).toBe(
+      'model "claude-9" is not a system model this workspace can use. ' +
+        'System models: "claude-haiku-4-5", "gpt-5.5". ' +
+        'BYOK providers (source "byok", provider set to the name): "My OpenAI": "gpt-5.4". ' +
+        "Leave model unset for the project's Agent model.",
+    );
+    const byok = { detectionSource: "byok", detectionProvider: "My OpenAI" } as const;
+    for (const choice of [
+      { detectionSource: "byok" } as const,
+      { detectionSource: "byok", detectionProvider: "gone" } as const,
+      byok,
+      { ...byok, detectionModel: "gone" },
+    ]) {
+      expect(detectorModelProblem(choice, models, LOOP_MODEL_FIELDS)).not.toMatch(/detection_/);
+    }
   });
 
   it("says when no system models or BYOK providers exist", () => {
