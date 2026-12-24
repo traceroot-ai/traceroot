@@ -1324,6 +1324,20 @@ class TestWriteIsUnconditional:
         # cost, prompt, completion, total, calls, duration, then project_id + trace_id.
         assert params[:6] == (pytest.approx(0.10), 18, 29, 47, 1, 1060)
 
+    def test_a_zero_token_count_is_stored_as_null_while_the_call_still_counts(self):
+        """12 input tokens and 0 output tokens: the 0 goes through the same NULLIF, so the
+        case drops out of the completion-token mean while its call and its prompt tokens
+        still count, as the run read's description says."""
+        updates = self._run(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("task-llm", "root", "LLM", 0.01, tokens=(12, 0, 12), ms=300),
+            ]
+        )
+        sql, params = updates[0][0]
+        assert "completion_tokens = NULLIF(%s, 0)" in sql
+        assert params[:5] == (pytest.approx(0.01), 12, 0, 12, 1)
+
     def test_a_recomputed_zero_clears_every_metric_not_just_cost(self):
         """The two-way correction has to apply to tokens too: the batch that finally
         brings the SCORER must be able to walk an inflated token count back down."""
