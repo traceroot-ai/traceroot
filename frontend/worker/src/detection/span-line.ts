@@ -43,19 +43,28 @@ export interface SpanLine {
   cost?: number;
   /** Number of the parent span. */
   parent?: number;
+  status_message?: string;
+  git_source_file?: string;
+  git_source_line?: string;
+  git_source_function?: string;
+  environment?: string;
+  /** One `key: value` entry each. */
+  metadata?: string[];
 }
 
 export function present(value: unknown): value is string | number {
   return (typeof value === "string" && value !== "") || typeof value === "number";
 }
 
+/** A row's timestamp in epoch ms; a time without a zone is UTC. NaN when absent or unparsable. */
+export function timeMs(value: unknown): number {
+  if (typeof value !== "string" || !value) return NaN;
+  const iso = value.replace(" ", "T");
+  return Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : `${iso}Z`);
+}
+
 function durationText(row: Record<string, unknown>): string | undefined {
-  const parse = (v: unknown) => {
-    if (typeof v !== "string" || !v) return NaN;
-    const iso = v.replace(" ", "T");
-    return Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : `${iso}Z`);
-  };
-  const ms = parse(row.span_end_time) - parse(row.span_start_time);
+  const ms = timeMs(row.span_end_time) - timeMs(row.span_start_time);
   if (!Number.isFinite(ms) || ms < 0) return undefined;
   return ms < 1_000 ? `${Math.round(ms)}ms` : `${(ms / 1_000).toFixed(ms < 10_000 ? 2 : 1)}s`;
 }
@@ -90,5 +99,17 @@ export function formatSpanHeader(line: SpanLine): string {
   if (line.tokens !== undefined) parts.push(`${line.tokens} tokens`);
   if (line.cost !== undefined) parts.push(`$${line.cost}`);
   if (line.parent !== undefined) parts.push(`parent [${line.parent}]`);
+  return parts.join(" · ");
+}
+
+/** The header, then the status message, source and environment, all on one line. */
+export function formatSpanLine(line: SpanLine): string {
+  const parts = [formatSpanHeader(line)];
+  if (line.status_message !== undefined)
+    parts.push(`status message: ${line.status_message.replace(/\s+/g, " ").trim()}`);
+  const source = [line.git_source_file, line.git_source_line].filter(Boolean).join(":");
+  const fn = line.git_source_function;
+  if (source || fn) parts.push(`source: ${[source, fn && `(${fn})`].filter(Boolean).join(" ")}`);
+  if (line.environment !== undefined) parts.push(`environment: ${line.environment}`);
   return parts.join(" · ");
 }

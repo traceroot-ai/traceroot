@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { forEachSpanRow, formatSpanHeader, spanLine } from "../span-line.js";
+import { forEachSpanRow, formatSpanHeader, formatSpanLine, spanLine } from "../span-line.js";
 
 describe("forEachSpanRow", () => {
   it("visits rows in order and counts the lines that hold no object", () => {
@@ -39,5 +39,29 @@ describe("formatSpanHeader", () => {
   it("leaves out absent, zero and unknown parts", () => {
     const row = { total_tokens: 0, cost: null, parent_span_id: "elsewhere" };
     expect(formatSpanHeader(spanLine(row, 1, new Map()))).toBe("[1] (unnamed) · SPAN · OK");
+  });
+});
+
+describe("formatSpanLine", () => {
+  const line = spanLine({ name: "chat", span_kind: "LLM", status: "ERROR" }, 1, new Map());
+
+  it("puts the status message, source and environment after the header, on one line", () => {
+    expect(
+      formatSpanLine({
+        ...line,
+        status_message: "bad\n  request",
+        git_source_file: "agent.py",
+        git_source_line: "42",
+        git_source_function: "run",
+        environment: "production",
+      }),
+    ).toBe(
+      "[1] chat · LLM · ERROR · status message: bad request · source: agent.py:42 (run)" +
+        " · environment: production",
+    );
+  });
+
+  it("is the header alone when a span has none of them", () => {
+    expect(formatSpanLine(line)).toBe(formatSpanHeader(line));
   });
 });
