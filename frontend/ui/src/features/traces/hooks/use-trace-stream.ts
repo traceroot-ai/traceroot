@@ -45,6 +45,10 @@ export function useTraceStream(
   const queryClient = useQueryClient();
   const [isStreaming, setIsStreaming] = useState(false);
   const eventSourceRef = useRef<EventSource | null>(null);
+  // A span event that arrives before the first fetch resolves has no cache entry
+  // to merge into, so it is dropped. Remember that, so trace_complete can
+  // reconcile with ClickHouse exactly once instead of on every completed trace.
+  const droppedSpansRef = useRef(false);
 
   useEffect(() => {
     if (!enabled || !projectId || !traceId) {
@@ -55,6 +59,7 @@ export function useTraceStream(
     // by source the way the trace-detail fetch does — so `source` goes into the
     // cache key below but not into this URL. If live.py ever scopes its reads,
     // forward `?source=` here too or internal traces will stop streaming.
+    droppedSpansRef.current = false;
     const url = `/api/projects/${projectId}/traces/${traceId}/live`;
     const es = new EventSource(url);
     eventSourceRef.current = es;
@@ -69,7 +74,10 @@ export function useTraceStream(
         setIsStreaming(true);
 
         queryClient.setQueryData<TraceDetail>(traceQueryKey(projectId, traceId, source), (prev) => {
-          if (!prev) return prev;
+          if (!prev) {
+            droppedSpansRef.current = true;
+            return prev;
+          }
           const merged = mergeSpans(prev.spans, newSpans);
           return {
             ...prev,
@@ -86,8 +94,13 @@ export function useTraceStream(
       es.close();
       eventSourceRef.current = null;
 
-      // Refetch to get the final consistent state from ClickHouse
-      queryClient.invalidateQueries({ queryKey: traceQueryKey(projectId, traceId, source) });
+      // The stream already merged the final spans, and a completed trace is
+      // immutable, so a refetch here downloaded the whole trace a second time.
+      // The exception is a batch that arrived before the first fetch resolved:
+      // it was dropped, so reconcile once with ClickHouse.
+      if (droppedSpansRef.current) {
+        queryClient.invalidateQueries({ queryKey: traceQueryKey(projectId, traceId, source) });
+      }
     });
 
     es.onerror = () => {

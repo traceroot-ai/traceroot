@@ -29,7 +29,7 @@ import { SpanInfoPanel } from "./SpanInfoPanel";
 import { useLayout } from "@/components/layout/layout-context";
 import { AiAssistantPanel } from "@/features/ai-assistant/components/ai-assistant-panel";
 import { useTraceStream } from "../hooks/use-trace-stream";
-import { traceQueryKey } from "../hooks";
+import { TRACE_DETAIL_QUERY_OPTIONS, traceQueryKey } from "../hooks";
 import { SpanTimelineView } from "./SpanTimelineView";
 import { TREE_LAYOUT } from "../utils";
 import { useTraceFindings, useRca } from "@/features/detectors/hooks/use-findings";
@@ -301,6 +301,9 @@ export function TraceViewerPanel({
     queryKey: traceQueryKey(projectId, traceId, source),
     queryFn: () => getTrace(projectId, traceId, "", undefined, source),
     enabled: !traceOverride,
+    // A completed trace is immutable and the live stream merges the rest, so a
+    // refetch on window focus would only re-download the whole trace.
+    ...TRACE_DETAIL_QUERY_OPTIONS,
   });
   const trace = traceOverride ?? fetchedTrace;
 
