@@ -25,7 +25,6 @@ quietly skips in the one environment that configured it proves nothing.
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import secrets
 from collections.abc import Callable, Iterator
@@ -150,46 +149,6 @@ def _connect(username: str, password: str, database: str | None = None) -> Clien
         database=database or "",
         autogenerate_session_id=False,
     )
-
-
-def explain_reads(
-    client: Client,
-    sql: str,
-    parameters: dict | None = None,
-    settings: dict | None = None,
-    *,
-    query_id: str | None = None,
-) -> list[tuple[str, set[str]]]:
-    """Each table or projection read in a query's plan, with the primary-key columns its
-    index lookup uses.
-
-    Reads the JSON plan. The text plan is meant for people, and ClickHouse 26.7 redrew it.
-    Settings the server does not know are left out, so the suite runs on older servers too.
-    """
-    if settings:
-        known = client.query(
-            "SELECT name FROM system.settings WHERE name IN {names:Array(String)}",
-            parameters={"names": list(settings)},
-        ).result_rows
-        settings = {name: settings[name] for (name,) in known}
-    if query_id is not None:
-        # The driver accepts the request's query ID here, outside system.settings.
-        settings = {**(settings or {}), "query_id": query_id}
-    rows = client.query(
-        f"EXPLAIN json = 1, indexes = 1 {sql}", parameters=parameters, settings=settings or None
-    ).result_rows
-    reads: list[tuple[str, set[str]]] = []
-
-    def walk(node: dict) -> None:
-        if node["Node Type"] == "ReadFromMergeTree":
-            primary = (i for i in node.get("Indexes", []) if i["Type"] == "PrimaryKey")
-            reads.append((node["Description"], {k for i in primary for k in i.get("Keys", [])}))
-        for child in node.get("Plans", []):
-            walk(child)
-
-    for query in json.loads("\n".join(line for (line,) in rows)):
-        walk(query["Plan"])
-    return reads
 
 
 @dataclass(frozen=True)
