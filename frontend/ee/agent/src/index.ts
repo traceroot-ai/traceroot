@@ -358,7 +358,10 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
   } catch (error) {
     // The run never started, so nothing else will release the claim.
     releaseRun(sessionId);
-    throw error;
+    // Say why, as an error during the run does: a disabled provider, say,
+    // rather than a bare server error the chat can't explain.
+    console.error(`[Agent] Message for session ${sessionId} could not start:`, error);
+    return c.json({ error: publicErrorMessage(error) }, 500);
   }
 
   // The trace kind is the attribution's turn kind under another name — one
