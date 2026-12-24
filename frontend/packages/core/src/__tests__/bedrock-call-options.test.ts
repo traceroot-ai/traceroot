@@ -8,7 +8,12 @@ import { join } from "node:path";
 // Keep the resolver module off the database: only the pure helper is under test.
 vi.mock("../lib/prisma", () => ({ prisma: {} }));
 
-import { bedrockCallOptions, resolvePiModel, type ProviderModelConfig } from "../model-resolver.ts";
+import {
+  bedrockCallOptions,
+  ProviderConfigError,
+  resolvePiModel,
+  type ProviderModelConfig,
+} from "../model-resolver.ts";
 import { BEDROCK_USE_DEFAULT_CREDENTIALS } from "../llm-providers.ts";
 
 const STORED_KEYS = JSON.stringify({
@@ -56,9 +61,23 @@ describe("bedrockCallOptions", () => {
 
   it("sets no region when the row has none", () => {
     expect(bedrockCallOptions(bedrockRow(STORED_KEYS))?.env).not.toHaveProperty("AWS_REGION");
-    expect(bedrockCallOptions(bedrockRow(STORED_KEYS, { awsRegion: "" }))?.env).not.toHaveProperty(
-      "AWS_REGION",
-    );
+    expect(
+      bedrockCallOptions(bedrockRow(STORED_KEYS, { modelProtocols: {} }))?.env,
+    ).not.toHaveProperty("AWS_REGION");
+  });
+
+  it.each([
+    ["empty", ""],
+    ["blank", "   "],
+    ["a number", 123],
+    ["null", null],
+    ["an object", { region: "eu-west-3" }],
+  ])("refuses a saved region that is %s instead of using the service's", (_label, awsRegion) => {
+    for (const key of [STORED_KEYS, BEDROCK_USE_DEFAULT_CREDENTIALS]) {
+      expect(() => bedrockCallOptions(bedrockRow(key, { awsRegion }))).toThrow(
+        "AWS Bedrock provider has an invalid region; set it again in workspace settings",
+      );
+    }
   });
 
   it("leaves every other adapter and a missing row alone", () => {
@@ -89,6 +108,38 @@ describe("bedrockCallOptions", () => {
       });
     },
   );
+
+  it("refuses stored keys while the service defines an empty AWS_BEARER_TOKEN_BEDROCK", () => {
+    // The AWS SDK picks bearer auth whenever the variable is defined, even empty.
+    vi.stubEnv("AWS_BEARER_TOKEN_BEDROCK", "");
+    expect(() => bedrockCallOptions(bedrockRow(STORED_KEYS))).toThrow(
+      "AWS Bedrock access keys cannot be used while this service sets AWS_BEARER_TOKEN_BEDROCK",
+    );
+  });
+
+  it("keeps stored keys while the service's AWS_SESSION_TOKEN is empty", () => {
+    // pi-ai and the AWS SDK both ignore an empty session token.
+    vi.stubEnv("AWS_SESSION_TOKEN", "");
+    expect(bedrockCallOptions(bedrockRow(STORED_KEYS))?.env).toMatchObject({
+      AWS_ACCESS_KEY_ID: "AKIDSTOREDKEYEXAMPLE",
+    });
+  });
+
+  it("reports each refusal as a ProviderConfigError", () => {
+    expect(() => bedrockCallOptions(bedrockRow("not-json"))).toThrow(ProviderConfigError);
+    expect(() => bedrockCallOptions(bedrockRow(STORED_KEYS, { awsRegion: 7 }))).toThrow(
+      ProviderConfigError,
+    );
+    vi.stubEnv("AWS_SESSION_TOKEN", "ambient-token");
+    expect(() => bedrockCallOptions(bedrockRow(STORED_KEYS))).toThrow(ProviderConfigError);
+    const openai: ProviderModelConfig = {
+      adapter: "openai",
+      key: "sk-test",
+      baseUrl: null,
+      config: { modelProtocols: { "gpt-5.4": "bedrock-converse-stream" } },
+    };
+    expect(() => resolvePiModel("gpt-5.4", openai)).toThrow(ProviderConfigError);
+  });
 });
 
 describe("resolvePiModel's Bedrock protocol pairing", () => {
@@ -189,6 +240,17 @@ describe("pi-ai's Bedrock transport with bedrockCallOptions", () => {
     vi.stubEnv("AWS_ACCESS_KEY_ID", "AKIDAMBIENTEXAMPLE01");
     vi.stubEnv("AWS_SECRET_ACCESS_KEY", "ambient-secret");
     vi.stubEnv("AWS_REGION", "us-west-2");
+
+    const seen = await signedHeaders(bedrockRow(STORED_KEYS, { awsRegion: "eu-west-3" }));
+    expect(seen).toHaveLength(1);
+    expect(String(seen[0].authorization)).toMatch(SIGNED_BY_ROW);
+    expect(seen[0]).not.toHaveProperty("x-amz-security-token");
+  });
+
+  it("signs with the row's keys, and no session token, while the service's AWS_SESSION_TOKEN is empty", async () => {
+    vi.stubEnv("AWS_ACCESS_KEY_ID", "AKIDAMBIENTEXAMPLE01");
+    vi.stubEnv("AWS_SECRET_ACCESS_KEY", "ambient-secret");
+    vi.stubEnv("AWS_SESSION_TOKEN", "");
 
     const seen = await signedHeaders(bedrockRow(STORED_KEYS, { awsRegion: "eu-west-3" }));
     expect(seen).toHaveLength(1);

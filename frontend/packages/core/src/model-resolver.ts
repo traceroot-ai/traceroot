@@ -41,6 +41,14 @@ export interface ProviderModelConfig {
   config: Record<string, unknown> | null;
 }
 
+/** A BYOK provider that cannot run as saved, or not on this service. The message is user-facing. */
+export class ProviderConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ProviderConfigError";
+  }
+}
+
 // Build system model lookup from SYSTEM_MODELS.
 // A model's own apiProtocol, when set, overrides the provider-level default.
 const systemModelLookup = new Map<string, { piAIProvider: string; apiProtocol: string }>();
@@ -253,15 +261,14 @@ export function resolvePiModel(
         modelProtocols?.[fallbackModelId] ||
         defaultApiProtocol(providerConfig.adapter, fallbackModelId) ||
         "openai-completions";
-      // pi-ai picks the transport by `api`, and only an amazon-bedrock row's
-      // calls carry AWS keys (bedrockCallOptions). Any other pairing would sign
-      // Bedrock calls with this process's AWS credentials, or send a Bedrock
-      // row's key JSON as an API key.
+      // pi-ai picks the transport by `api`, and bedrockCallOptions gives AWS
+      // options only to an amazon-bedrock row, so the Bedrock protocol runs only
+      // for amazon-bedrock rows, and they run only on it.
       if (
         (apiProtocol === "bedrock-converse-stream") !==
         (providerConfig.adapter === LLMAdapter.AMAZON_BEDROCK)
       ) {
-        throw new Error(
+        throw new ProviderConfigError(
           `API protocol "${apiProtocol}" is not available for BYOK adapter "${providerConfig.adapter}"`,
         );
       }
@@ -309,10 +316,29 @@ export function resolvePiModel(
   return getModel("anthropic" as any, "claude-sonnet-4-5" as any) as Model<Api>;
 }
 
-// pi-ai reads these from the process when a call's `env` leaves them out. Next
-// to a row's own keys they would mix this service's session or bearer token
-// into the call (a bearer token replaces the keys' signature altogether).
-const AMBIENT_AWS_TOKEN_VARS = ["AWS_SESSION_TOKEN", "AWS_BEARER_TOKEN_BEDROCK"] as const;
+// pi-ai and the AWS SDK read these from the process when a call's `env` leaves
+// them out, so a row's own keys are used only when the service sets neither.
+// Each is tested the way they read it: a session token only when non-empty, a
+// bearer token whenever it is defined, since the SDK then picks bearer auth
+// even for an empty value.
+function ambientAwsToken(): string | undefined {
+  if (process.env.AWS_SESSION_TOKEN) return "AWS_SESSION_TOKEN";
+  if ("AWS_BEARER_TOKEN_BEDROCK" in process.env) return "AWS_BEARER_TOKEN_BEDROCK";
+  return undefined;
+}
+
+/** An amazon-bedrock row's saved region, trimmed; undefined when none is saved. */
+function bedrockRowRegion(providerConfig: ProviderModelConfig): string | undefined {
+  const region = providerConfig.config?.awsRegion;
+  if (region === undefined) return undefined;
+  // Ignoring a saved value would run the call in this service's region instead.
+  if (typeof region !== "string" || !region.trim()) {
+    throw new ProviderConfigError(
+      "AWS Bedrock provider has an invalid region; set it again in workspace settings",
+    );
+  }
+  return region.trim();
+}
 
 function storedBedrockKeys(key: string): { accessKeyId: string; secretAccessKey: string } {
   let parsed: unknown = null;
@@ -328,7 +354,7 @@ function storedBedrockKeys(key: string): { accessKeyId: string; secretAccessKey:
     typeof awsSecretAccessKey !== "string" ||
     !awsSecretAccessKey
   ) {
-    throw new Error(
+    throw new ProviderConfigError(
       "AWS Bedrock provider has no usable access keys; re-enter them in workspace settings",
     );
   }
@@ -351,13 +377,15 @@ export function bedrockCallOptions(
 ): { apiKey: undefined; env: Record<string, string> } | undefined {
   if (providerConfig?.adapter !== LLMAdapter.AMAZON_BEDROCK) return undefined;
   const env: Record<string, string> = {};
-  const region = providerConfig.config?.awsRegion;
-  if (typeof region === "string" && region.trim()) env.AWS_REGION = region.trim();
+  const region = bedrockRowRegion(providerConfig);
+  if (region) env.AWS_REGION = region;
   if (providerConfig.key !== BEDROCK_USE_DEFAULT_CREDENTIALS) {
     const { accessKeyId, secretAccessKey } = storedBedrockKeys(providerConfig.key);
-    const ambient = AMBIENT_AWS_TOKEN_VARS.find((name) => process.env[name]);
+    const ambient = ambientAwsToken();
     if (ambient) {
-      throw new Error(`AWS Bedrock access keys cannot be used while this service sets ${ambient}`);
+      throw new ProviderConfigError(
+        `AWS Bedrock access keys cannot be used while this service sets ${ambient}`,
+      );
     }
     env.AWS_ACCESS_KEY_ID = accessKeyId;
     env.AWS_SECRET_ACCESS_KEY = secretAccessKey;
