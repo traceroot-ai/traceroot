@@ -24,7 +24,7 @@ describe("spanEvents", () => {
   });
 
   it("at one instant, ends spans before starting others, the child before its parent", () => {
-    expect(order([span(1, 0, 5), span(2, 1, 5), span(3, 5, 5), span(4, 5, 6)])).toEqual([
+    expect(order([span(1, 0, 5), span(2, 1, 5, 1), span(3, 5, 5), span(4, 5, 6)])).toEqual([
       "+1",
       "+2",
       "-2",
