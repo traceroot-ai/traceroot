@@ -169,6 +169,27 @@ function findCopies(spans: SpanData[]) {
   }
 }
 
+/**
+ * The span whose thread the output of span `index` joins: itself, else the
+ * child its input is read from, else the parent whose output is read here.
+ * Copies can be nested, and a malformed trace's parents can loop.
+ */
+function threadSpan(spans: SpanData[], threads: Threads, index: number): number {
+  const seen = new Set<number>();
+  const next = [index];
+  for (let at = next.pop(); at !== undefined; at = next.pop()) {
+    if (threads.threadOf(at) !== undefined) return at;
+    if (seen.has(at)) continue;
+    seen.add(at);
+    const { line, llm } = spans[at - 1];
+    if (line.parent !== undefined && spans[line.parent - 1].llm?.outputFrom === at)
+      next.push(line.parent);
+    // Pushed last, so it is tried before the parent.
+    if (llm?.inputFrom !== undefined) next.push(llm.inputFrom);
+  }
+  return index;
+}
+
 function inputTurns(span: number, input: ThreadInput): Turn[] {
   const { thread } = input;
   const turns: Turn[] = [];
@@ -236,10 +257,10 @@ export function buildTraceTranscript(spansJsonl: string): TraceTranscript | null
     add(inputTurns(index, recorded));
   };
 
-  const endLlm = (span: SpanData, { output, inputFrom, outputFrom }: LlmCall) => {
+  const endLlm = (span: SpanData, { output, outputFrom }: LlmCall) => {
     if (outputFrom !== undefined || output.length === 0) return;
     const { index } = span.line;
-    const thread = threads.recordOutput(index, output, inputFrom ?? index);
+    const thread = threads.recordOutput(index, output, threadSpan(spans, threads, index));
     add(outputTurns(index, thread, output));
   };
 

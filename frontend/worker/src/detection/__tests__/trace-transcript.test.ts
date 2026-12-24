@@ -508,6 +508,92 @@ describe("buildTraceTranscript — parent and child LLM spans", () => {
       [1, "Pack a coat.", 1],
     ]);
   });
+
+  // Replays the answer, so one that landed in another thread would show twice.
+  const followUp = llm(
+    "next",
+    20,
+    [user("Weather?"), assistant("Cold."), user("Thanks")],
+    assistant("Bye"),
+  );
+  const answeredOnce = (spans: string[], answeredBy: number) => {
+    const t = build([...spans, followUp]);
+    const next = spans.length + 1;
+    expect(t.turns.map((turn) => [turn.span, turn.text, turn.thread])).toEqual([
+      [1, "Weather?", 1],
+      [answeredBy, "Cold.", 1],
+      [next, "Thanks", 1],
+      [next, "Bye", 1],
+    ]);
+    expect(t.stats.threads).toBe(1);
+  };
+
+  it.each([
+    ["is missing", undefined],
+    ["is not messages", { query: "vectors" }],
+  ])("puts a copied output in the parent's thread when the child's input %s", (_, input) => {
+    answeredOnce([outer("Cold."), llm("d", 1, input, assistant("Cold."), child)], 2);
+  });
+
+  it("finds the thread through wrappers nested more than one level deep", () => {
+    answeredOnce(
+      [
+        outer("Cold."),
+        llm("m", 1, undefined, assistant("Cold."), child),
+        llm("d", 1, undefined, assistant("Cold."), { parent_span_id: "m" }),
+      ],
+      3,
+    );
+  });
+
+  it("finds the thread of an input copied through nested wrappers", () => {
+    const t = build([
+      outer("Pack a coat."),
+      llm("m", 1, [user("Weather?")], assistant("Cold."), child),
+      llm("d", 1, [user("Weather?")], assistant("Cold."), { parent_span_id: "m" }),
+    ]);
+    expect(t.turns.map((turn) => [turn.span, turn.text, turn.thread])).toEqual([
+      [3, "Weather?", 1],
+      [3, "Cold.", 1],
+      [1, "Pack a coat.", 1],
+    ]);
+  });
+
+  it("keeps a copied output in the child's own thread when it has one", () => {
+    const t = build([
+      outer("Cold."),
+      llm("d", 1, [user("Is Oslo cold?")], assistant("Cold."), child),
+    ]);
+    expect(t.turns.map((turn) => [turn.span, turn.text, turn.thread])).toEqual([
+      [1, "Weather?", 1],
+      [2, "Is Oslo cold?", 2],
+      [2, "Cold.", 2],
+    ]);
+  });
+
+  it("opens a thread for a child without an input whose output the parent does not copy", () => {
+    const t = build([outer("Pack a coat."), llm("d", 1, undefined, assistant("Cold."), child)]);
+    expect(t.turns.map((turn) => [turn.span, turn.text, turn.thread])).toEqual([
+      [1, "Weather?", 1],
+      [2, "Cold.", 2],
+      [1, "Pack a coat.", 1],
+    ]);
+  });
+
+  it("ends the search for a thread when the parents loop", () => {
+    // Each reads its input from the other, so neither records one.
+    const t = build([
+      llm("l", 0, [user("Hi")], assistant("Hello")),
+      llm("a", 2, [user("Loop")], assistant("A"), { parent_span_id: "b" }),
+      llm("b", 4, [user("Loop")], assistant("B"), { parent_span_id: "a" }),
+    ]);
+    expect(lines(t.turns)).toEqual([
+      "user: Hi",
+      "assistant: Hello",
+      "assistant: A",
+      "assistant: B",
+    ]);
+  });
 });
 
 describe("buildTraceTranscript — fallback and limits", () => {
