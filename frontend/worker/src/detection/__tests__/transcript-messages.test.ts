@@ -213,6 +213,21 @@ describe("outputMessages", () => {
     expect(lines(messages)).toEqual(["assistant: 5C.", "assistant: [tool call] weather({})"]);
   });
 
+  // The same items arrive as a response's `output` or as a bare array.
+  it.each<[string, (items: JsonValue[]) => JsonValue]>([
+    ["an output list", (items) => ({ id: "r1", output: items })],
+    ["a top-level array", (items) => items],
+  ])("hides reasoning items in %s, but not items it does not recognise", (_name, wrap) => {
+    const reasoning = { type: "reasoning", summary: [], encrypted_content: "hidden" };
+    const message = { type: "message", role: "assistant", content: "5C." };
+    expect(outputMessages(wrap([reasoning, reasoning]))).toEqual([]);
+    expect(lines(outputMessages(wrap([reasoning, message])))).toEqual(["assistant: 5C."]);
+    for (const items of [[{ type: "zzz" }], [reasoning, { type: "zzz" }]]) {
+      const value = wrap(items);
+      expect(lines(outputMessages(value))).toEqual([`assistant: ${JSON.stringify(value)}`]);
+    }
+  });
+
   it("reads one message, a list of messages and GenAI parts", () => {
     const cold = { role: "assistant", content: "Cold." };
     expect(lines(outputMessages(cold))).toEqual(["assistant: Cold."]);

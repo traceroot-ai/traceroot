@@ -253,11 +253,15 @@ function readMessage(item: JsonValue): Msg | null {
   };
 }
 
+/** A Responses API reasoning item: the model's hidden state, not a message. */
+function isReasoning(item: JsonValue): boolean {
+  return isObject(item) && item.type === "reasoning" && typeof item.role !== "string";
+}
+
 function readMessages(items: JsonValue[]): Msg[] | null {
   const messages: Msg[] = [];
   for (const item of items) {
-    // A Responses API reasoning item is the model's hidden state, not a message it was sent.
-    if (isObject(item) && item.type === "reasoning" && typeof item.role !== "string") continue;
+    if (isReasoning(item)) continue;
     const msg = readMessage(item);
     if (!msg) return null;
     messages.push(msg);
@@ -368,6 +372,9 @@ export function outputMessages(value: JsonValue): Msg[] {
       const msg = readMessage(value);
       if (msg) return [msg];
     }
+    // Only hidden reasoning came back: nothing to show, as for an array of it.
+    if (Array.isArray(value.output) && value.output.length > 0 && value.output.every(isReasoning))
+      return [];
   }
   return [textMsg("assistant", compact(value), canonical(value))];
 }
