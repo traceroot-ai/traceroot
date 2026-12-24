@@ -654,6 +654,8 @@ describe("CompareRunsView — changing runs keeps only the filters that still ap
       [BASELINE_RUN.id, CANDIDATE_RUN.id],
       BASELINE_RUN.id,
       NO_ANALYSIS,
+      null,
+      BASELINE_RUN.id,
     );
   });
 
@@ -670,10 +672,13 @@ describe("CompareRunsView — changing runs keeps only the filters that still ap
     const unmatched = { kind: "unmatched" as const, scorer: null, runId: "any" };
     mount({ filters: [...onCandidate(FAST_RUN.id), unmatched] }, { onChangeRuns });
     fireEvent.click(screen.getByRole("button", { name: "Remove missing runs" }));
-    expect(onChangeRuns).toHaveBeenCalledWith([BASELINE_RUN.id, CANDIDATE_RUN.id], null, {
-      ...NO_ANALYSIS,
-      filters: [unmatched],
-    });
+    expect(onChangeRuns).toHaveBeenCalledWith(
+      [BASELINE_RUN.id, CANDIDATE_RUN.id],
+      null,
+      { ...NO_ANALYSIS, filters: [unmatched] },
+      null,
+      BASELINE_RUN.id,
+    );
   });
 
   it("reads the run that takes over as the baseline when the baseline leaves", async () => {
@@ -681,10 +686,13 @@ describe("CompareRunsView — changing runs keeps only the filters that still ap
     mount({ filters: onCandidate(CANDIDATE_RUN.id) }, { onChangeRuns });
     await runMenu(/#1 baseline-v1/, "Remove from comparison");
     // #2 is the oldest run left, so it becomes the baseline and can't regress against itself.
-    expect(onChangeRuns).toHaveBeenCalledWith([CANDIDATE_RUN.id, FAST_RUN.id], null, {
-      ...NO_ANALYSIS,
-      filters: [{ kind: "errors", scorer: null, runId: CANDIDATE_RUN.id }],
-    });
+    expect(onChangeRuns).toHaveBeenCalledWith(
+      [CANDIDATE_RUN.id, FAST_RUN.id],
+      null,
+      { ...NO_ANALYSIS, filters: [{ kind: "errors", scorer: null, runId: CANDIDATE_RUN.id }] },
+      null,
+      CANDIDATE_RUN.id,
+    );
   });
 
   it("drops the sort and the direction filters a new baseline leaves without a direction", async () => {

@@ -62,8 +62,15 @@ export function CompareRunsView({
   ) => void;
   /** The runs to compare, in the order they were selected, and the baseline to keep: the
    *  one being compared against, or null when it was removed; with the search, filters
-   *  and sort to write along with them. */
-  onChangeRuns: (runIds: string[], baselineId: string | null, analysis?: CaseAnalysis) => void;
+   *  and sort to write along with them, the pair the trace panel shows, if a case is open,
+   *  and the table's baseline after the change. */
+  onChangeRuns: (
+    runIds: string[],
+    baselineId: string | null,
+    analysis?: CaseAnalysis,
+    shown?: [string, string] | null,
+    next?: string,
+  ) => void;
   inspected: InspectedCase | null;
   onInspect: (next: InspectedCase | null) => void;
   /** The table's search, filters and sort, as the URL holds them. */
@@ -204,7 +211,13 @@ export function CompareRunsView({
                         // Without one, the oldest run left takes over (`ordered` is by age
                         // after the baseline).
                         const next = keep ?? ordered.find((b) => runs.includes(b.run.id))?.run.id;
-                        onChangeRuns(runs, keep, analysisFor(runs, next ?? ""));
+                        onChangeRuns(
+                          runs,
+                          keep,
+                          analysisFor(runs, next ?? ""),
+                          inspector.pair,
+                          next,
+                        );
                       },
                     }
                   : null
@@ -224,6 +237,7 @@ export function CompareRunsView({
                           runs,
                           model.baselineRunId,
                           analysisFor(runs, model.baselineRunId),
+                          inspector.pair,
                         );
                       },
                     }
@@ -250,7 +264,13 @@ export function CompareRunsView({
                   ? () => {
                       const runs = runIds.filter((_, i) => queries[i]?.data);
                       // The loaded runs' baseline is the one left in charge.
-                      onChangeRuns(runs, baselineId, analysisFor(runs, model.baselineRunId));
+                      onChangeRuns(
+                        runs,
+                        baselineId,
+                        analysisFor(runs, model.baselineRunId),
+                        inspector.pair,
+                        model.baselineRunId,
+                      );
                       // The button unmounts with the error panel; keep focus in the page.
                       searchRef.current?.focus();
                     }
