@@ -1,7 +1,8 @@
 /** The text a transcript's turns show, for finding what of another span's text is new. */
 
-import { leftover } from "./messages.js";
+import { canonical, leftover } from "./messages.js";
 import { type Msg, squash } from "./transcript-messages.js";
+import type { JsonValue } from "./typesafe-client.js";
 
 /** How many of the latest turns a text is compared with for overlap, so a long trace stays linear. */
 const CONTEXT_SCAN_TURNS = 500;
@@ -13,11 +14,15 @@ export interface UnshownText {
   beyond?: number;
 }
 
+const fieldKey = (name: string, value: JsonValue) => `${name}\u0000${canonical(value)}`;
+
 export class ShownText {
   private readonly turns: { text: string; span: number }[] = [];
   /** Every text in `turns`, for finding an equal one however far back. */
   private readonly texts = new Set<string>();
   private readonly messageKeys = new Set<string>();
+  /** Fields shown beside messages, by name and value. */
+  private readonly fieldKeys = new Set<string>();
 
   addTurn(turn: { text: string; span: number }) {
     const text = squash(turn.text);
@@ -31,6 +36,16 @@ export class ShownText {
 
   unshownMessages(messages: Msg[]): Msg[] {
     return messages.filter((msg) => !this.messageKeys.has(msg.key));
+  }
+
+  addFields(fields: Record<string, JsonValue>) {
+    for (const [name, value] of Object.entries(fields)) this.fieldKeys.add(fieldKey(name, value));
+  }
+
+  unshownFields(fields: Record<string, JsonValue>): Record<string, JsonValue> {
+    return Object.fromEntries(
+      Object.entries(fields).filter(([name, value]) => !this.fieldKeys.has(fieldKey(name, value))),
+    );
   }
 
   /**

@@ -63,5 +63,7 @@ describe("formatSpanLine", () => {
 
   it("is the header alone when a span has none of them", () => {
     expect(formatSpanLine(line)).toBe(formatSpanHeader(line));
+    const blank = spanLine({ name: "chat", environment: " \n " }, 1, new Map());
+    expect(formatSpanLine(blank)).toBe(formatSpanHeader(blank));
   });
 });

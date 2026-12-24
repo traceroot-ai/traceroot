@@ -17,6 +17,7 @@ import { type CallMatch, readToolRun, ToolLedger, type ToolRun } from "./tool-le
 import {
   inputMessages,
   type Msg,
+  otherFields,
   outputMessages,
   parsed,
   sdkOutput,
@@ -294,7 +295,10 @@ function contextInput(span: SpanData): { value: JsonValue; label: string } | und
   return { value, label: `${name} · ${label}` };
 }
 
-/** What of `value` no turn shows yet; null when turns show all of it. */
+/**
+ * What of `value` no turn shows yet, for the caller to show; null when turns
+ * show all of it.
+ */
 function contextTurn(
   shown: ShownText,
   span: number,
@@ -302,10 +306,14 @@ function contextTurn(
 ): Turn | null {
   const read = typeof value === "string" ? null : inputMessages(value);
   if (read) {
-    const unshown = shown.unshownMessages(read.messages);
-    if (unshown.length === 0) return null;
-    const text = unshown.map((msg) => `${msg.role}: ${msg.text}`).join("\n");
-    return { role: "span", text, span, label, kind: "span-context" };
+    const messages = shown.unshownMessages(read.messages);
+    const fields = shown.unshownFields(otherFields(value, read.messages));
+    for (const msg of messages) shown.addMessage(msg);
+    shown.addFields(fields);
+    const lines = messages.map((msg) => `${msg.role}: ${msg.text}`);
+    if (Object.keys(fields).length > 0) lines.push(JSON.stringify(fields));
+    if (lines.length === 0) return null;
+    return { role: "span", text: lines.join("\n"), span, label, kind: "span-context" };
   }
   const unshown = shown.unshown(compact(value));
   if (!unshown) return null;

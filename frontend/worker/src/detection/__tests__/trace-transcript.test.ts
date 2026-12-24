@@ -952,6 +952,95 @@ describe("buildTraceTranscript — other spans", () => {
   });
 });
 
+describe("buildTraceTranscript — fields beside a span's messages", () => {
+  const shownByModel = [user("Refund O-1?"), assistant("Checking.")];
+  /** The context turns of an agent around one model call that shows `shownByModel`. */
+  const context = (io: { input?: unknown; output?: unknown }) =>
+    build([
+      row(
+        {
+          span_id: "a",
+          name: "agent",
+          span_kind: "AGENT",
+          input: io.input === undefined ? null : JSON.stringify(io.input),
+          output: io.output === undefined ? null : JSON.stringify(io.output),
+        },
+        0,
+        10,
+      ),
+      llm("l1", 1, [user("Refund O-1?")], assistant("Checking."), { parent_span_id: "a" }),
+    ])
+      .turns.filter((turn) => turn.kind === "span-context")
+      .map((turn) => turn.text);
+
+  it("shows a final answer beside replayed messages, without the messages", () => {
+    const output = { messages: shownByModel, final_answer: "REFUND DENIED" };
+    expect(context({ output })).toEqual(['{"final_answer":"REFUND DENIED"}']);
+  });
+
+  it("shows a final answer after the messages no turn shows", () => {
+    const messages = [...shownByModel, assistant("Denied, too late.")];
+    expect(context({ output: { messages, final_answer: "REFUND DENIED" } })).toEqual([
+      'assistant: Denied, too late.\n{"final_answer":"REFUND DENIED"}',
+    ]);
+  });
+
+  it("shows the other fields of an input, one a request body would not read among them", () => {
+    const [message] = shownByModel;
+    expect(context({ input: { messages: [message], customer_id: 7 } })).toEqual([
+      '{"customer_id":7}',
+    ]);
+    // Only `messages` is read as the conversation, `system` as its prompt.
+    const input = {
+      messages: [message],
+      input: "O-2 too",
+      system: "S",
+      instructions: "I",
+      prompt: "P",
+      tools: [{ name: "refund" }],
+    };
+    expect(context({ input })).toEqual([
+      'system: S\n{"input":"O-2 too","instructions":"I","prompt":"P","tools":[{"name":"refund"}]}',
+    ]);
+    expect(context({ input: { prompt: { order: 1 }, messages: [message] } })).toEqual([
+      '{"prompt":{"order":1}}',
+    ]);
+  });
+
+  it("shows the other fields of a single message", () => {
+    const output = { ...assistant("Checking."), refusal: null, final_answer: "REFUND DENIED" };
+    expect(context({ output })).toEqual(['{"final_answer":"REFUND DENIED"}']);
+    // With no body, the message is shown whole, fields included.
+    expect(context({ output: { role: "assistant", final_answer: "NO" } })).toEqual([
+      'assistant: {"role":"assistant","final_answer":"NO"}',
+    ]);
+  });
+
+  it("adds no turn when every message is shown and there is no other field", () => {
+    const [message, answer] = shownByModel;
+    expect(context({ input: { messages: [message] }, output: shownByModel })).toEqual([]);
+    expect(context({ input: { system: null, prompt: "Refund O-1?" } })).toEqual([]);
+    expect(context({ output: { ...answer, refusal: null, annotations: [] } })).toEqual([]);
+  });
+
+  it("shows messages and fields only nested spans hold once", () => {
+    const value = JSON.stringify({ messages: [user("From the queue")], customer_id: 7 });
+    const t = build([
+      row({ span_id: "a", name: "outer", span_kind: "AGENT", output: value }, 0, 10),
+      row(
+        { span_id: "b", name: "inner", span_kind: "SPAN", output: value, parent_span_id: "a" },
+        1,
+        2,
+      ),
+      llm("l1", 4, [user("Hi")], assistant("Hello"), { parent_span_id: "a" }),
+    ]);
+    const shown = t.turns.filter((turn) => turn.kind === "span-context");
+    expect(shown.map((turn) => [turn.span, turn.text])).toEqual([
+      [2, 'user: From the queue\n{"customer_id":7}'],
+    ]);
+  });
+});
+
 describe("buildTraceTranscript — parent and child LLM spans", () => {
   const outer = (output: unknown) =>
     row(
@@ -998,7 +1087,9 @@ describe("buildTraceTranscript — parent and child LLM spans", () => {
   const answeredOnce = (spans: string[], answeredBy: number) => {
     const t = build([...spans, followUp]);
     const next = spans.length + 1;
-    expect(t.turns.map((turn) => [turn.span, turn.text, turn.thread])).toEqual([
+    // An input that is not messages is shown too, as context.
+    const conversation = t.turns.filter((turn) => turn.kind !== "span-context");
+    expect(conversation.map((turn) => [turn.span, turn.text, turn.thread])).toEqual([
       [1, "Weather?", 1],
       [answeredBy, "Cold.", 1],
       [next, "Thanks", 1],

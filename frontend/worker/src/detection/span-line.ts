@@ -95,7 +95,7 @@ export function spanLine(
     git_source_file: text(row.git_source_file),
     git_source_line: text(row.git_source_line),
     git_source_function: text(row.git_source_function),
-    environment: text(row.environment)?.replace(/\s+/g, " ").trim(),
+    environment: text(row.environment)?.replace(/\s+/g, " ").trim() || undefined,
   };
 }
 
