@@ -57,7 +57,12 @@ vi.mock("@/components/ui/resizable", () => ({
   ResizablePanel: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   ResizableHandle: () => null,
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn() }),
+  // The comparison route reads what it shows from the address bar.
+  useParams: () => ({ projectId: "p1" }),
+  useSearchParams: () => new URLSearchParams(window.location.search),
+}));
 vi.mock("@/lib/auth-client", () => ({ useSession: () => ({ data: undefined, isPending: false }) }));
 // The app shell's assistant rail: the trace panel claims its slot while open.
 const layout = vi.hoisted(() => ({ registerAiHost: vi.fn(), release: vi.fn() }));
@@ -78,6 +83,7 @@ vi.mock("./compare/case-line", async (importOriginal) => {
 });
 
 import { CompareRunsView } from "./views/compare-runs-view";
+import CompareRunsPage from "@/app/projects/[projectId]/evaluations/compare/page";
 
 const BASE = BASELINE_RUN.id;
 const CAND = CANDIDATE_RUN.id;
@@ -473,5 +479,45 @@ describe("CompareRunsView — table rows", () => {
     lines.renders = 0;
     fireEvent.click(rowOf("Ticket 4"));
     expect(lines.renders).toBe(2 * RUN_IDS.length);
+  });
+});
+
+describe("CompareRunsPage — the trace panel's two runs after a reload", () => {
+  const PATH = "/projects/p1/evaluations/compare";
+  /** The two runs the panel compares, baseline first. */
+  const shown = () =>
+    (["Baseline", "Candidate"] as const).map(
+      (side) => screen.getByRole("combobox", { name: `${side} run` }).textContent,
+    );
+  afterEach(() => window.history.replaceState(null, "", "/"));
+
+  it("shows the pair it showed when the baseline changed, as a reload or shared link opens it", async () => {
+    for (const [pair, chip, expected] of [
+      [`&pair=${BASE},${FAST}`, /#2 candidate-v2/, ["#2 candidate-v2", "#3 fast-v3"]],
+      // A link that names no pair opens on the default one, #1 and #2.
+      ["", /#3 fast-v3/, ["#3 fast-v3", "#2 candidate-v2"]],
+    ] as const) {
+      const query = `runs=${RUN_IDS.join(",")}&baseline=${BASE}&case=id:case-3${pair}`;
+      window.history.replaceState(null, "", `${PATH}?${query}`);
+      const client = new QueryClient();
+      const page = () => (
+        <QueryClientProvider client={client}>
+          <CompareRunsPage />
+        </QueryClientProvider>
+      );
+      const { rerender } = render(page());
+      fireEvent.pointerDown(within(runsLegendNow()).getByRole("button", { name: chip }), {
+        button: 0,
+        ctrlKey: false,
+      });
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Set as baseline" }));
+      // The page renders again from the address bar the change wrote.
+      rerender(page());
+      expect(shown()).toEqual(expected);
+      cleanup();
+      render(page());
+      expect(shown()).toEqual(expected);
+      cleanup();
+    }
   });
 });
