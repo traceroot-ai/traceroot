@@ -23,7 +23,10 @@ describe("downloadOneTrace", () => {
       ok: true,
       json: async () => ({
         name: "demo",
-        spans: [{ span_id: "s1", parent_span_id: null, name: "root", input: "in" }],
+        spans: [
+          { span_id: "s1", parent_span_id: null, name: "root", input: "in" },
+          { span_id: "s2", parent_span_id: "s1", name: "child", input: "child input" },
+        ],
       }),
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -55,7 +58,11 @@ describe("downloadOneTrace", () => {
     expect(requestSignal.aborted).toBe(false);
     controller.abort();
     expect(requestSignal.aborted).toBe(true);
-    expect(result.spanCount).toBe(1);
+    expect(result.spanCount).toBe(2);
+    const treeWrite = vi
+      .mocked(executor.writeFile)
+      .mock.calls.find(([path]) => String(path).endsWith("/tree.json"));
+    expect(treeWrite?.[1]).toContain('"s2_child": {}');
   });
 
   it("uses the shared API error details for failed trace reads", async () => {
