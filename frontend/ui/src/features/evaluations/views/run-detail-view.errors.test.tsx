@@ -213,40 +213,60 @@ describe("run detail, one refetch after another", () => {
     });
   }
 
-  beforeEach(async () => {
+  beforeEach(() => {
     runState.real = true;
+  });
+  async function openWithCachedRun() {
     answer(200);
     mount();
     expect(await screen.findByText("Billing routing")).toBeTruthy();
-  });
+  }
   afterEach(() => vi.unstubAllGlobals());
 
-  it.each<[number, Answer, string]>([
+  const refusals: [number, Answer, string][] = [
     [404, 500, "Evaluation run not found"],
     [403, 503, "You don't have access to this run"],
     [401, "network", "You don't have access to this run"],
-  ])("keeps a run hidden by a %i hidden after a %s", async (refusal, temporary, message) => {
-    await refetch(refusal);
-    expect(screen.getByText(message)).toBeTruthy();
+  ];
 
-    await refetch(temporary);
-    await refetch(temporary);
-    expect(screen.getByText(message)).toBeTruthy();
-    expect(screen.queryByText("Billing routing")).toBeNull();
-
-    // Opening the page again reads the same cache.
-    cleanup();
+  it.each(refusals)("preserves an initial %i through a %s", async (refusal, temporary, message) => {
+    answer(refusal);
     mount();
-    expect(screen.queryByText("Billing routing")).toBeNull();
-
-    // The newest refusal is the one shown, and a load that succeeds brings the run back.
-    await refetch(refusal === 404 ? 403 : 404);
-    expect(screen.queryByText(message)).toBeNull();
+    expect(await screen.findByText(message)).toBeTruthy();
+    await refetch(temporary);
+    expect(screen.getByText(message)).toBeTruthy();
     await refetch(200);
+    await refetch(temporary);
     expect(screen.getByText("Billing routing")).toBeTruthy();
   });
 
+  it.each(refusals)(
+    "keeps a run hidden by a %i hidden after a %s",
+    async (refusal, temporary, message) => {
+      await openWithCachedRun();
+      await refetch(refusal);
+      expect(screen.getByText(message)).toBeTruthy();
+
+      await refetch(temporary);
+      await refetch(temporary);
+      expect(screen.getByText(message)).toBeTruthy();
+      expect(screen.queryByText("Billing routing")).toBeNull();
+
+      // Opening the page again reads the same cache.
+      cleanup();
+      mount();
+      expect(screen.queryByText("Billing routing")).toBeNull();
+
+      // The newest refusal is the one shown, and a load that succeeds brings the run back.
+      await refetch(refusal === 404 ? 403 : 404);
+      expect(screen.queryByText(message)).toBeNull();
+      await refetch(200);
+      expect(screen.getByText("Billing routing")).toBeTruthy();
+    },
+  );
+
   it("keeps a run on screen through temporary failures only", async () => {
+    await openWithCachedRun();
     await refetch(500);
     await refetch("network");
     expect(screen.getByText("Billing routing")).toBeTruthy();

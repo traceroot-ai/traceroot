@@ -27,8 +27,8 @@ interface Meta {
   total: number;
 }
 
-async function getJson<T>(url: string): Promise<T> {
-  const res = await fetch(url);
+async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, init);
   if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
   return res.json() as Promise<T>;
 }
@@ -287,6 +287,9 @@ export function runLoadError(error: unknown): "not_found" | "no_access" | "faile
   return "failed";
 }
 
+// A cold refetch clears QueryState.error. Keep the refusal for the lifetime of this cache entry.
+const runRefusals = new WeakMap<object, ApiError>();
+
 /**
  * One run's detail, under one key and fetcher for the run page and the comparison.
  * A refusal (404, 401 or 403) stands until a load succeeds: a temporary failure after
@@ -295,16 +298,21 @@ export function runLoadError(error: unknown): "not_found" | "no_access" | "faile
 function evaluationRunQuery(projectId: string, runId: string) {
   return queryOptions({
     queryKey: ["evaluations", "run", projectId, runId],
-    queryFn: async ({ client, queryKey }) => {
+    queryFn: async ({ client, queryKey, signal }) => {
+      const query = client.getQueryCache().build(client, { queryKey });
       try {
-        return await getJson<RunDetailResponse>(
+        const data = await getJson<RunDetailResponse>(
           `/api/projects/${projectId}/evaluations/runs/${runId}`,
+          { signal },
         );
+        if (!signal.aborted) runRefusals.delete(query);
+        return data;
       } catch (error) {
-        // The previous load's error: React Query keeps it during a refetch of cached data.
-        const previous = client.getQueryState(queryKey)?.error;
-        const refused = runLoadError(previous) !== "failed";
-        throw refused && runLoadError(error) === "failed" ? previous : error;
+        if (signal.aborted) throw error;
+        if (error instanceof ApiError && runLoadError(error) !== "failed") {
+          runRefusals.set(query, error);
+        }
+        throw runRefusals.get(query) ?? error;
       }
     },
     enabled: !!projectId && !!runId,
