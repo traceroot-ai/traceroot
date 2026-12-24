@@ -231,9 +231,9 @@ class DetectorReaderService:
             limit (int): Max findings in the returned page (already validated by the router).
             start_after (datetime | None): Inclusive lower bound on ``timestamp``.
             end_before (datetime | None): Exclusive upper bound on ``timestamp``.
-            detector (str | None): Optional selector (id / name / template); resolved
-                server-side to the matching detector names+ids and matched against
-                the stored payload. An unresolved token simply matches nothing.
+            detector (str | None): Optional selector (id / name / template). Match
+                resolved ids, falling back to names for entries without an id.
+                Unresolved tokens match the stored id or name directly.
             trace_id (str | None): Optional restriction to a single trace's finding.
 
         Returns:
@@ -358,7 +358,7 @@ class DetectorReaderService:
             logger.warning("run_id lookup failed; run_ids will be empty", exc_info=True)
             return {}
 
-    def _resolve_detectors(self, project_id: str, token: str) -> list[tuple]:
+    def _resolve_detectors(self, project_id: str, token: str) -> list[tuple[str, str]]:
         """Look up current detector IDs and names by ID, name or template."""
         try:
             return self._pg_rows(

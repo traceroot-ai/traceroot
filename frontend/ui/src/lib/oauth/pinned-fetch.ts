@@ -25,7 +25,7 @@ function toHeaders(raw: NodeJS.Dict<string | string[]>): Headers {
 }
 
 /** The @better-auth/cimd release pinnedMetadataFetch was copied from. */
-export const COPIED_FROM_CIMD_VERSION = "1.7.15";
+export const COPIED_FROM_CIMD_VERSION = "1.7.16";
 
 type Deps = { lookup: typeof dnsLookup; request: typeof httpsRequest };
 

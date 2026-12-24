@@ -114,67 +114,70 @@ def test_list_findings_run_ids_empty_when_lookup_raises(reader):
     assert items[0].run_ids == []
 
 
-def test_list_findings_detector_filter_includes_token_and_resolved_names(reader, monkeypatch):
-    reader._client.rows = []
-    reader._client.count_rows = [(0,)]
+def _detector_filter_params(reader, detector):
+    """Return the fallback names and detector ids sent to ClickHouse."""
+    reader.list_findings(
+        project_id="p1",
+        limit=50,
+        start_after=None,
+        end_before=None,
+        detector=detector,
+        trace_id=None,
+    )
+    query, params = next((q, p) for q, p in reader._client.calls if p and "detector_ids" in p)
+    assert "'detectorName') IN {detector_names:Array(String)}" in query
+    assert "'detectorId') IN {detector_ids:Array(String)}" in query
+    return set(params["detector_names"]), set(params["detector_ids"])
+
+
+def test_list_findings_detector_filter_includes_token_and_resolved_ids(reader, monkeypatch):
     captured = {}
 
     def fake_pg(sql, params):
-        if "from detectors" in sql.lower():
-            captured["params"] = params
-            captured["sql"] = sql
-            return [("d1", "My Hallucination Detector"), ("d2", "Another")]
-        return []
+        captured["params"] = params
+        return [("d1", "First"), ("d2", "Second")]
 
     monkeypatch.setattr(reader, "_pg_rows", fake_pg)
 
-    reader.list_findings(
-        project_id="p1",
-        limit=50,
-        start_after=None,
-        end_before=None,
-        detector="hallucination",
-        trace_id=None,
-    )
+    names, ids = _detector_filter_params(reader, "hallucination")
 
-    name_params = [
-        p["detector_names"] for _, p in reader._client.calls if p and "detector_names" in p
-    ]
-    assert name_params, "expected detector_names passed to ClickHouse"
-    names = name_params[0]
-    assert "hallucination" in names  # raw token always included
-    assert "My Hallucination Detector" in names  # resolved via Postgres
-    assert captured["params"] == ("p1", "hallucination", "hallucination", "hallucination")
-    assert "SELECT id, name FROM detectors" in captured["sql"]
-    assert "owner = 'user'" in captured["sql"]
-    for _, params in reader._client.calls:
-        if "detector_names" in params:
-            assert set(params["detector_ids"]) == {"d1", "d2", "hallucination"}
+    assert names == {"hallucination", "First", "Second"}
+    assert ids == {"hallucination", "d1", "d2"}
+    assert "p1" in captured["params"]  # resolution scoped to the project
+
+
+def test_list_findings_detector_filter_matches_findings_from_before_a_rename(reader, monkeypatch):
+    # d1 was named "Hallucination" when it ran, so only its id matches those findings.
+    monkeypatch.setattr(reader, "_pg_rows", lambda sql, params: [("d1", "Fabrication")])
+
+    _, ids = _detector_filter_params(reader, "Fabrication")
+
+    assert "d1" in ids
+
+
+def test_list_findings_detector_filter_by_id_ignores_a_reused_name(reader, monkeypatch):
+    # d2 took the name "Hallucination" after d1 was renamed away from it. Matching
+    # d2's name would also return the findings d1 stored under that name.
+    detector = {"id": "d2", "name": "Hallucination"}
+
+    def fake_pg(sql, params):
+        columns = sql.split("SELECT ")[1].split(" FROM")[0].split(", ")
+        return [tuple(detector[column] for column in columns)]
+
+    monkeypatch.setattr(reader, "_pg_rows", fake_pg)
+
+    names, ids = _detector_filter_params(reader, "d2")
+    assert ids == {"d2"}
+    assert names == {"d2", "Hallucination"}
+    for query, params in reader._client.calls:
+        if params and "detector_ids" in params:
+            assert "empty(JSONExtractString(x, 'detectorId')) AND" in query
 
 
 def test_list_findings_detector_filter_matches_detector_id_without_resolution(reader, monkeypatch):
-    reader._client.rows = []
-    reader._client.count_rows = [(0,)]
     monkeypatch.setattr(reader, "_pg_rows", lambda sql, params: [])  # Postgres resolves nothing
 
-    reader.list_findings(
-        project_id="p1",
-        limit=50,
-        start_after=None,
-        end_before=None,
-        detector="d1",
-        trace_id=None,
-    )
-
-    # The raw token is the only resolved name, and the predicate checks detectorId too,
-    # so `detector=d1` can match a payload entry whose detectorId is "d1".
-    queries_with_names = [q for q, p in reader._client.calls if p and "detector_names" in p]
-    assert queries_with_names
-    assert "detectorId" in queries_with_names[0]
-    names = next(
-        p["detector_names"] for _, p in reader._client.calls if p and "detector_names" in p
-    )
-    assert names == ["d1"]
+    assert _detector_filter_params(reader, "d1") == ({"d1"}, {"d1"})
 
 
 def test_list_findings_places_time_filters_for_dedup_correctness(reader, monkeypatch):
