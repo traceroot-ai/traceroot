@@ -1,6 +1,6 @@
 from unittest import TestCase
 
-from dataset import mentions
+from mentions import mentions
 
 
 class TestMentions(TestCase):

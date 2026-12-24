@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { mentions } from './dataset';
+import { mentions } from './mentions.ts';
 
 test('list spacing does not change matches', () => {
   for (const answer of ['[495.20,378.90]', '[495.20, 378.90]']) {

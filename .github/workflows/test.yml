@@ -57,6 +57,9 @@ jobs:
       - name: Install dependencies
         run: uv sync --dev
 
+      - name: Test Python agent eval number matching
+        run: uv run python -m unittest discover -s examples/python/agent-eval -p test_dataset.py
+
       - name: Run backend tests with coverage
         timeout-minutes: 15
         run: |
@@ -137,6 +140,9 @@ jobs:
           node-version: "24"
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Test TypeScript agent eval number matching
+        run: pnpm --dir examples/typescript/agent-eval test
 
       - name: Docs regression tests
         run: node --test tests/docs-*.test.mjs

@@ -36,6 +36,10 @@ AGENT_PROVIDER=anthropic JUDGE_PROVIDER=jev pnpm start  # Claude agent, Jev judg
 
 The first line of the run shows which agent, judge and reporting mode are active. The Python twin is still OpenAI-only.
 
+## Test the number matcher
+
+Run `pnpm test` from this directory with Node.js 22.6 or later. These tests need no package installation, API keys or model calls.
+
 ## What it does
 
 Runs four tool-use cases through the agent, then scores each with:
