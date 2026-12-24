@@ -127,8 +127,13 @@ export class TarReader {
         : octal(header, 124, 12, "size");
     if (size > this.limits.maxBytes) throw new TarTooLargeError(this.limits.maxBytes);
     this.filled = 0;
-    if (size === 0) this.finishEntry(Buffer.alloc(0));
-    else this.target = Buffer.allocUnsafe(size);
+    if (size === 0) {
+      this.finishEntry(Buffer.alloc(0));
+    } else {
+      // Memory of its own: a small buffer from Node's shared pool would keep the pool's
+      // other contents, such as the download's chunks, for as long as the file is held.
+      this.target = Buffer.allocUnsafeSlow(size);
+    }
   }
 
   private finishEntry(data: Buffer): void {
