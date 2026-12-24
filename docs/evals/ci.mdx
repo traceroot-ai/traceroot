@@ -175,9 +175,11 @@ name: Evaluation gate
 #   of the most recent reviewable push", or a commit pushed after the approval merges unreviewed;
 # - CODEOWNERS on .github/workflows/**, the evaluation and scorer files, the datasets, the baseline
 #   pairs, and the dependency manifests, lockfiles and environment folders (pyproject.toml, uv.lock,
-#   requirements*.txt, package.json, package-lock.json and the other lockfiles, .venv/, venv/,
-#   env/, node_modules/): a committed environment, or a requirement that names another traceroot,
-#   can replace the pinned SDK this job installs;
+#   requirements*.txt, package.json, package-lock.json and the other lockfiles, .venv/, venv/, env/,
+#   node_modules/): a committed environment, or a requirement that names another traceroot, can
+#   replace the pinned SDK this job installs. The lists aren't exhaustive: a package of the project
+#   named traceroot, or a tsconfig.json whose `paths` map @traceroot-ai/traceroot to another module,
+#   replaces it too, and only the review of every pull request covers those;
 # - both enforced by branch protection or a ruleset, with no admin bypass.
 # `npm ci` below runs the install scripts of the project and of the packages in its lockfile: add
 # --ignore-scripts to it if they install without them. The baseline pair is read from a checkout
@@ -187,6 +189,14 @@ name: Evaluation gate
 # A check that passed stays green when the base branch moves on, as when another pull request
 # replaces the baseline pair. Turn on "Require branches to be up to date before merging", or use a
 # merge queue. The `edited` type reruns the check when a pull request's base branch changes.
+#
+# Never put an `if:` on the gate job: GitHub reports a skipped job as Success, so the required check
+# would pass with no gate run.
+#
+# It needs no secret. Review doesn't protect a key you add: the job runs the pull request's code
+# before anyone reviews it, so anyone who can push a branch can read the key. Use a key made for
+# this job that can do little, or keep it in an environment with required reviewers. Without its key
+# the gate has to fail, never skip, and candidate code never runs under pull_request_target.
 
 on:
   pull_request:
@@ -372,7 +382,7 @@ jobs:
 
 The job fails on any exit but `0`; [Exit codes](/evals/cli#exit-codes) lists what each one means. A pull request whose baseline pair differs from the base commit's, including the first one that adds a baseline, is gated against its own pair, and its review approves that pair. One that deletes the pair fails with exit `4`. The workflow never writes a baseline: replacing one is always a reviewed commit, as in [Change the baseline](#change-the-baseline).
 
-Don't add a `paths` filter: a required check that a filter skips never reports, and the pull request can't merge.
+Don't add a `paths` filter: a required check that a filter skips never reports, and the pull request can't merge. Don't put an `if:` on the gate job either: GitHub reports a skipped job as Success, so the required check would pass with no gate run.
 
 Then make both checks, `Evaluation gate (python)` and `Evaluation gate (typescript)`, required on the default branch, as the next section describes.
 
@@ -385,14 +395,25 @@ Nor does it stop a change to the code it runs. The task, the scorers and everyth
 Required review is the control for all of it:
 
 - An approving review on every pull request, not only on the ones that touch the paths below.
-- CODEOWNERS entries for `.github/workflows/**`, the evaluation and scorer files, the datasets they read, the baseline pairs, the dependency manifests and lockfiles, such as `pyproject.toml`, `requirements.txt`, `package.json` and `package-lock.json`, and the folder names `.venv`, `venv`, `env` and `node_modules`.
+- CODEOWNERS entries for `.github/workflows/**`, the evaluation and scorer files, the datasets they read, the baseline pairs, the dependency manifests and lockfiles, such as `pyproject.toml`, `requirements.txt`, `package.json` and `package-lock.json`, and the folder names `.venv`, `venv`, `env` and `node_modules`. The list isn't exhaustive: a package of the project named `traceroot`, or a `tsconfig.json` whose `paths` map `@traceroot-ai/traceroot` to another module, replaces the SDK too, and only the review of every pull request covers those.
 - A branch protection rule or ruleset on the default branch that requires that review, code-owner review and both gate checks, with no bypass for administrators. Turn on **Dismiss stale pull request approvals when new commits are pushed** or **Require approval of the most recent reviewable push**, so that an approval covers what merges: without either, a commit pushed after the approval merges unreviewed.
 
 The baseline is read from the base commit, so a pull request can't weaken it without changing the pair, and a change to the pair goes through code-owner review.
 
 A passing check holds for the base commit it ran against. A later change to the base branch, such as a stricter baseline, doesn't rerun it, so also turn on **Require branches to be up to date before merging**, or use a [merge queue](#merge-queues), which runs the check on the merged result. Changing the pull request's base branch does rerun it, since the workflow lists `edited` among its `pull_request` types, and so does editing its title or description.
 
-The example needs no secret. If your task calls a model, or you add `--upload`, pass the keys to the gate step only, as `env:` entries such as `TRACEROOT_API_KEY: ${{ secrets.TRACEROOT_API_KEY }}`, and keep the `pull_request` trigger. Any code in the pull request can read a secret that step gets, which is one more reason the review above is required. A pull request from a fork gets no secrets, so its run fails and so does the check, which is the intended result: a missing key is never a skipped, green check. Never run the gate under `pull_request_target`, which runs the pull request's code with the repository's secrets.
+### Give the gate a key
+
+The example needs no secret. If your task calls a model, or you add `--upload`, pass the keys to the gate step only, as `env:` entries such as `TRACEROOT_API_KEY: ${{ secrets.TRACEROOT_API_KEY }}`, and keep the `pull_request` trigger.
+
+Required review doesn't protect those keys. On `pull_request` the job runs before anyone reviews the code, so anyone who can push a branch to the repository can read a key from the code they push.
+
+- Use keys made for this job, so that a leaked one can do little: a model key with a low spending limit, and a traceroot key from a project that holds only CI evaluations, since a [project API key](/api-reference/authentication#project-api-key) can read its project's traces.
+- When that isn't enough, make the job wait for an approval. Create a GitHub [environment](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) with **Required reviewers**, and name it in the `gate` job, as in `environment: evaluation-gate`. Store the keys as its environment secrets, and not as repository secrets too, which any workflow in a pushed branch can read. GitHub then holds the job and its keys until a reviewer approves the run, so the reviewer has to read the code before approving. Turn on **Prevent self-review**, and turn off **Allow administrators to bypass configured protection rules**. In a private repository, required reviewers need GitHub Enterprise.
+
+With required reviewers, every run waits for its own approval: one for each push to the pull request, and one for each merge group in a [merge queue](#merge-queues). Until then the required checks block the merge, and a merge queue removes a pull request whose checks haven't passed within its **Status check timeout**.
+
+By default, a pull request from a fork gets no secrets, so its run fails and so does the check, which is the intended result: a missing key is never a skipped, green check. Never run the gate under `pull_request_target`, which runs the pull request's code with the repository's secrets.
 
 ## What the gate checks
 
@@ -401,7 +422,7 @@ Before the evaluation runs, the gate checks the baseline. It has to be a full ru
 Then it judges the new run against it:
 
 - The checks have to match. The new run declares the baseline's scorers, and each gives the same metrics. A scorer or metric only the new run has is refused, even when it passes: adding a check means [replacing the baseline](#change-the-baseline). A scorer or metric only the baseline has is a missing check, which fails the gate (exit `18`). A renamed metric is both, so it's refused, with both reasons.
-- The policy has to match. Each scorer's `key`, `name`, `scorer_type`, `version`, `value_type`, `direction`, `threshold`, `output_type` and `required_inputs`, and a judge's `model` and `messages`, must equal the baseline's. A change is refused, even under the same version, and so is a score recorded under another version. A judge with no explicit version derives one from its configuration, metadata included, so even a cosmetic edit to it is refused.
+- The policy has to match. Each scorer's `key`, `name`, `scorer_type`, `version`, `value_type`, `direction`, `threshold`, `output_type` and `required_inputs`, and a judge's `model` and `messages`, must equal the baseline's. A change is refused, even under the same version, and so is a score recorded under another version. A field with a value the run file can't hold, such as a function or a `Map` in a TypeScript judge's `messages`, is refused in either run, since a change to it can't be seen. A judge with no explicit version derives one from its configuration, metadata included, so even a cosmetic edit to it is refused.
 - Every check passes on every case. The gate recomputes each verdict from the scorer's threshold and direction, and refuses a recorded verdict that disagrees. A NaN or infinite value never passes: it's a missing check in the new run, and refused in the baseline. A check a case doesn't give, or one whose task or scorer raised, fails.
 - The counts add up. The run file's counts have to match its case lines, so a case file cut short can't pass. A run that stored truncated payloads is refused, since its cases can't be matched to the baseline's in full.
 
@@ -421,7 +442,7 @@ Adding or removing a check works the same way, even when no scorer's version cha
 
 ## Read the result
 
-Each job appends a summary to the run's page through `--summary-file "$GITHUB_STEP_SUMMARY"`. It says whether the gate passed, failed or refused, and shows both runs side by side with the SDK and version that recorded each. It lists the required checks, the failing checks case by case (the first ten), the reasons, and the notes. It leaves out case payloads, error messages, any value that isn't a number or true/false, and the API key. When the run fails for a reason other than its checks, such as an evaluation file that can't be imported or an upload that fails, the summary names the kind of failure, never its message. The message is in the job log when the run stopped before any evaluation finished, and in `gate.json` otherwise.
+Each job appends a summary to the run's page through `--summary-file "$GITHUB_STEP_SUMMARY"`. It says whether the gate passed, failed or refused, and shows both runs side by side with the SDK and version that recorded each. It lists the required checks, the failing checks case by case (the first ten), the reasons, and the notes. It leaves out case payloads, error messages, any value that isn't a number or true/false, and the API key. When the evaluation can't run or its upload fails, such as a file that can't be imported or a key traceroot rejects, the summary names the kind of failure, never its message. The message is in the job log when the run stopped before any evaluation finished, and in `gate.json` otherwise.
 
 The gate step writes its `--json` document to `.traceroot/eval/gate.json`, not to the job log, because it carries what a task or scorer raised, which can quote a case's input. The log keeps the CLI's own progress lines, whatever your task prints, and the error that stops a run before any evaluation finishes, such as an import error.
 
@@ -439,7 +460,7 @@ The workflow runs on `merge_group` as well as `pull_request`. A required check t
 
 ## What a passing check means
 
-A passing gate says that every check in the evaluation passed on the dataset's cases, against the reviewed baseline. It doesn't show that the cause of an earlier failure is understood or fixed outside those cases, and it doesn't deploy anything. `--gate` never uploads on its own: add `--upload` to record the run on traceroot as well. Under `--gate`, a run whose upload traceroot didn't confirm in full exits `17`.
+A passing gate says that every check in the evaluation passed on the dataset's cases, against the reviewed baseline. It doesn't show that the cause of an earlier failure is understood or fixed outside those cases, and it doesn't deploy anything. `--gate` never uploads on its own: add `--upload`, with [a key](#give-the-gate-a-key), to record the run on traceroot as well. Under `--gate`, a run whose upload traceroot didn't confirm in full exits `17`.
 
 ## Next steps
 
