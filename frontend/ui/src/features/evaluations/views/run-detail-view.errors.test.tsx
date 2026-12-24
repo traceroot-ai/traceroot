@@ -6,7 +6,7 @@
  * for what one refetch after another leaves on screen.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, render, cleanup, screen, fireEvent } from "@testing-library/react";
+import { act, render, cleanup, screen, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ToastProvider } from "@/components/ui/toast";
 import { ApiError } from "@/lib/api/errors";
@@ -270,5 +270,86 @@ describe("run detail, one refetch after another", () => {
     await refetch(500);
     await refetch("network");
     expect(screen.getByText("Billing routing")).toBeTruthy();
+  });
+});
+
+describe("run detail with the app's one retry", () => {
+  type Reply = number | "pending";
+  const runUrl = "/api/projects/p1/evaluations/runs/run1";
+  const body = { run: { evaluationName: "Billing routing", scorers: [] }, results: [] };
+  let replies: Reply[];
+  let runRequests: number;
+
+  beforeEach(() => {
+    // One retry, as the app's client has (providers.tsx), with a shorter delay. Every
+    // query is stale at once, as a run left open for over a minute is.
+    qc = new QueryClient({ defaultOptions: { queries: { retry: 1, retryDelay: 50 } } });
+    runState.real = true;
+    replies = [];
+    runRequests = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url !== runUrl) return { ok: true, status: 200, json: async () => body } as Response;
+        runRequests += 1;
+        const next = replies.shift() ?? 200;
+        if (next === "pending") return new Promise<Response>(() => {});
+        return { ok: next < 400, status: next, json: async () => body } as Response;
+      }),
+    );
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function openWithCachedRun() {
+    mount();
+    expect(await screen.findByText("Billing routing")).toBeTruthy();
+  }
+  async function refetch(...next: Reply[]) {
+    replies = next;
+    await act(async () => {
+      await qc.refetchQueries();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+
+  it("keeps a refused run hidden when the page is left before a retry", async () => {
+    await openWithCachedRun();
+    replies = [403];
+    void qc.refetchQueries();
+    await waitFor(() => expect(runRequests).toBe(2));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    // Leave within the retry delay, then come back once it has passed, while the
+    // page's next load is still on its way.
+    cleanup();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    replies = ["pending"];
+    mount();
+    await waitFor(() => expect(runRequests).toBe(3));
+    expect(screen.getByText("You don't have access to this run")).toBeTruthy();
+    expect(screen.queryByText("Billing routing")).toBeNull();
+  });
+
+  it.each([
+    [401, "You don't have access to this run"],
+    [403, "You don't have access to this run"],
+    [404, "Evaluation run not found"],
+  ])("shows a %i without retrying it", async (status, message) => {
+    await openWithCachedRun();
+    await refetch(status, 500);
+    expect(runRequests).toBe(2);
+    expect(screen.getByText(message)).toBeTruthy();
+    expect(screen.queryByText("Billing routing")).toBeNull();
+  });
+
+  it("retries a temporary failure once", async () => {
+    await openWithCachedRun();
+    await refetch(500, 200);
+    expect(runRequests).toBe(3);
+    await refetch(503, 500);
+    expect(runRequests).toBe(5);
+    expect(screen.getByText("Billing routing")).toBeTruthy();
+    expect(screen.queryByText("Couldn't load this run")).toBeNull();
   });
 });

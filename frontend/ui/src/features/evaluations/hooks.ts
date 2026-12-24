@@ -293,7 +293,10 @@ const runRefusals = new WeakMap<object, ApiError>();
 /**
  * One run's detail, under one key and fetcher for the run page and the comparison.
  * A refusal (404, 401 or 403) stands until a load succeeds: a temporary failure after
- * one rethrows it, so the cached run it hid doesn't come back on screen.
+ * one rethrows it, so the cached run it hid doesn't come back on screen. A refusal is
+ * never retried. While a retry waits, the cache still holds the last load that
+ * succeeded, and leaving the page then cancels the fetch and keeps that load, so the
+ * refused run would show again on return. Any other failure gets the app's one retry.
  */
 function evaluationRunQuery(projectId: string, runId: string) {
   return queryOptions({
@@ -315,6 +318,7 @@ function evaluationRunQuery(projectId: string, runId: string) {
         throw runRefusals.get(query) ?? error;
       }
     },
+    retry: (failureCount, error) => runLoadError(error) === "failed" && failureCount < 1,
     enabled: !!projectId && !!runId,
   });
 }
