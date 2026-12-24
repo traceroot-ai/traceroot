@@ -56,8 +56,13 @@ export default function CompareRunsPage() {
     shown?: [string, string] | null,
   ) =>
     write("push", (before) => {
-      // The pair the panel shows, which the URL doesn't name when it opened on the default.
-      const pair = shown ?? before.pair;
+      // The URL's pair while it names two of the runs, though one may still be loading; else
+      // the pair the panel shows, which is the default the URL leaves to it.
+      const named =
+        before.pair &&
+        before.pair[0] !== before.pair[1] &&
+        before.pair.every((id) => before.runs.includes(id));
+      const pair = named ? before.pair : (shown ?? before.pair);
       const followed: [string, string] | null =
         baseline && pair && pair[1] !== baseline ? [baseline, pair[1]] : null;
       return { baseline, ...analysis, pair: pair && pair[0] === replaced ? followed : pair };

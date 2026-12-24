@@ -38,18 +38,17 @@ describe("openingCandidate", () => {
 
 describe("resolvePair", () => {
   it("keeps a requested pair of two compared runs, in either order", () => {
-    expect(resolvePair(model, [CAND, BASE], null)).toEqual([CAND, BASE]);
-    expect(resolvePair(model, [FAST, CAND], null)).toEqual([FAST, CAND]);
+    expect(resolvePair(model, [CAND, BASE])).toEqual([CAND, BASE]);
+    expect(resolvePair(model, [FAST, CAND])).toEqual([FAST, CAND]);
   });
 
-  it("falls back to the table's baseline and the opening candidate", () => {
-    expect(resolvePair(model, null, null)).toEqual([BASE, CAND]);
-    expect(resolvePair(model, null, FAST)).toEqual([BASE, FAST]);
-    expect(resolvePair(model, ["run-gone", CAND], null)).toEqual([BASE, CAND]);
-    expect(resolvePair(model, [CAND, CAND], null)).toEqual([BASE, CAND]);
+  it("falls back to the table's baseline and the first run after it, as a reload does", () => {
+    expect(resolvePair(model, null)).toEqual([BASE, CAND]);
+    expect(resolvePair(model, ["run-gone", CAND])).toEqual([BASE, CAND]);
+    expect(resolvePair(model, [CAND, CAND])).toEqual([BASE, CAND]);
   });
 
   it("is nothing without a second run", () => {
-    expect(resolvePair(buildCompareModel([PAIRED_FIXTURE[2]], null), null, null)).toBeNull();
+    expect(resolvePair(buildCompareModel([PAIRED_FIXTURE[2]], null), null)).toBeNull();
   });
 });
