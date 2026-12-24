@@ -134,6 +134,7 @@ describe("CompareRunsView — add runs", () => {
       [...SELECTED, NEWER_RUN.id],
       CANDIDATE_RUN.id,
       NO_ANALYSIS,
+      null,
     );
   });
 
@@ -145,6 +146,7 @@ describe("CompareRunsView — add runs", () => {
       [...SELECTED, OLDEST_RUN.id],
       CANDIDATE_RUN.id,
       NO_ANALYSIS,
+      null,
     );
   });
 
