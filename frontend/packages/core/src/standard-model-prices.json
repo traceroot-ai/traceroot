@@ -72,7 +72,7 @@
   {
     "id": "tr-claude-mythos-5",
     "modelName": "claude-mythos-5",
-    "matchPattern": "(?i)^(anthropic\\/|us\\.anthropic\\.)?claude-mythos-5(\\[1m\\])?$",
+    "matchPattern": "(?i)^(anthropic\\/|anthropic\\.|us\\.anthropic\\.)?claude-mythos-5(\\[1m\\])?$",
     "provider": "anthropic",
     "regionalPremium": 1.1,
     "prices": {
@@ -208,7 +208,7 @@
   {
     "id": "tr-claude-opus-4-6",
     "modelName": "claude-opus-4-6",
-    "matchPattern": "(?i)^(anthropic\\/)?(claude-opus-4[.-]6(\\[1m\\])?(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.|jp\\.|au\\.|in\\.)?anthropic\\.claude-opus-4-6(-[\\d-]+)?(-v\\d+:\\d+)?|(global\\.|us\\.|eu\\.|au\\.)anthropic\\.claude-opus-4-6-v1|claude-4-6-opus(@[\\d-]+)?)$",
+    "matchPattern": "(?i)^((anthropic\\/)?(claude-opus-4[.-]6(\\[1m\\])?(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.|jp\\.|au\\.|in\\.)?anthropic\\.claude-opus-4-6(-[\\d-]+)?(-v\\d+:\\d+)?|(global\\.|us\\.|eu\\.|au\\.)anthropic\\.claude-opus-4-6-v1|claude-4-6-opus(@[\\d-]+)?)|anthropic\\.claude-opus-4-6-v1)$",
     "provider": "anthropic",
     "regionalPremium": 1.1,
     "prices": {
@@ -344,7 +344,7 @@
   {
     "id": "tr-gpt-6-1-sol",
     "modelName": "gpt-6.1-sol",
-    "matchPattern": "(?i)^(openai\\/|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6\\.1-sol)(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(openai\\/|openai\\.|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6\\.1-sol)(-[\\d-]+)?$",
     "provider": "openai",
     "regionalPremium": 1.1,
     "prices": {
@@ -369,7 +369,7 @@
   {
     "id": "tr-gpt-6-2-sol",
     "modelName": "gpt-6.2-sol",
-    "matchPattern": "(?i)^(openai\\/|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6[.-]2-sol)(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(openai\\/|openai\\.|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6[.-]2-sol)(-[\\d-]+)?$",
     "provider": "openai",
     "regionalPremium": 1.1,
     "prices": {
@@ -394,7 +394,7 @@
   {
     "id": "tr-gpt-6-sol",
     "modelName": "gpt-6-sol",
-    "matchPattern": "(?i)^(openai\\/|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6-sol)(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(openai\\/|openai\\.|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6-sol)(-[\\d-]+)?$",
     "provider": "openai",
     "regionalPremium": 1.1,
     "prices": {
@@ -407,7 +407,7 @@
   {
     "id": "tr-gpt-6-luna",
     "modelName": "gpt-6-luna",
-    "matchPattern": "(?i)^(openai\\/|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6-luna)(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(openai\\/|openai\\.|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6-luna)(-[\\d-]+)?$",
     "provider": "openai",
     "regionalPremium": 1.1,
     "prices": {
@@ -432,7 +432,7 @@
   {
     "id": "tr-gpt-5-6-sol",
     "modelName": "gpt-5.6-sol",
-    "matchPattern": "(?i)^(openai\\/|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-5[.-]6-sol|gpt-5[.-]6)(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(openai\\/|openai\\.|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-5[.-]6-sol|gpt-5[.-]6)(-[\\d-]+)?$",
     "provider": "openai",
     "regionalPremium": 1.1,
     "longContext": {
@@ -454,7 +454,7 @@
   {
     "id": "tr-gpt-5-6-terra",
     "modelName": "gpt-5.6-terra",
-    "matchPattern": "(?i)^(openai\\/|azure\\/|(global\\.|us\\.|in\\.)openai\\.)?(gpt-5\\.6-terra)(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(openai\\/|openai\\.|azure\\/|(global\\.|us\\.|in\\.)openai\\.)?(gpt-5\\.6-terra)(-[\\d-]+)?$",
     "provider": "openai",
     "regionalPremium": 1.1,
     "longContext": {
@@ -476,7 +476,7 @@
   {
     "id": "tr-gpt-6-1-terra",
     "modelName": "gpt-6.1-terra",
-    "matchPattern": "(?i)^(openai\\/|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6[.-]1-terra)(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(openai\\/|openai\\.|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6[.-]1-terra)(-[\\d-]+)?$",
     "provider": "openai",
     "regionalPremium": 1.1,
     "prices": {
@@ -501,7 +501,7 @@
   {
     "id": "tr-gpt-5-6-luna",
     "modelName": "gpt-5.6-luna",
-    "matchPattern": "(?i)^(openai\\/|azure\\/|(global\\.|us\\.|in\\.)openai\\.)?(gpt-5\\.6-luna)(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(openai\\/|openai\\.|azure\\/|(global\\.|us\\.|in\\.)openai\\.)?(gpt-5\\.6-luna)(-[\\d-]+)?$",
     "provider": "openai",
     "regionalPremium": 1.1,
     "longContext": {
@@ -536,7 +536,7 @@
   {
     "id": "tr-gpt-6-cyber",
     "modelName": "gpt-6-cyber",
-    "matchPattern": "(?i)^(openai\\/|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6-cyber)$",
+    "matchPattern": "(?i)^(openai\\/|openai\\.|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6-cyber)$",
     "provider": "openai",
     "regionalPremium": 1.1,
     "prices": {
@@ -562,7 +562,7 @@
   {
     "id": "tr-gpt-6-astra",
     "modelName": "gpt-6-astra",
-    "matchPattern": "(?i)^(openai\\/|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6-astra)(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(openai\\/|openai\\.|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6-astra)(-[\\d-]+)?$",
     "provider": "openai",
     "regionalPremium": 1.1,
     "prices": {
@@ -635,7 +635,7 @@
   {
     "id": "tr-gpt-6-3-astra",
     "modelName": "gpt-6.3-astra",
-    "matchPattern": "(?i)^(openai\\/|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6[.-]3-astra)(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(openai\\/|openai\\.|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6[.-]3-astra)(-[\\d-]+)?$",
     "provider": "openai",
     "regionalPremium": 1.1,
     "prices": {
@@ -648,7 +648,7 @@
   {
     "id": "tr-gpt-6-2-astra",
     "modelName": "gpt-6.2-astra",
-    "matchPattern": "(?i)^(openai\\/|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6[.-]2-astra)(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(openai\\/|openai\\.|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6[.-]2-astra)(-[\\d-]+)?$",
     "provider": "openai",
     "regionalPremium": 1.1,
     "prices": {
@@ -709,7 +709,7 @@
   {
     "id": "tr-gpt-5-5",
     "modelName": "gpt-5.5",
-    "matchPattern": "(?i)^(openai\\/|azure\\/|us\\.openai\\.)?(gpt-5[.-]5)(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(openai\\/|openai\\.|azure\\/|us\\.openai\\.)?(gpt-5[.-]5)(-[\\d-]+)?$",
     "provider": "openai",
     "regionalPremium": 1.1,
     "prices": {
@@ -746,7 +746,7 @@
   {
     "id": "tr-gpt-5-4",
     "modelName": "gpt-5.4",
-    "matchPattern": "(?i)^(openai\\/|us\\.openai\\.)?(gpt-5[.-]4)(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(openai\\/|openai\\.|us\\.openai\\.)?(gpt-5[.-]4)(-[\\d-]+)?$",
     "provider": "openai",
     "regionalPremium": 1.1,
     "prices": {
@@ -2064,7 +2064,7 @@
   {
     "id": "tr-grok-4-6",
     "modelName": "grok-4.6",
-    "matchPattern": "(?i)^(xai\\/|x-ai\\/|(global\\.|us\\.)xai\\.)?grok-4[.-]6(-[\\d-]+|-latest)?$",
+    "matchPattern": "(?i)^(xai\\/|xai\\.|x-ai\\/|(global\\.|us\\.)xai\\.)?grok-4[.-]6(-[\\d-]+|-latest)?$",
     "provider": "xai",
     "regionalPremium": 1.1,
     "prices": {

@@ -77,10 +77,10 @@ OpenRouter ID that a row newly prices is an add when every catalog that lists th
 ID charges other input or output rates, as Bedrock does for GovCloud and regional
 profiles. So is a dotted version's dash spelling that a row priced before the edit and
 none prices after it, such as grok-4-20 once a narrowed grok-4 row stops matching it.
-A Bedrock regional or country profile ID, such as us. or jp., is compared at the row's
-rates times its regionalPremium, as the worker bills it: a row given the premium the
-host charges prices those IDs right, and one whose premium changes to another the host
-disagrees with adds them.
+A Bedrock regional or country profile ID, such as us. or jp., or in-region ID, such as
+openai.gpt-6-sol, is compared at the row's rates times its regionalPremium, as the
+worker bills it: a row given the premium the host charges prices those IDs right, and
+one whose premium changes to another the host disagrees with adds them.
 --track lists the same adds for each open PR. --baseline also lists each change to a row
 that no finding explains, as no catalog compares about a quarter of the rows and a rate
 changed inside the 3% tolerance shows no flag: a row removed or moved to another
@@ -88,7 +88,7 @@ provider; a rate changed with no flag on that rate of that row, or of a dated sn
 or -latest alias it prices, fixed or added (another model its pattern prices needs a
 narrower pattern, not a new rate); a longContext change with no long-context finding of
 the row fixed or added; a regionalPremium change that changes no finding or host rate of
-a regional profile ID the row prices; a matchPattern change that moves no ID to or out of
+a regional or in-region ID the row prices; a matchPattern change that moves no ID to or out of
 the row. An ID moves to the row when the new pattern starts matching it and the worker
 newly picks the row for it, and out of it when the new pattern stops matching it and the
 worker stops picking the row, or when narrowing the row fixes its "matched by two rows"

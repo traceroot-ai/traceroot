@@ -25,10 +25,14 @@ logger = logging.getLogger(__name__)
 # India and Canada sit with Japan and Australia: same kind of profile, same 10% premium.
 # The catalogue patterns and the TypeScript lookup keep this same list.
 _REGIONAL_PREFIXES = ("us", "eu", "apac", "jp", "au", "in", "ca")
+# Bedrock's in-region ids carry only the vendor, as in openai.gpt-6-sol, and AWS bills
+# them at the same premium as a regional profile. The TypeScript lookup keeps this list.
+_IN_REGION_VENDORS = ("anthropic", "openai", "xai")
 _REGIONAL_PROFILE = re.compile(
-    rf"^(?:{'|'.join(_REGIONAL_PREFIXES)})\.",
+    rf"^(?:{'|'.join(_REGIONAL_PREFIXES + _IN_REGION_VENDORS)})\.",
     re.IGNORECASE,
 )
+_IN_REGION_ID = re.compile(rf"^(?:{'|'.join(_IN_REGION_VENDORS)})\.", re.IGNORECASE)
 
 # ---------------------------------------------------------------------------
 # In-memory cache (populated on first call)
@@ -150,6 +154,17 @@ def get_model_price(model: str) -> dict[str, float] | None:
             continue
 
     return None
+
+
+def govcloud_model(model: str) -> str | None:
+    """The ID an in-region ``model`` is priced as when AWS GovCloud (US) served it.
+
+    AWS bills an in-region call there at its GovCloud rate, as for the us-gov. profile,
+    not at the commercial premium (GPT-5.4: 3.375 against 2.75 per 1M input tokens). So
+    it is priced exactly as ``us-gov.<model>``: from that GovCloud row, and not at all
+    when the price file has none. None for any other ID; a profile ID names its own.
+    """
+    return f"us-gov.{model}" if _IN_REGION_ID.match(model) else None
 
 
 def _rate(prices: dict[str, float], key: str, *fallbacks: str) -> Decimal:

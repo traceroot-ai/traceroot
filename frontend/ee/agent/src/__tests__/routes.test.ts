@@ -22,6 +22,7 @@ vi.mock("@traceroot/core", () => ({
   syncStandardPrices: async () => {},
   calculateCost: async () => 0,
   priceReportedCall: async (_model: string, call: { cost: number }) => call.cost,
+  callEndpoint: () => undefined,
   ModelSource: { SYSTEM: "system", BYOK: "byok" },
 }));
 vi.mock("@hono/node-server", () => ({ serve: () => {} }));

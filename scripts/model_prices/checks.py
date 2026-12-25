@@ -21,12 +21,16 @@ MIN_COMPARED = 80
 # A model with at least this context window is also called with a [1m] suffix.
 ONE_MILLION = 1_000_000
 
-# Bedrock's regional and country inference profiles, such as us.anthropic.claude-x. The
-# worker bills an ID that starts with one of these at its row's rates times the row's
-# regionalPremium; a global. or bare ID bills the row's own rates. Must match the
-# regional prefixes in the worker's pricing (backend/worker/tokens/pricing.py).
+# Bedrock's regional and country inference profiles, such as us.anthropic.claude-x, and
+# its in-region IDs, which carry only the vendor, such as anthropic.claude-x. The worker
+# bills an ID that starts with one of these at its row's rates times the row's
+# regionalPremium; a global. ID or one with no Bedrock prefix bills the row's own rates.
+# Must match the lists in the worker's pricing (backend/worker/tokens/pricing.py).
 REGIONAL_PREFIXES = ("us", "eu", "apac", "jp", "au", "in", "ca")
-REGIONAL_PROFILE = re.compile(rf"^(?:{'|'.join(REGIONAL_PREFIXES)})\.", re.IGNORECASE)
+IN_REGION_VENDORS = ("anthropic", "openai", "xai")
+REGIONAL_PROFILE = re.compile(
+    rf"^(?:{'|'.join(REGIONAL_PREFIXES + IN_REGION_VENDORS)})\.", re.IGNORECASE
+)
 # The highest regionalPremium a row may set.
 MAX_PREMIUM = 2
 
@@ -120,8 +124,8 @@ def billed_rates(prices: dict) -> dict[str, float]:
 
 def regional_premium(row: dict, model_id: str) -> float | None:
     """What the worker multiplies row's rates by for model_id: the row's regionalPremium
-    when model_id is a regional profile ID (see REGIONAL_PREFIXES), otherwise None. Like
-    the worker, it skips a premium that is not a number or is 0."""
+    when model_id is a regional profile or in-region ID (see REGIONAL_PROFILE), otherwise
+    None. Like the worker, it skips a premium that is not a number or is 0."""
     premium = _number(row.get("regionalPremium"))
     return premium if premium and REGIONAL_PROFILE.match(model_id) else None
 

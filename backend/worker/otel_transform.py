@@ -36,8 +36,10 @@ import dataclasses
 import json
 import logging
 import math
+import re
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 from shared.enums import EVALUATION_SPAN_KINDS, SpanKind, SpanStatus
 from shared.secret_redaction import redact_records
@@ -97,6 +99,73 @@ def _has_recorded_response(output: Any) -> bool:
 
 def _scope_skips_text_token_estimation(scope_name: str | None) -> bool:
     return scope_name in _SKIP_TEXT_TOKEN_ESTIMATION_SCOPES
+
+
+# An AWS GovCloud (US) region, such as us-gov-west-1. A span names the region that served
+# a Bedrock call in its Bedrock endpoint's host, or in cloud.region (OpenTelemetry's
+# botocore instrumentation).
+_GOVCLOUD_REGION = re.compile(r"us-gov-[a-z]+-\d+", re.IGNORECASE)
+# A Bedrock endpoint host, which names the region it serves: bedrock-runtime.<region>.
+# amazonaws.com, bedrock-mantle.<region>.api.aws, the bedrock and -fips forms, and a VPC
+# endpoint's vpce-<id>. name for one. Any other host, such as an API Gateway in front of
+# Bedrock, names where that host runs, not where Bedrock served the call. The TypeScript
+# lookup keeps the same pattern (BEDROCK_HOST).
+_BEDROCK_HOST = re.compile(
+    r"(?:vpce-[a-z0-9-]+\.)?bedrock(?:-runtime|-mantle)?(?:-fips)?"
+    r"\.(?P<region>[a-z]{2}(?:-[a-z]+)+-\d+)\.(?:vpce\.)?(?:amazonaws\.com|api\.aws)",
+    re.IGNORECASE,
+)
+_ENDPOINT_ATTRIBUTES = (
+    "server.address",  # botocore, and OTel's and OpenInference's OpenAI clients: the host
+    "gen_ai.openai.api_base",  # other OpenAI client instrumentations: the base URL
+)
+# An http(s) URL. A JavaScript client's request reads one by WHATWG URL rules, as the
+# TypeScript lookup does: a backslash is a slash, and any run of them after the scheme is
+# skipped, so https:/h, https:h and https:\\h all name the host h.
+_HTTP_URL = re.compile(r"https?:", re.IGNORECASE)
+
+
+def _bedrock_region(value: Any) -> str | None:
+    """The region a Bedrock endpoint's host, host:port or URL names, else None."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if _HTTP_URL.match(value):
+        value = "//" + value.split(":", 1)[1].replace("\\", "/").lstrip("/")
+    elif "//" not in value:
+        value = f"//{value}"
+    try:
+        host = urlsplit(value).hostname or ""
+    except ValueError:  # an unparseable host names no region
+        return None
+    match = _BEDROCK_HOST.fullmatch(host.rstrip("."))
+    return match["region"] if match else None
+
+
+def _serving_region(attrs: dict[str, Any]) -> Any:
+    """The region the span says served the call: its Bedrock endpoint's, which beats a
+    conflicting cloud.region, or else cloud.region as recorded."""
+    for key in _ENDPOINT_ATTRIBUTES:
+        region = _bedrock_region(attrs.get(key))
+        if region:
+            return region
+    return attrs.get("cloud.region")
+
+
+def _names_govcloud(attrs: dict[str, Any]) -> bool:
+    """Whether the span says AWS GovCloud served the call."""
+    region = _serving_region(attrs)
+    return isinstance(region, str) and _GOVCLOUD_REGION.fullmatch(region.strip()) is not None
+
+
+def _price_model(attrs: dict[str, Any], model_name: str) -> str:
+    """The ID the span's cost is priced as: its model, or for an in-region ID that AWS
+    GovCloud served, that ID's us-gov. spelling (see ``govcloud_model``)."""
+    if not _names_govcloud(attrs):
+        return model_name
+    from worker.tokens.pricing import govcloud_model
+
+    return govcloud_model(model_name) or model_name
 
 
 # GenAI semconv operation names whose spans AGGREGATE the usage of their model-call
@@ -1023,6 +1092,10 @@ def transform_otel_to_clickhouse(
                 if model_name:
                     span_record["model_name"] = model_name
 
+                    # Stored as sent, the model is priced as its GovCloud spelling when
+                    # AWS GovCloud served an in-region ID.
+                    price_model = _price_model(span_attrs, model_name)
+
                     # Try API-provided token counts first (from instrumentors).
                     # OpenInference: llm.token_count.*  ·  GenAI semconv: gen_ai.usage.*
                     input_token_keys = [
@@ -1233,7 +1306,7 @@ def transform_otel_to_clickhouse(
                                 buckets.cache_write_1h
                             )
                         cost = cost_from_buckets(
-                            get_model_price(model_name),
+                            get_model_price(price_model),
                             buckets,
                             long_context=scope_name not in _SUMMED_USAGE_SCOPES,
                         )
@@ -1292,8 +1365,10 @@ def transform_otel_to_clickhouse(
 
                         input_text = span_record.get("input")
                         output_text = span_record.get("output")
+                        # The us-gov. spelling counts the same tokens: neither spelling
+                        # is a tokenizer's model name.
                         usage = calculate_cost(
-                            model=model_name,
+                            model=price_model,
                             input_text=input_text and without_inline_images(input_text),
                             output_text=output_text and without_inline_images(output_text),
                         )

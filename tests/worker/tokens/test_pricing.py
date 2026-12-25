@@ -2250,8 +2250,9 @@ class TestClaudeMythos5Ids:
 
 
 # Regional Bedrock profiles (us/eu/apac/jp/au/in) for Claude 4.5 and later are
-# billed at 1.1x the global endpoint. global. and a bare id stay on the card.
-# India is the same kind of profile as Japan and Australia.
+# billed at 1.1x the global endpoint, and so are Bedrock's in-region ids, which carry
+# only the vendor (anthropic.claude-opus-4-6-v1). global. and a bare model name stay
+# on the card. India is the same kind of profile as Japan and Australia.
 _RATE_KEYS = ("input", "output", "cacheRead", "cacheWrite", "cacheWrite1h")
 # Claude rows that take Bedrock regional ids but bill the global rate. Every
 # other row that takes them is Claude 4.5 or later and must carry the premium.
@@ -2360,6 +2361,177 @@ class TestBedrockRegionalPremium:
         assert price["input"] == pytest.approx(input_rate)
         assert price["output"] == pytest.approx(output_rate)
         assert price["cacheRead"] == pytest.approx(cache_read_rate)
+
+    @pytest.mark.parametrize(
+        "model_id,rates",
+        [
+            # AWS's Bedrock Price List, us-east-1, in-region standard tier, USD per 1M
+            # tokens on 2026-12-22: input, output, cache read, cache write. Each ID is
+            # one AWS's model card lets you call in-region (bedrock-mantle for OpenAI,
+            # xAI and Mythos 5).
+            ("anthropic.claude-mythos-5", (11.0, 55.0, 1.1, 13.75)),
+            ("anthropic.claude-opus-4-6-v1", (5.5, 27.5, 0.55, 6.875)),
+            ("anthropic.claude-sonnet-5-5", (2.2, 11.0, 0.11, 2.75)),
+            ("openai.gpt-5.4", (2.75, 16.5, 0.275, None)),
+            ("openai.gpt-5.5", (5.5, 33.0, 0.55, None)),
+            ("openai.gpt-5.6-luna", (0.22, 1.32, 0.022, 0.275)),
+            ("openai.gpt-5.6-sol", (5.5, 33.0, 0.55, 6.875)),
+            ("openai.gpt-5.6-terra", (2.2, 13.2, 0.22, 2.75)),
+            ("openai.gpt-6-astra", (11.0, 55.0, 1.1, 13.75)),
+            ("openai.gpt-6-cyber", (22.0, 110.0, 2.2, 27.5)),
+            ("openai.gpt-6-luna", (0.11, 0.55, 0.011, 0.1375)),
+            ("openai.gpt-6-sol", (2.2, 11.0, 0.22, 2.75)),
+            ("openai.gpt-6.1-sol", (2.2, 11.0, 0.11, 2.75)),
+            ("openai.gpt-6.1-terra", (1.1, 5.5, 0.055, 1.375)),
+            ("openai.gpt-6.2-astra", (8.8, 44.0, 0.44, 11.0)),
+            ("openai.gpt-6.2-sol", (2.2, 11.0, 0.11, 2.75)),
+            ("openai.gpt-6.3-astra", (8.8, 44.0, 0.44, 11.0)),
+            ("xai.grok-4.6", (2.2, 6.6, 0.55, None)),
+        ],
+    )
+    def test_in_region_ids_bill_the_published_rates(self, real_cache, model_id, rates):
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            price = get_model_price(model_id)
+        assert price is not None, model_id
+        keys = ("input", "output", "cacheRead", "cacheWrite")
+        assert tuple(price.get(key) for key in keys) == pytest.approx(
+            tuple(None if rate is None else rate / 1e6 for rate in rates)
+        )
+
+    @pytest.mark.parametrize(
+        "in_region,global_id",
+        [
+            ("anthropic.claude-sonnet-4-6", "global.anthropic.claude-sonnet-4-6"),
+            ("openai.gpt-6-sol", "global.openai.gpt-6-sol"),
+            ("xai.grok-4.6", "global.xai.grok-4.6"),
+        ],
+    )
+    def test_in_region_id_is_ten_percent_over_global(self, real_cache, in_region, global_id):
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            base = get_model_price(global_id)
+            priced = get_model_price(in_region)
+        assert base is not None and priced is not None
+        assert base[MATCHED_MODEL_NAME] == priced[MATCHED_MODEL_NAME]
+        row = next(e for e in real_cache if e["model_name"] == base[MATCHED_MODEL_NAME])
+        for key, rate in row["prices"].items():
+            if isinstance(rate, float):
+                assert base[key] == rate, key
+                assert priced[key] == pytest.approx(rate * 1.1), key
+
+    @pytest.mark.parametrize(
+        "model_id,row_name",
+        [
+            ("anthropic.claude-opus-4-1-20250805-v1:0", "claude-opus-4-1"),
+            ("anthropic.claude-3-haiku-20240307-v1:0", "claude-3-haiku"),
+            ("anthropic.claude-sonnet-4-20250514-v1:0", "claude-sonnet-4"),
+        ],
+    )
+    def test_in_region_ids_of_rows_without_a_premium_stay_on_the_card(
+        self, real_cache, model_id, row_name
+    ):
+        # AWS bills Opus 4.1 in-region at the row's own rates (us-east-1, 2026-12-22).
+        row = next(e for e in real_cache if e["model_name"] == row_name)
+        assert row["regional_premium"] is None
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            price = get_model_price(model_id)
+        assert price == row["prices"]
+
+    @pytest.mark.parametrize(
+        "model_id",
+        [
+            # AWS's price list names no GPT-5.6 Cyber SKU.
+            "openai.gpt-5.6-cyber",
+            # The row has no premium, and AWS bills it in-region at the row's own rates in
+            # us-east-1 but 20% over them in ap-south-1.
+            "xai.grok-4.3",
+        ],
+    )
+    def test_in_region_ids_aws_does_not_bill_at_the_premium_stay_unpriced(
+        self, real_cache, model_id
+    ):
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            assert get_model_price(model_id) is None
+
+    @pytest.mark.parametrize(
+        "model_id",
+        [
+            # AWS's model cards (2026-12-23) list no in-region call for these: bedrock-runtime
+            # needs a us. or global. profile ("In-Region endpoint URL: N/A" / "Not
+            # supported") and neither is on bedrock-mantle. As on main, they match nothing.
+            "anthropic.claude-mythos-5-1",
+            "anthropic.claude-mythos-5-2",
+            "anthropic.claude-opus-5-6",
+            "anthropic.claude-sonnet-5-6",
+            "xai.grok-4.7",
+        ],
+    )
+    def test_bare_ids_aws_serves_only_through_profiles_stay_unpriced(self, real_cache, model_id):
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            assert get_model_price(model_id) is None
+
+    @pytest.mark.parametrize(
+        "model_id",
+        [
+            "anthropic/anthropic.claude-opus-4-6-v1",
+            "openai/openai.gpt-6-sol",
+            "xai/xai.grok-4.6",
+        ],
+    )
+    def test_a_gateway_prefix_before_an_in_region_id_matches_nothing(self, real_cache, model_id):
+        # Not a form any host sends, and unmatched on main: the in-region alternative
+        # must not sit inside a row's gateway prefix group.
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            assert get_model_price(model_id) is None
+
+    @pytest.mark.parametrize(
+        "model_id,govcloud_id",
+        [
+            ("openai.gpt-5.4", "us-gov.openai.gpt-5.4"),
+            ("anthropic.claude-sonnet-5-5", "us-gov.anthropic.claude-sonnet-5-5"),
+            ("xai.grok-4.6", "us-gov.xai.grok-4.6"),
+            ("OpenAI.gpt-5.4", "us-gov.OpenAI.gpt-5.4"),
+        ],
+    )
+    def test_an_in_region_id_called_in_govcloud_is_priced_as_its_us_gov_id(
+        self, model_id, govcloud_id
+    ):
+        from worker.tokens.pricing import govcloud_model
+
+        assert govcloud_model(model_id) == govcloud_id
+
+    @pytest.mark.parametrize(
+        "model_id",
+        [
+            # Profile IDs already name where they run.
+            "us-gov.openai.gpt-5.4",
+            "us.openai.gpt-5.4",
+            "global.openai.gpt-5.4",
+            # Not Bedrock in-region IDs.
+            "gpt-5.4",
+            "openai/gpt-5.4",
+            "moonshotai.kimi-k3",
+            "zai.glm-5",
+        ],
+    )
+    def test_other_ids_have_no_govcloud_spelling(self, model_id):
+        from worker.tokens.pricing import govcloud_model
+
+        assert govcloud_model(model_id) is None
+
+    @pytest.mark.parametrize(
+        "model_id", ["openai.gpt-5.4", "openai.gpt-6-sol", "anthropic.claude-sonnet-5-5"]
+    )
+    def test_a_govcloud_call_never_gets_the_commercial_premium(self, real_cache, model_id):
+        # Priced from a GovCloud row when the price file has one, and unpriced when it has
+        # none, like the us-gov. ID itself: never the commercial in-region price.
+        from worker.tokens.pricing import govcloud_model
+
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            commercial = get_model_price(model_id)
+            govcloud = get_model_price(govcloud_model(model_id))
+            assert commercial is not None
+            assert govcloud == get_model_price(f"us-gov.{model_id}")
+            assert govcloud != commercial
 
     def test_a_cleared_premium_of_zero_stays_on_the_card(self):
         from worker.tokens.pricing import _rates_for
@@ -2488,8 +2660,6 @@ CLAUDE_FAST_AND_DOT_CASES = [
 CLAUDE_MYTHOS_5_2_NON_MATCHES = [
     ("claude-mythos-5-2", "claude-mythos-5-1"),
     ("claude-mythos-5-2", "claude-mythos-5-2-fast"),
-    # Bedrock bills the in-region id at 8.8 / 44, not the row's 8 / 40.
-    ("claude-mythos-5-2", "anthropic.claude-mythos-5-2"),
 ]
 
 
@@ -2588,12 +2758,11 @@ class TestClaude55Ids:
 
 
 # (pattern owner, id it must not absorb): neighbouring versions, fast mode (2x), and the
-# Bedrock ids listed at other rates (in-region, GovCloud) or sold only at the global tier (EU).
+# Bedrock ids listed at other rates (GovCloud) or sold only at the global tier (EU).
 CLAUDE_OPUS_5_6_NON_MATCHES = [
     ("claude-opus-5-6", "claude-opus-5-5"),
     ("claude-opus-5-6", "claude-opus-5-60"),
     ("claude-opus-5-6", "claude-opus-5-6-fast"),
-    ("claude-opus-5-6", "anthropic.claude-opus-5-6"),
     ("claude-opus-5-6", "us-gov.anthropic.claude-opus-5-6"),
     ("claude-opus-5-6", "eu.anthropic.claude-opus-5-6"),
 ]
@@ -2626,12 +2795,11 @@ class TestClaudeOpus56Model:
 
 
 # (pattern owner, id it must not absorb): neighbouring versions, a -fast suffix, and the
-# Bedrock ids listed at other rates (in-region, GovCloud) or sold only at the global tier (EU).
+# Bedrock ids listed at other rates (GovCloud) or sold only at the global tier (EU).
 CLAUDE_SONNET_5_6_NON_MATCHES = [
     ("claude-sonnet-5-6", "claude-sonnet-5-5"),
     ("claude-sonnet-5-6", "claude-sonnet-5-60"),
     ("claude-sonnet-5-6", "claude-sonnet-5-6-fast"),
-    ("claude-sonnet-5-6", "anthropic.claude-sonnet-5-6"),
     ("claude-sonnet-5-6", "us-gov.anthropic.claude-sonnet-5-6"),
     ("claude-sonnet-5-6", "eu.anthropic.claude-sonnet-5-6"),
 ]
@@ -2663,13 +2831,11 @@ class TestClaudeSonnet56Model:
         )
 
 
-# (pattern owner, id it must not absorb): the next Mythos version, and the Bedrock
-# in-region ID AWS bills 10% over the global rate.
+# (pattern owner, id it must not absorb): the neighbouring Mythos versions and fast mode.
 CLAUDE_MYTHOS_5_1_NON_MATCHES = [
     ("claude-mythos-5-1", "claude-mythos-5"),
     ("claude-mythos-5-1", "claude-mythos-5-2"),
     ("claude-mythos-5-1", "claude-mythos-5-1-fast"),
-    ("claude-mythos-5-1", "anthropic.claude-mythos-5-1"),
 ]
 
 

@@ -31,6 +31,7 @@ import {
   isDecisionModelId,
   type LLMAdapter,
 } from "./llm-providers.ts";
+import { callEndpoint, pricedModelId } from "./model-pricing/lookup.ts";
 
 /** Workspace BYOK row (decrypted key). Same shape as agent's private ProviderConfig. */
 export interface ProviderModelConfig {
@@ -268,6 +269,14 @@ export function resolvePiModel(
       const baseUrl = providerConfig.baseUrl || ADAPTER_DEFAULT_BASE_URL[providerConfig.adapter];
       if (baseUrl) {
         (model as { baseUrl: string }).baseUrl = baseUrl;
+      }
+      // A run records an in-region Bedrock ID on a GovCloud endpoint from its us-gov. row,
+      // or at no cost without one (priceReportedCall at callEndpoint). Stream that row's
+      // rates as catalogRowCost gives them, or no cost, never the commercial rate.
+      const pricedId = pricedModelId(fallbackModelId, callEndpoint(model));
+      if (pricedId !== fallbackModelId) {
+        const noCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+        model.cost = catalogRowCost(pricedId) ?? noCost;
       }
       return model;
     }

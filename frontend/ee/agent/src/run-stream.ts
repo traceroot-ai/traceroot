@@ -18,6 +18,7 @@ import {
 } from "./session.js";
 import { withAgentTrace, currentToolSpanIds, type AgentTraceMeta } from "./self-trace.js";
 import { publicErrorMessage } from "@traceroot/core/public-error";
+import { callEndpoint } from "@traceroot/core";
 
 /**
  * The slice of hono's SSEStreamingApi the run needs — kept structural so
@@ -154,8 +155,9 @@ export async function runAgentStream(
     tokenUsage?: TokenUsageData,
   ) =>
     options.sessionManager.appendMessage(role, content, options.attribution, metadata, tokenUsage);
-  // Accumulates token usage across all message_end events (tool-use loops)
-  const usageAccumulator = new UsageAccumulator();
+  // Accumulates token usage across all message_end events (tool-use loops), priced
+  // against the endpoint the run's model calls.
+  const usageAccumulator = new UsageAccumulator(callEndpoint(agent.state?.model));
   let loggedFirstUpdate = false;
   let modelError: string | null = null;
   let usage: TokenUsageData | undefined;
