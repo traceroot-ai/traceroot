@@ -29,6 +29,8 @@ vi.mock("@traceroot/core/model-resolver", async (importOriginal) => ({
   byokProviderMissingMessage: (
     await importOriginal<typeof import("@traceroot/core/model-resolver")>()
   ).byokProviderMissingMessage,
+  ProviderConfigError: (await importOriginal<typeof import("@traceroot/core/model-resolver")>())
+    .ProviderConfigError,
   fetchProviderConfig: (...args: any[]) => fetchProviderConfigMock(...args),
   resolvePiModel: (...args: any[]) => resolvePiModelMock(...args),
 }));

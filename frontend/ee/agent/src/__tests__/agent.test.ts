@@ -4,6 +4,7 @@ import type { BeforeToolCallContext } from "@earendil-works/pi-agent-core";
 import { getOrCreateAgent, runAgent, type AgentRunnerConfig } from "../agent.js";
 import { pendingDecisions } from "../pending-decisions.js";
 import { InvalidProviderUrlError } from "@traceroot/core/provider-url";
+import { bedrockCallOptions, fetchProviderConfig } from "@traceroot/core/model-resolver";
 
 // Keep the module graph off Prisma and the DB: the agent cache logic under
 // test only needs a context-loading stub and a resolvable model.
@@ -19,6 +20,14 @@ vi.mock("@traceroot/core/model-resolver", () => ({
   fetchProviderConfig: vi.fn(async () => null),
   findByokKeyForPiProvider: vi.fn(async () => null),
   invalidateProviderConfigCache: vi.fn(),
+  bedrockCallOptions: vi.fn(() => undefined),
+}));
+// The agent's own pi-ai (not the agent SDK's pinned copy): a Bedrock BYOK run
+// streams through it. Everything else in it stays real.
+const compatStreamSimple = vi.hoisted(() => vi.fn());
+vi.mock("@earendil-works/pi-ai/compat", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@earendil-works/pi-ai/compat")>()),
+  streamSimple: compatStreamSimple,
 }));
 vi.mock("../session.js", () => ({
   // A class, not an arrow-function mock: the agent constructs it with `new`.
@@ -86,6 +95,8 @@ describe("getOrCreateAgent", () => {
         { apiKey: "test-key", maxRetries: 0 },
       );
       expect((await stream.result()).stopReason).toBe("error");
+      // Only a Bedrock BYOK run leaves the agent SDK's own stream function.
+      expect(compatStreamSimple).not.toHaveBeenCalled();
       // pi-ai reduces SDK failures to an error message, so inspect the unchanged
       // native fetch rejection to prove this was the policy, not another SDK error.
       expect(transportErrors).toEqual([
@@ -162,6 +173,53 @@ describe("getOrCreateAgent", () => {
 
     expect(second.agent).toBe(first.agent);
     expect(second.agent.state.systemPrompt).toBe("Currently viewing Trace ID: T2");
+  });
+
+  it("streams a Bedrock BYOK run with the provider's own AWS keys and region", async () => {
+    const row = {
+      adapter: "amazon-bedrock",
+      key: '{"awsAccessKeyId":"AKIDSTOREDKEYEXAMPLE","awsSecretAccessKey":"s"}',
+      baseUrl: null,
+      config: { awsRegion: "eu-west-3" },
+    };
+    const callOptions = {
+      apiKey: undefined,
+      env: {
+        AWS_REGION: "eu-west-3",
+        AWS_ACCESS_KEY_ID: "AKIDSTOREDKEYEXAMPLE",
+        AWS_SECRET_ACCESS_KEY: "s",
+      },
+    };
+    vi.mocked(fetchProviderConfig).mockResolvedValueOnce(row);
+    vi.mocked(bedrockCallOptions).mockReturnValueOnce(callOptions);
+    const stream = { result: async () => ({ stopReason: "stop" }) };
+    compatStreamSimple.mockReturnValueOnce(stream);
+
+    const { agent } = await getOrCreateAgent({
+      ...config("bedrock-session", []),
+      model: "openai.gpt-5.4",
+      providerName: "my-bedrock",
+      source: "byok",
+    });
+    expect(bedrockCallOptions).toHaveBeenCalledWith(row);
+
+    const model = {
+      id: "openai.gpt-5.4",
+      provider: "amazon-bedrock",
+      api: "bedrock-converse-stream",
+    };
+    const context = { messages: [] };
+    const returned = await agent.streamFn(model as never, context, {
+      apiKey: row.key,
+      maxRetries: 0,
+    });
+    expect(returned).toBe(stream);
+    // The stored key JSON is not handed over as an API key; the keys and
+    // region travel as the call's AWS settings instead.
+    expect(compatStreamSimple).toHaveBeenCalledWith(model, context, {
+      maxRetries: 0,
+      ...callOptions,
+    });
   });
 });
 
