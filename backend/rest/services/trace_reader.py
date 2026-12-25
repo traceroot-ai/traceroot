@@ -1713,29 +1713,27 @@ class TraceReaderService:
         # that page's users' traces. Avoids the full traces x spans FINAL join over the
         # whole project on each call. See #963.
         query = f"""
-            WITH user_page AS (
+            WITH latest_traces AS (
+                SELECT t.user_id, t.trace_id, t.trace_start_time
+                FROM traces AS t
+                WHERE {where_clause}
+                ORDER BY t.ch_update_time DESC
+                LIMIT 1 BY t.project_id, t.trace_id
+            ),
+            user_page AS (
                 SELECT
                     user_id,
                     count(DISTINCT trace_id) as trace_count,
                     max(trace_start_time) as last_trace_time
-                FROM (
-                    SELECT t.user_id, t.trace_id, t.trace_start_time
-                    FROM traces AS t
-                    WHERE {where_clause}
-                    ORDER BY t.ch_update_time DESC
-                    LIMIT 1 BY t.project_id, t.trace_id
-                )
+                FROM latest_traces
                 GROUP BY user_id
                 ORDER BY last_trace_time DESC, user_id DESC
                 LIMIT {{limit:UInt32}} OFFSET {{offset:UInt32}}
             ),
             user_traces AS (
-                SELECT t.user_id, t.trace_id
-                FROM traces AS t
-                WHERE {where_clause}
-                  AND t.user_id IN (SELECT user_id FROM user_page)
-                ORDER BY t.ch_update_time DESC
-                LIMIT 1 BY t.project_id, t.trace_id
+                SELECT user_id, trace_id
+                FROM latest_traces
+                WHERE user_id IN (SELECT user_id FROM user_page)
             ),
             span_totals AS (
                 SELECT
