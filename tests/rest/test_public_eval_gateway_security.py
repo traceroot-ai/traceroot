@@ -345,3 +345,62 @@ def test_unmodelled_field_still_reaches_the_handler(client, upstream):
     assert resp.status_code == 200
     assert upstream.calls.call_count == 1
     assert b"field_from_a_newer_sdk" in upstream.calls.last.request.content
+
+
+@pytest.mark.parametrize(
+    ("path", "raw_body"),
+    [
+        (
+            "/api/v1/public/evaluation-runs",
+            b'{"evaluation_name":"e","dataset_id":"d","candidate_version":"v1","scorers":[{"name":"s","version":"1","threshold":1e309}]}',
+        ),
+        (
+            "/api/v1/public/evaluation-runs",
+            b'{"evaluation_name":"e","dataset_id":"d","candidate_version":"v1","scorers":[{"name":"s","version":"1","threshold":NaN}]}',
+        ),
+        (
+            "/api/v1/public/evaluation-runs/run1/results",
+            b'{"test_case_id":"tc1","input":"p","status":"passed","cost":1e309}',
+        ),
+        (
+            "/api/v1/public/evaluation-runs/run1/results",
+            b'{"test_case_id":"tc1","input":"p","status":"passed","scores":[{"scorer_name":"s","scorer_version":"1","numeric_value":Infinity}]}',
+        ),
+        (
+            "/api/v1/public/evaluation-runs/run1/complete",
+            b'{"status":"completed","scorers":[{"name":"s","version":"1","emitted_metrics":[{"name":"m","threshold":-1e309}]}]}',
+        ),
+    ],
+)
+def test_non_finite_json_numbers_are_422_and_never_forwarded(client, upstream, path, raw_body):
+    """Overflowed (1e309) and bare NaN/Infinity tokens must fail at the gateway, not 400 upstream."""
+    resp = client.post(
+        path,
+        headers={**AUTH_HEADER, "Content-Type": "application/json"},
+        content=raw_body,
+    )
+    assert resp.status_code == 422, resp.text
+    assert isinstance(resp.json()["detail"], str)
+    assert upstream.calls.call_count == 0
+
+
+def test_finite_multi_score_result_payload_is_forwarded(client, upstream):
+    """Positive control: finite scores and cost pass validation and forward upstream cleanly."""
+    payload = {
+        "test_case_id": "tc1",
+        "input": "p",
+        "status": "passed",
+        "cost": 0.02,
+        "scores": [
+            {"scorer_name": "a", "scorer_version": "1", "numeric_value": 0.8},
+            {"scorer_name": "b", "scorer_version": "1", "numeric_value": -1.5},
+        ],
+    }
+    resp = client.post(
+        "/api/v1/public/evaluation-runs/run1/results",
+        headers=AUTH_HEADER,
+        json=payload,
+    )
+    assert resp.status_code == 200
+    assert upstream.calls.call_count == 1
+    assert json.loads(upstream.calls.last.request.content) == payload
