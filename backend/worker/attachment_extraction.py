@@ -336,7 +336,9 @@ def without_inline_images(text: str) -> str:
 
 def _known_shape_image(node: dict) -> str | None:
     """The base64 data when ``node`` is one of the known image shapes, else None."""
-    data = node.get("content" if node.get("type") == "blob" else "data")
+    data = node.get("data")
+    if data is None and node.get("type") == "blob":
+        data = node.get("content")
     # A value that cannot hold an image is not one, so neither it nor an equal
     # string elsewhere in the field is replaced by a placeholder.
     if not isinstance(data, str) or not _could_be_image(data):

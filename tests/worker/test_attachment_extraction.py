@@ -408,17 +408,21 @@ class TestKnownJsonShapes:
             "contents": [{"parts": [{wrapper: {type_key: mime, "data": ref_for(image, mime)}}]}]
         }
 
-    def test_genai_blob_part(self):
+    @pytest.mark.parametrize("key", ["content", "data"])
+    def test_genai_blob_part(self, key):
         image = make_png()
         part = {"type": "blob", "modality": "image", "mime_type": "image/png"}
-        messages = [{"role": "user", "parts": [{**part, "content": b64(image)}]}]
+        messages = [{"role": "user", "parts": [{**part, key: b64(image)}]}]
+        s3 = FakeS3()
         row = span(input=json.dumps(messages))
 
-        extract_attachments(FakeS3(), PROJECT, [], [row])
+        result = extract_attachments(s3, PROJECT, [], [row])
 
         assert json.loads(row["input"]) == [
-            {"role": "user", "parts": [{**part, "content": ref_for(image, "image/png")}]}
+            {"role": "user", "parts": [{**part, key: ref_for(image, "image/png")}]}
         ]
+        assert (result.referenced, result.stored) == (1, 1)
+        assert list(s3.objects.values()) == [(image, "image/png")]
 
     def test_same_data_twice_is_stored_once(self):
         image = make_png()
