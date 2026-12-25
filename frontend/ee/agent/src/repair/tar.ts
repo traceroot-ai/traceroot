@@ -7,11 +7,10 @@
  * GitHub's archives (`git archive`). Anything else is reported as an `other`
  * entry for the caller to refuse.
  *
- * The writer emits ustar entries, each preceded by a pax header carrying its
- * path (and link target), so names of any length or script survive. Nothing in
- * it depends on the host's users, clock or umask.
+ * The writer emits ustar entries. A path or link target that does not fit the
+ * ustar field goes in a pax header before it, so names of any length or script
+ * survive. Nothing in it depends on the host's users, clock or umask.
  */
-import { gunzipSync } from "node:zlib";
 
 const BLOCK = 512;
 const textDecoder = new TextDecoder("utf-8", { fatal: true });
@@ -31,6 +30,12 @@ export interface TarEntry {
   data?: Buffer;
 }
 
+export interface TarLimits {
+  maxEntries: number;
+  /** The size of the whole uncompressed archive. */
+  maxBytes: number;
+}
+
 export interface ParsedTar {
   entries: TarEntry[];
   /** Records from pax global headers; GitHub archives put the commit in `comment`. */
@@ -44,78 +49,138 @@ export class TarFormatError extends Error {
   }
 }
 
-/** Gunzip with a hard cap on the output, so a small archive cannot expand without bound. */
-export function gunzipBounded(gz: Buffer, maxBytes: number): Buffer {
-  try {
-    return gunzipSync(gz, { maxOutputLength: maxBytes });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ERR_BUFFER_TOO_LARGE") {
-      throw new TarFormatError(`Archive expands to more than ${maxBytes} bytes`);
-    }
-    throw new TarFormatError(`Archive is not valid gzip: ${(error as Error).message}`);
+/** The archive is larger than its limit. */
+export class TarTooLargeError extends TarFormatError {
+  constructor(maxBytes: number) {
+    super(`Archive expands to more than ${maxBytes} bytes`);
+    this.name = "TarTooLargeError";
   }
 }
 
-/** Parse an uncompressed tar archive held in memory. */
-export function parseTar(archive: Buffer, limits: { maxEntries: number }): ParsedTar {
-  const entries: TarEntry[] = [];
-  const globalHeaders: Record<string, string> = {};
-  let pending: Record<string, string> = {};
-  let offset = 0;
+/**
+ * Reads an uncompressed tar as it arrives, in chunks of any size. Each entry's
+ * data is copied once, into a buffer of its own size, so the archive itself is
+ * never held in memory.
+ */
+export class TarReader {
+  private readonly entries: TarEntry[] = [];
+  private readonly globalHeaders: Record<string, string> = {};
+  /** pax and GNU records that apply to the next entry. */
+  private pending: Record<string, string> = {};
+  private readonly header = Buffer.alloc(BLOCK);
+  /** What arriving bytes fill: `header`, or the data of the entry it describes. */
+  private target = this.header;
+  private filled = 0;
+  /** Padding still to ignore. */
+  private skip = 0;
+  private position = 0;
+  private received = 0;
+  private ended = false;
 
-  while (offset + BLOCK <= archive.length) {
-    const header = archive.subarray(offset, offset + BLOCK);
-    if (header.every((byte) => byte === 0)) break;
-    verifyChecksum(header, offset);
+  constructor(private readonly limits: TarLimits) {}
 
-    const typeflag = header[156] === 0 ? "0" : String.fromCharCode(header[156]);
-    const isMeta = typeflag === "x" || typeflag === "g" || typeflag === "L" || typeflag === "K";
-    const size =
-      !isMeta && pending.size !== undefined
-        ? parseDecimal(pending.size, "pax size")
-        : octal(header, 124, 12, "size");
-    const dataStart = offset + BLOCK;
-    const dataEnd = dataStart + size;
-    if (dataEnd > archive.length) {
-      throw new TarFormatError(`Entry at byte ${offset} runs past the end of the archive`);
+  push(chunk: Buffer): void {
+    this.received += chunk.length;
+    if (this.received > this.limits.maxBytes) throw new TarTooLargeError(this.limits.maxBytes);
+    let at = 0;
+    while (at < chunk.length && !this.ended) {
+      let taken: number;
+      if (this.skip > 0) {
+        taken = Math.min(this.skip, chunk.length - at);
+        this.skip -= taken;
+      } else {
+        taken = chunk.copy(this.target, this.filled, at);
+        this.filled += taken;
+      }
+      at += taken;
+      this.position += taken;
+      if (this.filled === this.target.length) {
+        if (this.target === this.header) this.startEntry();
+        else this.finishEntry(this.target);
+      }
     }
-    const data = archive.subarray(dataStart, dataEnd);
-    offset = dataStart + Math.ceil(size / BLOCK) * BLOCK;
+  }
 
+  /** The entries, once every byte has been pushed. */
+  end(): ParsedTar {
+    if (this.target !== this.header) {
+      throw new TarFormatError(
+        `Entry at byte ${this.position - this.filled - BLOCK} runs past the end of the archive`,
+      );
+    }
+    if (!this.ended)
+      throw new TarFormatError("Archive has no end-of-archive block; it is cut short");
+    return { entries: this.entries, globalHeaders: this.globalHeaders };
+  }
+
+  private startEntry(): void {
+    const { header } = this;
+    if (header.every((byte) => byte === 0)) {
+      this.ended = true;
+      return;
+    }
+    verifyChecksum(header, this.position - BLOCK);
+    const isMeta = "xgLK".includes(typeflagOf(header));
+    const size =
+      !isMeta && this.pending.size !== undefined
+        ? parseDecimal(this.pending.size, "pax size")
+        : octal(header, 124, 12, "size");
+    if (size > this.limits.maxBytes) throw new TarTooLargeError(this.limits.maxBytes);
+    this.filled = 0;
+    if (size === 0) {
+      this.finishEntry(Buffer.alloc(0));
+    } else {
+      // Memory of its own: a small buffer from Node's shared pool would keep the pool's
+      // other contents, such as the download's chunks, for as long as the file is held.
+      this.target = Buffer.allocUnsafeSlow(size);
+    }
+  }
+
+  private finishEntry(data: Buffer): void {
+    const { header } = this;
+    this.target = header;
+    this.filled = 0;
+    this.skip = paddingLength(data.length);
+
+    const typeflag = typeflagOf(header);
     if (typeflag === "x") {
-      pending = { ...pending, ...parsePax(data) };
-      continue;
+      this.pending = { ...this.pending, ...parsePax(data) };
+      return;
     }
     if (typeflag === "g") {
-      Object.assign(globalHeaders, parsePax(data));
-      continue;
+      Object.assign(this.globalHeaders, parsePax(data));
+      return;
     }
     if (typeflag === "L" || typeflag === "K") {
       const value = decode(cstring(data, 0, data.length), "GNU long name");
-      pending = { ...pending, [typeflag === "L" ? "path" : "linkpath"]: value };
-      continue;
+      this.pending = { ...this.pending, [typeflag === "L" ? "path" : "linkpath"]: value };
+      return;
     }
 
-    const magic = header.subarray(257, 263).toString("latin1");
     const name = decode(cstring(header, 0, 100), "name");
-    const prefix = magic.startsWith("ustar") ? decode(cstring(header, 345, 155), "prefix") : "";
-    const path = pending.path ?? (prefix ? `${prefix}/${name}` : name);
-    const linkpath = pending.linkpath ?? decode(cstring(header, 157, 100), "link name");
+    // GNU's own format ("ustar " in the magic) keeps timestamps where POSIX has the prefix.
+    const posix = header.toString("latin1", 257, 263) === "ustar\0";
+    const prefix = posix ? decode(cstring(header, 345, 155), "prefix") : "";
     const type = entryType(typeflag);
-    entries.push({
-      path,
+    this.entries.push({
+      path: this.pending.path ?? (prefix ? `${prefix}/${name}` : name),
       type,
       typeflag,
       mode: octal(header, 100, 8, "mode") & 0o7777,
-      ...(type === "symlink" || type === "hardlink" ? { linkpath } : {}),
-      ...(type === "file" ? { data: Buffer.from(data) } : {}),
+      ...(type === "symlink" || type === "hardlink"
+        ? { linkpath: this.pending.linkpath ?? decode(cstring(header, 157, 100), "link name") }
+        : {}),
+      ...(type === "file" ? { data } : {}),
     });
-    pending = {};
-    if (entries.length > limits.maxEntries) {
-      throw new TarFormatError(`Archive has more than ${limits.maxEntries} entries`);
+    this.pending = {};
+    if (this.entries.length > this.limits.maxEntries) {
+      throw new TarFormatError(`Archive has more than ${this.limits.maxEntries} entries`);
     }
   }
-  return { entries, globalHeaders };
+}
+
+function typeflagOf(header: Buffer): string {
+  return header[156] === 0 ? "0" : String.fromCharCode(header[156]);
 }
 
 function entryType(typeflag: string): TarEntryType {
@@ -205,7 +270,8 @@ function parsePax(data: Buffer): Record<string, string> {
 /** An entry to write. Paths are relative and already validated by the caller. */
 export interface PackEntry {
   path: string;
-  type: "file" | "directory" | "symlink";
+  /** `hardlink` exists so tests can build archives the source reader must refuse. */
+  type: "file" | "directory" | "symlink" | "hardlink";
   /** Only the executable bit of a file is kept; directories are 0755, links 0777. */
   executable?: boolean;
   data?: Buffer;
@@ -216,15 +282,27 @@ export interface PackEntry {
 const PACK_MTIME = 946_684_800;
 
 /** Pack `entries` into an uncompressed tar archive. */
-export function packTar(entries: readonly PackEntry[]): Buffer {
+export function packTar(entries: readonly PackEntry[], options: { comment?: string } = {}): Buffer {
   const blocks: Buffer[] = [];
+  if (options.comment !== undefined) {
+    // A pax global header, as `git archive` writes the commit id.
+    const globalData = encodePax({ comment: options.comment });
+    blocks.push(
+      header({ name: "pax_global_header", mode: 0o666, size: globalData.length, typeflag: "g" }),
+    );
+    blocks.push(padded(globalData));
+  }
   for (const entry of entries) {
     const data = entry.type === "file" ? (entry.data ?? Buffer.alloc(0)) : Buffer.alloc(0);
-    const pax: Record<string, string> = { path: entry.path };
-    if (entry.type === "symlink") pax.linkpath = entry.linkpath ?? "";
-    const paxData = encodePax(pax);
-    blocks.push(header({ name: "PaxHeader", mode: 0o644, size: paxData.length, typeflag: "x" }));
-    blocks.push(padded(paxData));
+    const isLink = entry.type === "symlink" || entry.type === "hardlink";
+    const linkpath = isLink ? (entry.linkpath ?? "") : "";
+    const name = asciiFallback(entry.path, 100);
+    const linkname = asciiFallback(linkpath, 100);
+    if (name !== entry.path || linkname !== linkpath) {
+      const paxData = encodePax({ path: entry.path, ...(isLink ? { linkpath } : {}) });
+      blocks.push(header({ name: "PaxHeader", mode: 0o644, size: paxData.length, typeflag: "x" }));
+      blocks.push(padded(paxData));
+    }
 
     const mode =
       entry.type === "directory"
@@ -234,20 +312,36 @@ export function packTar(entries: readonly PackEntry[]): Buffer {
           : entry.executable
             ? 0o755
             : 0o644;
-    const typeflag = entry.type === "directory" ? "5" : entry.type === "symlink" ? "2" : "0";
-    blocks.push(
-      header({
-        name: asciiFallback(entry.path, 100),
-        mode,
-        size: data.length,
-        typeflag,
-        linkname: entry.type === "symlink" ? asciiFallback(entry.linkpath ?? "", 100) : "",
-      }),
-    );
-    if (data.length > 0) blocks.push(padded(data));
+    const typeflag = { directory: "5", symlink: "2", hardlink: "1", file: "0" }[entry.type];
+    blocks.push(header({ name, mode, size: data.length, typeflag, linkname }));
+    if (data.length > 0) blocks.push(data, padding(data.length));
   }
   blocks.push(Buffer.alloc(BLOCK * 2));
   return Buffer.concat(blocks);
+}
+
+/**
+ * Pack `entries` into consecutive archives of about `maxBytes` each, made one
+ * at a time, so a tree can be sent without a second copy of it in memory. A
+ * file larger than that gets an archive of its own.
+ */
+export function* packTarParts(
+  entries: readonly PackEntry[],
+  maxBytes: number,
+): Generator<Buffer, void, undefined> {
+  let part: PackEntry[] = [];
+  let size = 0;
+  for (const entry of entries) {
+    const entrySize = BLOCK + (entry.data?.length ?? 0);
+    if (part.length > 0 && size + entrySize > maxBytes) {
+      yield packTar(part);
+      part = [];
+      size = 0;
+    }
+    part.push(entry);
+    size += entrySize;
+  }
+  if (part.length > 0) yield packTar(part);
 }
 
 function encodePax(records: Record<string, string>): Buffer {
@@ -261,14 +355,22 @@ function encodePax(records: Record<string, string>): Buffer {
   return Buffer.concat(parts);
 }
 
-/** The ustar name field is a fallback only (pax carries the real path); keep it ASCII and short. */
+/** `path` as it fits a ustar field: unchanged when short and ASCII; otherwise pax carries the real one. */
 function asciiFallback(path: string, length: number): string {
   return path.replace(/[^\x20-\x7e]/g, "_").slice(0, length - 1);
 }
 
 function padded(data: Buffer): Buffer {
-  const remainder = data.length % BLOCK;
-  return remainder === 0 ? data : Buffer.concat([data, Buffer.alloc(BLOCK - remainder)]);
+  return Buffer.concat([data, padding(data.length)]);
+}
+
+/** The zero bytes that round `length` up to a whole block. */
+function padding(length: number): Buffer {
+  return Buffer.alloc(paddingLength(length));
+}
+
+function paddingLength(length: number): number {
+  return (BLOCK - (length % BLOCK)) % BLOCK;
 }
 
 function header(fields: {

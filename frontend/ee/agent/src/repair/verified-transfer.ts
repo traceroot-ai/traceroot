@@ -10,6 +10,10 @@ import { randomUUID } from "node:crypto";
 import type { RepairExecutor } from "../executors/interface.js";
 import { sha256Hex } from "./manifest.js";
 import { TREE_MANIFEST_SCRIPT } from "./sandbox-scripts.js";
+import { packTarParts, type PackEntry } from "./tar.js";
+
+/** The tree goes up in parts of about this size, so the host holds one part besides the tree. */
+const UPLOAD_PART_BYTES = 16 * 1024 * 1024;
 
 /** Where the host keeps its own working files inside a repair sandbox, outside the source tree. */
 export const SANDBOX_SCRATCH = "/tmp/traceroot-repair";
@@ -132,12 +136,13 @@ export async function readVerified(
 }
 
 /**
- * Upload a tar archive, check it arrived intact, extract it into `destDir`,
- * then check the extracted tree's manifest digest equals `expectedManifest`.
+ * Upload a tree as tar archives, each checked to have arrived intact and
+ * extracted into `destDir`, then check the extracted tree's manifest digest
+ * equals `expectedManifest`.
  */
 export async function uploadTreeVerified(
   executor: RepairExecutor,
-  tar: Buffer,
+  entries: readonly PackEntry[],
   destDir: string,
   expectedManifest: { sha256: string; count: number },
   scratchDir = SANDBOX_SCRATCH,
@@ -146,14 +151,16 @@ export async function uploadTreeVerified(
   const tarPath = `${scratchDir}/${id}.tar`;
   const scriptPath = `${scratchDir}/tree-manifest.cjs`;
   const outPath = `${scratchDir}/${id}.manifest.json`;
-  await writeVerified(executor, tarPath, tar);
-  await mustExec(
-    executor,
-    'mkdir -p -- "$TR_DEST" && tar -xf "$TR_TAR" -C "$TR_DEST" --no-same-owner && rm -f -- "$TR_TAR"',
-    { TR_DEST: destDir, TR_TAR: tarPath },
-    "Extracting the source tree",
-    300,
-  );
+  for (const part of packTarParts(entries, UPLOAD_PART_BYTES)) {
+    await writeVerified(executor, tarPath, part);
+    await mustExec(
+      executor,
+      'mkdir -p -- "$TR_DEST" && tar -xf "$TR_TAR" -C "$TR_DEST" --no-same-owner && rm -f -- "$TR_TAR"',
+      { TR_DEST: destDir, TR_TAR: tarPath },
+      "Extracting the source tree",
+      300,
+    );
+  }
   await writeVerified(executor, scriptPath, Buffer.from(TREE_MANIFEST_SCRIPT, "utf8"));
   await mustExec(
     executor,
