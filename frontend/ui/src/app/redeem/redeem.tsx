@@ -104,7 +104,7 @@ export function Redeem({ email }: { email: string }) {
   return (
     <StandaloneFrame>
       <main className="ph-no-capture w-full max-w-md space-y-6 text-sm">
-        <header className="space-y-3 text-center">
+        <header className="space-y-3 text-center [&_button]:min-h-9">
           <Logo size="md" />
           <h1 className="text-2xl font-semibold tracking-tight">
             {terms ? "Review your offer" : "Redeem a partner offer"}
@@ -182,7 +182,7 @@ export function Redeem({ email }: { email: string }) {
                 any paired code.
               </p>
               <Button
-                className="h-10 w-full text-primary-ink"
+                className="h-10 w-full text-primary-ink transition-none"
                 disabled={busy || switching}
                 onClick={() =>
                   offer.attempt
@@ -193,7 +193,7 @@ export function Redeem({ email }: { email: string }) {
                 {offer.attempt ? "Resume checkout" : "Continue to Checkout"}
               </Button>
               <Button
-                className="w-full"
+                className="h-10 w-full"
                 variant="outline"
                 disabled={busy}
                 onClick={() => {
@@ -239,7 +239,10 @@ export function Redeem({ email }: { email: string }) {
                     checkout.
                   </p>
                 </div>
-                <Button className="h-10 w-full text-primary-ink" disabled={busy || switching}>
+                <Button
+                  className="h-10 w-full text-primary-ink transition-none"
+                  disabled={busy || switching}
+                >
                   Review offer
                 </Button>
               </form>
@@ -268,14 +271,20 @@ export function Redeem({ email }: { email: string }) {
               }
             }}
           >
-            <Input name="name" aria-label="Workspace name" placeholder="Workspace name" required />
+            <Input
+              className="h-10"
+              name="name"
+              aria-label="Workspace name"
+              placeholder="Workspace name"
+              required
+            />
             <Button className="h-10 text-primary-ink" disabled={busy}>
               Create
             </Button>
           </form>
         ) : (
           <Button
-            className="w-full"
+            className="h-10 w-full"
             variant="ghost"
             disabled={busy}
             onClick={() => setCreate(true)}
