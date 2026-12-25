@@ -2,7 +2,7 @@
 
 Chromium captured two local builds using separate PostgreSQL databases and synthetic accounts. Both builds used the same mail settings. A local test double accepted outgoing requests. No message reached an inbox.
 
-| Action | Before · `b1b128599` | After · `81c0f27f8` |
+| Action | Before · `b1b128599` | After · `bc1b43a9e` |
 | --- | --- | --- |
 | Submit a new email and password | Enter workspace onboarding with a session. | See **Check your inbox**. No session starts. |
 | Sign in with the correct password before verification | Enter workspace onboarding. | Stay on the sign-in page. The server returns `403 EMAIL_NOT_VERIFIED` and requests another verification email. |
@@ -65,12 +65,12 @@ Both pages had **0 px of horizontal overflow** in each theme at all four widths.
 
 ## Contrast
 
-The table uses the app’s CSS color tokens. The thresholds are 4.5 to 1 for text and 3 to 1 for the focus ring.
+The Sign in link uses the computed colors from Chromium. Other rows use the app’s CSS tokens. The thresholds are 4.5 to 1 for text and 3 to 1 for the focus ring.
 
 | Pair | Light | Dark |
 | --- | --- | --- |
-| Sign in link on the inbox screen (primary on background) | 2.47 | 7.78 |
 | foreground on background | 19.19 | 17.18 |
 | muted-foreground on background | 6.70 | 8.01 |
+| Inbox Sign in link (browser colors) | 5.04 | 10.01 |
 | danger on danger-soft | 6.61 | 5.97 |
 | ring on background | 5.04 | 7.74 |
