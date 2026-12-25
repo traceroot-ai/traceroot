@@ -108,14 +108,16 @@ def _scope_skips_text_token_estimation(scope_name: str | None) -> bool:
 # operation name; "agent_step" is an emitter extension, not in the spec enum.
 _AGGREGATE_USAGE_OPERATIONS = frozenset({"invoke_agent", "agent_step"})
 
-# Scopes that can put the usage of several model calls on one LLM span: a session's or
-# turn's total, or the sum of a generation's steps. Such a sum past a model's
-# long-context threshold is not a long prompt, so these spans keep the short rates.
+# Scopes that can put the usage of several model calls on one priced span (an LLM or
+# OpenInference AGENT span): a session's or turn's total, or the sum of a generation's
+# steps. Such a sum past a model's long-context threshold is not a long prompt, so these
+# spans keep the short rates.
 _SUMMED_USAGE_SCOPES = frozenset(
     {
         "traceroot.claude-agent-sdk",
         "@traceroot-ai/claude-agent-sdk",
         "traceroot-mastra",
+        "openinference.instrumentation.claude_agent_sdk",
     }
 )
 
