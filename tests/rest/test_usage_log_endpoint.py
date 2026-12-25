@@ -1,8 +1,8 @@
-"""``GET /internal/usage/log`` and ``/usage/log/repeats`` without a server.
+"""Internal usage endpoints without a server.
 
-The SQL itself runs against a live ClickHouse in
-``tests/integration/test_usage_log_reader.py``; this pins what each endpoint sends,
-how it bounds and schedules the reads, and how it combines the counts.
+For usage logs, check query bounds, scheduling and how counts are combined.
+``tests/integration/test_usage_log_reader.py`` exercises the log SQL on ClickHouse.
+For stored totals and details, check only the thread scheduling here.
 """
 
 from __future__ import annotations
@@ -164,6 +164,20 @@ def test_reads_run_off_the_event_loop(monkeypatch, read):
     read(monkeypatch, ch, START, START + timedelta(hours=1))
 
     assert ch.calls
+    assert all(call["thread"] != loop_thread for call in ch.calls)
+
+
+@pytest.mark.parametrize(
+    ("read", "query_count"), [(usage.get_usage_total, 1), (usage.get_usage_details, 2)]
+)
+def test_stored_usage_reads_run_off_the_event_loop(monkeypatch, read, query_count):
+    ch = _FakeClickHouse()
+    loop_thread = threading.get_ident()
+    monkeypatch.setattr(usage, "get_clickhouse_client", lambda: ch)
+
+    asyncio.run(read("p1", START, START + timedelta(hours=1)))
+
+    assert len(ch.calls) == query_count
     assert all(call["thread"] != loop_thread for call in ch.calls)
 
 
