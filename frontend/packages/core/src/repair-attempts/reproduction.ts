@@ -23,6 +23,7 @@ import {
   type RepairAttemptInputV1,
 } from "./contracts.ts";
 import { canonicalJson } from "./digest.ts";
+import { parseStoredRepairInput } from "./queries.ts";
 
 // ---------------------------------------------------------------------------
 // Agent capability
@@ -297,9 +298,9 @@ export const RepairStartCheckSchema = z.discriminatedUnion("status", [
 export type RepairStartCheck = z.infer<typeof RepairStartCheckSchema>;
 export type RepairStartCheckReady = Extract<RepairStartCheck, { status: "ready" }>;
 
-/** Whether the check at the confirmed commit still shows what the member confirmed. */
+/** Whether these pins are the ones the member confirmed. */
 export function confirmationMatches(
-  check: RepairStartCheckReady,
+  check: Pick<RepairStartCheckReady, "repository" | "reviewedBaseline">,
   confirm: RepairStartConfirmation,
 ): boolean {
   return (
@@ -307,6 +308,30 @@ export function confirmationMatches(
     check.reviewedBaseline.runSha256 === confirm.baselineRunSha256 &&
     check.reviewedBaseline.casesSha256 === confirm.baselineCasesSha256 &&
     check.reviewedBaseline.lastChangedCommit === confirm.lastChangedCommit
+  );
+}
+
+/**
+ * Whether a start asks for exactly what a stored attempt holds: the same failure,
+ * repository, confirmed pins, case and chat. An attempt without a chat repeats a start
+ * that names one, because deleting a chat clears it from its attempts and the row can't
+ * tell the two apart; that chat is then not linked. The recipe follows from the
+ * confirmed commit, so a repeated start needs no new check.
+ */
+export function startRepeatsAttempt(
+  start: StartRepairAttemptRequest,
+  attempt: { sessionId: string | null; input: unknown; inputVersion: number },
+): boolean {
+  const stored = parseStoredRepairInput(attempt.input, attempt.inputVersion);
+  if (!stored.supported) return false;
+  const { source, repository, originalAssertion, reviewedBaseline } = stored.input;
+  const { owner, name, baseRef } = repository;
+  return (
+    (attempt.sessionId === null || attempt.sessionId === start.sessionId) &&
+    canonicalJson(source) === canonicalJson(start.source) &&
+    canonicalJson({ owner, name, baseRef }) === canonicalJson(start.repository) &&
+    confirmationMatches({ repository, reviewedBaseline }, start.confirm) &&
+    originalAssertion.casesSha256 === originalCaseSha256(start.originalCase)
   );
 }
 
@@ -352,6 +377,15 @@ export function checkMatchesInput(
 
 /** The longest reproduction the agent service runs, whatever the worker asks. */
 export const REPAIR_REPRODUCE_MAX_DEADLINE_MS = 30 * 60 * 1000;
+/** A pending attempt older than this is blocked instead of run: nobody is attending it. */
+export const REPAIR_PENDING_MAX_AGE_MS = 30 * 60 * 1000;
+/**
+ * How long a start's evidence must still be kept for its reproduction to be recorded:
+ * the longest wait, the longest run, and five minutes for the start check and the
+ * last writes.
+ */
+export const REPAIR_START_MIN_RETENTION_MS =
+  REPAIR_PENDING_MAX_AGE_MS + REPAIR_REPRODUCE_MAX_DEADLINE_MS + 5 * 60 * 1000;
 
 const LeaseOwnerSchema = z.string().min(1).max(128);
 
