@@ -137,6 +137,12 @@ OPENAI_MODEL_CASES = [
     ("azure/gpt-6-cyber", "gpt-6-cyber"),
     ("global.openai.gpt-6-cyber", "gpt-6-cyber"),
     ("us.openai.gpt-6-cyber", "gpt-6-cyber"),
+    ("gpt-6.2-cyber", "gpt-6.2-cyber"),
+    ("openai/gpt-6.2-cyber", "gpt-6.2-cyber"),
+    ("azure/gpt-6.2-cyber", "gpt-6.2-cyber"),
+    ("global.openai.gpt-6.2-cyber", "gpt-6.2-cyber"),
+    ("us.openai.gpt-6.2-cyber", "gpt-6.2-cyber"),
+    ("gpt-6-2-cyber", "gpt-6.2-cyber"),
     ("gpt-6-astra", "gpt-6-astra"),
     ("openai/gpt-6-astra", "gpt-6-astra"),
     ("azure/gpt-6-astra", "gpt-6-astra"),
@@ -176,6 +182,10 @@ OPENAI_MODEL_CASES = [
     ("openai/gpt-6.2-astra-law", "gpt-6.2-astra-law"),
     ("azure/gpt-6.2-astra-law", "gpt-6.2-astra-law"),
     ("gpt-6-2-astra-law", "gpt-6.2-astra-law"),
+    ("gpt-6.3-astra-law", "gpt-6.3-astra-law"),
+    ("openai/gpt-6.3-astra-law", "gpt-6.3-astra-law"),
+    ("azure/gpt-6.3-astra-law", "gpt-6.3-astra-law"),
+    ("gpt-6-3-astra-law", "gpt-6.3-astra-law"),
     ("gpt-6.2-astra-healthcare", "gpt-6.2-astra-healthcare"),
     ("openai/gpt-6.2-astra-healthcare", "gpt-6.2-astra-healthcare"),
     ("azure/gpt-6.2-astra-healthcare", "gpt-6.2-astra-healthcare"),
@@ -933,6 +943,32 @@ class TestGpt6CyberModel:
 
 
 # (pattern owner, id it must not absorb): sibling models that keep their own price rows.
+GPT_6_2_CYBER_NON_MATCHES = [
+    ("gpt-6.2-cyber", "gpt-6-cyber"),
+    ("gpt-6.2-cyber", "gpt-5.6-cyber"),
+]
+
+
+class TestGpt62CyberModel:
+    """Assert the absolute, provider-published rate directly
+    (https://developers.openai.com/api/docs/pricing)."""
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gpt-6.2-cyber")
+        assert entry["prices"]["input"] == pytest.approx(4e-5)  # $40 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(0.0002)  # $200 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(2e-6)  # $2 / 1M tokens
+        assert entry["prices"]["cacheWrite"] == pytest.approx(5e-5)  # $50 / 1M tokens
+
+    @pytest.mark.parametrize("owner,model_id", GPT_6_2_CYBER_NON_MATCHES)
+    def test_pattern_does_not_absorb_sibling_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
+# (pattern owner, id it must not absorb): sibling models that keep their own price rows.
 GPT_5_5_CYBER_PREVIEW_NON_MATCHES = [
     ("gpt-5.5-cyber-preview", "gpt-5.5"),
     ("gpt-5.5-cyber-preview", "gpt-5.5-cyber"),
@@ -1081,6 +1117,33 @@ class TestGpt62AstraLawModel:
         assert entry["prices"]["cacheWrite"] == pytest.approx(1e-5)  # $10 / 1M tokens
 
     @pytest.mark.parametrize("owner,model_id", GPT_6_2_ASTRA_LAW_NON_MATCHES)
+    def test_pattern_does_not_absorb_sibling_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
+# (pattern owner, id it must not absorb): sibling models that keep their own price rows.
+GPT_6_3_ASTRA_LAW_NON_MATCHES = [
+    ("gpt-6.3-astra-law", "gpt-6.3-astra"),
+    ("gpt-6.3-astra-law", "gpt-6.2-astra-law"),
+    ("gpt-6.3-astra-law", "gpt-6-astra-law"),
+]
+
+
+class TestGpt63AstraLawModel:
+    """Assert the absolute, provider-published rate directly
+    (https://developers.openai.com/api/docs/pricing)."""
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gpt-6.3-astra-law")
+        assert entry["prices"]["input"] == pytest.approx(8e-6)  # $8 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(4e-5)  # $40 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(4e-7)  # $0.40 / 1M tokens
+        assert entry["prices"]["cacheWrite"] == pytest.approx(1e-5)  # $10 / 1M tokens
+
+    @pytest.mark.parametrize("owner,model_id", GPT_6_3_ASTRA_LAW_NON_MATCHES)
     def test_pattern_does_not_absorb_sibling_ids(self, real_cache, owner, model_id):
         entry = next(e for e in real_cache if e["model_name"] == owner)
         assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
@@ -1837,6 +1900,92 @@ class TestXAIModelIds:
         assert result["cost"] > 0
 
 
+class TestMistralModelIds:
+    @pytest.mark.parametrize(
+        "model_id, expected_name",
+        [
+            ("mistral-large-latest", "mistral-large-latest"),
+            ("mistral/mistral-large-latest", "mistral-large-latest"),
+            ("mistral-large-4", "mistral-large-latest"),
+            ("mistral/mistral-large-4", "mistral-large-latest"),
+            ("mistral-large-4-0", "mistral-large-latest"),
+            ("mistral-large-2512", "mistral-large-2512"),
+            ("mistral/mistral-large-2512", "mistral-large-2512"),
+            ("mistral-small-latest", "mistral-small-latest"),
+            ("mistral/mistral-small-latest", "mistral-small-latest"),
+            ("mistral-small-2603", "mistral-small-latest"),
+            ("mistral/mistral-small-2603", "mistral-small-latest"),
+            ("codestral-latest", "codestral-latest"),
+            ("mistral/codestral-latest", "codestral-latest"),
+            ("codestral-2508", "codestral-latest"),
+            ("mistral/codestral-2508", "codestral-latest"),
+            ("ministral-8b-latest", "ministral-8b-latest"),
+            ("mistral/ministral-8b-latest", "ministral-8b-latest"),
+            ("ministral-8b-2512", "ministral-8b-latest"),
+            ("mistral/ministral-8b-2512", "ministral-8b-latest"),
+            ("ministral-3b-latest", "ministral-3b-latest"),
+            ("mistral/ministral-3b-latest", "ministral-3b-latest"),
+            ("ministral-3b-2512", "ministral-3b-latest"),
+            ("mistral/ministral-3b-2512", "ministral-3b-latest"),
+        ],
+    )
+    def test_matches_expected_model(self, model_id, expected_name, real_cache):
+        matching = [
+            e["model_name"]
+            for e in real_cache
+            if re.search(e["match_pattern"], model_id, re.IGNORECASE)
+        ]
+        assert matching == [expected_name], (
+            f"{model_id} must match exactly the {expected_name} pattern, got {matching}"
+        )
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            price = get_model_price(model_id)
+        assert price is not None, f"Expected {model_id} to match {expected_name}"
+        assert price[MATCHED_MODEL_NAME] == expected_name
+
+    @pytest.mark.parametrize(
+        "model_name, input_rate, output_rate, cache_read_rate",
+        [
+            ("mistral-large-latest", 0.0000007, 0.0000021, 0.00000007),
+            ("mistral-large-2512", 0.0000005, 0.0000015, 0.00000005),
+            ("mistral-small-latest", 0.00000015, 0.0000006, 0.000000015),
+            ("codestral-latest", 0.0000003, 0.0000009, 0.00000003),
+            ("ministral-8b-latest", 0.00000015, 0.00000015, 0.000000015),
+            ("ministral-3b-latest", 0.0000001, 0.0000001, 0.00000001),
+        ],
+    )
+    def test_mistral_absolute_rates(self, model_name, input_rate, output_rate, cache_read_rate):
+        entry = next((e for e in _standard_price_entries() if e["modelName"] == model_name), None)
+        assert entry is not None, f"{model_name} missing from standard-model-prices.json"
+        prices = entry["prices"]
+        assert prices["input"] == pytest.approx(input_rate)
+        assert prices["output"] == pytest.approx(output_rate)
+        assert prices["cacheRead"] == pytest.approx(cache_read_rate)
+        assert prices["cacheWrite"] is None
+
+    def test_mistral_large_calculates_cost(self, real_cache):
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            result = calculate_cost("mistral-large-latest", "Hello world", "Hi there")
+
+        assert result["input_tokens"] is not None
+        assert result["input_tokens"] > 0
+        assert result["output_tokens"] is not None
+        assert result["output_tokens"] > 0
+        assert result["cost"] is not None
+        assert result["cost"] > 0
+
+    def test_mistral_versioned_calculates_cost(self, real_cache):
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            result = calculate_cost("mistral-large-2512", "Hello world", "Hi there")
+
+        assert result["input_tokens"] is not None
+        assert result["input_tokens"] > 0
+        assert result["output_tokens"] is not None
+        assert result["output_tokens"] > 0
+        assert result["cost"] is not None
+        assert result["cost"] > 0
+
+
 @patch("worker.tokens.pricing._load_cache", _mock_load_cache)
 class TestCalculateCost:
     def test_known_model_with_text(self):
@@ -2196,6 +2345,7 @@ class TestBedrockRegionalPremium:
             ("in.openai.gpt-5.6-terra", 2.2e-6, 1.32e-5, 2.2e-7),
             ("eu.anthropic.claude-mythos-5-2", 8.8e-6, 4.4e-5, 2.2e-7),
             ("us.openai.gpt-6-sol", 2.2e-6, 1.1e-5, 2.2e-7),
+            ("us.openai.gpt-6.2-cyber", 4.4e-5, 2.2e-4, 2.2e-6),
             ("us.anthropic.claude-mythos-5", 1.1e-5, 5.5e-5, 1.1e-6),
             ("us.xai.grok-4.7", 2.2e-6, 6.6e-6, 5.5e-7),
         ],
