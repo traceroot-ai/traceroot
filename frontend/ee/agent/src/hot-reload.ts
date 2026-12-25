@@ -32,6 +32,7 @@ interface HotState {
   signalHandlers?: Array<[NodeJS.Signals, () => void]>;
   executors?: ExecutorPool;
   stopLoopConsumer?: () => Promise<void>;
+  stopRepairReclaimer?: () => void;
   cleanup?: () => Promise<void>;
   closing?: Promise<void>;
 }
@@ -56,6 +57,11 @@ export function rememberExecutors(executors: ExecutorPool): void {
   hotState().executors = executors;
 }
 
+/** Hand the repair reclaimer's stop function to the next execution, so reloads do not stack its timer. */
+export function rememberRepairReclaimer(stop: () => void): void {
+  hotState().stopRepairReclaimer = stop;
+}
+
 /** Retain this module generation's full cleanup, including private workers. */
 export function rememberCleanup(cleanup: () => Promise<void>): void {
   hotState().cleanup = cleanup;
@@ -66,8 +72,8 @@ export function rememberLoopConsumer(stop: () => Promise<void>): void {
 }
 
 /**
- * Tear down what the previous execution left running: its sandbox executors,
- * then the listener holding the port, if any.
+ * Tear down what the previous execution left running: its repair reclaimer and
+ * sandbox executors, then the listener holding the port, if any.
  *
  * Resolves once the old listener is down. A close that fails is logged loudly
  * rather than swallowed: the alternative is a stale server still bound to the
@@ -78,7 +84,9 @@ export function closePreviousListener(): Promise<void> {
   if (state.closing) return state.closing;
   // Capture this generation before awaiting anything. A new listener may be
   // registered while the old generation's cleanup is still settling.
-  const { stopLoopConsumer, executors, cleanup, listener: previous } = state;
+  const { stopRepairReclaimer, stopLoopConsumer, executors, cleanup, listener: previous } = state;
+  state.stopRepairReclaimer = undefined;
+  stopRepairReclaimer?.();
   state.stopLoopConsumer = undefined;
   state.executors = undefined;
   state.cleanup = undefined;
