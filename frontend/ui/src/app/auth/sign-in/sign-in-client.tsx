@@ -82,10 +82,7 @@ function SignInContent({
         callbackURL: callbackUrl,
       });
       if (error?.code === "EMAIL_NOT_VERIFIED") {
-        // The server has just sent a fresh link (sendOnSignIn).
-        setError(
-          "Please verify your email first. We've sent a new verification link to your inbox.",
-        );
+        setError("Please verify your email first. Check your inbox for a new verification link.");
       } else if (error) {
         setError(error.message || "Invalid credentials");
       } else {

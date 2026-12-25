@@ -53,6 +53,7 @@ PR4 adds a third-party dependency and is optional.
 | Area | Behavior after integrating the current signup flow |
 | --- | --- |
 | Domain policy | Keep the Cloud-only email policy from PR 1. Verification depends on the mail configuration. |
+| Verification mail | Schedule delivery after sign-up commits and send after the response. This keeps slow mail requests out of the transaction and avoids sending links for rolled-back accounts. Sign-in requests a fresh link if needed. |
 | Existing accounts | Preserve the verification state of accounts that only use third-party providers. AgentID does not verify email ownership, and workspace invitations depend on that distinction. |
 | Signup events | Keep demo membership, analytics and the signed webhook at account creation so the webhook retains campaign attribution. Defer contact creation, welcome scheduling and Slack until verification. |
 | Return path | Both the original link and a resend preserve the validated destination for invitations, CLI device login and assistant authorization. |

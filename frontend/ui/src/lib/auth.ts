@@ -1,3 +1,4 @@
+import { queueAfterTransactionHook } from "@better-auth/core/context";
 import { betterAuth } from "better-auth";
 import { createAuthMiddleware } from "better-auth/api";
 import { after } from "next/server";
@@ -82,7 +83,13 @@ export const auth = betterAuth({
   },
 
   emailVerification: {
-    sendVerificationEmail: ({ user, url }) => sendVerificationEmail({ user, url }),
+    // Sign-up runs inside a transaction. Register after() only once it commits,
+    // so a rollback sends nothing and a slow mail provider cannot delay sign-up.
+    // For resends outside a transaction the hook runs immediately.
+    sendVerificationEmail: ({ user, url }) =>
+      queueAfterTransactionHook(async () => {
+        after(() => sendVerificationEmail({ user, url }));
+      }),
     // An unverified sign-in attempt gets a fresh link, which doubles as resend.
     sendOnSignIn: true,
     autoSignInAfterVerification: true,

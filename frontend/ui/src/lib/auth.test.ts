@@ -1,3 +1,5 @@
+import { runWithTransaction } from "@better-auth/core/context";
+import { memoryAdapter } from "better-auth/adapters/memory";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { signupEmailError } from "@/lib/signup/email-policy";
 
@@ -258,12 +260,6 @@ describe("auth options", () => {
     expect(options.emailVerification.sendOnSignIn).toBe(true);
   });
 
-  it("delivers the verification link through the mail module", async () => {
-    const data = { user: { id: "u1", email: "a@acme.io" }, url: "https://x/verify-email?token=t" };
-    await options.emailVerification.sendVerificationEmail(data);
-    expect(sendVerificationEmailMock).toHaveBeenCalledWith(data);
-  });
-
   it("does not hold back the follow-up for an account that arrives verified", async () => {
     const { after } = options.databaseHooks.user.create;
     await after({ id: "u3", email: "g@acme.io", emailVerified: true }, { path: "/callback/:id" });
@@ -302,6 +298,46 @@ describe("auth options", () => {
     reject(error);
     await vi.waitFor(() => expect(spy).toHaveBeenCalledWith("[signup] follow-up failed:", error));
     spy.mockRestore();
+  });
+});
+
+describe("verification mail", () => {
+  const data = { user: { id: "u1", email: "a@acme.io" }, url: "https://x/verify-email?token=t" };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    afterResponse.length = 0;
+  });
+
+  it("commits sign-up before scheduling delivery and keeps mail latency off the request", async () => {
+    await runWithTransaction(memoryAdapter({})({}), async () => {
+      await options.emailVerification.sendVerificationEmail(data);
+      expect(afterResponse).toHaveLength(0);
+      expect(sendVerificationEmailMock).not.toHaveBeenCalled();
+    });
+    expect(sendVerificationEmailMock).not.toHaveBeenCalled();
+    expect(afterResponse).toHaveLength(1);
+    await afterResponse[0]!();
+    expect(sendVerificationEmailMock).toHaveBeenCalledExactlyOnceWith(data);
+  });
+
+  it("never schedules a verification link for a rolled-back account", async () => {
+    await expect(
+      runWithTransaction(memoryAdapter({})({}), async () => {
+        await options.emailVerification.sendVerificationEmail(data);
+        throw new Error("rollback");
+      }),
+    ).rejects.toThrow("rollback");
+    expect(afterResponse).toHaveLength(0);
+    expect(sendVerificationEmailMock).not.toHaveBeenCalled();
+  });
+
+  it("still schedules a resend outside a sign-up transaction", async () => {
+    await options.emailVerification.sendVerificationEmail(data);
+    expect(sendVerificationEmailMock).not.toHaveBeenCalled();
+    expect(afterResponse).toHaveLength(1);
+    await afterResponse[0]!();
+    expect(sendVerificationEmailMock).toHaveBeenCalledExactlyOnceWith(data);
   });
 });
 

@@ -43,11 +43,8 @@ export function renderVerificationEmail(url: string): { text: string; html: stri
   return { text, html };
 }
 
-/**
- * Never throws: better-auth awaits this inside the sign-up and sign-in
- * requests, and a provider hiccup must not turn into a 500 after the account
- * row exists. The user can get a fresh link by signing in again.
- */
+// Delivery runs after the response. Log failures so they can be investigated.
+// Signing in again requests a fresh link.
 export async function sendVerificationEmail(
   { user, url }: { user: { id: string; email: string }; url: string },
   options: ResendOptions = {},

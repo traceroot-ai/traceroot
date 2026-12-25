@@ -153,7 +153,7 @@ describe("SignInClient", () => {
     await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/"));
   });
 
-  it("tells an unverified account that a new link is on its way", async () => {
+  it("asks an unverified user to check their inbox without claiming delivery", async () => {
     setParams({ callbackUrl: NESTED_CALLBACK });
     mocks.signInEmail.mockResolvedValue({
       error: { code: "EMAIL_NOT_VERIFIED", message: "Email not verified", status: 403 },
@@ -162,7 +162,7 @@ describe("SignInClient", () => {
     render(<SignInClient socialProviders={[]} />);
     fillAndSubmit();
 
-    expect(await screen.findByText(/verify your email first/i)).toBeTruthy();
+    expect(await screen.findByText(/verify your email first\. check your inbox/i)).toBeTruthy();
     expect(mocks.push).not.toHaveBeenCalled();
     // The resent link returns to the same nested callback.
     expect(mocks.signInEmail).toHaveBeenCalledWith(
