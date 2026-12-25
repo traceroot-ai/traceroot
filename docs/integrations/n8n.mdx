@@ -1,0 +1,142 @@
+---
+title: n8n tracing with OpenTelemetry
+sidebarTitle: n8n
+description: Send workflow and agent traces from a self-hosted n8n instance to traceroot with n8n's OpenTelemetry settings, and see what each run records.
+---
+
+A self-hosted [n8n](https://n8n.io) instance can send its workflow executions and agent runs to traceroot through n8n's own OpenTelemetry export. Each workflow execution arrives as a trace with one span per node, and each run of an agent built with n8n's Agents feature arrives as a trace with its model calls. Model call spans carry the model name, token counts and cost. No traceroot SDK or n8n community node is involved. The setup was tested against traceroot Cloud, whose Free plan includes 50k events in total.
+
+This page was tested with n8n 3.4.3 running as a single Docker container. Everything below describes what that setup sent. n8n Cloud and other n8n versions were not tested.
+
+## Requirements
+
+- A self-hosted n8n instance where you can set environment variables.
+- A traceroot API key. Create one as described in [Get started](/tracing/get-started#1-get-an-api-key).
+- Outbound HTTPS from the n8n container to `app.traceroot.ai`.
+
+## Set up
+
+<Steps>
+  <Step title="Put the API key header in an env file">
+    Create a file named `n8n.env` next to where you start n8n, with one line. Replace `your-traceroot-api-key` with your key and keep the file out of version control:
+
+    ```bash
+    N8N_OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer your-traceroot-api-key
+    ```
+  </Step>
+  <Step title="Start n8n with the OpenTelemetry settings">
+    ```bash
+    docker run -d --name n8n -p 5678:5678 \
+      --env-file ./n8n.env \
+      -e N8N_OTEL_ENABLED=true \
+      -e N8N_OTEL_EXPORTER_OTLP_ENDPOINT=https://app.traceroot.ai/api/v1 \
+      -e N8N_OTEL_EXPORTER_OTLP_TRACING_PATH=/public/traces \
+      -v n8n_data:/home/node/.n8n \
+      docker.n8n.io/n8nio/n8n:3.4.3
+    ```
+
+    | Variable | Purpose |
+    |---|---|
+    | `N8N_OTEL_ENABLED` | Turns on n8n's OpenTelemetry export |
+    | `N8N_OTEL_EXPORTER_OTLP_ENDPOINT` | Base URL of the traceroot API |
+    | `N8N_OTEL_EXPORTER_OTLP_TRACING_PATH` | Path n8n appends to the base URL. Together they make `https://app.traceroot.ai/api/v1/public/traces`, the traceroot ingest URL |
+    | `N8N_OTEL_EXPORTER_OTLP_HEADERS` | Sends `authorization: Bearer <key>` with every export. The key selects the traceroot project |
+
+    The test left n8n's export protocol at its default, shown as **HTTP (protobuf)** on n8n's OpenTelemetry settings page. traceroot's ingest endpoint accepts OTLP as protobuf.
+  </Step>
+  <Step title="Run a workflow or an agent">
+    Publish a workflow and trigger it, for example through its production webhook URL, or send a message to an agent in n8n's Agents chat. Both produced traces in the test.
+  </Step>
+</Steps>
+
+## Verify
+
+Confirm the trace arrives:
+1. **In the traceroot UI**: Navigate to **Tracing > Traces** in [traceroot Cloud](https://app.traceroot.ai). A workflow execution shows as a trace named `workflow.execute`. An agent run shows as a trace named after the agent, such as `Order support agent.stream`.
+2. **Via the CLI**: Run `traceroot traces list` to inspect your recent traces from the terminal.
+
+n8n's **Settings > OpenTelemetry** page also has a **Send test trace** button. In the test it produced a trace named `n8n.test_trace` with a single span.
+
+## What gets captured
+
+The tables list what arrived in traceroot in the test.
+
+A workflow with a Webhook trigger, an AI Agent node, an Anthropic Chat Model node and a Calculator tool produced one trace with six spans:
+
+| Span | Type | What it records |
+|---|---|---|
+| `workflow.execute` | Span | Root of the trace. Metadata holds `n8n.workflow.name`, `n8n.workflow.id`, `n8n.workflow.node_count`, `n8n.execution.id`, `n8n.execution.mode` and `n8n.execution.status` |
+| `node.execute`, one per node that ran | Span | Metadata holds `n8n.node.name`, `n8n.node.type`, `n8n.node.type_version`, and the item counts `n8n.node.items.input` and `n8n.node.items.output` |
+| `node.execute` for the AI Agent node | Agent | The model name, plus the same `n8n.node.*` metadata |
+| `node.execute` for the chat model node, one per model call | LLM | The model name, input and output token counts, and cost |
+| `Calculator` | Tool | The tool call, named after the tool, with the `n8n.node.*` metadata |
+
+One chat message to an agent built with n8n's Agents feature produced one trace with eight spans:
+
+| Span | Type | What it records |
+|---|---|---|
+| `<agent name>.stream` | Agent | Root of the trace, with the model ID. Metadata holds `ai.telemetry.metadata.agent_id`, `ai.telemetry.metadata.thread_id` and `ai.telemetry.metadata.user_id` |
+| `query_memory`, `save_memory` | Span | Reads and writes of the agent's conversation memory |
+| `ai.streamText` | Span | The step that wraps the model call for the reply |
+| `ai.streamText.doStream` | LLM | The model call that wrote the reply: model name, input and output token counts, cache read and cache write tokens, reasoning tokens, and cost. Metadata holds the full request in `ai.prompt.messages` and `ai.prompt.tools`, and the reply in `ai.response.text` |
+| `ai.generateText`, `ai.generateText.doGenerate` | Span, LLM | A second model call that n8n makes to give the conversation a title, with its own token counts and cost |
+
+Cost is calculated for models in traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage). Every span also records its start and end time, so the latency of each step shows in the trace.
+
+## Limitations
+
+- **Workflow traces and node spans have generic names.** Every workflow execution is named `workflow.execute` and most node spans are named `node.execute`. The workflow name and node names are in span metadata, under `n8n.workflow.name` and `n8n.node.name`.
+- **Input and Output are empty.** In every n8n trace in the test, the Input and Output of the trace and of each span were empty.
+- **The AI Agent node sent no prompts or replies.** Spans from the workflow with the AI Agent node carried the model name, token counts and cost, and no message content anywhere.
+- **Agents feature content is in Metadata.** For agents built with the Agents feature, prompts, tool definitions and replies are in span metadata under `ai.prompt.messages`, `ai.prompt.tools` and `ai.response.text`. A [detector](/detectors/introduction) in the test project read the reply from there and flagged the trace it was written for.
+- **No user or session on the trace.** The trace-level user and session were empty. The Agents feature puts its own thread and user IDs in span metadata.
+- **Not tested.** n8n Cloud, n8n versions other than 3.4.3, queue mode with separate workers, test runs started from the editor, failed executions, model providers other than Anthropic, node types other than Webhook, Edit Fields, Code, AI Agent, Anthropic Chat Model and Calculator, gRPC export, and a self-hosted traceroot deployment.
+
+## Troubleshooting
+
+### n8n logs "OpenTelemetry diagnostics warning"
+
+In the test, n8n printed this line after an export while the trace arrived in traceroot as expected. Check **Tracing > Traces** before changing the configuration.
+
+### n8n logs "OpenTelemetry diagnostics error" and no traces arrive
+
+The test produced this line in two cases, and in both the workflow itself still ran and no trace reached traceroot:
+
+- `N8N_OTEL_EXPORTER_OTLP_TRACING_PATH` was not set. n8n then posts to a path under `/api/v1` that traceroot answers with `404`. Set the path to `/public/traces`.
+- The API key in `N8N_OTEL_EXPORTER_OTLP_HEADERS` was wrong. traceroot answers with `401` and `Invalid API key`. The header value must read `authorization=Bearer ` followed by the key.
+
+### The Input and Output panels are empty
+
+This is the current behaviour for n8n traces, described under [Limitations](#limitations). For agents built with the Agents feature, select the `ai.streamText.doStream` span and open **Metadata** to read the prompt and the reply.
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Does n8n need a community node or SDK to send traces to traceroot?">
+    No. The tested setup used only n8n's own OpenTelemetry export on a self-hosted instance. You set `N8N_OTEL_ENABLED`, `N8N_OTEL_EXPORTER_OTLP_ENDPOINT`, `N8N_OTEL_EXPORTER_OTLP_TRACING_PATH` and `N8N_OTEL_EXPORTER_OTLP_HEADERS` on the n8n container and start it. The API key in the header is sent as a bearer token and decides which traceroot project the spans land in.
+  </Accordion>
+  <Accordion title="Are token counts and cost recorded for n8n model calls?">
+    Yes. In the test, each model call arrived as an LLM span with the model name and its input and output token counts, both from a workflow with an AI Agent node and from an agent built with the Agents feature. traceroot calculated the cost of each call from its pricing table. A model that is not in the table keeps its token counts and shows no cost.
+  </Accordion>
+  <Accordion title="Can I trace n8n on the traceroot Free plan?">
+    Yes. The tested setup ran on traceroot Cloud, where the Free plan includes 50k events in total. The allowance is a lifetime total and does not reset each month. traceroot checks usage hourly. After the check that finds the 50k used, ingestion returns HTTP 402 `Free plan limit exceeded`, so the block can start up to an hour after the limit is reached. See [pricing](https://traceroot.ai/pricing) for the paid plans.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [AI agent monitoring: how to catch failures that never throw an error](https://traceroot.ai/blog/ai-agent-monitoring)
+- [Best AI observability tools in 2026](https://traceroot.ai/blog/best-ai-observability-tools)
+- [n8n docs: Trace executions with OpenTelemetry](https://docs.n8n.io/deploy/host-n8n/keep-n8n-running/trace-executions-with-opentelemetry)
+- [traceroot pricing](https://traceroot.ai/pricing): plans and included events
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Detectors" icon="radar" href="/detectors/introduction">
+    Check every incoming trace for a problem you describe in plain language.
+  </Card>
+  <Card title="Cost Tracking" icon="chart-line" href="/tracing/cost-tracking">
+    Learn how traceroot calculates token costs and tracks model spend.
+  </Card>
+</CardGroup>
