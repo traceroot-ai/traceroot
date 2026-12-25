@@ -24,6 +24,8 @@ By default the run reports to traceroot; with no `TRACEROOT_API_KEY` set, `main.
 | `AGENT_PROVIDER=anthropic` (Claude agent and judge) | `ANTHROPIC_API_KEY` |
 | `JUDGE_PROVIDER=jev` | `TYPESAFE_API_KEY`, plus the agent's key |
 
+The eval command exits with status 1 if any task or scorer throws an error. A completed evaluation can score below threshold and still exit with status 0.
+
 ### Providers
 
 The agent runs on `gpt-6-luna` (default) or `claude-opus-5-5`. The judge follows the agent unless `JUDGE_PROVIDER` picks `openai`, `anthropic` or `jev`.

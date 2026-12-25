@@ -77,7 +77,7 @@ answer_is_grounded = Scorer.llm_judge(
 # ── Run ─────────────────────────────────────────────────────────────────────
 
 
-def main() -> None:
+def main() -> int:
     # No traceroot key? Run locally — execute every case in full but report
     # nowhere — so a fresh clone works without a traceroot credential. The
     # unedited .env.example placeholder counts as "no key" too.
@@ -99,10 +99,12 @@ def main() -> None:
     if url:
         print(f"\nView the run: {url}")
 
+    return 1 if result.errored else 0
+
 
 if __name__ == "__main__":
     try:
-        main()
+        sys.exit(main())
     except Exception:
         # A failed eval run must exit non-zero so CI / shell callers can detect it.
         import traceback
