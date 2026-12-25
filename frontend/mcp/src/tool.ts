@@ -34,7 +34,9 @@ export type McpErrorKind =
   | "timeout"
   | "aborted"
   | "network"
-  | "internal";
+  | "internal"
+  /** A write called on a connection that cannot make changes; nothing was sent. */
+  | "read_only";
 
 /** What a call did, without its arguments or result content. */
 export interface McpCallReport {
