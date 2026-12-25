@@ -59,3 +59,52 @@ it("recovers an expired session on get-session using only a restore-cookie hint"
   );
   expect(response.headers.get("set-cookie")).toContain("session_token=restored");
 });
+
+it("answers 503 temporarily_unavailable when /oauth2/token hits a database outage", async () => {
+  mocks.session.mockResolvedValue(null);
+  mocks.post.mockRejectedValue(
+    Object.assign(new Error("Can't reach database server"), { code: "P1001" }),
+  );
+  const response = await POST(
+    new NextRequest("http://localhost/api/auth/oauth2/token", { method: "POST" }),
+  );
+  expect(response.status).toBe(503);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  await expect(response.json()).resolves.toEqual({
+    error: "temporarily_unavailable",
+    error_description: "Database temporarily unavailable. Please retry.",
+  });
+});
+
+it("answers 503 temporarily_unavailable when a database outage is wrapped in cause", async () => {
+  mocks.session.mockRejectedValue(
+    new Error("query failed", {
+      cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }),
+    }),
+  );
+  const response = await POST(
+    new NextRequest("http://localhost/api/auth/oauth2/token", { method: "POST" }),
+  );
+  expect(response.status).toBe(503);
+  await expect(response.json()).resolves.toMatchObject({ error: "temporarily_unavailable" });
+});
+
+it("does not mask non-outage errors on /oauth2/token as 503", async () => {
+  mocks.session.mockResolvedValue(null);
+  mocks.post.mockRejectedValue(new Error("unexpected failure"));
+  await expect(
+    POST(new NextRequest("http://localhost/api/auth/oauth2/token", { method: "POST" })),
+  ).rejects.toThrow("unexpected failure");
+});
+
+it("does not treat PrismaClientInitializationError P1000 (bad credentials) as a retryable 503", async () => {
+  mocks.session.mockResolvedValue(null);
+  const authError = Object.assign(new Error("Authentication failed"), {
+    name: "PrismaClientInitializationError",
+    errorCode: "P1000",
+  });
+  mocks.post.mockRejectedValue(authError);
+  await expect(
+    POST(new NextRequest("http://localhost/api/auth/oauth2/token", { method: "POST" })),
+  ).rejects.toThrow("Authentication failed");
+});
