@@ -10,7 +10,12 @@ import {
   SERVER_INSTRUCTIONS,
   WRITE_SERVER_INSTRUCTIONS,
 } from "../instructions.js";
-import { SQL_DEFAULT_ROWS, SQL_MAX_ROWS, parseMaxResultChars } from "../server.js";
+import {
+  READ_ONLY_WRITE_RESULT,
+  SQL_DEFAULT_ROWS,
+  SQL_MAX_ROWS,
+  parseMaxResultChars,
+} from "../server.js";
 import { LIST_TRACES_DEFAULT_LIMIT } from "../trace-content.js";
 
 const LISTED = [...EXPOSED_TOOLS, ...SERVER_LOCAL_TOOLS];
@@ -747,6 +752,37 @@ describe("write access", () => {
     expect(textOf(result)).toBe(
       "Error calling create_detector: API error 403: Requires MEMBER role or higher",
     );
+  });
+
+  // Its tool list came from when it could make changes; the backend is not asked.
+  it("answers a write on a sign-in that can't make changes with how to allow them", async () => {
+    for (const modern of [false, true]) {
+      const { app, fetchImpl } = appAnswering({ body: oauth({ can_write: false }) });
+      const client = await connect(app, "tr-read-only", { modern });
+      for (const call of [
+        { name: "set_signal_status", arguments: { signal_id: "s1", status: "resolved" } },
+        { name: "create_widget", arguments: {} },
+      ]) {
+        const result = await client.callTool(call);
+        expect(result.isError).toBe(true);
+        expect(textOf(result)).toBe(READ_ONLY_WRITE_RESULT);
+      }
+      expect(toolCalls(fetchImpl)).toHaveLength(0);
+      expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(LISTED);
+      expect((await client.callTool({ name: "list_traces", arguments: {} })).isError).toBeFalsy();
+    }
+  });
+
+  it.each([
+    ["an API key", { body: apiKey }],
+    ["no answer (an outage)", { status: 503, body: {} }],
+  ])("leaves a write unknown to %s", async (_name, probe) => {
+    const { app, fetchImpl } = appAnswering(probe);
+    const client = await connect(app);
+    await expect(
+      client.callTool({ name: "create_detector", arguments: { name: "x", template: "failure" } }),
+    ).rejects.toThrow(/not found/);
+    expect(toolCalls(fetchImpl)).toHaveLength(0);
   });
 });
 

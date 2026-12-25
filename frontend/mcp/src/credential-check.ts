@@ -31,8 +31,9 @@ export type CredentialVerdict =
    * results carry that reason; signing in again would not change it. `write`
    * is set only when the backend accepted the credential with
    * `can_write: true` and named its project; anything else is read-only.
+   * `oauth` is set when the backend accepted it as a sign-in, not an API key.
    */
-  | { status: "accepted"; write?: WriteGrant }
+  | { status: "accepted"; write?: WriteGrant; oauth?: true }
   /** No decision (outage, timeout, rate limit): let the request through, uncached. */
   | { status: "unknown" };
 
@@ -116,7 +117,7 @@ export class CredentialCheck {
     if (response.status === 401) {
       return { status: "invalid", detail: await detailOf(response) };
     }
-    if (response.status === 200) return { status: "accepted", ...(await writeGrantOf(response)) };
+    if (response.status === 200) return { status: "accepted", ...(await accessOf(response)) };
     // Drain the body so the connection can be reused.
     await response.body?.cancel().catch(() => undefined);
     if (response.status === 429 || response.status >= 500) return { status: "unknown" };
@@ -129,18 +130,23 @@ function hashCredential(bearer: string): string {
   return createHash("sha256").update(bearer).digest("hex");
 }
 
+type ProbeAnswer = { kind?: unknown; can_write?: unknown; project_id?: unknown } | null;
+
 /**
- * The write grant in an accepted answer. Only `can_write: true`, the boolean,
- * with a project to send the writes to grants one; a missing or other value,
- * or a body that is not JSON, leaves the connection read-only.
+ * What an accepted answer grants. Only `can_write: true`, the boolean, with a
+ * project to send the writes to grants writes; a missing or other value, or a
+ * body that is not JSON, leaves the connection read-only. `kind: "oauth"` marks
+ * a sign-in.
  */
-async function writeGrantOf(response: Response): Promise<{ write?: WriteGrant }> {
+async function accessOf(response: Response): Promise<{ write?: WriteGrant; oauth?: true }> {
   try {
-    const body = (await response.json()) as { can_write?: unknown; project_id?: unknown } | null;
+    const body = (await response.json()) as ProbeAnswer;
+    const oauth = body?.kind === "oauth" ? { oauth: true as const } : {};
     const projectId = body?.project_id;
     if (body?.can_write === true && typeof projectId === "string" && projectId !== "") {
-      return { write: { projectId } };
+      return { ...oauth, write: { projectId } };
     }
+    return oauth;
   } catch {
     // Not JSON: read-only.
   }

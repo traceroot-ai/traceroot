@@ -4,6 +4,7 @@ import { hasMinRole, prisma, Role } from "@traceroot/core";
 import { MCP_WRITE_SCOPE, OFFLINE_ACCESS_SCOPE } from "@traceroot/core/oauth-scopes";
 import { requireAuth } from "@/lib/auth-helpers";
 import { describeOAuthClient } from "@/lib/oauth/client-display";
+import { sharedConsentScopes } from "@/lib/oauth/consent-scopes";
 
 // GET /api/oauth/connections
 //
@@ -56,20 +57,17 @@ async function handleGET() {
   });
   const roles = new Map(memberships.map((m) => [m.workspaceId, m.role]));
 
-  // A connection can make changes when its consent grants mcp:write and the user
-  // may still make changes in its project. The backend asks the same of every
-  // consent the user gave the assistant for that project, so one without
-  // mcp:write makes them all read-only.
+  // A connection can make changes when every consent the user gave the assistant
+  // for that project grants mcp:write, as the backend asks, and the user may
+  // still make changes in the project.
   const grantKey = (c: (typeof consents)[number]) => `${c.client.clientId} ${c.referenceId ?? ""}`;
-  const readOnlyGrants = new Set(
-    consents.filter((c) => !c.scopes.includes(MCP_WRITE_SCOPE)).map(grantKey),
-  );
+  const grants = new Map<string, (typeof consents)[number][]>();
+  for (const c of consents) grants.set(grantKey(c), [...(grants.get(grantKey(c)) ?? []), c]);
   function canWrite(c: (typeof consents)[number]): boolean {
     const project = c.referenceId ? byId.get(c.referenceId) : undefined;
     const role = project ? roles.get(project.workspaceId) : undefined;
     return (
-      c.scopes.includes(MCP_WRITE_SCOPE) &&
-      !readOnlyGrants.has(grantKey(c)) &&
+      sharedConsentScopes(grants.get(grantKey(c)) ?? []).includes(MCP_WRITE_SCOPE) &&
       role !== undefined &&
       hasMinRole(role, Role.MEMBER)
     );

@@ -5,6 +5,7 @@ import { createMcpHonoApp } from "@modelcontextprotocol/hono";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { CredentialCheck, INVALID_DETAIL, type WriteGrant } from "./credential-check.js";
+import { EXPOSED_WRITE_TOOLS, type ExposedWriteTool } from "./exposure.js";
 import {
   challenge,
   issuerLookup,
@@ -68,9 +69,14 @@ export function createApp(config: AppConfig): Hono {
     fetchImpl: config.fetchImpl,
     ttlMs: config.credentialTtlMs,
   });
-  // Per request: what its credential check granted, and whether the backend
-  // answered one of its tool calls 401.
-  const requestState = new AsyncLocalStorage<{ refused: boolean; write?: WriteGrant }>();
+  // Per request: what its credential check granted, the write it calls on a
+  // sign-in that cannot make changes, and whether the backend answered one of
+  // its tool calls 401.
+  const requestState = new AsyncLocalStorage<{
+    refused: boolean;
+    write?: WriteGrant;
+    refuseWrite?: ExposedWriteTool;
+  }>();
   const backendFetch = config.fetchImpl ?? fetch;
   const serverConfig: ServerConfig = {
     ...config,
@@ -86,12 +92,14 @@ export function createApp(config: AppConfig): Hono {
   const mcp = createMcpHonoApp({ host: "0.0.0.0", allowedHosts: config.allowedHosts });
   const handler = createMcpHandler((ctx) => {
     const headers = ctx.requestInfo?.headers;
+    const seen = requestState.getStore();
     return createServer(
       headers?.get("authorization") ?? "",
       serverConfig,
       headers?.get("user-agent") ?? undefined,
       // Only this request's own check grants writes; without one, reads only.
-      requestState.getStore()?.write,
+      seen?.write,
+      seen?.refuseWrite,
     );
   });
   mcp.all("/mcp", (c) => handler.fetch(c.req.raw));
@@ -152,9 +160,14 @@ export function createApp(config: AppConfig): Hono {
     if (verdict.status === "invalid") return unauthorized(verdict.detail);
 
     // An unknown verdict grants no writes: the request is served read-only.
+    const write = verdict.status === "accepted" ? verdict.write : undefined;
+    // A sign-in that cannot make changes may still call a write from a tool
+    // list it got when it could; that call is answered with how to allow changes.
+    const readOnlySignIn = verdict.status === "accepted" && verdict.oauth && !write;
     const seen = {
       refused: false,
-      write: verdict.status === "accepted" ? verdict.write : undefined,
+      write,
+      refuseWrite: readOnlySignIn ? await writeCalled(c.req.raw) : undefined,
     };
     return requestState.run(seen, async () => {
       const response = await mcp.fetch(c.req.raw);
@@ -170,4 +183,22 @@ export function createApp(config: AppConfig): Hono {
     });
   });
   return app;
+}
+
+type JsonRpcRequest = { method?: unknown; params?: { name?: unknown } | null } | null;
+
+/**
+ * The write a request calls, read from a copy of its body: a single JSON-RPC
+ * `tools/call` naming one of the exposed writes. Anything else, including a
+ * body that is not JSON, calls none.
+ */
+async function writeCalled(request: Request): Promise<ExposedWriteTool | undefined> {
+  if (request.method !== "POST") return undefined;
+  try {
+    const message = (await request.clone().json()) as JsonRpcRequest;
+    if (message?.method !== "tools/call") return undefined;
+    return EXPOSED_WRITE_TOOLS.find((name) => name === message.params?.name);
+  } catch {
+    return undefined;
+  }
 }

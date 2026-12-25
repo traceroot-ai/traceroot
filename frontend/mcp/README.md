@@ -109,9 +109,13 @@ and that nothing can be deleted.
   rest checks the grant and the project again on every write.
 - **A write refused as read-only says what to do.** When the tools were listed
   while the connection could write and it has lost "Allow changes" since, rest
-  answers the write 403; the tool error keeps rest's detail and adds that the
-  user has to reconnect with "Allow changes" turned on. Other refusals, such as
-  a missing role, are returned as rest worded them.
+  answers the write 403 while the credential check's answer is still cached
+  (30 seconds by default); the tool error keeps rest's detail and adds that the
+  user has to reconnect with "Allow changes" turned on. After that, a sign-in
+  that cannot write gets the same refusal and guidance for a write it calls,
+  without the call reaching rest, and its next tool list is the read-only one.
+  An API key's call to a write is an unknown tool. Other refusals, such as a
+  missing role, are returned as rest worded them.
 - **Each write is checked at startup.** `exposedWriteEntries` stops the server
   unless every exposed write is a project write that asks for confirmation and
   needs MEMBER. Every other registry write is in `NOT_ON_MCP` with the reason

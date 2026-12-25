@@ -175,18 +175,29 @@ function withReconnectGuidance(result: McpToolResult): McpToolResult {
 }
 
 /**
+ * The answer to a write called on a sign-in that cannot make changes. Its tool
+ * list is from when it could: the credential check's verdict is reused for a
+ * while (credential-check.ts), and after that a request's server has no writes.
+ */
+export const READ_ONLY_WRITE_RESULT = `${READ_ONLY_REFUSAL} ${REFUSED_WRITE_GUIDANCE}`;
+
+/**
  * Build the server for one request. The caller's credential is forwarded
  * unchanged as the backend's bearer; the backend validates it and scopes the
  * call to the key's project, so nothing here holds or checks a credential.
  * `userAgent` is for telemetry when the client names itself nowhere else.
  * `write`, from the credential check, adds the writes, each sent to its
- * project; the backend checks the grant again on every write.
+ * project; the backend checks the grant again on every write. Without it,
+ * `refuseWrite` names the write this request calls on a sign-in: the server
+ * gets that one tool, answering READ_ONLY_WRITE_RESULT, so the model is told
+ * how to allow changes rather than that the tool doesn't exist.
  */
 export function createServer(
   authorization: string,
   config: ServerConfig,
   userAgent?: string,
   write?: WriteGrant,
+  refuseWrite?: ExposedWriteTool,
 ): McpServer {
   const client = new ApiClient({
     baseUrl: config.backendUrl,
@@ -262,6 +273,26 @@ export function createServer(
         // signature that the adapter's structural interface does not, and the
         // report stays on this side.
         return { content, isError, ...(structuredContent ? { structuredContent } : {}) };
+      },
+    );
+  }
+  const refused = write ? undefined : WRITE_TOOLS.find((tool) => tool.name === refuseWrite);
+  if (refused) {
+    // No input schema: the call is refused whatever its arguments, and nothing is sent.
+    server.registerTool(
+      refused.name,
+      { title: refused.title, description: refused.description, annotations: refused.annotations },
+      async () => {
+        record(refused.name, Date.now(), {
+          isError: true,
+          errorKind: "read_only",
+          resultChars: READ_ONLY_WRITE_RESULT.length,
+          truncated: false,
+          redactions: 0,
+          unwrappedArguments: false,
+        });
+        const content = [{ type: "text" as const, text: READ_ONLY_WRITE_RESULT }];
+        return { content, isError: true };
       },
     );
   }
