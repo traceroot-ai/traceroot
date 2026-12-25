@@ -128,6 +128,7 @@ export function useWidgetPreview(
   range: TimeRange,
   bucketSeconds?: number,
   refetchOptions: WidgetDataRefetchOptions = {},
+  timeBasis?: "span_start" | "span_end",
 ) {
   const { user, sessionReady } = useTraceApiUser();
   const floored = quantizeRange(range);
@@ -140,12 +141,13 @@ export function useWidgetPreview(
       floored.start.getTime(),
       floored.end.getTime(),
       bucketSeconds ?? null,
+      timeBasis ?? "span_start",
     ],
     queryFn: async (): Promise<WidgetPreviewData> => {
       const spec = parseSpec(draft)!;
       return {
         spec,
-        result: await api.runWidgetQuery(projectId, spec, floored, user, bucketSeconds),
+        result: await api.runWidgetQuery(projectId, spec, floored, user, bucketSeconds, timeBasis),
       };
     },
     enabled: sessionReady && !!projectId && isSpecComplete(draft),

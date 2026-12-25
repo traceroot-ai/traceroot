@@ -32,6 +32,8 @@ interface TraceSearchFilterInputProps {
   /** Active-window bounds, threaded to the lazy distinct-values query. */
   startAfter?: string;
   endBefore?: string;
+  /** Alert trace lists discover values/keys by span end time. */
+  spanTimeBasis?: "span_start" | "span_end";
   /**
    * Fields for another list than traces (e.g. signals). Give them static values
    * (`static_enum` or `free_text`): the distinct-values query reads traces only.
@@ -47,6 +49,7 @@ export function TraceSearchFilterInput({
   onFiltersChange,
   startAfter,
   endBefore,
+  spanTimeBasis,
   fields: customFields,
   placeholder = "Filter traces…",
 }: TraceSearchFilterInputProps) {
@@ -166,6 +169,7 @@ export function TraceSearchFilterInput({
           fields={fields}
           startAfter={startAfter}
           endBefore={endBefore}
+          spanTimeBasis={spanTimeBasis}
           onSubmit={addPredicate}
         />
       </PopoverContent>

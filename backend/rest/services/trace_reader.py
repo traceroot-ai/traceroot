@@ -4,10 +4,16 @@ import math
 import threading
 import time
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
 from db.clickhouse import get_clickhouse_client
 from db.clickhouse.query_settings import READ_QUERY_SETTINGS
-from rest.services.filters.translate import Predicate, build_conditions
+from rest.services.alert_window import ALERT_SPAN_WINDOW, MAX_ALERT_SPAN_LOOKBACK
+from rest.services.filters.translate import (
+    Predicate,
+    build_conditions,
+    completed_span_trace_ids,
+)
 from rest.sql_utils import escape_ilike, to_utc_naive
 from shared.enums import EVALUATION_SPAN_KINDS
 from shared.span_attributes import (
@@ -679,8 +685,32 @@ class TraceReaderService:
         filters: list[Predicate] | None,
         include_evaluations: bool,
         source_predicate: str,
+        span_time_basis: Literal["span_start", "span_end"] = "span_start",
+        retention_cutoff: datetime | None = None,
     ) -> tuple[str, dict]:
-        """Build the shared scope for trace rows, totals, and labeled candidate IDs."""
+        """Build the shared scope for trace rows, totals, and labeled candidate IDs.
+
+        ``span_time_basis="span_end"`` is used by the Slack alert trace link and
+        by any caller of ``GET /projects/{id}/traces?span_time_basis=span_end``:
+        ``start_after``/``end_before`` then describe the evaluated window in
+        terms of when spans COMPLETED, and the trace-row semi-join plus every
+        filter semi-join project onto that one population. It is appended to the
+        shared conditions, so page and count stay consistent.
+
+        ``retention_cutoff`` (naive UTC, from the caller's plan when finite) caps
+        the end-keyed start-time scan. The one-hour alert lookback is available
+        only inside the plan's retention window: a reader with a finite plan can
+        never use the lookback to scan spans the plan is not allowed to read,
+        while traces with a completed span inside the permitted window still
+        qualify even when their root started earlier.
+
+        Because such an old trace row stays in the population, its pre-cutoff
+        identifying fields and metadata must not be readable through a filter:
+        trace-level predicates (the ``user_id`` filter, the user/session search
+        arms, inline registry fields and the trace half of keyed metadata) carry
+        the cutoff guard. Span-level semi-joins do not — they already scan from
+        the capped floor and are what keeps old roots qualifying.
+        """
         # Build WHERE conditions
         conditions = ["t.project_id = {project_id:String}"]
         # Detector self-traces are internal telemetry; the customer trace list
@@ -688,12 +718,36 @@ class TraceReaderService:
         conditions.append(source_predicate)
         params: dict = {"project_id": project_id}
 
+        # Normalize every bound to the project's UTC convention before it reaches
+        # ClickHouse. Identical instants expressed with different offsets must bind
+        # to the same naive-UTC value, including the retention floor.
+        normalized_start = to_utc_naive(start_after) if start_after is not None else None
+        normalized_end = to_utc_naive(end_before) if end_before is not None else None
+        normalized_cutoff = to_utc_naive(retention_cutoff) if retention_cutoff is not None else None
+        end_basis = span_time_basis == "span_end"
+        # A restricted reader can see an old trace row only because a newer span
+        # completed in the window. Its pre-cutoff identifying fields must not be
+        # readable through a filter either, so trace-level predicates carry the
+        # same cutoff guard as the response projection. Span-level predicates are
+        # deliberately excluded: their scan is already capped at the floor and
+        # they must still qualify traces whose root started earlier.
+        trace_guard = (
+            "t.trace_start_time >= {retention_cutoff:DateTime64(3)}"
+            if end_basis and normalized_cutoff is not None
+            else None
+        )
+        if trace_guard is not None:
+            params["retention_cutoff"] = normalized_cutoff
+
         if name:
             conditions.append("t.name ILIKE {name:String}")
             params["name"] = f"%{escape_ilike(name)}%"
 
         if user_id:
-            conditions.append("t.user_id = {user_id:String}")
+            user_condition = "t.user_id = {user_id:String}"
+            if trace_guard is not None:
+                user_condition = f"({user_condition}) AND ({trace_guard})"
+            conditions.append(user_condition)
             params["user_id"] = user_id
 
         if trace_ids:
@@ -701,23 +755,43 @@ class TraceReaderService:
             params["trace_ids"] = list(trace_ids)
 
         # Date range filtering (convert to UTC naive datetime for ClickHouse)
-        if start_after is not None:
-            conditions.append("t.trace_start_time >= {start_after:DateTime64(3)}")
-            params["start_after"] = to_utc_naive(start_after)
-
-        normalized_end = to_utc_naive(end_before) if end_before is not None else None
-        if normalized_end is not None:
-            conditions.append("t.trace_start_time < {end_before:DateTime64(3)}")
+        if end_basis:
+            if normalized_start is None or normalized_end is None:
+                raise ValueError("span_end time basis requires both start_after and end_before")
+            # The window bounds a span's END, not the trace's start. The router
+            # requires both edges for this mode. Trace rows qualify through the
+            # SAME deduped span semi-join the filters use (see
+            # completed_span_trace_ids); its start-time bounds keep monthly
+            # partitions prunable, and the shared predicate selects the end.
+            params[ALERT_SPAN_WINDOW] = "span_end"
+            params["start_after"] = normalized_start
             params["end_before"] = normalized_end
+            scan_start = normalized_start - MAX_ALERT_SPAN_LOOKBACK
+            if normalized_cutoff is not None:
+                # Retention is the hard floor: the lookback may only reach back
+                # to the cutoff, never before it.
+                scan_start = max(scan_start, normalized_cutoff)
+            params["scan_start_time"] = scan_start
+            conditions.append(completed_span_trace_ids(params))
+        else:
+            if normalized_start is not None:
+                conditions.append("t.trace_start_time >= {start_after:DateTime64(3)}")
+                params["start_after"] = normalized_start
+            if normalized_end is not None:
+                conditions.append("t.trace_start_time < {end_before:DateTime64(3)}")
+                params["end_before"] = normalized_end
 
-        # Multi-field keyword search (trace_id, name, session_id, user_id)
+        # Multi-field keyword search (trace_id, name, session_id, user_id).
+        # trace_id and name stay visible to a restricted reader; the user/session
+        # arms match fields we redact on pre-cutoff rows, so they carry the guard.
         if search_query:
-            conditions.append(
-                "(t.trace_id ILIKE {search_kw:String} "
-                "OR t.name ILIKE {search_kw:String} "
-                "OR t.session_id ILIKE {search_kw:String} "
-                "OR t.user_id ILIKE {search_kw:String})"
+            visible_arms = "t.trace_id ILIKE {search_kw:String} OR t.name ILIKE {search_kw:String}"
+            identifier_arms = (
+                "t.session_id ILIKE {search_kw:String} OR t.user_id ILIKE {search_kw:String}"
             )
+            if trace_guard is not None:
+                identifier_arms = f"({identifier_arms}) AND ({trace_guard})"
+            conditions.append(f"({visible_arms} OR {identifier_arms})")
             params["search_kw"] = f"%{escape_ilike(search_query)}%"
 
         # Filters scan spans (semi-joins), so a filtered list with no lower time bound
@@ -733,7 +807,9 @@ class TraceReaderService:
         # Registry-driven attribute filters (model/cost/errors/...). Appended to the
         # SHARED conditions so they land in both the page query and the count query;
         # the span sub-queries reuse start_after (above) as a span-scan lower bound.
-        conditions.extend(build_conditions(filters or [], params))
+        conditions.extend(
+            build_conditions(filters or [], params, trace_retention_guard=trace_guard)
+        )
 
         # Hide offline-evaluation traces unless the caller opted in. Appended to the
         # SHARED conditions (it is dedup-independent, see _evaluation_exclusion) so the
@@ -755,6 +831,8 @@ class TraceReaderService:
         search_query: str | None,
         filters: list[Predicate],
         include_evaluations: bool,
+        span_time_basis: Literal["span_start", "span_end"] = "span_start",
+        retention_cutoff: datetime | None = None,
     ) -> list[str]:
         """Apply the list scope to a bounded candidate batch without loading trace contents."""
         where_clause, params = self._trace_list_where(
@@ -768,6 +846,8 @@ class TraceReaderService:
             filters,
             include_evaluations,
             customer_traffic_only("t"),
+            span_time_basis,
+            retention_cutoff,
         )
         rows = self._client.query(
             f"SELECT DISTINCT t.trace_id FROM traces AS t WHERE {where_clause}",
@@ -789,6 +869,8 @@ class TraceReaderService:
         search_query: str | None = None,
         filters: list[Predicate] | None = None,
         include_evaluations: bool = False,
+        span_time_basis: Literal["span_start", "span_end"] = "span_start",
+        retention_cutoff: datetime | None = None,
     ) -> dict:
         """List traces with aggregated metrics from spans.
 
@@ -816,8 +898,55 @@ class TraceReaderService:
             filters,
             include_evaluations,
             customer_traffic_only("t"),
+            span_time_basis,
+            retention_cutoff,
         )
         params.update(limit=limit, offset=offset)
+
+        # End-keyed mode: the trace row may predate the plan cutoff (a trace whose
+        # root started long ago but whose child completed in the alert window is
+        # exactly what an alert must show), so the row stays. Its I/O and user/
+        # session identifiers belong to the OLD trace, though, and must not be
+        # served to a restricted reader — redact them. The aggregate below is
+        # bounded to the same retention floor.
+        end_basis = span_time_basis == "span_end"
+        redact_payload = end_basis and retention_cutoff is not None
+        payload_start = (
+            "if(t.trace_start_time >= {retention_cutoff:DateTime64(3)}, t.input, NULL)"
+            if redact_payload
+            else "t.input"
+        )
+        payload_output = (
+            "if(t.trace_start_time >= {retention_cutoff:DateTime64(3)}, t.output, NULL)"
+            if redact_payload
+            else "t.output"
+        )
+        payload_metadata = (
+            "if(t.trace_start_time >= {retention_cutoff:DateTime64(3)}, t.metadata_map, map())"
+            if redact_payload
+            else "t.metadata_map"
+        )
+        # The identifiers are as sensitive as the payload: a viewer on a finite-retention
+        # plan must not read a pre-cutoff trace's user/session id just because a newer
+        # child span qualified the row. ``retention_cutoff`` is bound by the shared
+        # where-clause builder whenever this guard applies.
+        payload_user = (
+            "if(t.trace_start_time >= {retention_cutoff:DateTime64(3)}, t.user_id, NULL)"
+            if redact_payload
+            else "t.user_id"
+        )
+        payload_session = (
+            "if(t.trace_start_time >= {retention_cutoff:DateTime64(3)}, t.session_id, NULL)"
+            if redact_payload
+            else "t.session_id"
+        )
+
+        # The aggregate is bounded by the same scan floor as the candidate span
+        # semi-join: no span the plan is not allowed to read may contribute a
+        # count, duration, token total or cost to the returned trace.
+        agg_time_bound = (
+            " AND span_start_time >= {scan_start_time:DateTime64(3)}" if end_basis else ""
+        )
 
         # Page the traces FIRST (cheap: trace metadata only, deduped via LIMIT 1 BY
         # instead of FINAL), then aggregate spans for ONLY that page's trace_ids.
@@ -837,7 +966,11 @@ class TraceReaderService:
                     -- cell here; the span detail panel is the reconciliation point.
                     SELECT
                         t.trace_id, t.project_id, t.name, t.trace_start_time,
-                        t.user_id, t.session_id, t.input, t.output, t.metadata_map
+                        {payload_user} AS user_id,
+                        {payload_session} AS session_id,
+                        {payload_start} AS input,
+                        {payload_output} AS output,
+                        {payload_metadata} AS metadata_map
                     FROM traces AS t
                     WHERE {where_clause}
                     ORDER BY t.ch_update_time DESC
@@ -868,6 +1001,7 @@ class TraceReaderService:
                     FROM spans
                     WHERE project_id = {{project_id:String}}
                       AND trace_id IN (SELECT trace_id FROM page)
+                      {agg_time_bound}
                     ORDER BY ch_update_time DESC
                     LIMIT 1 BY project_id, trace_id, span_id
                 )

@@ -86,6 +86,31 @@ describe("getTraces filters serialization", () => {
     expect(JSON.parse(raw as string)).toEqual(filters);
   });
 
+  it("forwards the alert end-time window basis when present", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ data: [], meta: { page: 0, limit: 50, total: 0 } }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await getTraces(
+      "proj-1",
+      "",
+      {
+        start_after: "2026-07-01T12:00:00.000Z",
+        end_before: "2026-07-01T12:01:00.000Z",
+        span_time_basis: "span_end",
+      },
+      { id: "user-1" },
+    );
+
+    const url = new URL(fetchMock.mock.calls[0][0] as string, "http://x");
+    expect(url.searchParams.get("span_time_basis")).toBe("span_end");
+    expect(url.searchParams.get("start_after")).toBe("2026-07-01T12:00:00.000Z");
+    expect(url.searchParams.get("end_before")).toBe("2026-07-01T12:01:00.000Z");
+  });
+
   it("omits the filters param entirely when there are no filters", async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
