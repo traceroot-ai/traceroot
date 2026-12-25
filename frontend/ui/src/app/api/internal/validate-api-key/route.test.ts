@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 vi.mock("next/server", () => ({
   NextRequest: class {},
@@ -29,7 +29,6 @@ vi.mock("@/lib/auth-helpers", () => ({
 }));
 
 import { POST } from "./route";
-import { LAST_USE_TIME_REFRESH_INTERVAL_MS } from "./last-use";
 
 function makeRequest(body: unknown) {
   return { json: async () => body } as unknown as Parameters<typeof POST>[0];
@@ -93,31 +92,43 @@ describe("POST /api/internal/validate-api-key", () => {
     expect(updateMock).toHaveBeenCalledTimes(1);
   });
 
-  it("refreshes lastUseTime when it is older than the interval", async () => {
-    const stale = new Date(Date.now() - LAST_USE_TIME_REFRESH_INTERVAL_MS - 1_000);
-    findUniqueMock.mockResolvedValue(accessKeyRow({ lastUseTime: stale }));
+  describe("lastUseTime debounce", () => {
+    const now = new Date("2026-01-01T00:05:00.000Z");
 
-    const res = await POST(makeRequest({ keyHash: "abc123" }));
-
-    expect(res.status).toBe(200);
-    expect(updateMock).toHaveBeenCalledTimes(1);
-    expect(updateMock).toHaveBeenCalledWith({
-      where: { id: "key-1" },
-      data: { lastUseTime: expect.any(Date) },
+    beforeEach(() => {
+      vi.useFakeTimers({ now });
     });
-  });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
 
-  it("skips the write when lastUseTime is within the interval", async () => {
-    const fresh = new Date(Date.now() - 1_000);
-    findUniqueMock.mockResolvedValue(accessKeyRow({ lastUseTime: fresh }));
+    it.each([
+      ["older than 5 minutes", "2025-12-31T23:59:59.999Z"],
+      ["exactly 5 minutes old", "2026-01-01T00:00:00.000Z"],
+    ])("refreshes a value %s", async (_label, lastUseTime) => {
+      findUniqueMock.mockResolvedValue(accessKeyRow({ lastUseTime: new Date(lastUseTime) }));
 
-    const res = await POST(makeRequest({ keyHash: "abc123" }));
-    const body = await res.json();
+      const res = await POST(makeRequest({ keyHash: "abc123" }));
 
-    // Still a successful validation — only the redundant DB write is skipped.
-    expect(res.status).toBe(200);
-    expect(body.valid).toBe(true);
-    expect(updateMock).not.toHaveBeenCalled();
+      expect(res.status).toBe(200);
+      expect(updateMock).toHaveBeenCalledTimes(1);
+      expect(updateMock).toHaveBeenCalledWith({
+        where: { id: "key-1" },
+        data: { lastUseTime: now },
+      });
+    });
+
+    it("skips the write for a value under 5 minutes old", async () => {
+      findUniqueMock.mockResolvedValue(
+        accessKeyRow({ lastUseTime: new Date("2026-01-01T00:00:00.001Z") }),
+      );
+
+      const res = await POST(makeRequest({ keyHash: "abc123" }));
+
+      expect(res.status).toBe(200);
+      expect((await res.json()).valid).toBe(true);
+      expect(updateMock).not.toHaveBeenCalled();
+    });
   });
 
   it("returns keyName null when the access key is unnamed", async () => {

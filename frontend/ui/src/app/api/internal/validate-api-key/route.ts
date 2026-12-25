@@ -3,7 +3,8 @@ import { z } from "zod";
 import { prisma, PlanType } from "@traceroot/core";
 import { verifyInternalSecret } from "@/lib/auth-helpers";
 import { parseScope } from "@/lib/public-auth";
-import { shouldRefreshLastUseTime } from "./last-use";
+
+const LAST_USE_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 
 const validateKeySchema = z.object({
   keyHash: z.string().min(1, "Key hash is required"),
@@ -77,10 +78,12 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // Refresh lastUseTime only when it is stale (see ./last-use), so heavily-used
-  // keys don't trigger a write on every validation.
+  // Every ingest request lands here, so a busy key must not write its row each time.
   const now = new Date();
-  if (shouldRefreshLastUseTime(accessKey.lastUseTime, now)) {
+  if (
+    !accessKey.lastUseTime ||
+    now.getTime() - accessKey.lastUseTime.getTime() >= LAST_USE_REFRESH_INTERVAL_MS
+  ) {
     await prisma.accessKey.update({
       where: { id: accessKey.id },
       data: { lastUseTime: now },
