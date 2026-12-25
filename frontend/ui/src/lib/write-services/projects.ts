@@ -262,10 +262,12 @@ const RECIPIENTS_CHANGED = {
   status: 409,
   error: "Email recipients changed. Review the current list and try again.",
 } as const;
-// The partial unique index over (workspaceId, name) where deleteTime is null.
-// Raw SQL in the migration rather than a schema-level unique, so Prisma
-// reports a collision on it by this name rather than by field list.
-const LIVE_NAME_INDEX = "uq_project_workspace_live_name";
+// The partial unique index over (workspace_id, name) where delete_time is
+// null. Raw SQL in the migration rather than a schema-level unique. Prisma
+// reports a collision on it by its column list, ['workspace_id', 'name'],
+// which prismaErrorTarget joins to "workspace_id,name"; accept the index
+// name too in case a Prisma version reports that instead.
+const LIVE_NAME_TARGETS = new Set(["uq_project_workspace_live_name", "workspace_id,name"]);
 
 const PROJECT_NAME_TAKEN = {
   ok: false,
@@ -406,7 +408,7 @@ export async function updateProject(input: {
     // key) even when this patch carries a name, so match the violated
     // constraint exactly; any other target, or none, is not the rename and
     // is rethrown rather than reported as a name collision.
-    if (isPrismaKnownError(e, "P2002") && prismaErrorTarget(e) === LIVE_NAME_INDEX) {
+    if (isPrismaKnownError(e, "P2002") && LIVE_NAME_TARGETS.has(prismaErrorTarget(e))) {
       return PROJECT_NAME_TAKEN;
     }
     throw e;
