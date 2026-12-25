@@ -90,6 +90,9 @@ export interface CompareModel {
   cases: CaseRow[];
   /** Cases present in every run. */
   sharedByAllCount: number;
+  /** How many results of each run on another dataset than the baseline's repeat an input the
+   *  run already has, so they aren't compared. Runs without any aren't listed. */
+  repeatedInputs: ReadonlyMap<string, number>;
   scorers: ScorerColumn[];
   /** What the runs declared for each scorer. A pair reads its own two runs' declarations
    *  first, then these; whatever is left undeclared, it reads from its two runs' values. */
@@ -252,6 +255,7 @@ export function buildCompareModel(
       alignment: "case_id",
       cases: [],
       sharedByAllCount: 0,
+      repeatedInputs: new Map(),
       scorers: [],
       declared: new Map(),
     };
@@ -285,8 +289,12 @@ export function buildCompareModel(
     }
   }
   // Cross-dataset runs fill every case-id row carrying the input, else an input row.
+  const repeatedInputs = new Map<string, number>();
   for (const b of runs.filter((x) => !onBaselineDataset(x))) {
-    for (const [input, r] of keepFirst(b.results, inputKeyOf)) {
+    const byInput = keepFirst(b.results, inputKeyOf);
+    const repeated = b.results.length - byInput.size;
+    if (repeated > 0) repeatedInputs.set(b.run.id, repeated);
+    for (const [input, r] of byInput) {
       for (const row of idRowsByInput.get(input) ?? [rowAt(`input:${input}`)]) {
         row.byRun.set(b.run.id, r);
       }
@@ -301,6 +309,7 @@ export function buildCompareModel(
     alignment: runs.every(onBaselineDataset) ? "case_id" : "canonical_input",
     cases,
     sharedByAllCount: cases.filter((c) => c.byRun.size === runs.length).length,
+    repeatedInputs,
     scorers: scorerColumns(cases, declared),
     declared,
   };
