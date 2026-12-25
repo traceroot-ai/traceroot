@@ -157,6 +157,7 @@ describe("SignUpPage", () => {
 
   it.each([
     ["/device?user_code=ABCD1234", "/onboarding?callbackUrl=%2Fdevice%3Fuser_code%3DABCD1234"],
+    ["/redeem?code=ignored", "/onboarding?callbackUrl=%2Fredeem"],
     [
       "/oauth/continue?client_id=app",
       "/onboarding?callbackUrl=%2Foauth%2Fcontinue%3Fclient_id%3Dapp",
@@ -184,6 +185,20 @@ describe("SignUpPage", () => {
         `/auth/sign-in?callbackUrl=${encodeURIComponent(destination)}`,
       );
       expect(mocks.push).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["/redeem", "/onboarding?callbackUrl=%2Fredeem", "/redeem?code=ignored"])(
+    "returns to bare redemption from %s",
+    async (callbackUrl) => {
+      setParams({ callbackUrl });
+      mocks.signUpEmail.mockResolvedValue({ data: { token: "session-token" }, error: null });
+      await renderPage();
+      fillForm();
+      fireEvent.click(screen.getByRole("button", { name: "Sign up" }));
+      await waitFor(() =>
+        expect(mocks.push).toHaveBeenCalledWith("/onboarding?callbackUrl=%2Fredeem"),
+      );
     },
   );
 

@@ -49,6 +49,17 @@ export function proxy(req: NextRequest) {
     req.cookies.get("better-auth.session_token") ??
     req.cookies.get("__Secure-better-auth.session_token");
 
+  if (req.nextUrl.pathname === "/redeem") {
+    if (!token)
+      return NextResponse.redirect(new URL("/auth/sign-up?callbackUrl=%2Fredeem", req.url));
+    if (req.nextUrl.search) return NextResponse.redirect(new URL("/redeem", req.url));
+  }
+  if (!token && req.nextUrl.pathname === "/api/billing/redeem") {
+    return NextResponse.json(
+      { error: "Sign in again." },
+      { status: 401, headers: { "Cache-Control": "no-store" } },
+    );
+  }
   const utm = getUtmParams(req.nextUrl.searchParams);
   let response: NextResponse;
   // Auth pages remain public. /device owns its sign-in round-trip, preserving
