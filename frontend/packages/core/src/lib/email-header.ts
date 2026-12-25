@@ -121,12 +121,13 @@ export const emailHeaderLines = {
       : { line1: "HELLO", line2: "SEND YOUR FIRST TRACE" };
   },
   followUp(
-    campaign: "setup_help" | "last_note" | "connect_slack_github" | "first_eval",
+    campaign: "setup_help" | "last_note" | "connect_slack_github" | "first_eval" | "first_loop",
   ): EmailHeader {
     return {
       setup_help: { line1: "SETUP STUCK?", line2: "PICK UP WHERE YOU LEFT OFF" },
       last_note: { line1: "ONE LAST NOTE", line2: "OPEN THE DEMO PROJECT" },
       connect_slack_github: { line1: "CONNECT YOUR TOOLS", line2: "SLACK ALERTS · GITHUB REPO" },
+      first_loop: { line1: "YOUR FIRST LOOP", line2: "CHECK YOUR TRACES" },
       first_eval: { line1: "TRY AN EVAL", line2: "BEFORE AND AFTER A CHANGE" },
     }[campaign];
   },
