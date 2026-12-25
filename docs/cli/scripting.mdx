@@ -29,7 +29,7 @@ An API key can't [list workspaces or projects, or change resources](/cli/authent
 
 With `--json`, a command writes one JSON document to stdout. If it fails, stdout is empty and stderr gets `{"error":{"code":"...","message":"..."}}`. Stderr can also carry plain-text notices when a command succeeds, so read it line by line, as the second example below does.
 
-Three commands are different. `doctor` and `setup doctor` write their report to stdout and exit 1 if a check fails. `setup` writes one JSON event per line, ending in a `result` event with `ok` and `data.trace_url`. If it fails, `result` carries an `error` in setup's own codes. Stderr gets no JSON error unless the run never started, though progress text still goes there. Without `--json`, all its messages, including the link to your first trace, go to stderr.
+Four commands are different. `evals run` prints a [document of its own](/evals/cli#scripting), and prints it when it fails too, once an evaluation has finished or when `--gate` refuses before one ran. `doctor` and `setup doctor` write their report to stdout and exit 1 if a check fails. `setup` writes one JSON event per line, ending in a `result` event with `ok` and `data.trace_url`. If it fails, `result` carries an `error` in setup's own codes. Stderr gets no JSON error unless the run never started, though progress text still goes there. Without `--json`, all its messages, including the link to your first trace, go to stderr.
 
 | Command | Document |
 | :- | :- |
@@ -39,6 +39,7 @@ Three commands are different. `doctor` and `setup doctor` write their report to 
 | `traces export` | `output_dir`, `files`, `finding_id` |
 | `doctor`, `setup doctor`, `instrument`, `skills list`, `skills install` | Result under `data` |
 | `login`, `logout`, `status` | Their own fields |
+| `evals run` | [Its own document](/evals/cli#scripting) |
 | Every other command | API response, unchanged |
 
 ```bash
@@ -57,6 +58,8 @@ traceroot traces get <trace-id> --json 2>&1 >/dev/null | jq -Rr 'fromjson? | .er
 | 4 | `not_found` | Not found (HTTP 404) |
 | 5 | `network` | Network error, timeout, or rate limit (HTTP 429), retry |
 | 130 | | Interrupted |
+
+`evals run` also uses 17 and 18, and gives some of these codes [a meaning of its own](/evals/cli#exit-codes).
 
 `setup` can exit 0 when it's paused, hasn't seen a trace yet, or you declined a question, so check for the link. It also uses these:
 
