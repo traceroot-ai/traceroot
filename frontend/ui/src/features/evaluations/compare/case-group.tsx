@@ -75,7 +75,8 @@ export const CaseGroup = React.memo(function CaseGroup({
   };
   // Neither collapses on the raw text: one value written two ways (another JSON key order, or
   // plain text against JSON) renders once. Inputs edited in the same dataset stay split by
-  // run, and so do two that line up but show different long ids.
+  // run, and so do two that line up but show different long ids. The trace panel
+  // decides both the same way, so the two never disagree.
   const collapsedInput = collapsed((r) => r.input, shownInputKeyOf);
   const collapsedExpected = collapsed((r) => r.expectedOutput, expectedKeyOf);
 

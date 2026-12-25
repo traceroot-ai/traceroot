@@ -289,6 +289,24 @@ describe("A comparison case whose baseline trace failed to load", () => {
     expect(document.activeElement).toBe(inspector());
   });
 
+  it("keeps focus on the candidate's Try again while it checks, then gives it to the panel", async () => {
+    const trace = stored.get("trace-c1");
+    stored.set("trace-c1", new ApiError(500, "boom"));
+    open("sso");
+    await within(await screen.findByRole("dialog")).findByText("Couldn't load #2's trace");
+    const button = within(inspector()).getByRole("button", { name: "Try again" });
+    let arrive = (_: unknown) => {};
+    stored.set("trace-c1", new Promise((resolve) => (arrive = resolve)));
+    button.focus();
+    fireEvent.click(button);
+    await waitFor(() => expect(button.getAttribute("aria-disabled")).toBe("true"));
+    expect(document.activeElement).toBe(button);
+    await act(async () => arrive(trace));
+    await waitFor(() => expect(treeRows()).toContainEqual(["matched", "task"]));
+    expect(within(inspector()).queryByText("Couldn't load #2's trace")).toBeNull();
+    expect(document.activeElement).toBe(inspector());
+  });
+
   it("never offers Try again for a trace outside the retention window, a refetch included", async () => {
     const retention = new ApiError(403, {
       message: "Data outside retention window",
