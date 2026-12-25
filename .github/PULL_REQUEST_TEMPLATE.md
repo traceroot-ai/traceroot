@@ -12,8 +12,8 @@ Fixes <issue-id>
 - [ ] perf - A code change that improves performance
 - [ ] test - Adding missing tests or correcting existing tests
 - [ ] build - Changes that affect the build system or external dependencies (example scopes: gulp, broccoli, npm)
-- [ ] ci - Changes to our Cl configuration files and scripts (example scopes: Travis, Circle, BrowserStack, SauceLabs)
-- [ ] chore - Other changes that don't modify sc or test files
+- [ ] ci - Changes to our CI configuration files and scripts (example scopes: Travis, Circle, BrowserStack, SauceLabs)
+- [ ] chore - Other changes that don't modify src or test files
 - [ ] revert - Reverts a previous commit
 - [ ] security - A security fix or improvement
 - [ ] github - Changes to our GitHub configuration files and scripts
@@ -25,7 +25,7 @@ Fixes <issue-id>
 
 ## Checklist
 
-- [ ] I have read the [CONTRIBUTING.md](../CONTRIBUTING.md)
+- [ ] I have read the [CONTRIBUTING.md](https://github.com/traceroot-ai/traceroot/blob/main/CONTRIBUTING.md)
 - [ ] I have added/updated tests where applicable
 - [ ] I have added screenshots or recordings for UI changes (if applicable)
 - [ ] I have updated documentation where necessary
