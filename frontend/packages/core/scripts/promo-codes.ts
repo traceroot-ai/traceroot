@@ -65,12 +65,27 @@ async function run() {
     return codes.length;
   };
   if (command === "export") {
-    const rows = await db.promoCode.findMany({
-      where: { campaign, status: "redeemed", redeemedAt: week(v["week-start"]!) },
-      select: { code: true },
-      orderBy: [{ redeemedAt: "asc" }, { id: "asc" }],
-    });
-    return write(rows.map((row) => row.code));
+    if (!output) throw new Error();
+    const file = apply ? await open(output, "wx", 0o600) : undefined;
+    let count = 0;
+    let cursor: string | undefined;
+    try {
+      while (true) {
+        const rows: { id: string; code: string }[] = await db.promoCode.findMany({
+          take: 1000,
+          ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+          where: { campaign, status: "redeemed", redeemedAt: week(v["week-start"]!) },
+          select: { id: true, code: true },
+          orderBy: [{ redeemedAt: "asc" }, { id: "asc" }],
+        });
+        if (file && rows.length) await file.writeFile(rows.map((row) => row.code + "\n").join(""));
+        count += rows.length;
+        if (rows.length < 1000) return count;
+        cursor = rows[rows.length - 1].id;
+      }
+    } finally {
+      await file?.close();
+    }
   }
   if (command === "revoke") {
     if (!v.id) throw new Error();
@@ -101,22 +116,30 @@ async function run() {
     },
     seed,
   );
-  for (const plan of new Set(rows.map((row) => row.plan))) {
-    const { stripeCouponId, expiresAt } = rows.find((row) => row.plan === plan)!;
-    const { terms } = await getOffer(plan, stripeCouponId);
-    if (
-      +expiresAt <= Date.now() ||
-      (seed && (terms.months !== 2 || terms.percent !== (plan === "starter" ? 100 : 20)))
-    )
-      throw new Error();
-  }
+  const prefix = rows[0].slot.split(":")[0] + ":";
+  // Re-export an exact existing batch even after its coupon was retired.
+  // If it disappears before the transaction, abort instead of minting replacements.
+  const recovering = await db.promoCode.findFirst({
+    where: { campaign, slot: rows[0].slot },
+    select: { id: true },
+  });
+  if (!recovering)
+    for (const plan of new Set(rows.map((row) => row.plan))) {
+      const { stripeCouponId, expiresAt } = rows.find((row) => row.plan === plan)!;
+      const { terms } = await getOffer(plan, stripeCouponId);
+      if (
+        +expiresAt <= Date.now() ||
+        (seed && (terms.months !== 2 || terms.percent !== (plan === "starter" ? 100 : 20)))
+      )
+        throw new Error();
+    }
   const codes = await db.$transaction(
     async (tx) => {
-      const prefix = rows[0].slot.split(":")[0] + ":";
       const existing = await tx.promoCode.findMany({ where: { campaign } });
       const batch = existing.filter((row) => row.slot.startsWith(prefix));
       if (batch.length && batch.length !== rows.length) throw new Error();
       if (!batch.length) {
+        if (recovering) throw new Error();
         if (
           existing.some((row) =>
             rows.some((next) => next.groupId !== null && next.groupId === row.groupId),
