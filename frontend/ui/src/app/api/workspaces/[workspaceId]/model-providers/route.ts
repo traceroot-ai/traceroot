@@ -11,6 +11,11 @@ import {
   type PlanType,
   LLMAdapter,
   BEDROCK_USE_DEFAULT_CREDENTIALS,
+  BEDROCK_TEMP_CREDENTIALS_ERROR,
+  BEDROCK_REGION_REQUIRED_ERROR,
+  BEDROCK_REGION_INVALID_ERROR,
+  isTemporaryAwsAccessKeyId,
+  isValidAwsRegion,
 } from "@traceroot/core";
 import {
   requireAuth,
@@ -158,15 +163,30 @@ async function handlePOST(request: NextRequest, { params }: RouteParams) {
   // Determine the credential to encrypt
   let credentialToEncrypt: string;
   let credentialPreview: string;
+  const trimmedAwsRegion = awsRegion?.trim();
 
   if (adapter === "amazon-bedrock") {
+    if (!trimmedAwsRegion) {
+      return errorResponse(BEDROCK_REGION_REQUIRED_ERROR, 400);
+    }
+    if (!isValidAwsRegion(trimmedAwsRegion)) {
+      return errorResponse(BEDROCK_REGION_INVALID_ERROR, 400);
+    }
     if (useDefaultCredentials) {
       credentialToEncrypt = BEDROCK_USE_DEFAULT_CREDENTIALS;
       credentialPreview = "Default AWS credentials";
-    } else if (awsAccessKeyId && awsSecretAccessKey) {
-      const creds = JSON.stringify({ awsAccessKeyId, awsSecretAccessKey });
+    } else if (awsAccessKeyId?.trim() && awsSecretAccessKey?.trim()) {
+      const trimmedKeyId = awsAccessKeyId.trim();
+      const trimmedSecret = awsSecretAccessKey.trim();
+      if (isTemporaryAwsAccessKeyId(trimmedKeyId)) {
+        return errorResponse(BEDROCK_TEMP_CREDENTIALS_ERROR, 400);
+      }
+      const creds = JSON.stringify({
+        awsAccessKeyId: trimmedKeyId,
+        awsSecretAccessKey: trimmedSecret,
+      });
       credentialToEncrypt = creds;
-      credentialPreview = maskKey(awsAccessKeyId);
+      credentialPreview = maskKey(trimmedKeyId);
     } else {
       return errorResponse("AWS credentials or default credentials option required", 400);
     }
@@ -182,8 +202,10 @@ async function handlePOST(request: NextRequest, { params }: RouteParams) {
 
   // Build config with adapter-specific fields
   const providerConfig: Record<string, unknown> = { ...(config || {}) };
-  if (awsRegion) {
-    providerConfig.awsRegion = awsRegion;
+  if (adapter === "amazon-bedrock" && trimmedAwsRegion) {
+    providerConfig.awsRegion = trimmedAwsRegion;
+  } else if (trimmedAwsRegion) {
+    providerConfig.awsRegion = trimmedAwsRegion;
   }
 
   const existingProvider = await prisma.modelProvider.findUnique({

@@ -29,8 +29,11 @@ import {
   ADAPTER_AVAILABLE_PROTOCOLS,
   ADAPTER_DEFAULT_BASE_URL,
   ADAPTER_MODELS,
+  BEDROCK_REGION_REQUIRED_ERROR,
+  BEDROCK_REGION_INVALID_ERROR,
   defaultAdapterModel,
   defaultApiProtocol,
+  isValidAwsRegion,
 } from "@traceroot/core";
 import type { LLMAdapter } from "@traceroot/core";
 import {
@@ -191,9 +194,11 @@ export function ModelProvidersTab({ workspaceId }: ModelProvidersTabProps) {
       ((p.config as Record<string, unknown>)?.modelProtocols as Record<string, string>) || {},
     );
     clearTestResult();
+    setSaveError(null);
     setAwsAccessKeyId("");
     setAwsSecretAccessKey("");
-    setAwsRegion((p.config as Record<string, string>)?.awsRegion || "us-east-1");
+    const savedRegion = (p.config as Record<string, unknown> | null)?.awsRegion;
+    setAwsRegion(typeof savedRegion === "string" ? savedRegion.trim() : "");
     setUseDefaultCredentials(false);
     setDialogOpen(true);
   }
@@ -225,12 +230,12 @@ export function ModelProvidersTab({ workspaceId }: ModelProvidersTabProps) {
     };
 
     if (adapterConfig?.credentialType === "aws") {
-      base.awsRegion = awsRegion;
+      base.awsRegion = awsRegion.trim();
       if (useDefaultCredentials) {
         base.useDefaultCredentials = true;
       } else {
-        base.awsAccessKeyId = awsAccessKeyId;
-        base.awsSecretAccessKey = awsSecretAccessKey;
+        base.awsAccessKeyId = awsAccessKeyId.trim();
+        base.awsSecretAccessKey = awsSecretAccessKey.trim();
       }
     } else {
       if (apiKey) base.apiKey = apiKey;
@@ -249,12 +254,12 @@ export function ModelProvidersTab({ workspaceId }: ModelProvidersTabProps) {
   function handleTest() {
     const testData: Record<string, unknown> = { adapter };
     if (adapterConfig?.credentialType === "aws") {
-      testData.awsRegion = awsRegion;
+      testData.awsRegion = awsRegion.trim();
       if (useDefaultCredentials) {
         testData.useDefaultCredentials = true;
       } else {
-        testData.awsAccessKeyId = awsAccessKeyId;
-        testData.awsSecretAccessKey = awsSecretAccessKey;
+        testData.awsAccessKeyId = awsAccessKeyId.trim();
+        testData.awsSecretAccessKey = awsSecretAccessKey.trim();
       }
     } else if (apiKey) {
       testData.apiKey = apiKey;
@@ -350,7 +355,18 @@ export function ModelProvidersTab({ workspaceId }: ModelProvidersTabProps) {
         ? true // existing key is kept
         : !!apiKey;
   const hasRequiredBaseUrl = adapterConfig?.requiresBaseUrl ? !!baseUrl.trim() : true;
-  const canSave = adapter && providerName && hasCredentials && hasRequiredBaseUrl;
+  const trimmedAwsRegion = awsRegion.trim();
+  const awsRegionError =
+    adapterConfig?.credentialType === "aws"
+      ? !trimmedAwsRegion
+        ? BEDROCK_REGION_REQUIRED_ERROR
+        : !isValidAwsRegion(trimmedAwsRegion)
+          ? BEDROCK_REGION_INVALID_ERROR
+          : null
+      : null;
+  const hasValidAwsRegion = !awsRegionError;
+  const canSave =
+    adapter && providerName && hasCredentials && hasRequiredBaseUrl && hasValidAwsRegion;
 
   const curatedModelsForAdapter = adapter ? ADAPTER_MODELS[adapter as LLMAdapter] : null;
   const isAddModelDisabled = curatedModelsForAdapter
@@ -359,6 +375,7 @@ export function ModelProvidersTab({ workspaceId }: ModelProvidersTabProps) {
 
   const canTest =
     adapter &&
+    hasValidAwsRegion &&
     (adapterConfig?.credentialType === "aws"
       ? useDefaultCredentials || (awsAccessKeyId && awsSecretAccessKey)
       : !!(apiKey || editProvider));
@@ -493,7 +510,11 @@ export function ModelProvidersTab({ workspaceId }: ModelProvidersTabProps) {
                     type="checkbox"
                     id={`${formId}-default-credentials`}
                     checked={useDefaultCredentials}
-                    onChange={(e) => setUseDefaultCredentials(e.target.checked)}
+                    onChange={(e) => {
+                      setUseDefaultCredentials(e.target.checked);
+                      clearTestResult();
+                      setSaveError(null);
+                    }}
                     className="rounded"
                   />
                   <label htmlFor={`${formId}-default-credentials`} className="text-sm">
@@ -512,7 +533,11 @@ export function ModelProvidersTab({ workspaceId }: ModelProvidersTabProps) {
                       <Input
                         id={`${formId}-aws-key`}
                         value={awsAccessKeyId}
-                        onChange={(e) => setAwsAccessKeyId(e.target.value)}
+                        onChange={(e) => {
+                          setAwsAccessKeyId(e.target.value);
+                          clearTestResult();
+                          setSaveError(null);
+                        }}
                         placeholder="AKIA..."
                       />
                     </div>
@@ -527,7 +552,11 @@ export function ModelProvidersTab({ workspaceId }: ModelProvidersTabProps) {
                         type="password"
                         id={`${formId}-aws-secret`}
                         value={awsSecretAccessKey}
-                        onChange={(e) => setAwsSecretAccessKey(e.target.value)}
+                        onChange={(e) => {
+                          setAwsSecretAccessKey(e.target.value);
+                          clearTestResult();
+                          setSaveError(null);
+                        }}
                         placeholder="Secret key"
                       />
                     </div>
@@ -540,9 +569,14 @@ export function ModelProvidersTab({ workspaceId }: ModelProvidersTabProps) {
                   <Input
                     id={`${formId}-aws-region`}
                     value={awsRegion}
-                    onChange={(e) => setAwsRegion(e.target.value)}
+                    onChange={(e) => {
+                      setAwsRegion(e.target.value);
+                      clearTestResult();
+                      setSaveError(null);
+                    }}
                     placeholder="us-east-1"
                   />
+                  {awsRegionError && <p className="text-xs text-destructive">{awsRegionError}</p>}
                 </div>
               </div>
             ) : adapterConfig ? (

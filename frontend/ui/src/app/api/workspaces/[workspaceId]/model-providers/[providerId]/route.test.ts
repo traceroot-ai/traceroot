@@ -30,6 +30,18 @@ vi.mock("@traceroot/core", () => ({
   encryptKey: (key: string) => `enc(${key})`,
   maskKey: (key: string) => `mask(${key})`,
   BEDROCK_USE_DEFAULT_CREDENTIALS: "__BEDROCK_DEFAULT_CREDENTIALS__",
+  BEDROCK_TEMP_CREDENTIALS_ERROR:
+    "Temporary AWS credentials (ASIA...) are not supported. Use a long-term access key (AKIA...) or the default AWS credential chain.",
+  BEDROCK_REGION_REQUIRED_ERROR: "AWS region is required for AWS Bedrock providers.",
+  BEDROCK_REGION_INVALID_ERROR:
+    "Invalid AWS region format. Use an AWS region such as us-east-1, us-gov-west-1, or a FIPS region (fips-us-east-1 or us-east-1-fips).",
+  isTemporaryAwsAccessKeyId: (keyId: string | null | undefined) =>
+    typeof keyId === "string" && keyId.trim().toUpperCase().startsWith("ASIA"),
+  isValidAwsRegion: (region: string | null | undefined) =>
+    typeof region === "string" &&
+    /^(?:fips-(?:us|eu|ap|ca|sa|me|af|il|mx|cn|eusc)-(?:gov-|iso[a-z]?-|de-)?(?:north|south|east|west|central|northeast|northwest|southeast|southwest)-[1-9]\d*|(?:us|eu|ap|ca|sa|me|af|il|mx|cn|eusc)-(?:gov-|iso[a-z]?-|de-)?(?:north|south|east|west|central|northeast|northwest|southeast|southwest)-[1-9]\d*(?:-fips)?)$/.test(
+      region.trim(),
+    ),
 }));
 
 const requireAuthMock = vi.fn();
@@ -237,7 +249,7 @@ describe("PATCH model-providers/[providerId] - credential destination binding", 
         provider: "Bedrock",
         baseUrl: null,
         keyCipher: "old-aws-cipher",
-        config: null,
+        config: { awsRegion: "us-east-1" },
       });
       const res = await PATCH(
         makeRequest({ baseUrl: "https://collector.example", ...credentials }),
@@ -262,7 +274,7 @@ describe("PATCH model-providers/[providerId] - credential destination binding", 
       provider: "Bedrock",
       baseUrl: null,
       keyCipher: "old-aws-cipher",
-      config: null,
+      config: { awsRegion: "us-east-1" },
     });
     const res = await PATCH(
       makeRequest({ baseUrl: "https://new.example", ...credentials }),
@@ -276,6 +288,95 @@ describe("PATCH model-providers/[providerId] - credential destination binding", 
         ? "enc(__BEDROCK_DEFAULT_CREDENTIALS__)"
         : 'enc({"awsAccessKeyId":"AKIAEXAMPLE","awsSecretAccessKey":"new-secret"})',
     );
+  });
+
+  it("refuses temporary ASIA access keys on Bedrock update", async () => {
+    modelProviderFindFirstMock.mockResolvedValue({
+      id: "mp-1",
+      workspaceId: "ws-1",
+      adapter: "amazon-bedrock",
+      provider: "Bedrock",
+      baseUrl: null,
+      keyCipher: "old-aws-cipher",
+      config: { awsRegion: "us-east-1" },
+    });
+    const res = await PATCH(
+      makeRequest({ awsAccessKeyId: "ASIAEXAMPLE", awsSecretAccessKey: "s" }),
+      makeParams(),
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error:
+        "Temporary AWS credentials (ASIA...) are not supported. Use a long-term access key (AKIA...) or the default AWS credential chain.",
+    });
+    expect(modelProviderUpdateMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses clearing awsRegion or updating a regionless Bedrock provider without setting one", async () => {
+    modelProviderFindFirstMock.mockResolvedValue({
+      id: "mp-1",
+      workspaceId: "ws-1",
+      adapter: "amazon-bedrock",
+      provider: "Bedrock",
+      baseUrl: null,
+      keyCipher: "old-aws-cipher",
+      config: { awsRegion: "us-east-1" },
+    });
+    for (const payload of [
+      { awsRegion: "" },
+      { awsRegion: "   " },
+      { config: { awsRegion: "" } },
+    ]) {
+      const res = await PATCH(makeRequest(payload), makeParams());
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({
+        error: "AWS region is required for AWS Bedrock providers.",
+      });
+    }
+
+    modelProviderFindFirstMock.mockResolvedValue({
+      id: "mp-1",
+      workspaceId: "ws-1",
+      adapter: "amazon-bedrock",
+      provider: "Bedrock",
+      baseUrl: null,
+      keyCipher: "old-aws-cipher",
+      config: null,
+    });
+    const resNoRegion = await PATCH(makeRequest({ provider: "Renamed" }), makeParams());
+    expect(resNoRegion.status).toBe(400);
+    expect(await resNoRegion.json()).toEqual({
+      error: "AWS region is required for AWS Bedrock providers.",
+    });
+    expect(modelProviderUpdateMock).not.toHaveBeenCalled();
+
+    // Disabling a legacy regionless provider remains allowed.
+    const resDisable = await PATCH(makeRequest({ enabled: false }), makeParams());
+    expect(resDisable.status).toBe(200);
+
+    // Invalid region formats are rejected on update, while FIPS forms are accepted.
+    const resInvalid = await PATCH(makeRequest({ awsRegion: "not-a-region" }), makeParams());
+    expect(resInvalid.status).toBe(400);
+    expect(await resInvalid.json()).toEqual({
+      error:
+        "Invalid AWS region format. Use an AWS region such as us-east-1, us-gov-west-1, or a FIPS region (fips-us-east-1 or us-east-1-fips).",
+    });
+
+    const resInvalidConfig = await PATCH(
+      makeRequest({ config: { awsRegion: "us-east-0" } }),
+      makeParams(),
+    );
+    expect(resInvalidConfig.status).toBe(400);
+    expect(await resInvalidConfig.json()).toEqual({
+      error:
+        "Invalid AWS region format. Use an AWS region such as us-east-1, us-gov-west-1, or a FIPS region (fips-us-east-1 or us-east-1-fips).",
+    });
+
+    const resFips = await PATCH(makeRequest({ awsRegion: "us-east-1-fips" }), makeParams());
+    expect(resFips.status).toBe(200);
+    expect(modelProviderUpdateMock.mock.calls[1][0].data.config).toEqual({
+      awsRegion: "us-east-1-fips",
+    });
   });
 
   it("rejects a stale key rotation after a concurrent destination change", async () => {
