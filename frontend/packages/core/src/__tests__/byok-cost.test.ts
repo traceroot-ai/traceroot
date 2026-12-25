@@ -72,17 +72,21 @@ const byok = (adapter: string): ProviderModelConfig => ({
   config: null,
 });
 
-/** One call as an agent or detector run records it: pi-ai's streamed total, kept when positive, else the price file. */
+/**
+ * One call as an agent or detector run records it: pi-ai's streamed total, times the
+ * served tier's factor on an OpenAI call, recorded through priceReportedCall.
+ */
 async function priceCall(
   model: Model<Api>,
   counts: Counts,
+  tierFactor = 1,
 ): Promise<{ streamed: number; recorded: number }> {
   const usage = {
     ...counts,
     totalTokens: 0,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
   };
-  const streamed = calculateCost(model, usage).total;
+  const streamed = calculateCost(model, usage).total * tierFactor;
   return { streamed, recorded: await priceReportedCall(model.id, { ...counts, cost: streamed }) };
 }
 
@@ -156,6 +160,20 @@ describe("BYOK run cost", () => {
         1_000_000,
       12,
     );
+  });
+
+  // us.openai.gpt-5.4 matches gpt-5.4's row, whose regional premium is 1.1: $2.75 per
+  // 1M input on Standard, $5.50 on Fast and $1.375 on Flex. pi-ai multiplies the
+  // streamed card by the served tier's factor, and the stored cost is the regional
+  // price on that tier.
+  it.each([
+    ["Standard", 1, 0.275],
+    ["Fast", 2, 0.55],
+    ["Flex", 0.5, 0.1375],
+  ])("stores a regional OpenAI id on %s at the regional price", async (_tier, factor, stored) => {
+    const model = resolvePiModel("us.openai.gpt-5.4", byok("openai"));
+    const counts = { input: 100_000, output: 0, cacheRead: 0, cacheWrite: 0 };
+    expect((await priceCall(model, counts, factor)).recorded).toBeCloseTo(stored, 12);
   });
 
   it("prices a long BYOK prompt on the catalogue's long card", async () => {
