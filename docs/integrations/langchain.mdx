@@ -54,7 +54,7 @@ traceroot traces LangChain chains and LangGraph graphs in Python and TypeScript.
     from langchain_openai import ChatOpenAI
     from langgraph.prebuilt import create_react_agent
 
-    llm = ChatOpenAI(model="gpt-4o")
+    llm = ChatOpenAI(model="gpt-6-luna", reasoning_effort="none")
 
     tools = [search_tool, calculator_tool]
     agent = create_react_agent(llm, tools=tools)
@@ -71,7 +71,7 @@ traceroot traces LangChain chains and LangGraph graphs in Python and TypeScript.
     import { HumanMessage } from '@langchain/core/messages';
     import { END, START, StateGraph, Annotation } from '@langchain/langgraph';
 
-    const llm = new ChatOpenAI({ model: 'gpt-4o', temperature: 0 });
+    const llm = new ChatOpenAI({ model: 'gpt-6-luna' });
 
     const AgentState = Annotation.Root({
       query: Annotation<string>({ reducer: (_, v) => v, default: () => '' }),
@@ -102,7 +102,7 @@ traceroot traces LangChain chains and LangGraph graphs in Python and TypeScript.
     from langchain_openai import ChatOpenAI
     from langchain_core.prompts import ChatPromptTemplate
 
-    llm = ChatOpenAI(model="gpt-4o")
+    llm = ChatOpenAI(model="gpt-6-luna")
     prompt = ChatPromptTemplate.from_messages([
         ("system", "You are a helpful assistant."),
         ("user", "{input}"),
@@ -119,7 +119,7 @@ traceroot traces LangChain chains and LangGraph graphs in Python and TypeScript.
     import { ChatOpenAI } from '@langchain/openai';
     import { ChatPromptTemplate } from '@langchain/core/prompts';
 
-    const llm = new ChatOpenAI({ model: 'gpt-4o' });
+    const llm = new ChatOpenAI({ model: 'gpt-6-luna' });
     const prompt = ChatPromptTemplate.fromMessages([
       ['system', 'You are a helpful assistant.'],
       ['user', '{input}'],

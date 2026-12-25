@@ -22,7 +22,6 @@ Writes a short travel brief for each demo city with Gemini (`gemini-3.8-flash`):
 3. `gather` (`JoinNode`) waits for all three branches.
 4. `write_brief` (LLM agent) turns the joined results into the brief.
 
-With `traceroot==0.2.0` you see the agent and LLM spans, but not ADK's
-`invoke_workflow` / `invoke_node` spans, so the function nodes, the parallel
-branches, and the join do not appear in the trace. Those spans need the next
-traceroot release, which is not out yet.
+With `traceroot>=0.3.0`, `Integration.GOOGLE_ADK` captures ADK 2.x's
+`invoke_workflow` / `invoke_node` spans alongside the agent and LLM spans, so
+the function nodes, parallel branches, and join all appear in the trace.

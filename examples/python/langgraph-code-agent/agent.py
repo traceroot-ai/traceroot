@@ -21,6 +21,13 @@ from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
 
+
+def _create_llm() -> ChatOpenAI:
+    # Disable reasoning so ChatOpenAI.with_structured_output() can use tools over
+    # Chat Completions without GPT-6 Luna rejecting temperature/tool settings.
+    return ChatOpenAI(model="gpt-6-luna", reasoning_effort="none")
+
+
 # ---------------------------------------------------------------------------
 # State
 # ---------------------------------------------------------------------------
@@ -50,7 +57,7 @@ class PlanResponse(BaseModel):
 
 
 def plan_node(state: AgentState) -> dict:
-    llm = ChatOpenAI(model="gpt-4o", temperature=0)
+    llm = _create_llm()
     prompt = ChatPromptTemplate.from_messages(
         [
             (
@@ -84,7 +91,7 @@ def plan_node(state: AgentState) -> dict:
 
 
 def code_node(state: AgentState) -> dict:
-    llm = ChatOpenAI(model="gpt-4o", temperature=0)
+    llm = _create_llm()
     prompt = ChatPromptTemplate.from_messages(
         [
             (
@@ -166,7 +173,7 @@ def summarize_node(state: AgentState) -> dict:
     if not state["is_coding"]:
         return {"response": state["response"]}
 
-    llm = ChatOpenAI(model="gpt-4o", temperature=0)
+    llm = _create_llm()
     prompt = ChatPromptTemplate.from_messages(
         [
             (

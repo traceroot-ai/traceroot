@@ -34,8 +34,9 @@ logger = logging.getLogger(__name__)
 from llama_index.core import Document, Settings, VectorStoreIndex
 from llama_index.llms.openai import OpenAI
 
-# Set up LLM with explicit model for cost tracking
-Settings.llm = OpenAI(model="gpt-4o-mini")
+# Set up LLM with explicit model for cost tracking; disable reasoning so
+# LlamaIndex's automatic temperature=1.0 is accepted by GPT-6 Luna.
+Settings.llm = OpenAI(model="gpt-6-luna", reasoning_effort="none")
 
 # Create documents about traceroot
 documents = [
