@@ -163,13 +163,86 @@ describe("scheduled repair reclaim", () => {
     }
   });
 
-  it.each([
-    ["Daytona while repairs are off", "daytona", false],
-    ["an unsupported provider", "smol", true],
-  ])("does not sweep %s", (_label, provider, enabled) => {
+  it("sweeps Daytona while repairs are off only until a sweep leaves nothing", async () => {
     vi.useFakeTimers();
     try {
-      startRepairReclaimer({ provider, enabled, leases: leases([]), deploymentId: "dep-a" });
+      const src = { ...source([]), provider: "daytona" };
+      const orphan = { id: "s1", attemptId: "att_1" };
+      src.list = async () => (src.destroyed.includes("s1") ? [] : [orphan]);
+      const list = vi.spyOn(src, "list");
+      // The stopped agent's lease is still live at the first sweep.
+      const live = ["att_1"];
+      startRepairReclaimer({
+        provider: "daytona",
+        enabled: false,
+        leases: leases(live),
+        source: src,
+        intervalMs: 1_000,
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(src.destroyed).toEqual([]);
+      live.length = 0;
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(src.destroyed).toEqual(["s1"]);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(list).toHaveBeenCalledTimes(2);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("sweeps Daytona once while repairs are off when nothing is left", async () => {
+    vi.useFakeTimers();
+    try {
+      const src = { ...source([]), provider: "daytona" };
+      const list = vi.spyOn(src, "list");
+      startRepairReclaimer({
+        provider: "daytona",
+        enabled: false,
+        leases: leases([]),
+        source: src,
+        intervalMs: 1_000,
+      });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(list).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps sweeping Daytona while repairs are off after a failed sweep", async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const src = { ...source([]), provider: "daytona" };
+      src.list = vi.fn().mockRejectedValueOnce(new Error("outage")).mockResolvedValue([]);
+      startRepairReclaimer({
+        provider: "daytona",
+        enabled: false,
+        leases: leases([]),
+        source: src,
+        intervalMs: 1_000,
+      });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(src.list).toHaveBeenCalledTimes(2);
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/Sweep failed: .*outage/));
+    } finally {
+      warn.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not sweep an unsupported provider", () => {
+    vi.useFakeTimers();
+    try {
+      startRepairReclaimer({
+        provider: "smol",
+        enabled: true,
+        leases: leases([]),
+        deploymentId: "dep-a",
+      });
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();
