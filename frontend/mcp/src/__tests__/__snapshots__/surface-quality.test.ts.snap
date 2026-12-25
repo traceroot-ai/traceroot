@@ -579,7 +579,7 @@ exports[`every exposed tool > is a snapshot of the surface, so a change to it is
       "readOnlyHint": true,
       "title": "List evaluation runs",
     },
-    "description": "List evaluation runs, newest first. Filter by evaluation_id to see one evaluation's runs, or by status to see only runs in that state. Each row is identity and outcome only: which run it is, what was evaluated, the dataset version it pinned, its status, and when it started and finished. A run's counts and per-scorer means come from get_evaluation_run. Use this to find a run id.",
+    "description": "List evaluation runs, newest first. Filter by evaluation_id to see one evaluation's runs, or by status to see only runs in that state. Each row is identity and outcome only: which run it is, what was evaluated, the dataset version it pinned, its status, and when it started and finished. A run's counts and per-scorer means come from get_evaluation_run. Use this to find a run id. Runs that started before the plan's retention window are still listed, but get_evaluation_run refuses to read them.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
