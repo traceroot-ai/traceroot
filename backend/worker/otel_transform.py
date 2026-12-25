@@ -365,6 +365,62 @@ def int_or_zero(value: Any) -> int:
     return parsed
 
 
+def _dict_or_empty(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def parse_vercel_cache_write_1h(
+    raw: Any, *, trace_id: str | None, span_id: str | None
+) -> int | None:
+    """Read the 1-hour cache writes from the Vercel AI SDK's provider metadata.
+
+    The AI SDK's own usage has one cache-write count with no TTL. The split is only in
+    ``ai.response.providerMetadata``, a JSON string that holds the provider's fields as
+    the API sent them: Anthropic's ``usage.cache_creation`` and Bedrock's
+    ``usage.cacheDetails``. AI SDK 7 repeats Bedrock's entry under ``amazonBedrock``,
+    so only ``bedrock``, which AI SDK 6 also sends, is read.
+
+    Args:
+        raw (Any): The raw attribute value. Untrusted wire input.
+        trace_id (str | None): The span's trace, named in the warning.
+        span_id (str | None): The span, named in the warning.
+
+    Returns:
+        int | None: The 1-hour part of the cache write, or None when the metadata is
+            missing, unreadable or has no split.
+    """
+    if raw is None:
+        return None
+    try:
+        metadata = json.loads(raw)
+    # RecursionError: deeply-nested JSON, as in parse_manual_usage.
+    except (TypeError, ValueError, RecursionError):
+        metadata = None
+    if not isinstance(metadata, dict):
+        logger.warning(
+            "AI SDK provider metadata on span %s in trace %s is not a JSON object; "
+            "a 1-hour cache write on it is priced at the default rate",
+            span_id,
+            trace_id,
+        )
+        return None
+    anthropic_usage = _dict_or_empty(_dict_or_empty(metadata.get("anthropic")).get("usage"))
+    split = _dict_or_empty(anthropic_usage.get("cache_creation"))
+    if _usable_token_value(split.get("ephemeral_1h_input_tokens")):
+        return int_or_zero(split["ephemeral_1h_input_tokens"])
+    bedrock_usage = _dict_or_empty(_dict_or_empty(metadata.get("bedrock")).get("usage"))
+    details = bedrock_usage.get("cacheDetails")
+    if not isinstance(details, list):
+        return None
+    return sum(
+        int_or_zero(detail.get("inputTokens"))
+        for detail in details
+        if isinstance(detail, dict)
+        and detail.get("ttl") == "1h"
+        and _usable_token_value(detail.get("inputTokens"))
+    )
+
+
 def str_or_none(value: Any) -> str | None:
     """Coerce a present OTEL attribute to str for a String column; None stays None.
 
@@ -1139,6 +1195,19 @@ def transform_otel_to_clickhouse(
                         if aggregate_wrapper
                         else parse_input_is_net(span_attrs, trace_id=trace_id, span_id=span_id)
                     )
+
+                    # The AI SDK sends the 1-hour part of a cache write only in its
+                    # provider metadata. Parsed only when there is a write to split.
+                    if (
+                        not aggregate_wrapper
+                        and api_cache_write_1h_tokens is None
+                        and int_or_zero(api_cache_write_tokens)
+                    ):
+                        api_cache_write_1h_tokens = parse_vercel_cache_write_1h(
+                            span_attrs.get("ai.response.providerMetadata"),
+                            trace_id=trace_id,
+                            span_id=span_id,
+                        )
 
                     # first_present_number returns only values int_or_zero accepts.
                     attr_counts = ReportedUsage(
