@@ -298,6 +298,10 @@ def _get_trace_summaries(
     a trace whose spans are all internal telemetry gets no summary — and
     ``enqueue_detector_runs`` treats "no summary" as "not a detector target".
 
+    This relies on the read seeing rows that ingest wrote moments earlier,
+    which holds on single-node ClickHouse but not on a lagging replica; see
+    the note at the skip in ``enqueue_detector_runs``.
+
     ``is_evaluation`` is the ingest-set flag, NOT ``environment``: ``environment`` is
     user-controlled free text, so a team that names a deployment "evaluation" must not
     have its detectors silently switched off. ``max(is_evaluation)`` over the trace's
@@ -570,6 +574,13 @@ def enqueue_detector_runs(project_id: str, traces_with_root: set[str]) -> None:
             # inserted before this call, so a customer trace always has a summary
             # here. One without is internal telemetry: skip it before the claim,
             # rather than let a detector with no conditions evaluate it.
+            #
+            # This depends on read-after-write: the summary read has to see rows
+            # that ingest wrote moments ago. That holds on the single-node
+            # ClickHouse we run today. On a replicated cluster, a replica that has
+            # not caught up returns no summary, and a customer trace is skipped
+            # here with no finding, no error and no retry (#2234).
+
             if detectors and trace_id not in summaries:
                 logger.debug(f"Trace {trace_id} has no customer spans; not a detector target")
                 continue
