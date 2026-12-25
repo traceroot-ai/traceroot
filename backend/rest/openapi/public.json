@@ -1267,6 +1267,87 @@
         "title": "CreateProjectResponse",
         "type": "object"
       },
+      "CreateTestCaseFromTraceRequest": {
+        "additionalProperties": false,
+        "description": "Body for saving a trace's span as a new test case in a dataset.\n\nThe write service copies the span's input into the case, so the caller\nnever sends it. It also sets the capture reason and leaves the case to be\nreviewed, so neither is a field here: unknown keys are refused.",
+        "properties": {
+          "expected": {
+            "anyOf": [
+              {
+                "maxLength": 1000000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The correct answer, only when the user gives it; omit it otherwise. The trace's observed output is never the expected answer.",
+            "title": "Expected"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "description": "Free-form key/value pairs stored on the case",
+            "title": "Metadata",
+            "type": "object"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "span_id": {
+            "description": "The span whose input becomes the case's input; omit it for the trace's root span",
+            "minLength": 1,
+            "title": "Span Id",
+            "type": "string"
+          },
+          "trace_id": {
+            "description": "The trace to save as a test case",
+            "minLength": 1,
+            "title": "Trace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "trace_id"
+        ],
+        "title": "CreateTestCaseFromTraceRequest",
+        "type": "object"
+      },
+      "CreateTestCaseFromTraceResponse": {
+        "description": "The saved case and the dataset version that holds it.\n\n``created`` is false when the same trace and span were already saved: the\nanswer then names the existing case and the dataset's current version.",
+        "properties": {
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "dataset_version_id": {
+            "title": "Dataset Version Id",
+            "type": "string"
+          },
+          "test_case": {
+            "$ref": "#/components/schemas/SavedTestCase"
+          },
+          "url": {
+            "description": "The dataset's page in the web app",
+            "title": "Url",
+            "type": "string"
+          },
+          "version_number": {
+            "title": "Version Number",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "created",
+          "test_case",
+          "dataset_version_id",
+          "version_number",
+          "url"
+        ],
+        "title": "CreateTestCaseFromTraceResponse",
+        "type": "object"
+      },
       "CreateWidgetRequest": {
         "description": "Body for creating a widget on a dashboard.\n\nUnlike the other create bodies, ``spec`` is deep-validated here: it is a\nstructured contract the agent/CLI must compose (a wrong shape only\nsurfaces at render time otherwise), and the union below is what generated\ntool schemas show the model.",
         "properties": {
@@ -5778,6 +5859,92 @@
           "state"
         ],
         "title": "RunUsageBucket",
+        "type": "object"
+      },
+      "SavedTestCase": {
+        "description": "The test case a save created, or the existing case for the same trace and span.",
+        "properties": {
+          "capture_reason": {
+            "enum": [
+              "manual",
+              "error",
+              "failed_tool",
+              "negative_feedback"
+            ],
+            "title": "Capture Reason",
+            "type": "string"
+          },
+          "dataset_id": {
+            "description": "The dataset's id, as list_datasets reports it",
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "expected_set": {
+            "description": "Whether the case has an expected answer",
+            "title": "Expected Set",
+            "type": "boolean"
+          },
+          "input_preview": {
+            "description": "The first 200 characters of the case's input",
+            "title": "Input Preview",
+            "type": "string"
+          },
+          "review": {
+            "enum": [
+              "needs_review",
+              "ready"
+            ],
+            "title": "Review",
+            "type": "string"
+          },
+          "source_span_id": {
+            "title": "Source Span Id",
+            "type": "string"
+          },
+          "source_span_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Span Kind"
+          },
+          "source_span_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Span Name"
+          },
+          "source_trace_id": {
+            "title": "Source Trace Id",
+            "type": "string"
+          },
+          "test_case_id": {
+            "title": "Test Case Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "test_case_id",
+          "dataset_id",
+          "review",
+          "expected_set",
+          "capture_reason",
+          "source_trace_id",
+          "source_span_id",
+          "source_span_name",
+          "source_span_kind",
+          "input_preview"
+        ],
+        "title": "SavedTestCase",
         "type": "object"
       },
       "ScoreInput": {
@@ -11316,6 +11483,136 @@
           "description": "Read one evaluation dataset by id: its name, description, key, and current published version. A dataset with no published version has none, and its cases cannot be read until one exists.",
           "enabled": true,
           "name": "get_dataset"
+        }
+      }
+    },
+    "/api/v1/public/datasets/{dataset_id}/test-cases": {
+      "post": {
+        "description": "Save a span's input as a new test case and publish a new dataset version.\n\nRequires MEMBER role or higher in the project's workspace (the write\nservice decides). The service copies the input of ``span_id``, or of the\ntrace's root span when it is omitted. The case starts as ``needs_review``\nand keeps ``expected`` empty unless the caller sends one. Saving the same\ntrace and span again answers the existing case with ``created: false``; a\ndifferent ``expected`` for it is a 409.\n\nArgs:\n    request (Request): Incoming request (rate-limit plumbing).\n    response (Response): Outgoing response (rate-limit plumbing).\n    auth (AccountStampedAuth): Account-scope user auth (session token or\n        CLI access JWT); its resolved ``user_id`` becomes the actor.\n    dataset_id (str): The dataset's client id, or its row id for a\n        dataset made in the web app.\n    payload (CreateTestCaseFromTraceRequest): The project, the trace, and\n        the optional span, expected answer and metadata.\n\nReturns:\n    CreateTestCaseFromTraceResponse: The case, the version that holds it,\n        and the dataset's page.\n\nRaises:\n    HTTPException: The write service's 400/403/404/409 verbatim, or a\n        503 when its response is ambiguous.",
+        "operationId": "create_test_case_from_trace",
+        "parameters": [
+          {
+            "description": "The dataset to add the case to, as list_datasets reports its id",
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "description": "The dataset to add the case to, as list_datasets reports its id",
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTestCaseFromTraceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateTestCaseFromTraceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The span has no input, or its input is over 1,000,000 characters"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication failed or session revoked"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Role below MEMBER, a credential other than a user login, or a trace outside the plan's retention window"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Dataset, trace or span not found, the span is not in the trace, or the trace has no root span and needs a span_id"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The span is already saved with a different expected answer, or the dataset kept changing during the save"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Write service unavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Save a trace as a test case",
+        "tags": [
+          "Offline Eval"
+        ],
+        "x-tool": {
+          "description": "Save a trace you investigated as a regression test case in an existing dataset; this publishes a new dataset version. The server copies the input of span_id, or of the trace's root span when span_id is omitted, so pass ids only. Leave expected out unless the user gives you the correct answer: the trace's observed output is what went wrong, so it is never the expected answer. Saving the same trace and span again returns the existing case with created false; a different expected for it is a conflict. The case starts as needs_review. A trace outside the plan's retention window is refused. Resolve the dataset id with list_datasets and match its name; never guess an id.",
+          "enabled": true,
+          "name": "create_test_case_from_trace",
+          "policy": {
+            "approvalClass": "confirm",
+            "minRole": "MEMBER",
+            "tenancy": "project"
+          }
         }
       }
     },

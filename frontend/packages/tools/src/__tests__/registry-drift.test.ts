@@ -21,6 +21,7 @@ describe("committed registry", () => {
       "create_detector",
       "create_loop",
       "create_project",
+      "create_test_case_from_trace",
       "create_widget",
       "create_workspace",
       "delete_alert",
@@ -130,6 +131,34 @@ describe("committed registry", () => {
       tenancy: "account",
     });
     expect(workspace.inputSchema.required).toEqual(["workspace_id", "name", "reason"]);
+  });
+
+  it("generates the trace-to-test-case save as a confirm tool that takes ids, not the case", () => {
+    const save = REGISTRY.find((entry) => entry.name === "create_test_case_from_trace")!;
+    expect(save.method).toBe("post");
+    expect(save.path).toBe("/api/v1/public/datasets/{dataset_id}/test-cases");
+    expect(save.policy).toEqual({
+      approvalClass: "confirm",
+      minRole: "MEMBER",
+      tenancy: "project",
+    });
+    expect(save.bodyParams).toEqual(["expected", "metadata", "project_id", "span_id", "trace_id"]);
+    expect(save.inputSchema.required).toEqual(["dataset_id", "project_id", "trace_id"]);
+    const props = save.inputSchema.properties as Record<
+      string,
+      { type?: unknown; maxLength?: number }
+    >;
+    // The server copies the input and sets the capture reason: neither is a parameter.
+    expect(Object.keys(props).sort()).toEqual([
+      "dataset_id",
+      "expected",
+      "metadata",
+      "project_id",
+      "span_id",
+      "trace_id",
+    ]);
+    expect(props.expected).toMatchObject({ type: "string", maxLength: 1_000_000 });
+    expect(props.metadata!.type).toBe("object");
   });
 
   it("generates the dashboard reads as pure GET tools", () => {

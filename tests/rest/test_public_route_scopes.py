@@ -48,6 +48,7 @@ EXPECTED_ROUTE_SCOPES = (
     ("GET", "/api/v1/public/datasets", "key-or-user", "read"),
     ("POST", "/api/v1/public/datasets", "key", "ingest"),
     ("GET", "/api/v1/public/datasets/{dataset_id}", "key-or-user", "read"),
+    ("POST", "/api/v1/public/datasets/{dataset_id}/test-cases", "user", "n/a"),
     ("GET", "/api/v1/public/datasets/{dataset_id}/versions", "key-or-user", "read"),
     ("GET", "/api/v1/public/datasets/{subpath:path}", "key", "read"),
     ("PATCH", "/api/v1/public/datasets/{subpath:path}", "key", "ingest"),
