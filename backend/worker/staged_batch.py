@@ -20,6 +20,7 @@ from google.protobuf.message import DecodeError
 from shared.bounded_gzip import GzipTooLargeError, gunzip
 from shared.config import settings
 from shared.otlp import decode_otlp_protobuf
+from shared.utf8_repair import repair_json_strings
 from worker.batch_budget import BudgetExceededError, check_batch_budget
 
 if TYPE_CHECKING:  # pragma: no cover - annotation only
@@ -69,5 +70,9 @@ def load_staged_batch(s3_service: "S3Service", s3_key: str) -> dict:
         return _decode_body(s3_service.download_bytes(s3_key), gzipped=False)
     # Legacy: batches staged as OTLP JSON by an older API; remove once those tasks have drained.
     if s3_key.endswith(".json"):
-        return s3_service.download_json(s3_key)
+        # A lone surrogate is a legal JSON string escape, so json.loads produces
+        # a str that has no UTF-8 encoding. The write to storage would fail on
+        # it and take every span in the batch with it, so each one is repaired
+        # here, at the boundary where the customer's text enters.
+        return repair_json_strings(s3_service.download_json(s3_key))
     raise UndecodableBatchError(f"Unknown staged batch format: {s3_key}")
