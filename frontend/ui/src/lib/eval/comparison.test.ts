@@ -676,6 +676,35 @@ describe("non-finite stored values", () => {
     expect(cell.delta).toBeNull();
     expect(out.comparison.scorers.find((s) => s.name === "acc")?.pairedCount ?? 0).toBe(0);
   });
+
+  it("a non-finite numeric value is also not_comparable when direction is none", () => {
+    const scorers: ComparisonScorerMeta[] = [
+      { name: "length", version: "v1", valueType: "numeric", direction: "none" },
+    ];
+    const out = compareRuns(
+      build({
+        candidate: run({ scorers }),
+        baseline: run({ id: "run_base", runNumber: 1, scorers }),
+        candidateResults: [
+          result("a", { scores: [num("length", NaN, "v1")] }),
+          result("b", { scores: [num("length", Infinity, "v1")] }),
+        ],
+        baselineResults: [
+          result("a", { scores: [num("length", 10, "v1")] }),
+          result("b", { scores: [num("length", 10, "v1")] }),
+        ],
+      }),
+    );
+    for (const r of out.results) {
+      const cell = r.scorerCells[0];
+      expect(cell.classification).toBe("not_comparable");
+      expect(cell.reason).toBe("not_scored");
+      expect(cell.transition).toBeUndefined();
+    }
+    const agg = out.comparison.scorers.find((s) => s.name === "length")!;
+    expect(agg.pairedCount).toBe(0);
+    expect(agg.transitions).toEqual({ changed: 0, unchanged: 0 });
+  });
 });
 
 // ── per-metric mean delta ───────────────────────────────────────────────
