@@ -54,6 +54,7 @@ import sqlglot.expressions as exp
 from clickhouse_connect.driver.exceptions import ClickHouseError
 from sqlglot.errors import SqlglotError
 
+from rest.services.sql.dialect import GatewayClickHouse
 from rest.services.sql.errors import SqlExecutionError
 from rest.services.sql.rewriter import scope_and_render
 from shared.config import settings
@@ -267,7 +268,7 @@ def _placeholder_names(query: str) -> set[str]:
     set is empty and the failure stays a server error.
     """
     try:
-        tree = sqlglot.parse_one(query, dialect="clickhouse")
+        tree = sqlglot.parse_one(query, dialect=GatewayClickHouse)
     except SqlglotError:
         return set()
     return {

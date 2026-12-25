@@ -52,6 +52,7 @@ from datetime import UTC, datetime, timedelta
 import sqlglot.expressions as exp
 from sqlglot.optimizer.scope import build_scope
 
+from rest.services.sql.dialect import GatewayClickHouse
 from rest.services.sql.errors import SqlValidationError
 from rest.services.sql.schema import TABLE_VIEW_MAP
 from rest.services.sql.validator import (
@@ -944,7 +945,7 @@ def scope_and_render(
     6. Layer-3 post-rewrite AST verification (fail closed), including verifying
        that every view call's ``start_time`` carries the retention floor when
        one is supplied.
-    7. Render with ``dialect="clickhouse"``.
+    7. Render with ``dialect=GatewayClickHouse``.
 
     Returns
     -------
@@ -1013,4 +1014,4 @@ def scope_and_render(
 
     # Step 7 — render. Comments are not part of the tree the checks above
     # verified, so none is rendered: ClickHouse runs only what was checked.
-    return rewritten.sql(dialect="clickhouse", comments=False), bind_map
+    return rewritten.sql(dialect=GatewayClickHouse, comments=False), bind_map
