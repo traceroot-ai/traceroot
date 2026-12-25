@@ -122,8 +122,10 @@ describe("AgentClient.checkHealth", () => {
     const client = makeClient(fetchImpl, changedAt(100 * 60_000));
 
     await expect(client.checkHealth()).rejects.toBeInstanceOf(StackNotRunningError);
+    // The file is spelled relative to the package root, with the host's separators.
+    const changed = join("src", "prompts", "system.ts");
     await expect(client.checkHealth()).rejects.toThrow(
-      /booted 2026-09-08T10:24:46\.000Z but src\/prompts\/system\.ts changed 2026-09-08T12:04:46\.000Z/,
+      `booted 2026-09-08T10:24:46.000Z but ${changed} changed 2026-09-08T12:04:46.000Z`,
     );
     await expect(client.checkHealth()).rejects.toThrow(/restart it so evals grade current code/);
   });
