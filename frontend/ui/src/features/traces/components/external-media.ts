@@ -71,11 +71,26 @@ export function classifyExternalMedia(
   return null;
 }
 
+/** MIME types a declared kind may name; a block naming any other type is left untyped. */
+const MIME_TYPES: Record<string, ExternalMediaKind> = {
+  "image/png": "image",
+  "image/jpeg": "image",
+  "image/webp": "image",
+  "video/mp4": "video",
+  "video/webm": "video",
+};
+
 /**
- * The image kind a recognised content block declares for its `image_url` field,
- * or undefined. Covers `{type: "input_image" | "image_url" | "image", image_url}`
- * blocks; the value is either the URL string or an object whose `url` is the URL
- * (the caller passes the kind down to that `url` key). Anything else is untyped.
+ * The media kind a recognised content block declares for one of its fields, or
+ * undefined. Anything else is untyped. Covers:
+ *
+ * - OpenAI: `{type: "input_image" | "image_url" | "image", image_url}`, where the
+ *   value is the URL string or an object whose `url` is the URL;
+ * - Anthropic: `{type: "image", source: {type: "url", url}}`;
+ * - OpenTelemetry GenAI semantic conventions (`gen_ai.input.messages` and
+ *   `gen_ai.output.messages` parts): `{type: "uri", modality, mime_type?, uri}`.
+ *
+ * When the field holds an object, the caller passes the kind down to its `url` key.
  */
 export function declaredKindForField(
   parent: Record<string, unknown>,
@@ -86,7 +101,41 @@ export function declaredKindForField(
   if ((type === "input_image" || type === "image_url" || type === "image") && key === "image_url") {
     return "image";
   }
+  if (type === "image" && key === "source" && isUrlSource(parent["source"])) {
+    return "image";
+  }
+  if (type === "uri" && key === "uri") {
+    return uriPartKind(parent);
+  }
   return undefined;
+}
+
+function isUrlSource(source: unknown): boolean {
+  return (
+    typeof source === "object" &&
+    source !== null &&
+    !Array.isArray(source) &&
+    (source as Record<string, unknown>)["type"] === "url"
+  );
+}
+
+/**
+ * The kind a GenAI semconv `uri` part declares through its `modality`. A
+ * `mime_type`, when given, must be a supported format of that modality, so a
+ * declared type never widens the formats an extension would allow.
+ */
+function uriPartKind(part: Record<string, unknown>): ExternalMediaKind | undefined {
+  const modality = part["modality"];
+  if (modality !== "image" && modality !== "video") return undefined;
+  const mimeType = part["mime_type"];
+  if (mimeType === undefined || mimeType === null) return modality;
+  if (typeof mimeType !== "string") return undefined;
+  // Parameters such as "; codecs=..." do not change the format.
+  const essence = mimeType.split(";")[0]!.trim().toLowerCase();
+  return Object.prototype.hasOwnProperty.call(MIME_TYPES, essence) &&
+    MIME_TYPES[essence] === modality
+    ? modality
+    : undefined;
 }
 
 const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;

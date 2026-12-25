@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyExternalMedia, formatFieldPath } from "./external-media";
+import { classifyExternalMedia, declaredKindForField, formatFieldPath } from "./external-media";
 
 describe("classifyExternalMedia", () => {
   it.each([
@@ -72,6 +72,62 @@ describe("classifyExternalMedia", () => {
     expect(classifyExternalMedia("https://")).toBeNull();
     expect(classifyExternalMedia("")).toBeNull();
     expect(classifyExternalMedia("https://m.example/" + "a".repeat(100_000))).toBeNull();
+  });
+});
+
+describe("declaredKindForField", () => {
+  const url = "https://m.example/signed/abc?sig=1";
+
+  it("reads OpenAI image blocks", () => {
+    expect(declaredKindForField({ type: "input_image", image_url: url }, "image_url")).toBe(
+      "image",
+    );
+    expect(declaredKindForField({ type: "image_url", image_url: { url } }, "image_url")).toBe(
+      "image",
+    );
+    expect(declaredKindForField({ type: "text", image_url: url }, "image_url")).toBeUndefined();
+  });
+
+  it("reads Anthropic url image sources, and only url sources", () => {
+    const block = { type: "image", source: { type: "url", url } };
+    expect(declaredKindForField(block, "source")).toBe("image");
+    expect(
+      declaredKindForField({ type: "image", source: { type: "base64", data: "AAAA" } }, "source"),
+    ).toBeUndefined();
+    expect(declaredKindForField({ type: "image", source: url }, "source")).toBeUndefined();
+    expect(
+      declaredKindForField({ type: "document", source: { type: "url", url } }, "source"),
+    ).toBeUndefined();
+  });
+
+  it("reads GenAI semconv uri parts by modality", () => {
+    expect(declaredKindForField({ type: "uri", modality: "image", uri: url }, "uri")).toBe("image");
+    expect(declaredKindForField({ type: "uri", modality: "video", uri: url }, "uri")).toBe("video");
+    expect(
+      declaredKindForField({ type: "uri", modality: "audio", uri: url }, "uri"),
+    ).toBeUndefined();
+    expect(declaredKindForField({ type: "uri", uri: url }, "uri")).toBeUndefined();
+    expect(
+      declaredKindForField({ type: "uri", modality: "image", uri: url }, "modality"),
+    ).toBeUndefined();
+  });
+
+  it("lets a uri part's mime_type narrow but never widen the formats", () => {
+    const part = (mime_type: unknown) => ({ type: "uri", modality: "image", mime_type, uri: url });
+    expect(declaredKindForField(part("image/png"), "uri")).toBe("image");
+    expect(declaredKindForField(part("IMAGE/JPEG"), "uri")).toBe("image");
+    expect(declaredKindForField(part(null), "uri")).toBe("image");
+    expect(declaredKindForField(part("image/gif"), "uri")).toBeUndefined();
+    expect(declaredKindForField(part("image/svg+xml"), "uri")).toBeUndefined();
+    expect(declaredKindForField(part("video/mp4"), "uri")).toBeUndefined();
+    expect(declaredKindForField(part("constructor"), "uri")).toBeUndefined();
+    expect(declaredKindForField(part(42), "uri")).toBeUndefined();
+    expect(
+      declaredKindForField(
+        { type: "uri", modality: "video", mime_type: "video/webm; codecs=vp9", uri: url },
+        "uri",
+      ),
+    ).toBe("video");
   });
 });
 

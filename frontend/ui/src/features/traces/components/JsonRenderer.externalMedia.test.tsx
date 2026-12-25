@@ -96,6 +96,60 @@ describe("external media previews", () => {
     ).toEqual(["Image preview for [0].image_url", "Image preview for [1].image_url.url"]);
   });
 
+  it("previews an extensionless URL in an Anthropic url image source", () => {
+    const url = "https://media.example/signed/abc?sig=1";
+    render(
+      <JsonRenderer
+        externalMedia
+        value={JSON.stringify({
+          messages: [
+            {
+              role: "user",
+              content: [
+                { type: "image", source: { type: "url", url } },
+                { type: "document", source: { type: "url", url } },
+                { type: "text", text: "What is in this image?" },
+              ],
+            },
+          ],
+        })}
+      />,
+    );
+    expect(
+      screen
+        .getAllByRole("button", { name: /Image preview/ })
+        .map((b) => b.getAttribute("aria-label")),
+    ).toEqual(["Image preview for messages[0].content[0].source.url"]);
+  });
+
+  it("previews extensionless URLs in GenAI semconv uri parts by their modality", () => {
+    const url = "https://media.example/signed/abc?sig=1";
+    render(
+      <JsonRenderer
+        externalMedia
+        value={JSON.stringify([
+          {
+            role: "user",
+            parts: [
+              { type: "text", content: "Describe these." },
+              { type: "uri", modality: "image", mime_type: "image/png", uri: url },
+              { type: "uri", modality: "video", uri: url },
+              { type: "uri", modality: "image", mime_type: "image/gif", uri: url },
+              { type: "uri", modality: "audio", uri: url },
+            ],
+          },
+        ])}
+      />,
+    );
+    expect(
+      screen
+        .getAllByRole("button", { name: /preview for/ })
+        .map((b) => b.getAttribute("aria-label")),
+    ).toEqual(["Image preview for [0].parts[1].uri", "Video preview for [0].parts[2].uri"]);
+    fireEvent.click(screen.getByRole("button", { name: "Video preview for [0].parts[2].uri" }));
+    expect(document.querySelector("video")!.getAttribute("src")).toBe(url);
+  });
+
   it("gives http and unsupported URLs no button", () => {
     render(
       <JsonRenderer
