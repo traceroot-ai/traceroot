@@ -212,6 +212,100 @@ describe("SaveResultToDatasetDrawer", () => {
     expect(body.expected).not.toBe(RESULT.candidateOutput);
   });
 
+  describe("sends only what was edited", () => {
+    const STRUCTURED = {
+      ...RESULT,
+      input: '{"question":"refund?","lang":"en"}',
+      expectedOutput: null as string | null,
+    };
+    const saved = async (
+      action: ResultDatasetAction,
+      result: typeof RESULT,
+      edit: () => void = () => {},
+    ) => {
+      const fetchMock = stubFetch();
+      mount(action, () => {}, result);
+      const saveButton = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+      edit();
+      await waitFor(() => expect(saveButton.disabled).toBe(false));
+      fireEvent.click(saveButton);
+      await waitFor(() =>
+        expect(fetchMock.mock.calls.some((c) => (c[1] as RequestInit)?.method === "POST")).toBe(
+          true,
+        ),
+      );
+      const { body } = await lastPost(fetchMock);
+      cleanup();
+      return body;
+    };
+    const type = (label: string, value: string) => () =>
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+    it("leaves an update's other fields out, so the case keeps them as they are now", async () => {
+      const input = await saved("update_existing_case", STRUCTURED, type("Input", "refund now?"));
+      expect(input).toMatchObject({ input: "refund now?" });
+      expect(input).not.toHaveProperty("expected");
+      const expected = await saved(
+        "update_existing_case",
+        STRUCTURED,
+        type("Expected answer", "Yes"),
+      );
+      expect(expected).toMatchObject({ expected: "Yes" });
+      expect(expected).not.toHaveProperty("input");
+    });
+
+    it("gives a variant the recorded expected answer, and none when there is none", async () => {
+      const none = await saved("duplicate_as_variant", STRUCTURED);
+      expect(none).not.toHaveProperty("input");
+      expect(none.expected).toBeNull();
+      // As recorded, not as the field pretty-prints it.
+      const recorded = { ...STRUCTURED, expectedOutput: '{"route":"billing"}' };
+      expect((await saved("duplicate_as_variant", recorded)).expected).toBe('{"route":"billing"}');
+      const empty = { ...STRUCTURED, expectedOutput: "" };
+      expect((await saved("duplicate_as_variant", empty)).expected).toBe("");
+    });
+
+    it("sends an edit to text that reads as a number, though the number stays the same", async () => {
+      // A result holds a string as it is, so "123" may be the string its case stored.
+      const scalar = { ...RESULT, input: "123", expectedOutput: "1.0" };
+      const input = await saved("duplicate_as_variant", scalar, type("Input", "123 "));
+      expect(input.input).toBe("123 ");
+      const expected = await saved("duplicate_as_variant", scalar, type("Expected answer", "1.00"));
+      expect(expected.expected).toBe("1.00");
+      expect((await saved("update_existing_case", scalar, type("Input", "123 "))).input).toBe(
+        "123 ",
+      );
+      // Unedited, it's left out, so the case's own value is copied.
+      expect(await saved("duplicate_as_variant", scalar)).not.toHaveProperty("input");
+    });
+
+    it("lets an update take a candidate output that reads as the same number", async () => {
+      const flip = () => fireEvent.click(screen.getByRole("switch"));
+      const result = { ...RESULT, expectedOutput: "1.0", candidateOutput: "1.00" };
+      expect((await saved("update_existing_case", result, flip)).use_candidate_as_expected).toBe(
+        true,
+      );
+      // The same text, or the same object laid out differently, is still no change.
+      for (const [expectedOutput, candidateOutput] of [
+        ["1.0", "1.0"],
+        ['{"a":1}', '{ "a": 1 }'],
+      ]) {
+        mount("update_existing_case", () => {}, { ...RESULT, expectedOutput, candidateOutput });
+        flip();
+        const saveButton = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+        expect(saveButton.disabled).toBe(true);
+        cleanup();
+      }
+    });
+
+    it("sends none for an expected answer that was cleared", async () => {
+      const result = { ...STRUCTURED, expectedOutput: "Yes" };
+      const clear = type("Expected answer", "");
+      expect((await saved("update_existing_case", result, clear)).expected).toBeNull();
+      expect((await saved("duplicate_as_variant", result, clear)).expected).toBeNull();
+    });
+  });
+
   it("promotes the candidate to expected ONLY through the explicit flag", async () => {
     const fetchMock = stubFetch();
     mount("update_existing_case");
