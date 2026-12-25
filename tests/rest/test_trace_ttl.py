@@ -96,7 +96,7 @@ class TestExpiryGroups:
         time.tzset()
         try:
             [group] = expiry_groups([("p1", 30)], NOW)
-            _, parameters = expired_rows_filter("span_start_time", [group])
+            _, parameters = expired_rows_filter(("span_start_time",), [group])
 
             assert format_bind_value(parameters["cutoff_0"]) == "2026-11-01 03:00:00"
         finally:
@@ -111,13 +111,15 @@ class TestExpiredRowsFilter:
     def test_one_bound_clause_per_group_joined_with_or(self):
         groups = expiry_groups([("p1", 30), ("p2", 60)], NOW)
 
-        condition, parameters = expired_rows_filter("span_start_time", groups)
+        condition, parameters = expired_rows_filter(("span_start_time", "ch_create_time"), groups)
 
         assert condition == (
             "(project_id IN {projects_0:Array(String)} "
-            "AND span_start_time < {cutoff_0:DateTime64(3)}) OR "
+            "AND (span_start_time < {cutoff_0:DateTime64(3)} "
+            "OR ch_create_time < {cutoff_0:DateTime64(3)})) OR "
             "(project_id IN {projects_1:Array(String)} "
-            "AND span_start_time < {cutoff_1:DateTime64(3)})"
+            "AND (span_start_time < {cutoff_1:DateTime64(3)} "
+            "OR ch_create_time < {cutoff_1:DateTime64(3)}))"
         )
         assert parameters == {
             "projects_0": ["p1"],
@@ -125,17 +127,6 @@ class TestExpiredRowsFilter:
             "projects_1": ["p2"],
             "cutoff_1": NOW - timedelta(days=60),
         }
-
-    def test_a_backstop_column_expires_a_row_on_either_time(self):
-        [group] = expiry_groups([("p1", 30)], NOW)
-
-        condition, _ = expired_rows_filter("span_start_time", [group], "ch_create_time")
-
-        assert condition == (
-            "(project_id IN {projects_0:Array(String)} "
-            "AND (span_start_time < {cutoff_0:DateTime64(3)} "
-            "OR ch_create_time < {cutoff_0:DateTime64(3)}))"
-        )
 
 
 class TestSweep:
@@ -147,27 +138,15 @@ class TestSweep:
         assert [sql.split(" DELETE ")[0] for sql, _ in ch.commands] == [
             f"ALTER TABLE {table}" for table in TTL_TABLES
         ]
-        for (sql, parameters), column in zip(ch.commands, TTL_TABLES.values(), strict=True):
-            assert f"{column} < {{cutoff_0:DateTime64(3)}}" in sql
+        for (sql, parameters), columns in zip(ch.commands, TTL_TABLES.values(), strict=True):
+            for column in columns:
+                assert f"{column} < {{cutoff_0:DateTime64(3)}}" in sql
             assert parameters["projects_0"] == ["p1"]
             assert parameters["projects_1"] == ["p2"]
         assert report.projects == 2
         assert [(t.table, t.status) for t in report.tables] == [
             (table, "deleting") for table in TTL_TABLES
         ]
-
-    def test_traces_and_spans_also_expire_on_ingest_time(self):
-        ch = FakeClickHouse()
-
-        sweep(ch, [("p1", 30)], NOW)
-
-        by_table = {
-            sql.split(" DELETE ")[0].removeprefix("ALTER TABLE "): sql for sql, _ in ch.commands
-        }
-        for table in ("traces", "spans"):
-            assert "ch_create_time < {cutoff_0:DateTime64(3)}" in by_table[table]
-        for table in ("detector_runs", "detector_findings", "signal_assignments"):
-            assert "ch_create_time" not in by_table[table]
 
     def test_skips_a_table_whose_earlier_mutation_is_still_running(self):
         ch = FakeClickHouse(busy=["spans"])

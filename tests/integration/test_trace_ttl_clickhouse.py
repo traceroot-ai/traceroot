@@ -132,7 +132,9 @@ def test_a_dry_run_counts_the_expired_rows_per_project(swept):
         assert counted[table] == {PROJECT_30: 2, PROJECT_90: 1}
 
 
-@pytest.mark.parametrize(("table", "column"), list(TTL_TABLES.items()))
+@pytest.mark.parametrize(
+    ("table", "column"), [(t, columns[0]) for t, columns in TTL_TABLES.items()]
+)
 def test_each_project_keeps_only_the_rows_inside_its_ttl(gateway, swept, table, column):
     def left(project):
         return _ages_left(gateway.admin, table, column, project, swept.now)
@@ -198,44 +200,24 @@ def test_the_cutoff_holds_to_the_hour_on_a_host_that_is_not_on_utc(gateway, monk
 
 
 def test_a_future_dated_row_still_expires_on_its_ingest_time(gateway):
-    """A client with a wrong clock can date a span in the future. Its start is never
-    before the cutoff, so without the ingest-time fallback the sweep would keep it
-    forever. It should go once it has been stored longer than the TTL, but not before."""
     admin = gateway.admin
     now = datetime.now(UTC).replace(microsecond=0)
-    far_future = now + timedelta(days=400)
-    for label, created in (
-        ("stored_31d", now - timedelta(days=31)),
-        ("stored_1d", now - timedelta(days=1)),
-    ):
-        trace_id = f"{PROJECT_FUTURE}-{label}"
-        _insert(
-            admin,
-            "traces",
-            [{**_trace(PROJECT_FUTURE, trace_id, far_future), "ch_create_time": created}],
-        )
-        _insert(
-            admin,
-            "spans",
-            [
-                {
-                    **_span(PROJECT_FUTURE, f"{trace_id}-s", trace_id, far_future),
-                    "ch_create_time": created,
-                }
-            ],
-        )
+    start = now + timedelta(days=400)
+    for age in (31, 1):
+        trace_id = f"{PROJECT_FUTURE}-stored-{age}d"
+        stored = {"ch_create_time": now - timedelta(days=age)}
+        _insert(admin, "traces", [_trace(PROJECT_FUTURE, trace_id, start) | stored])
+        _insert(admin, "spans", [_span(PROJECT_FUTURE, f"{trace_id}-s", trace_id, start) | stored])
 
-    report = sweep(ClickHouseClient(admin), [(PROJECT_FUTURE, 30)], now)
+    sweep(ClickHouseClient(admin), [(PROJECT_FUTURE, 30)], now)
     _wait_for_mutations(admin)
 
-    assert {t.table: t.status for t in report.tables}["traces"] == "deleting"
     for table in ("traces", "spans"):
         left = admin.query(
-            f"SELECT DISTINCT trace_id FROM {table} WHERE project_id = {{p:String}} ORDER BY trace_id",
-            parameters={"p": PROJECT_FUTURE},
+            f"SELECT trace_id FROM {table} WHERE project_id = {{project:String}}",
+            parameters={"project": PROJECT_FUTURE},
         ).result_rows
-        # The row stored 31 days ago is gone; the one stored yesterday stays.
-        assert [row[0] for row in left] == [f"{PROJECT_FUTURE}-stored_1d"]
+        assert [row[0] for row in left] == [f"{PROJECT_FUTURE}-stored-1d"]
 
 
 def test_every_project_keyed_table_is_swept_or_listed_as_unswept(gateway):

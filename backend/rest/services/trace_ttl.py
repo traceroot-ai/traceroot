@@ -57,24 +57,15 @@ MIN_TTL_DAYS = 30
 # The plan whose usage billing counts over all time (usageMetering.ts).
 FREE_PLAN = "free"
 
-# Each table that stores a project's trace data, and the column its age is read from.
-TTL_TABLES: dict[str, str] = {
-    "traces": "trace_start_time",
-    "spans": "span_start_time",
-    "detector_runs": "timestamp",
-    "detector_findings": "timestamp",
-    "signal_assignments": "assigned_at",
-}
-
-# Tables whose age column is a timestamp the SDK sends, so a client with a wrong clock
-# can date a row in the future. A future start is never before the cutoff, so the sweep
-# would keep the row forever and the project would hold it past its retention. These
-# tables also carry the ingest time, so the sweep falls back to it: a row is expired
-# once it has been stored longer than the TTL, whatever its start says. The server-set
-# columns of the other tables cannot be future-dated, so they need no fallback.
-INGEST_TIME_COLUMN: dict[str, str] = {
-    "traces": "ch_create_time",
-    "spans": "ch_create_time",
+# Each table that stores a project's trace data, and the columns its age is read from.
+# A row expires once any of them is past the cutoff. The client sends the start times
+# and can date them in the future, so traces and spans also go by when they were stored.
+TTL_TABLES: dict[str, tuple[str, ...]] = {
+    "traces": ("trace_start_time", "ch_create_time"),
+    "spans": ("span_start_time", "ch_create_time"),
+    "detector_runs": ("timestamp",),
+    "detector_findings": ("timestamp",),
+    "signal_assignments": ("assigned_at",),
 }
 
 # Tables keyed by project_id that the sweep leaves alone on purpose, with the reason.
@@ -162,16 +153,13 @@ def expiry_groups(project_ttls: Iterable[tuple[str, int]], now: datetime) -> lis
 
 
 def expired_rows_filter(
-    column: str, groups: list[ExpiryGroup], backstop_column: str | None = None
+    columns: tuple[str, ...], groups: list[ExpiryGroup]
 ) -> tuple[str, dict[str, Any]]:
     """Build the ``WHERE`` condition matching every group's expired rows in one table.
 
     Args:
-        column: The table's time column.
+        columns: The table's time columns; a row matches when any is before the cutoff.
         groups: The expiry groups; must not be empty.
-        backstop_column: An ingest-time column, for a table whose ``column`` the SDK
-            sends. A row is expired when either column is before the cutoff, so a
-            future-dated row still expires on its ingest time.
 
     Returns:
         tuple[str, dict[str, Any]]: The condition, with server-side parameter bindings,
@@ -180,11 +168,8 @@ def expired_rows_filter(
     clauses: list[str] = []
     parameters: dict[str, Any] = {}
     for i, group in enumerate(groups):
-        if backstop_column:
-            age = f"({column} < {{cutoff_{i}:DateTime64(3)}} OR {backstop_column} < {{cutoff_{i}:DateTime64(3)}})"
-        else:
-            age = f"{column} < {{cutoff_{i}:DateTime64(3)}}"
-        clauses.append(f"(project_id IN {{projects_{i}:Array(String)}} AND {age})")
+        expired = " OR ".join(f"{column} < {{cutoff_{i}:DateTime64(3)}}" for column in columns)
+        clauses.append(f"(project_id IN {{projects_{i}:Array(String)}} AND ({expired}))")
         parameters[f"projects_{i}"] = list(group.project_ids)
         parameters[f"cutoff_{i}"] = group.cutoff
     return " OR ".join(clauses), parameters
@@ -259,8 +244,8 @@ def sweep(
         return report
 
     busy = {} if dry_run else busy_tables(ch, list(TTL_TABLES))
-    for table, column in TTL_TABLES.items():
-        condition, parameters = expired_rows_filter(column, groups, INGEST_TIME_COLUMN.get(table))
+    for table, columns in TTL_TABLES.items():
+        condition, parameters = expired_rows_filter(columns, groups)
         if dry_run:
             result = ch.query(
                 f"SELECT project_id, count() FROM {table} WHERE {condition} GROUP BY project_id",
