@@ -293,6 +293,57 @@ async function processWorkspace(
     lastReportedPeriodStart: previousDetector.lastReportedPeriodStart ?? null,
   };
 
+  // Keep baselines when Stripe is skipped, or the next run double-bills.
+  const { ai: previousAi, rca: previousRca } = (workspace.currentUsage ?? {}) as {
+    ai?: MeterBaseline;
+    rca?: MeterBaseline;
+  };
+
+  const aiUsage = {
+    runsUsed,
+    systemUsage: {
+      messages: systemAgg._count.id,
+      inputTokens: systemAgg._sum.inputTokens ?? 0,
+      outputTokens: systemAgg._sum.outputTokens ?? 0,
+      cost: systemCost,
+    },
+    byokUsage: {
+      messages: byokAgg._count.id,
+      inputTokens: byokAgg._sum.inputTokens ?? 0,
+      outputTokens: byokAgg._sum.outputTokens ?? 0,
+      cost: Number(byokAgg._sum.cost ?? 0),
+    },
+    byModel: byModel.map((row) => ({
+      model: row.model ?? "unknown",
+      provider: row.provider ?? "unknown",
+      isByok: row.isByok ?? false,
+      messages: row._count.id,
+      inputTokens: row._sum.inputTokens ?? 0,
+      outputTokens: row._sum.outputTokens ?? 0,
+      cost: Number(row._sum.cost ?? 0),
+    })),
+    lastReportedUnits: previousAi?.lastReportedUnits ?? 0,
+    lastReportedPeriodStart: previousAi?.lastReportedPeriodStart ?? null,
+  };
+
+  const rcaUsage = {
+    runsUsed: rcaRunsUsed,
+    systemTokenCost: rcaSystemTokenCost,
+    systemInputTokens: rcaSystemInputTokens,
+    systemOutputTokens: rcaSystemOutputTokens,
+    byModel: rcaByModel.map((row) => ({
+      model: row.model ?? "unknown",
+      provider: row.provider ?? "unknown",
+      isByok: row.isByok ?? false,
+      messages: row._count.id,
+      inputTokens: row._sum.inputTokens ?? 0,
+      outputTokens: row._sum.outputTokens ?? 0,
+      cost: Number(row._sum.cost ?? 0),
+    })),
+    lastReportedUnits: previousRca?.lastReportedUnits ?? 0,
+    lastReportedPeriodStart: previousRca?.lastReportedPeriodStart ?? null,
+  };
+
   const updateData: {
     currentUsage: object;
     ingestionBlocked?: boolean;
@@ -307,47 +358,8 @@ async function processWorkspace(
       bySource: usage.bySource,
       tokens: 0,
       updatedAt: ctx.now.toISOString(),
-      ai: {
-        runsUsed,
-        systemUsage: {
-          messages: systemAgg._count.id,
-          inputTokens: systemAgg._sum.inputTokens ?? 0,
-          outputTokens: systemAgg._sum.outputTokens ?? 0,
-          cost: systemCost,
-        },
-        byokUsage: {
-          messages: byokAgg._count.id,
-          inputTokens: byokAgg._sum.inputTokens ?? 0,
-          outputTokens: byokAgg._sum.outputTokens ?? 0,
-          cost: Number(byokAgg._sum.cost ?? 0),
-        },
-        byModel: byModel.map((row) => ({
-          model: row.model ?? "unknown",
-          provider: row.provider ?? "unknown",
-          isByok: row.isByok ?? false,
-          messages: row._count.id,
-          inputTokens: row._sum.inputTokens ?? 0,
-          outputTokens: row._sum.outputTokens ?? 0,
-          cost: Number(row._sum.cost ?? 0),
-        })),
-      },
-      rca: {
-        runsUsed: rcaRunsUsed,
-        systemTokenCost: rcaSystemTokenCost,
-        systemInputTokens: rcaSystemInputTokens,
-        systemOutputTokens: rcaSystemOutputTokens,
-        byModel: rcaByModel.map((row) => ({
-          model: row.model ?? "unknown",
-          provider: row.provider ?? "unknown",
-          isByok: row.isByok ?? false,
-          messages: row._count.id,
-          inputTokens: row._sum.inputTokens ?? 0,
-          outputTokens: row._sum.outputTokens ?? 0,
-          cost: Number(row._sum.cost ?? 0),
-        })),
-        lastReportedUnits: 0,
-        lastReportedPeriodStart: null as string | null,
-      },
+      ai: aiUsage,
+      rca: rcaUsage,
       detector: detectorUsage,
       // The billing tab's Loop usage card reads currentUsage.loop.runsUsed.
       ...(loopUsage ? { loop: loopUsage } : {}),
@@ -493,42 +505,25 @@ async function processWorkspace(
       totalBillableUnits = runOverageUnits + tokenMarkupUnits;
     }
 
-    // Delta calculation: only report the increase since last worker run
-    // Reset tracking when billing period changes (prevents negative delta after period rollover)
-    const previousUsage = workspace.currentUsage as any;
-    const prevPeriodStart = previousUsage?.ai?.lastReportedPeriodStart ?? null;
     const currentPeriodStart = workspace.billingPeriodStart?.toISOString() ?? null;
-    const lastReportedUnits =
-      prevPeriodStart === currentPeriodStart ? (previousUsage?.ai?.lastReportedUnits ?? 0) : 0;
-    const deltaUnits = totalBillableUnits - lastReportedUnits;
-
-    console.log(
-      `[Billing] AI run metering: runsUsed=${runsUsed}, included=${includedRuns}, overage=${overageRuns}, ` +
-        `overageSystemCost=$${overageSystemCost.toFixed(4)}, totalUnits=${totalBillableUnits}, ` +
-        `lastReported=${lastReportedUnits}, delta=${deltaUnits}`,
+    const meterTarget = {
+      periodStart: currentPeriodStart,
+      workspaceId: workspace.id,
+      customerId: workspace.billingCustomerId,
+      stripeClient: ctx.stripeClient,
+    };
+    Object.assign(
+      aiUsage,
+      await reportMeterDelta({
+        ...meterTarget,
+        source: "ai",
+        totalUnits: totalBillableUnits,
+        previous: aiUsage,
+        detail:
+          `runsUsed=${runsUsed}, included=${includedRuns}, overage=${overageRuns}, ` +
+          `overageSystemCost=$${overageSystemCost.toFixed(4)}`,
+      }),
     );
-
-    if (deltaUnits > 0) {
-      const reported = await reportAiRunOverageToStripe(
-        workspace.id,
-        workspace.billingCustomerId!,
-        deltaUnits,
-        ctx.stripeClient,
-      );
-      if (reported) {
-        (updateData.currentUsage as any).ai.lastReportedUnits = totalBillableUnits;
-        (updateData.currentUsage as any).ai.lastReportedPeriodStart = currentPeriodStart;
-      } else {
-        // Keep the baseline on a failed report, as the RCA meter does. Dropping it
-        // would make the next run re-report units Stripe already accepted.
-        (updateData.currentUsage as any).ai.lastReportedUnits = lastReportedUnits;
-        (updateData.currentUsage as any).ai.lastReportedPeriodStart = currentPeriodStart;
-      }
-    } else {
-      // Preserve last reported values
-      (updateData.currentUsage as any).ai.lastReportedUnits = lastReportedUnits;
-      (updateData.currentUsage as any).ai.lastReportedPeriodStart = currentPeriodStart;
-    }
 
     // 5c. Report RCA run overage to Stripe (separate meter / Stripe product)
     const includedRcaRuns = RCA_RUN_QUOTAS[plan].included;
@@ -550,35 +545,18 @@ async function processWorkspace(
       totalRcaBillableUnits = rcaRunOverageUnits + rcaTokenMarkupUnits;
     }
 
-    const prevRcaPeriodStart = previousUsage?.rca?.lastReportedPeriodStart ?? null;
-    const lastReportedRcaUnits =
-      prevRcaPeriodStart === currentPeriodStart ? (previousUsage?.rca?.lastReportedUnits ?? 0) : 0;
-    const deltaRcaUnits = totalRcaBillableUnits - lastReportedRcaUnits;
-
-    console.log(
-      `[Billing] RCA run metering: runsUsed=${rcaRunsUsed}, included=${includedRcaRuns}, overage=${overageRcaRuns}, ` +
-        `systemTokenCost=$${rcaSystemTokenCost.toFixed(4)}, totalUnits=${totalRcaBillableUnits}, ` +
-        `lastReported=${lastReportedRcaUnits}, delta=${deltaRcaUnits}`,
+    Object.assign(
+      rcaUsage,
+      await reportMeterDelta({
+        ...meterTarget,
+        source: "rca",
+        totalUnits: totalRcaBillableUnits,
+        previous: rcaUsage,
+        detail:
+          `runsUsed=${rcaRunsUsed}, included=${includedRcaRuns}, overage=${overageRcaRuns}, ` +
+          `systemTokenCost=$${rcaSystemTokenCost.toFixed(4)}`,
+      }),
     );
-
-    if (deltaRcaUnits > 0) {
-      const reported = await reportRcaRunOverageToStripe(
-        workspace.id,
-        workspace.billingCustomerId!,
-        deltaRcaUnits,
-        ctx.stripeClient,
-      );
-      if (reported) {
-        (updateData.currentUsage as any).rca.lastReportedUnits = totalRcaBillableUnits;
-        (updateData.currentUsage as any).rca.lastReportedPeriodStart = currentPeriodStart;
-      } else {
-        (updateData.currentUsage as any).rca.lastReportedUnits = lastReportedRcaUnits;
-        (updateData.currentUsage as any).rca.lastReportedPeriodStart = currentPeriodStart;
-      }
-    } else {
-      (updateData.currentUsage as any).rca.lastReportedUnits = lastReportedRcaUnits;
-      (updateData.currentUsage as any).rca.lastReportedPeriodStart = currentPeriodStart;
-    }
 
     // 5d. Report managed detector inference token usage (1.05× pass-through).
     //
@@ -593,7 +571,7 @@ async function processWorkspace(
     // BYOK detectors contribute 0 to systemTokenCost (we filter by isByok=false above).
     Object.assign(
       detectorUsage,
-      await reportHostedDelta({
+      await reportMeterDelta({
         source: "detector",
         totalUnits: hostedOverageUnits(
           usage.detectorRuns,
@@ -601,10 +579,7 @@ async function processWorkspace(
           DETECTOR_HOSTED_LLM_FREE_THRESHOLD,
         ),
         previous: detectorUsage,
-        periodStart: currentPeriodStart,
-        workspaceId: workspace.id,
-        customerId: workspace.billingCustomerId,
-        stripeClient: ctx.stripeClient,
+        ...meterTarget,
         detail:
           `scansRun=${usage.detectorRuns}, included=${DETECTOR_HOSTED_LLM_FREE_THRESHOLD}, ` +
           `totalCost=$${detectorSystemTokenCost.toFixed(4)}`,
@@ -617,7 +592,7 @@ async function processWorkspace(
     if (loopMeter && loopUsage) {
       Object.assign(
         loopUsage,
-        await reportHostedDelta({
+        await reportMeterDelta({
           source: "loop",
           totalUnits: hostedOverageUnits(
             loopUsage.runsUsed,
@@ -625,10 +600,7 @@ async function processWorkspace(
             LOOP_HOSTED_LLM_FREE_THRESHOLD,
           ),
           previous: loopUsage,
-          periodStart: currentPeriodStart,
-          workspaceId: workspace.id,
-          customerId: workspace.billingCustomerId,
-          stripeClient: ctx.stripeClient,
+          ...meterTarget,
           detail:
             `runsUsed=${loopUsage.runsUsed}, included=${LOOP_HOSTED_LLM_FREE_THRESHOLD}, ` +
             `totalCost=$${loopUsage.systemTokenCost.toFixed(4)}`,
@@ -816,13 +788,6 @@ async function updateStripeQuantity(
 }
 
 /**
- * Report AI run overage to Stripe via meter events.
- * Units are at $0.01 each. The unit count includes both:
- * - Run overage fee: $10 per 100-run block (rounded up), 1 block = 1000 units
- * - System model token markup: 1.05x of token cost on overage runs (granular)
- * Returns true if successfully reported.
- */
-/**
  * Hosted inference to charge, in $0.01 units, for detector scans or Loop runs
  * on a paid plan: the period's first `freeThreshold` runs are absorbed (paid
  * plans keep Free's free runs), and the share of the hosted cost of the runs
@@ -839,29 +804,36 @@ export function hostedOverageUnits(
   return Math.round(billableCost * 1.05 * 100);
 }
 
-/** What a hosted meter has already reported this billing period. */
-export interface HostedBaseline {
+/** Loop shares the detector's Stripe meter. */
+const METERS = {
+  ai: { event: "ai_usage", label: "AI run", reports: "AI run overage" },
+  rca: { event: "rca_usage", label: "RCA run", reports: "RCA run overage" },
+  detector: { event: "detector_usage", label: "Detector token", reports: "detector usage" },
+  loop: { event: "detector_usage", label: "Loop token", reports: "loop usage" },
+};
+type MeterSource = keyof typeof METERS;
+
+/** What a meter has already reported this billing period. */
+export interface MeterBaseline {
   lastReportedUnits?: number;
   lastReportedPeriodStart?: string | null;
 }
 
 /**
- * Report the units of `totalUnits` not yet reported this period on the
- * detector_usage meter, and return the baseline to store: moved to
- * `totalUnits` once reported, rolled to this period when there was nothing to
- * report, and left as it was when Stripe refused (the next run retries).
+ * Report the units not yet reported this period and return the baseline to store.
+ * Empty when Stripe refused, so the next run retries.
  */
-export async function reportHostedDelta(params: {
-  source: "detector" | "loop";
+export async function reportMeterDelta(params: {
+  source: MeterSource;
   totalUnits: number;
-  previous: HostedBaseline;
+  previous: MeterBaseline;
   periodStart: string | null;
   workspaceId: string;
   customerId: string;
   stripeClient: Stripe;
   /** Logged with the units: what the total was computed from. */
   detail: string;
-}): Promise<HostedBaseline> {
+}): Promise<MeterBaseline> {
   const { previous, periodStart, totalUnits } = params;
   const lastReportedUnits =
     (previous.lastReportedPeriodStart ?? null) === periodStart
@@ -869,63 +841,23 @@ export async function reportHostedDelta(params: {
       : 0;
   const deltaUnits = totalUnits - lastReportedUnits;
   console.log(
-    `[Billing] ${params.source === "loop" ? "Loop" : "Detector"} token metering: ${params.detail}, ` +
+    `[Billing] ${METERS[params.source].label} metering: ${params.detail}, ` +
       `totalUnits=${totalUnits}, lastReported=${lastReportedUnits}, delta=${deltaUnits}`,
   );
   if (deltaUnits <= 0) return { lastReportedUnits, lastReportedPeriodStart: periodStart };
-  const reported = await reportDetectorOverageToStripe(
+  const reported = await reportMeterEvent(
+    params.source,
     params.workspaceId,
     params.customerId,
     deltaUnits,
     params.stripeClient,
-    params.source,
   );
   return reported ? { lastReportedUnits: totalUnits, lastReportedPeriodStart: periodStart } : {};
 }
 
-/**
- * Report managed (system-source) detector inference token cost to Stripe.
- * Pricing: 1.05× pass-through, billed at $0.01/unit. No quota, no cap —
- * informational meter; every system-source dollar is billed.
- *
- * Idempotent across hourly runs via lastReportedUnits delta tracking. The
- * underlying system-token cost is aggregated from `aIMessage` rows with
- * kind="detector" and isByok=false; this function just pushes the delta.
- * Loop hosted inference (kind="loop") is reported on the same meter; `source`
- * only names it in the logs.
- */
-export async function reportDetectorOverageToStripe(
-  workspaceId: string,
-  customerId: string,
-  units: number,
-  stripeClient: Stripe,
-  source: "detector" | "loop" = "detector",
-): Promise<boolean> {
-  if (units <= 0) return false;
-
-  try {
-    await stripeClient.billing.meterEvents.create({
-      event_name: "detector_usage",
-      payload: {
-        stripe_customer_id: customerId,
-        value: String(units),
-      },
-      timestamp: Math.floor(Date.now() / 1000),
-    });
-    console.log(
-      `[Billing] Reported ${source} usage to Stripe (detector_usage meter): workspace=${workspaceId}, delta=${units} units ($${(units * 0.01).toFixed(2)})`,
-    );
-    return true;
-  } catch (error) {
-    console.error(
-      `[Billing] Failed to report ${source} usage to Stripe for workspace ${workspaceId}:`,
-      error,
-    );
-    return false;
-  }
-}
-
-async function reportAiRunOverageToStripe(
+/** Send units ($0.01 each) to the source's Stripe meter; false if nothing was sent. */
+export async function reportMeterEvent(
+  source: MeterSource,
   workspaceId: string,
   customerId: string,
   units: number,
@@ -933,9 +865,10 @@ async function reportAiRunOverageToStripe(
 ): Promise<boolean> {
   if (units <= 0) return false;
 
+  const { event, reports } = METERS[source];
   try {
     await stripeClient.billing.meterEvents.create({
-      event_name: "ai_usage",
+      event_name: event,
       payload: {
         stripe_customer_id: customerId,
         value: String(units),
@@ -943,50 +876,12 @@ async function reportAiRunOverageToStripe(
       timestamp: Math.floor(Date.now() / 1000),
     });
     console.log(
-      `[Billing] Reported AI run overage to Stripe: workspace=${workspaceId}, delta=${units} units ($${(units * 0.01).toFixed(2)})`,
+      `[Billing] Reported ${reports} to Stripe (${event} meter): workspace=${workspaceId}, delta=${units} units ($${(units * 0.01).toFixed(2)})`,
     );
     return true;
   } catch (error) {
     console.error(
-      `[Billing] Failed to report AI run overage to Stripe for workspace ${workspaceId}:`,
-      error,
-    );
-    return false;
-  }
-}
-
-/**
- * Report RCA run overage to Stripe via meter events on a separate Stripe
- * product (`STRIPE_PRICE_ID_RCA_USAGE`). Same shape as AI run overage:
- * units at $0.01 each, including:
- *  - Run overage fee: $10 per 100-run block (rounded up), 1 block = 1000 units
- *  - System token markup: 1.05x of system-source RCA inference cost (granular)
- * Returns true if successfully reported.
- */
-export async function reportRcaRunOverageToStripe(
-  workspaceId: string,
-  customerId: string,
-  units: number,
-  stripeClient: Stripe,
-): Promise<boolean> {
-  if (units <= 0) return false;
-
-  try {
-    await stripeClient.billing.meterEvents.create({
-      event_name: "rca_usage",
-      payload: {
-        stripe_customer_id: customerId,
-        value: String(units),
-      },
-      timestamp: Math.floor(Date.now() / 1000),
-    });
-    console.log(
-      `[Billing] Reported RCA run overage to Stripe: workspace=${workspaceId}, delta=${units} units ($${(units * 0.01).toFixed(2)})`,
-    );
-    return true;
-  } catch (error) {
-    console.error(
-      `[Billing] Failed to report RCA run overage to Stripe for workspace ${workspaceId}:`,
+      `[Billing] Failed to report ${reports} to Stripe for workspace ${workspaceId}:`,
       error,
     );
     return false;
