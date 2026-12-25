@@ -572,6 +572,104 @@ describe("tool result size", () => {
     expect(result.structuredContent).toEqual(parsed);
   });
 
+  it("keeps a long trace's failing span and the spans above it when get_trace has to cut", async () => {
+    // A long run in start-time order: root → agent → step-20 → the failing span, which is last.
+    const parentOf = (i: number) => (i === 0 ? null : i === 1 ? "s0" : i === 39 ? "s20" : "s1");
+    const spans = Array.from({ length: 40 }, (_, i) => ({
+      span_id: `s${i}`,
+      parent_span_id: parentOf(i),
+      name: "x".repeat(40),
+      status: i === 39 ? "ERROR" : "OK",
+    }));
+    const { app } = appWith(() => ({ status: 200, body: { trace_id: "abc123", spans } }), {
+      maxResultChars: 1_500,
+    });
+    const client = await connect(app);
+    const result = await client.callTool({ name: "get_trace", arguments: { trace_id: "abc123" } });
+    const text = (result.content as { text: string }[])[0].text;
+    expect(text.length).toBeLessThanOrEqual(1_500);
+    const parsed = JSON.parse(text);
+    const ids: string[] = parsed.spans.map((span: { span_id: string }) => span.span_id);
+    expect(parsed._truncated.spans).toBe(40 - ids.length);
+    expect(parsed._truncated.spans).toBeGreaterThan(0);
+    for (const id of ["s0", "s1", "s20", "s39"]) expect(ids).toContain(id);
+    // Still in start-time order, failing span last.
+    expect(ids.map((id) => Number(id.slice(1)))).toEqual(
+      ids.map((id) => Number(id.slice(1))).sort((a, b) => a - b),
+    );
+    expect(ids.at(-1)).toBe("s39");
+    // The default projection is already the lightest: asking for less cannot bring them back.
+    expect(parsed._hint).not.toContain("Ask for less (a lighter fields value)");
+    expect(parsed._hint).toContain(
+      "Any span with status ERROR, and each span above it that this trace holds, was kept",
+    );
+    expect(parsed._hint).toContain("FROM spans WHERE trace_id = 'abc123'");
+    expect(result.structuredContent).toEqual(parsed);
+  });
+
+  it("makes no false claim about kept spans for a long trace without an error", async () => {
+    const spans = Array.from({ length: 200 }, (_, i) => ({
+      span_id: `s${i}`,
+      parent_span_id: i === 0 ? null : "s0",
+      name: "x".repeat(40),
+      status: "OK",
+    }));
+    const { app } = appWith(() => ({ status: 200, body: { trace_id: "abc123", spans } }), {
+      maxResultChars: 3_000,
+    });
+    const client = await connect(app);
+    const result = await client.callTool({ name: "get_trace", arguments: { trace_id: "abc123" } });
+    const parsed = JSON.parse((result.content as { text: string }[])[0].text);
+    expect(parsed._truncated.spans).toBe(200 - parsed.spans.length);
+    expect(parsed._truncated.spans).toBeGreaterThan(0);
+    // Nothing failed, so nothing was spared: the head of the trace stays, as before.
+    expect(parsed.spans.map((span: { span_id: string }) => span.span_id)).toEqual(
+      spans.slice(0, parsed.spans.length).map((span) => span.span_id),
+    );
+    // A trace with no ERROR span: no claim that a root or an ERROR span was kept.
+    expect(parsed._hint).not.toMatch(/up to the root|were kept/);
+    expect(parsed._hint).toContain("Any span with status ERROR");
+    expect(parsed._hint).toContain("none has status ERROR");
+    // Following the hint: its query, in the order it asks for and at run_sql's default row
+    // count, reads only spans this result dropped (the fixture is in start-time order).
+    const order = /ORDER BY span_start_time( DESC)?\b/.exec(parsed._hint);
+    expect(order).not.toBeNull();
+    const rows = (order![1] ? [...spans].reverse() : spans).slice(0, SQL_DEFAULT_ROWS);
+    const returned = new Set(parsed.spans.map((span: { span_id: string }) => span.span_id));
+    expect(parsed._truncated.spans).toBeGreaterThanOrEqual(SQL_DEFAULT_ROWS);
+    expect(rows.filter((span) => returned.has(span.span_id))).toEqual([]);
+  });
+
+  it("does not claim spans were dropped from a trace that lost only long values", async () => {
+    const spans = [
+      { span_id: "s0", parent_span_id: null, status: "ERROR", status_message: "e".repeat(12_000) },
+    ];
+    const { app } = appWith(() => ({ status: 200, body: { trace_id: "abc123", spans } }), {
+      maxResultChars: 11_000,
+    });
+    const client = await connect(app);
+    const result = await client.callTool({ name: "get_trace", arguments: { trace_id: "abc123" } });
+    const parsed = JSON.parse((result.content as { text: string }[])[0].text);
+    expect(parsed.spans[0].status_message).toMatch(/…\[truncated 2000 chars\]$/);
+    expect(parsed).not.toHaveProperty("_truncated");
+    expect(parsed._hint).toContain("No span was dropped");
+    expect(parsed._hint).not.toMatch(/spans that did not fit|dropped spans|was kept/);
+  });
+
+  it("still offers a lighter fields value when get_trace asked for content", async () => {
+    const { app } = appWith(
+      () => ({ status: 200, body: { trace_id: "abc123", input: "y".repeat(3_000), spans: [] } }),
+      { maxResultChars: 1_500 },
+    );
+    const client = await connect(app);
+    const result = await client.callTool({
+      name: "get_trace",
+      arguments: { trace_id: "abc123", fields: "full" },
+    });
+    const parsed = JSON.parse((result.content as { text: string }[])[0].text);
+    expect(parsed._hint).toContain("a lighter fields value");
+  });
+
   it("declares the result limit to clients on every listed tool", async () => {
     for (const [maxResultChars, expected] of [
       [undefined, 80_000],

@@ -9,7 +9,10 @@
  *    that says how many characters went;
  * 2. while still too long, the largest array with more than one item loses
  *    items from its tail, and `_truncated` at the root records how many went
- *    from which path;
+ *    from which path. A `keep` rule can mark items to spare: the tail then
+ *    loses the other items first, and the marked ones go, from the tail too,
+ *    only when they alone do not fit. The first item always stays, and the
+ *    items left keep their order;
  * 3. when no array can shrink, the string cap halves and the steps repeat.
  *
  * The output always parses, and `_hint` says how to ask for less. When items
@@ -35,11 +38,26 @@ export interface FittedResult {
   truncated: boolean;
 }
 
+/** What fitting dropped, for a hint that depends on it. */
+export interface Cut {
+  /** Items dropped, by path: what `_truncated` records. */
+  dropped: Readonly<Record<string, number>>;
+  /** Of those, items the `keep` rule marked, dropped because the marked items alone did not fit. */
+  keptDropped: Readonly<Record<string, number>>;
+  /** False when nothing of the result could be returned, only a note that it was too large. */
+  returned: boolean;
+}
+
+/** The indices of `array`, at `path`, to drop last; undefined or empty marks none. */
+export type KeepRule = (array: readonly unknown[], path: string) => ReadonlySet<number> | undefined;
+
 export interface FitOptions {
   /** Per-string cap applied before anything is dropped. */
   maxValueChars?: number;
   /** Says how to ask for less; stored as `_hint` when anything was cut. */
-  hint?: string;
+  hint?: string | ((cut: Cut) => string);
+  /** Items a list loses only after its other items, asked each time the list is cut. */
+  keep?: KeepRule;
 }
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
@@ -50,15 +68,20 @@ export function fitToBudget(value: unknown, limit: number, options: FitOptions =
   if (text.length <= limit) {
     return { value, text, truncated: false };
   }
-  const hint = options.hint ?? "Narrow the request and call again.";
+  const dropped: Record<string, number> = {};
+  const keptDropped: Record<string, number> = {};
+  const hintFor = (returned = true): string => {
+    const hint = options.hint ?? "Narrow the request and call again.";
+    return typeof hint === "string" ? hint : hint({ dropped, keptDropped, returned });
+  };
   // A fresh copy to cut, from the encoding (results are JSON from the API).
   let root = JSON.parse(text) as Json;
   // A list at the root has no place for markers, so it moves under `items`.
   if (Array.isArray(root)) {
     root = { items: root };
   }
-  const dropped: Record<string, number> = {};
   const finish = (): FittedResult => {
+    const hint = hintFor();
     const anyDropped = Object.keys(dropped).length > 0;
     const withheld = anyDropped && isObject(root) && root.next_cursor != null;
     const fitted = isObject(root)
@@ -86,8 +109,12 @@ export function fitToBudget(value: unknown, limit: number, options: FitOptions =
     if (largest) {
       // The attempt already carries the markers; a new path adds its own entry.
       const entry = largest.path in dropped ? 0 : JSON.stringify(largest.path).length + 8;
-      const removed = dropTail(largest, overflow + entry);
+      const marked = options.keep?.(largest.array, largest.path);
+      const { removed, removedKept } = dropTail(largest, overflow + entry, marked);
       dropped[largest.path] = (dropped[largest.path] ?? 0) + removed;
+      if (removedKept > 0) {
+        keptDropped[largest.path] = (keptDropped[largest.path] ?? 0) + removedKept;
+      }
       continue;
     }
     if (cap > MIN_VALUE_CHARS) {
@@ -101,7 +128,7 @@ export function fitToBudget(value: unknown, limit: number, options: FitOptions =
   // rather than return a partial object.
   const stub = {
     _truncated: true,
-    _hint: `The result (${text.length} characters) was too large to return even in part. ${hint}`,
+    _hint: `The result (${text.length} characters) was too large to return even in part. ${hintFor(false)}`,
   };
   const stubText = JSON.stringify(stub);
   if (stubText.length <= limit) {
@@ -172,15 +199,37 @@ function largestArray(root: Json): ArrayAt | undefined {
   return best;
 }
 
-/** Remove tail items worth at least `chars`, keeping the first; returns how many went. */
-function dropTail(target: ArrayAt, chars: number): number {
-  let removed = 0;
+/**
+ * Remove items worth at least `chars`, keeping the first: unmarked items from
+ * the tail, then, when that is not enough, the marked ones from the tail. The
+ * items left keep their order. Returns how many went, and how many of those
+ * were marked.
+ */
+function dropTail(
+  target: ArrayAt,
+  chars: number,
+  marked: ReadonlySet<number> = new Set(),
+): { removed: number; removedKept: number } {
+  const { array, sizes } = target;
+  const gone = new Set<number>();
   let freed = 0;
-  while (target.array.length > 1 && freed < chars) {
-    target.array.pop();
-    // The item and the comma before it.
-    freed += target.sizes[target.array.length]! + 1;
-    removed++;
+  let removedKept = 0;
+  // The item and the comma before it.
+  const remove = (index: number) => {
+    gone.add(index);
+    freed += sizes[index]! + 1;
+  };
+  for (let index = array.length - 1; index > 0 && freed < chars; index--) {
+    if (!marked.has(index)) remove(index);
   }
-  return removed;
+  for (let index = array.length - 1; index > 0 && freed < chars; index--) {
+    if (!gone.has(index)) {
+      remove(index);
+      removedKept++;
+    }
+  }
+  const left = array.filter((_, index) => !gone.has(index));
+  array.length = 0;
+  for (const item of left) array.push(item);
+  return { removed: gone.size, removedKept };
 }

@@ -68,7 +68,8 @@ MCP_URL=http://localhost:8200/mcp TRACEROOT_API_KEY=tr-… \
   is an object. No `outputSchema` is declared.
 - **A result over `MCP_MAX_RESULT_CHARS` is shrunk, never cut mid-JSON**: strings
   over 10,000 characters end in `…[truncated N chars]`, then the largest lists
-  lose their tails, counted in `_truncated` by path, until it fits. `_hint` says
+  lose their tails, counted in `_truncated` by path, until it fits. `get_trace`
+  drops spans with status `ERROR`, and the spans above them, last. `_hint` says
   which arguments of that tool ask for less.
 - **Credentials are redacted from every result**, whatever `fields` asked for:
   values under credential-like keys (`authorization`, `api_key`, `password`,

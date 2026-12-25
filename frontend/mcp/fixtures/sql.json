@@ -8,7 +8,32 @@
           { "name": "name", "type": "String" }
         ]
       },
-      { "name": "spans", "columns": [{ "name": "span_id", "type": "String" }] }
+      {
+        "name": "spans",
+        "columns": [
+          { "name": "span_id", "type": "String" },
+          { "name": "trace_id", "type": "String" },
+          { "name": "parent_span_id", "type": "Nullable(String)" },
+          { "name": "span_start_time", "type": "DateTime64(3)" },
+          { "name": "span_end_time", "type": "Nullable(DateTime64(3))" },
+          { "name": "duration_ms", "type": "Nullable(Int64)" },
+          { "name": "name", "type": "String" },
+          { "name": "span_kind", "type": "String" },
+          { "name": "status", "type": "String" },
+          { "name": "status_message", "type": "Nullable(String)" },
+          { "name": "model_name", "type": "Nullable(String)" },
+          { "name": "cost", "type": "Nullable(Decimal64(9))" },
+          { "name": "input_tokens", "type": "Nullable(Int64)" },
+          { "name": "output_tokens", "type": "Nullable(Int64)" },
+          { "name": "total_tokens", "type": "Nullable(Int64)" },
+          { "name": "environment", "type": "Nullable(String)" },
+          { "name": "metadata", "type": "Map(LowCardinality(String), String)" },
+          { "name": "git_source_file", "type": "Nullable(String)" },
+          { "name": "git_source_line", "type": "Nullable(Int32)" },
+          { "name": "git_source_function", "type": "Nullable(String)" },
+          { "name": "error_type", "type": "LowCardinality(String)" }
+        ]
+      }
     ]
   },
   "result": {
