@@ -73,6 +73,15 @@ SUMMARY = {
     "not_scored_count": 0,
     "scores": [],
     "metrics": [],
+    "usage": {
+        "currency": "USD",
+        "results_processed": 2,
+        "results_pending": 0,
+        "results_without_trace": 0,
+        "task": {"cost": 0.0008, "llm_calls": 6, "priced_llm_calls": 6, "state": "complete"},
+        "scorers": {"cost": None, "llm_calls": 0, "priced_llm_calls": 0, "state": "no_calls"},
+        "combined": {"cost": 0.0008, "llm_calls": 6, "priced_llm_calls": 6, "state": "complete"},
+    },
 }
 
 # (path, the read the internal route is asked for, a body inside the contract)
@@ -161,8 +170,12 @@ def test_a_user_outside_the_project_is_refused_before_any_read(path):
     assert internal.call_count == 0
 
 
+@respx.mock
 @pytest.mark.parametrize("path", PATHS)
 def test_a_user_without_a_project_is_told_to_pick_one(path):
+    respx.post(f"{BASE_URL}/api/internal/validate-user-token").mock(
+        return_value=Response(200, json={"valid": True, "userId": "u1"})
+    )
     resp = _client().get(path, headers=USER_HEADER)
     assert resp.status_code == 400
     assert "list_projects" in resp.json()["detail"]

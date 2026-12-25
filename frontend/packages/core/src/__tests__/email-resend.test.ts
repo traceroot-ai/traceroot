@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  PRODUCT_FOOTER_SLOT,
   ensureContact,
   isProductMailConfigured,
   sendEmail,
@@ -56,7 +57,13 @@ describe("sendEmail", () => {
   });
 
   it("sends product mail with topic, idempotency key, headers, sanitized tags and footer", async () => {
-    const api = mockResend(200, { id: "email-1" });
+    const api = mockResend(
+      200,
+      { id: "email-1" },
+      {
+        TRACEROOT_SMTP_MAIL_FROM: "noreply@example.org",
+      },
+    );
     const headers = { "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" };
     const html = "<body><p>hello</p></body>";
     const product = { ...email, html, idempotencyKey: "w/u1", tags: { t: "a b" }, headers };
@@ -72,21 +79,40 @@ describe("sendEmail", () => {
       reply_to: "lucas@traceroot.ai",
       to: ["a@x.io"],
       subject: "Hi",
-      text: "hello\n\nTraceRoot, Inc. · 989 Market St, San Francisco, CA 94103",
-      html: '<body><p>hello</p><p style="font-size:12px;color:#777">TraceRoot, Inc. · 989 Market St, San Francisco, CA 94103</p></body>',
+      text: "hello\n\ntraceroot, Inc. · 989 Market St, San Francisco, CA 94103",
+      html: '<body><p>hello</p><p style="font-size:12px;color:#5F646B">traceroot, Inc. · 989 Market St, San Francisco, CA 94103</p></body>',
       topic_id: "topic-123",
       headers,
       tags: [{ name: "t", value: "a_b" }],
     });
   });
 
+  it("puts the postal address in the layout's own slot when there is one, once", async () => {
+    const api = mockResend(200, { id: "email-3" });
+    const html = `<body><div><p style="font-size:12px">${PRODUCT_FOOTER_SLOT}</p></div></body>`;
+    await sendEmail({ ...email, html }, api);
+    const { body } = api.sent();
+    expect(body.html).toBe(
+      '<body><div><p style="font-size:12px">traceroot, Inc. · 989 Market St, San Francisco, CA 94103</p></div></body>',
+    );
+    expect(body.text).toBe("hello\n\ntraceroot, Inc. · 989 Market St, San Francisco, CA 94103");
+  });
+
   it("sends transactional mail with no topic, no reply-to and the text unchanged", async () => {
-    const api = mockResend(200, { id: "email-2" }, { TRACEROOT_UPDATES_EMAIL_REPLY_TO: undefined });
+    const api = mockResend(200, { id: "email-2" }, { TRACEROOT_SMTP_MAIL_FROM: "  " });
     await sendEmail({ ...email, kind: "transactional" }, api);
     const { body } = api.sent();
+    expect(body.from).toBe(env.TRACEROOT_UPDATES_EMAIL_FROM);
     expect(body.text).toBe("hello");
     expect(body).not.toHaveProperty("topic_id");
     expect(body).not.toHaveProperty("reply_to");
+  });
+
+  it("keeps a formatted transactional sender intact", async () => {
+    const from = "Support <noreply@example.org>";
+    const api = mockResend(200, { id: "email-4" }, { TRACEROOT_SMTP_MAIL_FROM: from });
+    await sendEmail({ ...email, kind: "transactional" }, api);
+    expect(api.sent().body.from).toBe(from);
   });
 
   it("throws on a non-2xx with the status and never the key", async () => {
@@ -170,7 +196,10 @@ describe("setTopicSubscription", () => {
     expect(init.method).toBe("PATCH");
     expect(body).toEqual([{ id: "topic-123", subscription: "opt_out" }]);
     const noTopic = mockResend(200, {}, { RESEND_PRODUCT_TOPIC_ID: undefined });
-    expect(await setTopicSubscription("a@x.io", "opt_in", noTopic)).toEqual({ ok: false });
+    expect(await setTopicSubscription("a@x.io", "opt_in", noTopic)).toEqual({
+      ok: false,
+      rejected: true,
+    });
     expect(noTopic.fetchImpl).not.toHaveBeenCalled();
   });
 });

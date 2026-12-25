@@ -1,5 +1,5 @@
 """
-Multi-agent code generator with TraceRoot observability.
+Multi-agent code generator with traceroot observability.
 
 Usage:
     cp .env.example .env
@@ -21,7 +21,7 @@ if dotenv_path:
 else:
     print("No .env file found (find_dotenv returned None).\nUsing process environment variables.")
 
-# Initialize TraceRoot BEFORE importing LangChain so instrumentation hooks in
+# Initialize traceroot BEFORE importing LangChain so instrumentation hooks in
 import traceroot
 from traceroot import Integration, observe, using_attributes
 
@@ -35,7 +35,8 @@ from pydantic import BaseModel
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="LangGraph Code Agent")
+# FastAPI can record its own request spans. Off, so a trace shows only the agent.
+app = FastAPI(title="LangGraph Code Agent", telemetry={"tracing": False})
 
 DEFAULT_QUERY = (
     "Given an array of integers nums and an integer target, return indices of "

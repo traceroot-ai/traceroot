@@ -149,12 +149,45 @@ class TestUpstreamPathAllowlist:
             str(upstream.calls.last.request.url) == f"{UI}/api/public/evaluation-runs/run1/complete"
         )
 
+    @pytest.mark.parametrize(
+        ("method", "path", "body"),
+        [
+            # Trailing and repeated slashes must not fall through to the untyped
+            # catch-all and collapse back onto a typed evaluation-run route
+            # without Pydantic validation.
+            ("POST", "/api/v1/public/evaluation-runs/", {"invalid": True}),
+            ("POST", "/api/v1/public/evaluation-runs/run1/results/", {"invalid": True}),
+            ("POST", "/api/v1/public/evaluation-runs/run1//results", {"invalid": True}),
+            ("POST", "/api/v1/public/evaluation-runs//run1/results", {"invalid": True}),
+            ("POST", "/api/v1/public/evaluation-runs/run1/complete/", {"invalid": True}),
+            ("POST", "/api/v1/public/evaluation-runs/run1//complete", {"invalid": True}),
+            ("POST", "/api/v1/public/evaluation-runs//run1/complete", {"invalid": True}),
+            # Empty segments on untyped evaluation-run and dataset routes must
+            # also fail closed rather than relying on path normalization.
+            ("POST", "/api/v1/public/evaluation-runs/run1/results/tc1/scores/", {}),
+            ("POST", "/api/v1/public/evaluation-runs/run1/results//tc1/scores", {}),
+            ("POST", "/api/v1/public/datasets/", {}),
+            ("PATCH", "/api/v1/public/datasets/ds1/", {}),
+            ("PATCH", "/api/v1/public/datasets//ds1", {}),
+            ("POST", "/api/v1/public/datasets/ds1//versions", {}),
+            ("POST", "/api/v1/public/datasets/ds1/versions/", {}),
+        ],
+    )
+    def test_empty_path_segments_are_404_and_never_forwarded(
+        self, client, upstream, method, path, body
+    ):
+        resp = client.request(method, path, headers=AUTH_HEADER, json=body)
+        assert resp.status_code == 404, resp.text
+        assert resp.json() == {"detail": "Not found"}
+        assert upstream.calls.call_count == 0
+
 
 # --- Header allowlist --------------------------------------------------------
 
 
 class TestForwardedHeaderAllowlist:
-    def test_cookie_and_spoofable_headers_are_stripped(self, client, upstream):
+    def test_cookie_and_spoofable_headers_are_stripped(self, client, upstream, monkeypatch):
+        monkeypatch.setattr(eval_gateway.settings, "internal_api_secret", "gateway-test-secret")
         # A write: the reads are no longer forwarded, so the header allowlist is exercised
         # on the traffic that still crosses the boundary.
         resp = client.post(
@@ -174,9 +207,10 @@ class TestForwardedHeaderAllowlist:
         forwarded = upstream.calls.last.request.headers
         # The confused-deputy credential must not cross the trust boundary.
         assert "cookie" not in forwarded
-        for name in ("x-forwarded-for", "x-real-ip", "x-internal-secret", "te"):
+        for name in ("x-forwarded-for", "x-real-ip", "te"):
             assert name not in forwarded, name
         # What the SDK legitimately needs still arrives.
+        assert forwarded["x-internal-secret"] == "gateway-test-secret"
         assert forwarded["authorization"] == "Bearer tr_sometoken"
         assert forwarded["user-agent"] == "traceroot-sdk/1.0"
 

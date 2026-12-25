@@ -1,6 +1,7 @@
 ---
-title: Datasets
-description: A named, versioned collection of the cases you evaluate against
+title: Versioned Evaluation Datasets for AI Agents
+sidebarTitle: Datasets
+description: "Create, version, and publish AI agent evaluation datasets in Python or TypeScript, save them as JSONL, and pull any immutable version to rerun it."
 ---
 
 A dataset is a named collection of **cases** — each with an `input`, an optional `expected` answer, and optional `metadata`. You build it in code, save it to disk, and publish it to the platform when you're ready.
@@ -133,8 +134,8 @@ To see what's published without pulling it, the [CLI](/evals/cli) lists datasets
 
 ```bash
 traceroot datasets list
-traceroot datasets versions list ds_…
-traceroot datasets versions get dsv_…
+traceroot datasets versions list <dataset-id>
+traceroot datasets versions get <version-id>
 ```
 
 ## Next steps

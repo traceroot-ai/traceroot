@@ -114,61 +114,65 @@ def test_list_findings_run_ids_empty_when_lookup_raises(reader):
     assert items[0].run_ids == []
 
 
-def test_list_findings_detector_filter_includes_token_and_resolved_names(reader, monkeypatch):
-    reader._client.rows = []
-    reader._client.count_rows = [(0,)]
+def _detector_filter_params(reader, detector):
+    """List findings filtered by ``detector``; return the (name, ids) sent to ClickHouse."""
+    reader.list_findings(
+        project_id="p1",
+        limit=50,
+        start_after=None,
+        end_before=None,
+        detector=detector,
+        trace_id=None,
+    )
+    query, params = next((q, p) for q, p in reader._client.calls if p and "detector_ids" in p)
+    assert "'detectorName') = {detector_name:String}" in query
+    assert "'detectorId') IN {detector_ids:Array(String)}" in query
+    return params["detector_name"], set(params["detector_ids"])
+
+
+def test_list_findings_detector_filter_includes_token_and_resolved_ids(reader, monkeypatch):
     captured = {}
 
     def fake_pg(sql, params):
-        if "from detectors" in sql.lower():
-            captured["params"] = params
-            return [("My Hallucination Detector",)]
-        return []
+        captured["params"] = params
+        return [("d1",), ("d2",)]
 
     monkeypatch.setattr(reader, "_pg_rows", fake_pg)
 
-    reader.list_findings(
-        project_id="p1",
-        limit=50,
-        start_after=None,
-        end_before=None,
-        detector="hallucination",
-        trace_id=None,
-    )
+    name, ids = _detector_filter_params(reader, "hallucination")
 
-    name_params = [
-        p["detector_names"] for _, p in reader._client.calls if p and "detector_names" in p
-    ]
-    assert name_params, "expected detector_names passed to ClickHouse"
-    names = name_params[0]
-    assert "hallucination" in names  # raw token always included
-    assert "My Hallucination Detector" in names  # resolved via Postgres
+    assert name == "hallucination"
+    assert ids == {"hallucination", "d1", "d2"}
     assert "p1" in captured["params"]  # resolution scoped to the project
 
 
+def test_list_findings_detector_filter_matches_findings_from_before_a_rename(reader, monkeypatch):
+    # d1 was named "Hallucination" when it ran, so only its id matches those findings.
+    monkeypatch.setattr(reader, "_pg_rows", lambda sql, params: [("d1",)])
+
+    _, ids = _detector_filter_params(reader, "Fabrication")
+
+    assert "d1" in ids
+
+
+def test_list_findings_detector_filter_by_id_ignores_a_reused_name(reader, monkeypatch):
+    # d2 took the name "Hallucination" after d1 was renamed away from it. Matching
+    # d2's name would also return the findings d1 stored under that name.
+    detector = {"id": "d2", "name": "Hallucination"}
+
+    def fake_pg(sql, params):
+        columns = sql.split("SELECT ")[1].split(" FROM")[0].split(", ")
+        return [tuple(detector[column] for column in columns)]
+
+    monkeypatch.setattr(reader, "_pg_rows", fake_pg)
+
+    assert _detector_filter_params(reader, "d2") == ("d2", {"d2"})
+
+
 def test_list_findings_detector_filter_matches_detector_id_without_resolution(reader, monkeypatch):
-    reader._client.rows = []
-    reader._client.count_rows = [(0,)]
     monkeypatch.setattr(reader, "_pg_rows", lambda sql, params: [])  # Postgres resolves nothing
 
-    reader.list_findings(
-        project_id="p1",
-        limit=50,
-        start_after=None,
-        end_before=None,
-        detector="d1",
-        trace_id=None,
-    )
-
-    # The raw token is the only resolved name, and the predicate checks detectorId too,
-    # so `detector=d1` can match a payload entry whose detectorId is "d1".
-    queries_with_names = [q for q, p in reader._client.calls if p and "detector_names" in p]
-    assert queries_with_names
-    assert "detectorId" in queries_with_names[0]
-    names = next(
-        p["detector_names"] for _, p in reader._client.calls if p and "detector_names" in p
-    )
-    assert names == ["d1"]
+    assert _detector_filter_params(reader, "d1") == ("d1", {"d1"})
 
 
 def test_list_findings_places_time_filters_for_dedup_correctness(reader, monkeypatch):
@@ -288,6 +292,35 @@ def test_get_finding_rca_lookup_failure_still_returns_finding(reader, monkeypatc
     assert detail.results[0].template is None
 
 
+DETECTORS_ONLY = "source = 'detector'"
+
+
+def _finding_queries(reader) -> list[str]:
+    return [q for q, _ in reader._client.calls if "from detector_findings" in q.lower()]
+
+
+def test_get_finding_by_trace_and_by_id_skip_loop_rows(reader, monkeypatch):
+    """A Loop's rows (source 'loop') sit next to the trace's detector finding and
+    can be newer, so the newest-first fetch must exclude them or it returns the Loop's."""
+    monkeypatch.setattr(reader, "_pg_rows", lambda sql, params: [])
+    reader.get_finding_by_trace("p1", "t9")
+    reader.get_finding("p1", "f1")
+    queries = _finding_queries(reader)
+    assert len(queries) == 2
+    assert all(DETECTORS_ONLY in q for q in queries)
+
+
+def test_list_findings_skips_loop_rows_before_the_dedup(reader):
+    reader.list_findings(
+        project_id="p1", limit=50, start_after=None, end_before=None, detector=None, trace_id=None
+    )
+    queries = _finding_queries(reader)
+    assert len(queries) == 2  # count + page
+    for q in queries:
+        inner = q.split("FROM detector_findings", 1)[1].split("LIMIT 1 BY", 1)[0]
+        assert DETECTORS_ONLY in inner
+
+
 def test_get_finding_by_trace_is_project_and_trace_scoped(reader, monkeypatch):
     payload = json.dumps([{"detectorId": "d1", "detectorName": "x", "summary": "s", "data": None}])
     reader._client.rows = [("f1", "p1", "t9", "sum", payload, datetime(2026, 6, 29))]
@@ -301,6 +334,21 @@ def test_get_finding_by_trace_is_project_and_trace_scoped(reader, monkeypatch):
     _, params = next((q, p) for q, p in reader._client.calls if p and "trace_id" in p)
     assert params["project_id"] == "p1"
     assert params["trace_id"] == "t9"
+
+
+def test_get_finding_by_id_is_project_scoped_and_detector_only(reader, monkeypatch):
+    """A finding id, a Loop's included, resolves only inside the caller's project and
+    only for a detector's own row."""
+    monkeypatch.setattr(reader, "_pg_rows", lambda sql, params: [])
+
+    assert reader.get_finding("p2", "loop-finding-1") is None
+
+    query, params = next(
+        (q, p) for q, p in reader._client.calls if p and p.get("finding_id") == "loop-finding-1"
+    )
+    assert params["project_id"] == "p2"
+    assert "project_id = {project_id:String}" in query
+    assert DETECTORS_ONLY in query
 
 
 def test_list_detectors_returns_items_and_total(reader, monkeypatch):
@@ -374,6 +422,24 @@ def test_list_detectors_applies_create_time_window(reader, monkeypatch):
         assert "create_time < %s" in sql
 
 
+def test_list_detectors_leaves_out_hidden_loop_detectors(reader, monkeypatch):
+    captured: list[tuple] = []
+
+    def fake_pg(sql, params):
+        captured.append((sql.lower(), params))
+        return [(0,)] if "count(" in sql.lower() else []
+
+    monkeypatch.setattr(reader, "_pg_rows", fake_pg)
+
+    reader.list_detectors(project_id="p1", limit=50)
+
+    # Both the count and the page skip Loop detectors, so the total matches the page.
+    assert len(captured) == 2
+    for sql, params in captured:
+        assert "owner = 'user'" in sql
+        assert params[:1] == ("p1",)
+
+
 def test_get_detector_reader_service_is_singleton(monkeypatch):
     import rest.services.detector_reader as mod
 
@@ -410,6 +476,7 @@ def test_get_detector_returns_full_config_with_trigger(reader, monkeypatch):
     detail = reader.get_detector("proj-A", "det-1")
 
     assert captured["params"] == ("proj-A", "det-1")
+    assert "d.owner = 'user'" in captured["sql"]
     assert "LEFT JOIN detector_triggers" in captured["sql"]
     assert detail.detector_id == "det-1"
     assert detail.prompt == "Flag traces with elevated error rates"

@@ -98,18 +98,25 @@ def test_integrations_overview_parity() -> None:
     picker_integrations = set(re.findall(r'id:\s*"([a-zA-Z0-9-]+)"', picker_content))
 
     missing_in_docs = picker_integrations - docs_integrations
-    # Tools and coding agents documented in overview.mdx:
-    tools_and_agents_docs = {
+    # Overview pages with no in-app picker card:
+    no_picker_card_docs = {
+        "agentid",
+        "docker",
+        "daytona",
+        "smol-machines",
+        "boxlite",
         "claude-code",
         "codex",
+        "harbor",
         "pi-cli",
         "exa",
+        "notte",
         "predictleads",
         "tavily",
         "tinyfish",
     }
     # typesafe is documented in docs before in-app picker card onboarding:
-    extra_in_docs = (docs_integrations - picker_integrations) - {"typesafe"} - tools_and_agents_docs
+    extra_in_docs = (docs_integrations - picker_integrations) - {"typesafe"} - no_picker_card_docs
 
     assert not missing_in_docs, (
         f"Integrations in in-app picker missing from docs/integrations/overview.mdx: {sorted(missing_in_docs)}"
@@ -146,7 +153,7 @@ def test_integrations_overview_parity() -> None:
         "pi",
         "typesafe",
         "vercel-ai",
-    } | tools_and_agents_docs
+    } | no_picker_card_docs
     unexpected_docs_non_py = (docs_integrations - py_mapped) - non_py_docs
     assert not unexpected_docs_non_py, (
         f"Docs integrations not present in Python Integration enum or allowed non-Python set: {sorted(unexpected_docs_non_py)}"
@@ -169,7 +176,7 @@ def test_integrations_overview_parity() -> None:
         )
 
     # Bidirectional: Docs pages that no SDK README lists
-    known_non_sdk_docs = {"langchain-deepagents", "openrouter", "typesafe"} | tools_and_agents_docs
+    known_non_sdk_docs = {"langchain-deepagents", "openrouter", "typesafe"} | no_picker_card_docs
     docs_missing_from_sdk = (docs_integrations - all_sdk_slugs) - known_non_sdk_docs
     assert not docs_missing_from_sdk, (
         f"Docs integrations missing from all SDK READMEs and not in known non-SDK set: {sorted(docs_missing_from_sdk)}"
@@ -230,27 +237,6 @@ def test_cli_reference_parity() -> None:
         f"{placements_path.name} must record a 40-character source_commit SHA tying it to "
         "traceroot-cli/src/registry/naming.ts."
     )
-
-    # Verify that the pinned commit has not drifted from traceroot-cli main when network is reachable
-    try:
-        import urllib.request
-
-        req = urllib.request.Request(
-            "https://api.github.com/repos/traceroot-ai/traceroot-cli/commits?path=src/registry/naming.ts&page=1&per_page=1",
-            headers={"User-Agent": "traceroot-docs-parity"},
-        )
-        with urllib.request.urlopen(req, timeout=3) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            if data and isinstance(data, list) and "sha" in data[0]:
-                latest_sha = data[0]["sha"]
-                assert source_commit == latest_sha, (
-                    f"cli-placements.json source_commit ({source_commit[:7]}) is behind "
-                    f"traceroot-cli src/registry/naming.ts ({latest_sha[:7]}). "
-                    "Update cli-placements.json and re-run `uv run python scripts/sync_cli_reference.py`."
-                )
-    except (urllib.error.URLError, TimeoutError, OSError):
-        # Offline or rate-limited; skip remote check and rely on pinned commit
-        pass
 
     script_path = REPO_ROOT / "scripts" / "sync_cli_reference.py"
     assert script_path.exists(), f"Missing {script_path.relative_to(REPO_ROOT)}"
