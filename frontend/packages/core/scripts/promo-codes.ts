@@ -2,7 +2,7 @@
 // The target and --apply are explicit. Keep inventory out of argv and logs.
 import { PrismaClient } from "@prisma/client";
 import { parseArgs } from "node:util";
-import { open, writeFile } from "node:fs/promises";
+import { link, open, unlink, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { inventory, week } from "../src/ee/billing/inventory.ts";
 import { getOffer } from "../src/ee/billing/offers.ts";
@@ -66,7 +66,9 @@ async function run() {
   };
   if (command === "export") {
     if (!output) throw new Error();
-    const file = apply ? await open(output, "wx", 0o600) : undefined;
+    const range = week(v["week-start"] ?? "");
+    const tmp = `${output}.tmp.${process.pid}`;
+    let file = apply ? await open(tmp, "wx", 0o600) : undefined;
     let count = 0;
     let cursor: string | undefined;
     try {
@@ -74,17 +76,24 @@ async function run() {
         const rows: { id: string; code: string }[] = await db.promoCode.findMany({
           take: 1000,
           ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-          where: { campaign, status: "redeemed", redeemedAt: week(v["week-start"]!) },
+          where: { campaign, status: "redeemed", redeemedAt: range },
           select: { id: true, code: true },
           orderBy: [{ redeemedAt: "asc" }, { id: "asc" }],
         });
         if (file && rows.length) await file.writeFile(rows.map((row) => row.code + "\n").join(""));
         count += rows.length;
-        if (rows.length < 1000) return count;
+        if (rows.length < 1000) break;
         cursor = rows[rows.length - 1].id;
       }
+      if (file) {
+        await file.close();
+        file = undefined;
+        await link(tmp, output);
+      }
+      return count;
     } finally {
       await file?.close();
+      if (apply) await unlink(tmp).catch(() => {});
     }
   }
   if (command === "revoke") {
