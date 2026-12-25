@@ -559,6 +559,13 @@ def make_driver(autoreload=False):
         "OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES " if os.uname().sysname == "Darwin" else ""
     )
 
+    # Embed beat like docker/Dockerfile.worker so celery_app.beat_schedule
+    # (eval-result cost backfill) fires under make dev / make dev-autoreload.
+    # Schedule DB is under the developer's home (private), not shared /tmp —
+    # Celery's PersistentScheduler deserializes that file at startup.
+    schedule = Path.home() / ".traceroot-celerybeat-schedule"
+    celery_beat_flags = f"--beat --schedule {schedule}"
+
     if autoreload:
         rest_command = (
             f"{tz_prefix}"
@@ -567,13 +574,14 @@ def make_driver(autoreload=False):
         celery_command = (
             f"{tz_prefix}{objc_prefix}"
             "uv run watchfiles --filter python "
-            "'celery -A worker.celery_app worker --loglevel=info' "
+            f"'celery -A worker.celery_app worker {celery_beat_flags} --loglevel=info' "
             "backend/worker"
         )
     else:
         rest_command = f"{tz_prefix}uv run python backend/rest/main.py"
         celery_command = (
-            f"{tz_prefix}{objc_prefix}uv run celery -A worker.celery_app worker --loglevel=info"
+            f"{tz_prefix}{objc_prefix}"
+            f"uv run celery -A worker.celery_app worker {celery_beat_flags} --loglevel=info"
         )
 
     return schema.Driver(
