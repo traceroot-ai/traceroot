@@ -728,6 +728,8 @@ def get_span_kind(attrs: dict[str, Any], otel_kind: int | str | None) -> str:
     # Infer from LLM-related attributes
     if (
         attrs.get("gen_ai.system")
+        # Current GenAI semconv renamed gen_ai.system to gen_ai.provider.name.
+        or attrs.get("gen_ai.provider.name")
         or attrs.get("gen_ai.request.model")
         or attrs.get("llm.model_name")
         or attrs.get("traceroot.llm.model")
@@ -754,6 +756,15 @@ def _extract_user_id(attrs: dict[str, Any]) -> str | None:
 def _extract_session_id(attrs: dict[str, Any]) -> str | None:
     """Extract session_id from span attributes, checking multiple keys."""
     return str_or_none(attrs.get("traceroot.trace.session_id") or attrs.get("session.id"))
+
+
+def _extract_conversation_id(attrs: dict[str, Any]) -> str | None:
+    """GenAI semconv conversation (session, thread) id, the session fallback.
+
+    Kept apart from _extract_session_id so that an explicit session id on any
+    span of the trace beats a conversation id, even one on the root span.
+    """
+    return str_or_none(attrs.get("gen_ai.conversation.id"))
 
 
 def _extract_error_type(otel_span: dict, span_is_error: bool) -> str:
@@ -1382,7 +1393,18 @@ def transform_otel_to_clickhouse(
                 span_git_repo = str_or_none(span_attrs.get("traceroot.git.repo"))
 
                 if trace_id not in trace_attrs:
-                    trace_attrs[trace_id] = {"user_id": None, "session_id": None}
+                    trace_attrs[trace_id] = {
+                        "user_id": None,
+                        "session_id": None,
+                        "conversation_id": None,
+                    }
+                # First conversation id seen, root span preferred. Applied after the
+                # loop, and only when no span of the trace set an explicit session id.
+                span_conversation_id = _extract_conversation_id(span_attrs)
+                if span_conversation_id and (
+                    not parent_span_id or not trace_attrs[trace_id]["conversation_id"]
+                ):
+                    trace_attrs[trace_id]["conversation_id"] = span_conversation_id
                 if trace_id not in trace_git_attrs:
                     trace_git_attrs[trace_id] = {"git_ref": None, "git_repo": None}
 
@@ -1535,6 +1557,8 @@ def transform_otel_to_clickhouse(
                 traces[trace_id]["user_id"] = attrs["user_id"]
             if attrs["session_id"] and not traces[trace_id].get("session_id"):
                 traces[trace_id]["session_id"] = attrs["session_id"]
+            if attrs.get("conversation_id") and not traces[trace_id].get("session_id"):
+                traces[trace_id]["session_id"] = attrs["conversation_id"]
 
     # Git repo/ref are stamped on every SDK span, but the root span often arrives
     # last in live streaming. Promote the first child values so repo/ref are visible
