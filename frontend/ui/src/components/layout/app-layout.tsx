@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useRef, ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { Sidebar } from "./sidebar";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { DialogOverlay } from "@/components/ui/dialog";
 import {
   Drawer,
@@ -182,47 +183,66 @@ export function AppLayout({
                 className="flex min-w-0 flex-col overflow-hidden"
               >
                 {/* Top header bar */}
-                <header className="flex h-[var(--app-header-h)] shrink-0 items-center gap-1 border-b bg-background px-3">
-                  <DrawerTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-7 w-7 shrink-0 md:hidden"
-                      aria-label="Open navigation"
-                    >
-                      <Menu className="h-4 w-4" />
-                    </Button>
-                  </DrawerTrigger>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="mr-1 hidden h-7 w-7 shrink-0 md:inline-flex"
-                    aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-                    onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-                  >
-                    <PanelLeft className="h-4 w-4" />
-                  </Button>
+                <TooltipProvider>
+                  <header className="flex h-[var(--app-header-h)] shrink-0 items-center gap-1 border-b bg-background px-3">
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <DrawerTrigger asChild>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7 shrink-0 md:hidden"
+                            aria-label="Open navigation"
+                          >
+                            <Menu className="h-4 w-4" />
+                          </Button>
+                        </DrawerTrigger>
+                      </TooltipTrigger>
+                      <TooltipContent>Open navigation</TooltipContent>
+                    </Tooltip>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="mr-1 hidden h-7 w-7 shrink-0 md:inline-flex"
+                          aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+                          onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+                        >
+                          <PanelLeft className="h-4 w-4" />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>
+                        {sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+                      </TooltipContent>
+                    </Tooltip>
 
-                  {headerContent}
+                    {headerContent}
 
-                  {showAiButton && (
-                    <div className="ml-auto">
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-7 w-7 shrink-0"
-                        onClick={() => {
-                          if (aiPanelOpen) setAiContext(null);
-                          setAiInitialSessionId(undefined);
-                          setAiPanelOpen(!aiPanelOpen);
-                        }}
-                        title="AI Assistant"
-                      >
-                        <DOMAIN_ICONS.assistant className="h-4 w-4" />
-                      </Button>
-                    </div>
-                  )}
-                </header>
+                    {showAiButton && (
+                      <div className="ml-auto">
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-7 w-7 shrink-0"
+                              onClick={() => {
+                                if (aiPanelOpen) setAiContext(null);
+                                setAiInitialSessionId(undefined);
+                                setAiPanelOpen(!aiPanelOpen);
+                              }}
+                              aria-label="AI Assistant"
+                            >
+                              <DOMAIN_ICONS.assistant className="h-4 w-4" />
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent>AI Assistant</TooltipContent>
+                        </Tooltip>
+                      </div>
+                    )}
+                  </header>
+                </TooltipProvider>
 
                 <main className="min-h-0 flex-1 overflow-auto">{children}</main>
               </ResizablePanel>

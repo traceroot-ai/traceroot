@@ -209,23 +209,23 @@ describe("AppLayout chrome-less surfaces", () => {
 describe("AppLayout navbar AI button", () => {
   it("shows the AI button on an observability page with no viewer open", () => {
     renderLayout(false);
-    expect(screen.queryByTitle("AI Assistant")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "AI Assistant" })).not.toBeNull();
   });
 
   it("hides the AI button while a viewer panel owns the AI slot", () => {
     renderLayout(true);
-    expect(screen.queryByTitle("AI Assistant")).toBeNull();
+    expect(screen.queryByRole("button", { name: "AI Assistant" })).toBeNull();
   });
 
   it("restores the AI button when the viewer panel unmounts", () => {
     const { rerender } = renderLayout(true);
-    expect(screen.queryByTitle("AI Assistant")).toBeNull();
+    expect(screen.queryByRole("button", { name: "AI Assistant" })).toBeNull();
     rerender(
       <AppLayout>
         <ObservabilityPageStub />
       </AppLayout>,
     );
-    expect(screen.queryByTitle("AI Assistant")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "AI Assistant" })).not.toBeNull();
   });
 });
 
@@ -286,6 +286,24 @@ describe("AppLayout openAiSession", () => {
         <Rail />
       </AppLayout>,
     );
+    expect(screen.getByTestId("rail").textContent).toBe("closed");
+  });
+
+  it("toggles the AI Assistant rail from the header button", () => {
+    render(
+      <AppLayout>
+        <ObservabilityPageStub>
+          <Rail />
+        </ObservabilityPageStub>
+      </AppLayout>,
+    );
+    const aiButton = screen.getByRole("button", { name: "AI Assistant" });
+    expect(screen.getByTestId("rail").textContent).toBe("closed");
+
+    fireEvent.click(aiButton);
+    expect(screen.getByTestId("rail").textContent).not.toBe("closed");
+
+    fireEvent.click(aiButton);
     expect(screen.getByTestId("rail").textContent).toBe("closed");
   });
 });
