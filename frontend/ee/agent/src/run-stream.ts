@@ -29,6 +29,28 @@ export interface AgentRunStream {
   onAbort(callback: () => void | Promise<void>): void;
 }
 
+/**
+ * A stream that stops `agent`'s turn once its client disconnects. Only for a
+ * turn nobody else reads: the worker's RCA execution, whose retry starts a new
+ * session and must not overlap this one. An abort before the run started had
+ * nothing to stop, so the run's first event stops it.
+ */
+export function stopRunOnDisconnect(
+  stream: AgentRunStream & { readonly aborted: boolean },
+  agent: Pick<Agent, "abort">,
+): AgentRunStream {
+  const stop = () => agent.abort();
+  stream.onAbort(stop);
+  return {
+    writeSSE: (message) => {
+      if (stream.aborted) stop();
+      return stream.writeSSE(message);
+    },
+    write: (input) => stream.write(input),
+    onAbort: (callback) => stream.onAbort(callback),
+  };
+}
+
 export interface RunStreamOptions {
   agent: Agent;
   message: string;

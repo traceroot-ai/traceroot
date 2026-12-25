@@ -12,6 +12,7 @@ import {
   claimRun,
   releaseRun,
   runAgentStream,
+  stopRunOnDisconnect,
   waitForRunToSettle,
   type AgentRunStream,
 } from "../run-stream.js";
@@ -497,5 +498,60 @@ describe("runAgentStream — what the run resolves with", () => {
     const frame = stream.events.find((e) => e.event === "error");
     expect(result.error).toBe((JSON.parse(frame!.data) as { message: string }).message);
     expect(result.usage).toBeUndefined();
+  });
+});
+
+describe("stopRunOnDisconnect", () => {
+  function abortableStream() {
+    const listeners: Array<() => void> = [];
+    const writes: Array<{ event?: string; data: string }> = [];
+    return {
+      aborted: false,
+      writes,
+      writeSSE(message: { event?: string; data: string }) {
+        writes.push(message);
+      },
+      write: vi.fn(),
+      onAbort(callback: () => void) {
+        listeners.push(callback);
+      },
+      disconnect() {
+        this.aborted = true;
+        listeners.forEach((listener) => listener());
+      },
+    };
+  }
+
+  it("stops the turn when the client disconnects", () => {
+    const stream = abortableStream();
+    const agent = { abort: vi.fn() };
+    stopRunOnDisconnect(stream, agent);
+
+    expect(agent.abort).not.toHaveBeenCalled();
+    stream.disconnect();
+    expect(agent.abort).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops a turn whose client left before the run started, at its first event", () => {
+    const stream = abortableStream();
+    stream.aborted = true;
+    const agent = { abort: vi.fn() };
+    const wrapped = stopRunOnDisconnect(stream, agent);
+
+    wrapped.writeSSE({ event: "agent_start", data: "{}" });
+    expect(agent.abort).toHaveBeenCalledTimes(1);
+    expect(stream.writes).toEqual([{ event: "agent_start", data: "{}" }]);
+  });
+
+  it("passes events through untouched while the client is connected", () => {
+    const stream = abortableStream();
+    const agent = { abort: vi.fn() };
+    const wrapped = stopRunOnDisconnect(stream, agent);
+
+    wrapped.writeSSE({ event: "message_update", data: "{}" });
+    wrapped.write(": keepalive\n\n");
+    expect(stream.writes).toHaveLength(1);
+    expect(stream.write).toHaveBeenCalledWith(": keepalive\n\n");
+    expect(agent.abort).not.toHaveBeenCalled();
   });
 });
