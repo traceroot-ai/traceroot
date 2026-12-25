@@ -139,30 +139,15 @@ const manifest: {
   mode: Mode;
   headerHash?: string;
 }[] = [];
-const posts: string[] = [];
+const posts: { payload: string; idempotencyKey: string | null }[] = [];
 const fetchImpl: typeof fetch = async (endpoint, init) => {
   assert.equal(endpoint, "https://api.resend.com/emails");
   assert.equal(init?.method, "POST");
   assert(typeof init.body === "string");
-  const body = JSON.parse(init.body);
-  const campaign = body.tags.find((tag: { name: string }) => tag.name === "template").value;
-  assert.equal(new Headers(init.headers).get("idempotency-key"), campaign + "/" + user.id);
-  assert.equal(body.from, from);
-  assert.equal(body.reply_to, from);
-  assert.equal(body.topic_id, "product");
-  assert.deepEqual(body.to, [to]);
-  assert.equal(body.headers["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click");
-  const optOut = body.headers["List-Unsubscribe"].match(/<(https:\/\/[^>]+)>/)[1];
-  const url = new URL(optOut);
-  assert.equal(url.origin + url.pathname, app + "/api/email/unsubscribe");
-  assert.deepEqual(verifyUnsubscribeToken(url.searchParams.get("t") ?? ""), {
-    valid: true,
-    email: to,
+  posts.push({
+    payload: init.body,
+    idempotencyKey: new Headers(init.headers).get("idempotency-key"),
   });
-  assert(body.text.includes(optOut) && body.html.includes('href="' + optOut + '"'));
-  for (const part of [body.text, body.html])
-    assert.equal(part.split("989 Market St, San Francisco, CA 94103").length, 2);
-  posts.push(init.body);
   return Response.json({ id: "test" });
 };
 
@@ -206,29 +191,57 @@ async function capture(
 ) {
   const result = await send();
   assert.equal(posts.length + outgoing.length, 1, id + " must dispatch exactly once");
-  const payload = posts.pop();
+  const post = posts.pop();
   const smtp = outgoing.pop();
   const stream = smtp?.message;
-  const transport = payload ? "resend" : "smtp";
+  const transport = post ? "resend" : "smtp";
   let subject: string, text: string, html: string;
   const expectImage = !baseline && mode === "stock";
   let cid: string | undefined, png: Buffer | undefined;
-  if (payload) {
-    fs.writeFileSync(path.join(raw, id + ".json"), payload);
-    const body = JSON.parse(payload);
-    assert.deepEqual(result, { status: "sent", id: "test" });
-    const campaign = id.startsWith("welcome-")
-      ? "welcome"
-      : openSignals
-        ? "connect_slack_github"
-        : id.startsWith("first_loop-")
-          ? "first_loop"
-          : id;
-    assert.deepEqual(body.tags, [
-      { name: "category", value: "product" },
-      { name: "template", value: campaign },
-      ...(openSignals ? [{ name: "variant", value: "open_signals" }] : []),
-    ]);
+  if (post) {
+    fs.writeFileSync(path.join(raw, id + ".json"), post.payload);
+    const body = JSON.parse(post.payload);
+    assert.deepEqual(body.to, [to]);
+    if (id === "verify-email") {
+      assert.equal(body.from, `traceroot <${from}>`);
+      assert.equal(body.reply_to, undefined);
+      assert.equal(body.topic_id, undefined);
+      assert.equal(body.headers?.["List-Unsubscribe"], undefined);
+      assert.equal(body.headers?.["List-Unsubscribe-Post"], undefined);
+      assert.deepEqual(body.tags, [
+        { name: "category", value: "transactional" },
+        { name: "template", value: id },
+      ]);
+    } else {
+      assert.equal(body.from, from);
+      assert.equal(body.reply_to, from);
+      assert.deepEqual(result, { status: "sent", id: "test" });
+      const campaign = id.startsWith("welcome-")
+        ? "welcome"
+        : openSignals
+          ? "connect_slack_github"
+          : id.startsWith("first_loop-")
+            ? "first_loop"
+            : id;
+      assert.equal(post.idempotencyKey, campaign + "/" + user.id);
+      assert.equal(body.topic_id, "product");
+      assert.deepEqual(body.tags, [
+        { name: "category", value: "product" },
+        { name: "template", value: campaign },
+        ...(openSignals ? [{ name: "variant", value: "open_signals" }] : []),
+      ]);
+      assert.equal(body.headers["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click");
+      const optOut = body.headers["List-Unsubscribe"].match(/<(https:\/\/[^>]+)>/)[1];
+      const url = new URL(optOut);
+      assert.equal(url.origin + url.pathname, app + "/api/email/unsubscribe");
+      assert.deepEqual(verifyUnsubscribeToken(url.searchParams.get("t") ?? ""), {
+        valid: true,
+        email: to,
+      });
+      assert(body.text.includes(optOut) && body.html.includes('href="' + optOut + '"'));
+      for (const part of [body.text, body.html])
+        assert.equal(part.split("989 Market St, San Francisco, CA 94103").length, 2);
+    }
     ({ subject, text, html } = body);
     assert.equal(body.attachments?.length ?? 0, expectImage ? 1 : 0, id);
     if (expectImage) {
@@ -348,6 +361,16 @@ if (!baseline) {
     "first_loop",
     () => sendFollowUp(user, "first_loop", { fetchImpl, loop: { kind: "new", url } }),
     "Set up your first loop",
+    url,
+  );
+}
+if (!baseline) {
+  const { sendVerificationEmail } = await import("../../ui/src/lib/signup/verification-email.ts");
+  const url = app + "/api/auth/verify-email?token=sample&callbackURL=%2Fonboarding";
+  await capture(
+    "verify-email",
+    () => sendVerificationEmail({ user, url }, { fetchImpl }),
+    "expires in 24 hours",
     url,
   );
 }

@@ -3,7 +3,15 @@
  * detectors hooks: queryKey arrays, fetch() against the committed Route Handlers,
  * throw on !res.ok, enabled on projectId, mutations invalidate the caches.
  */
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  queryOptions,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+  type UseQueryResult,
+} from "@tanstack/react-query";
+import { ApiError } from "@/lib/api/errors";
 import type {
   DatasetRow,
   DatasetDetailResponse,
@@ -20,9 +28,9 @@ interface Meta {
   total: number;
 }
 
-async function getJson<T>(url: string): Promise<T> {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`Request failed: ${res.status}`);
+async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, init);
+  if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
   return res.json() as Promise<T>;
 }
 
@@ -272,14 +280,60 @@ export function useEvaluationRuns(
   });
 }
 
-export function useEvaluationRun(projectId: string, runId: string) {
-  return useQuery({
+/** Why a run's fetch failed, from the status it answered with. */
+export function runLoadError(error: unknown): "not_found" | "no_access" | "failed" {
+  const status = error instanceof ApiError ? error.status : undefined;
+  if (status === 404) return "not_found";
+  if (status === 401 || status === 403) return "no_access";
+  return "failed";
+}
+
+// A cold refetch clears QueryState.error. Keep the refusal for the lifetime of this cache entry.
+const runRefusals = new WeakMap<object, ApiError>();
+
+/**
+ * One run's detail, under one key and fetcher for the run page and the comparison.
+ * A refusal (404, 401 or 403) stands until a load succeeds: a temporary failure after
+ * one rethrows it, so the cached run it hid doesn't come back on screen. A refusal is
+ * never retried. While a retry waits, the cache still holds the last load that
+ * succeeded, and leaving the page then cancels the fetch and keeps that load, so the
+ * refused run would show again on return. Any other failure gets the app's one retry.
+ */
+function evaluationRunQuery(projectId: string, runId: string) {
+  return queryOptions({
     queryKey: ["evaluations", "run", projectId, runId],
-    queryFn: () =>
-      getJson<RunDetailResponse>(`/api/projects/${projectId}/evaluations/runs/${runId}`),
+    queryFn: async ({ client, queryKey, signal }) => {
+      const query = client.getQueryCache().build(client, { queryKey });
+      try {
+        const data = await getJson<RunDetailResponse>(
+          `/api/projects/${projectId}/evaluations/runs/${runId}`,
+          { signal },
+        );
+        if (!signal.aborted) runRefusals.delete(query);
+        return data;
+      } catch (error) {
+        if (signal.aborted) throw error;
+        if (error instanceof ApiError && runLoadError(error) !== "failed") {
+          runRefusals.set(query, error);
+        }
+        throw runRefusals.get(query) ?? error;
+      }
+    },
+    retry: (failureCount, error) => runLoadError(error) === "failed" && failureCount < 1,
     enabled: !!projectId && !!runId,
   });
 }
+
+export function useEvaluationRun(projectId: string, runId: string) {
+  return useQuery(evaluationRunQuery(projectId, runId));
+}
+
+// Without `combine`, `useQueries` returns a new array on every render; with a stable one it
+// keeps returning the same value until a query's data or status changes, so the comparison
+// page doesn't recompute every pair on each unrelated render (e.g. a search keystroke).
+// `refetch` is bound once per query, so passing it on keeps that.
+const pickRunDetails = (results: UseQueryResult<RunDetailResponse>[]) =>
+  results.map(({ data, isLoading, isError, refetch }) => ({ data, isLoading, isError, refetch }));
 
 /**
  * Fetch the full detail (run + per-case results) for several runs at once — the
@@ -288,12 +342,8 @@ export function useEvaluationRun(projectId: string, runId: string) {
  */
 export function useEvaluationRunDetails(projectId: string, runIds: string[]) {
   return useQueries({
-    queries: runIds.map((runId) => ({
-      queryKey: ["evaluations", "run", projectId, runId],
-      queryFn: () =>
-        getJson<RunDetailResponse>(`/api/projects/${projectId}/evaluations/runs/${runId}`),
-      enabled: !!projectId && !!runId,
-    })),
+    queries: runIds.map((runId) => evaluationRunQuery(projectId, runId)),
+    combine: pickRunDetails,
   });
 }
 

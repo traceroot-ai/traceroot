@@ -9,6 +9,8 @@ import {
   getTraceDuration,
   summarizeCostDetails,
   getTraceCostBreakdown,
+  getTraceTokenUsage,
+  spanMetadataPaths,
 } from "./index";
 import { mergeSpans } from "../hooks/use-trace-stream";
 import { flattenTreeWithMetrics } from "./timeline";
@@ -76,6 +78,46 @@ function metadataWith(idsPath: string[], namePath: string[]): string {
     "traceroot.span.path": namePath,
   });
 }
+
+describe("spanMetadataPaths", () => {
+  it("reads the name and id paths the SDK recorded on a span", () => {
+    const span = makeSpan({ span_id: "s", metadata: metadataWith(["root-id"], ["root", "child"]) });
+    expect(spanMetadataPaths(span)).toEqual({ idsPath: ["root-id"], namePath: ["root", "child"] });
+  });
+
+  it("reads nothing from metadata that is JSON but not an object", () => {
+    for (const metadata of ["null", "[]", "3", '"x"']) {
+      expect(spanMetadataPaths(makeSpan({ span_id: "s", metadata }))).toEqual({
+        idsPath: undefined,
+        namePath: undefined,
+      });
+    }
+  });
+
+  it("reads nothing from missing or malformed metadata", () => {
+    expect(spanMetadataPaths(makeSpan({ span_id: "s", metadata: null }))).toEqual({
+      idsPath: undefined,
+      namePath: undefined,
+    });
+    expect(spanMetadataPaths(makeSpan({ span_id: "s", metadata: "not json" }))).toEqual({
+      idsPath: undefined,
+      namePath: undefined,
+    });
+  });
+
+  it("reads nothing from a path key that isn't a list of strings", () => {
+    for (const value of [5, "root", { 0: "root" }, ["root", 7], null]) {
+      const metadata = JSON.stringify({
+        "traceroot.span.ids_path": value,
+        "traceroot.span.path": value,
+      });
+      expect(spanMetadataPaths(makeSpan({ span_id: "s", metadata }))).toEqual({
+        idsPath: undefined,
+        namePath: undefined,
+      });
+    }
+  });
+});
 
 describe("enrichSpansWithPending", () => {
   it("returns empty array unchanged", () => {
@@ -436,6 +478,39 @@ describe("getTraceCostBreakdown", () => {
   });
 });
 
+describe("getTraceTokenUsage", () => {
+  /** A span as the live stream sends it before it reports usage: no usage keys at all. */
+  const streamed = (overrides: Partial<Span> & { span_id: string }): Span => {
+    const span: Partial<Span> = makeSpan(overrides);
+    delete span.input_tokens;
+    delete span.output_tokens;
+    delete span.total_tokens;
+    return span as Span;
+  };
+
+  it("is unknown while none of a streaming trace's spans has reported usage", () => {
+    const trace = {
+      spans: [streamed({ span_id: "root" }), streamed({ span_id: "llm", parent_span_id: "root" })],
+    } as unknown as TraceDetail;
+    expect(getTraceTokenUsage(trace)).toBeNull();
+  });
+
+  it("sums the spans that reported usage, leaving input unknown when none of them reported it", () => {
+    const trace = {
+      spans: [
+        streamed({ span_id: "root" }),
+        { ...streamed({ span_id: "plan", parent_span_id: "root" }), total_tokens: 30 },
+        makeSpan({ span_id: "answer", parent_span_id: "root", output_tokens: 5, total_tokens: 20 }),
+      ],
+    } as unknown as TraceDetail;
+    expect(getTraceTokenUsage(trace)).toMatchObject({
+      totalTokens: 50,
+      inputTokens: null,
+      outputTokens: 5,
+    });
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Two-phase loading: skeleton spans (no input/output/metadata) and full
 // live-SSE spans (with I/O + metadata) must both flow through the merge +
@@ -566,6 +641,40 @@ describe("mergeSpans (live-SSE compat)", () => {
     expect(enriched.find((s) => s.span_id === "mid")?.pending).toBe(true);
     expect(enriched.find((s) => s.span_id === "root")).toBeDefined();
     expect(enriched.find((s) => s.span_id === "child")).toBeDefined();
+  });
+
+  it("keeps every span of a live update that carries JSON null metadata", () => {
+    // The live stream merges each update with mergeSpans, then enrichSpansWithPending;
+    // a throw there drops the whole update.
+    const skeletons = [makeSkeletonSpan({ span_id: "root" })];
+    const live = [
+      makeSpan({ span_id: "child", parent_span_id: "root", metadata: "null" }),
+      makeSpan({
+        span_id: "sibling",
+        parent_span_id: "root",
+        metadata: metadataWith(["root"], ["root", "sibling"]),
+      }),
+    ];
+    const enriched = enrichSpansWithPending(mergeSpans(skeletons, live));
+    expect(enriched.map((s) => s.span_id).sort()).toEqual(["child", "root", "sibling"]);
+  });
+
+  it("keeps every span of a live update whose recorded path isn't a list", () => {
+    const skeletons = [makeSkeletonSpan({ span_id: "root" })];
+    const live = [
+      makeSpan({
+        span_id: "child",
+        parent_span_id: "root",
+        metadata: JSON.stringify({ "traceroot.span.ids_path": ["root"], "traceroot.span.path": 5 }),
+      }),
+      makeSpan({
+        span_id: "sibling",
+        parent_span_id: "root",
+        metadata: metadataWith(["root"], ["root", "sibling"]),
+      }),
+    ];
+    const enriched = enrichSpansWithPending(mergeSpans(skeletons, live));
+    expect(enriched.map((s) => s.span_id).sort()).toEqual(["child", "root", "sibling"]);
   });
 });
 

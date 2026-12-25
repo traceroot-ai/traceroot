@@ -21,6 +21,8 @@ const LIST_TRACES_NOTE =
   " Each row is a summary without the trace's input, output or metadata; read those for one trace with get_trace.";
 const GET_SESSION_NOTE =
   " Each trace is a summary without its input, output or metadata; read those for one trace with get_trace.";
+const LIST_EVALUATION_RUNS_NOTE =
+  " Runs that started before the plan's retention window are still listed, but get_evaluation_run refuses to read them.";
 
 /**
  * run_sql rows on this surface: a small default and a hard cap, so one query
@@ -112,6 +114,7 @@ const TOOL_OPTIONS: Readonly<Partial<Record<ExposedTool, ToolShaping>>> = {
         description: "Id of the evaluation whose runs to list, as returned by list_evaluations.",
       },
     },
+    describe: (description) => description + LIST_EVALUATION_RUNS_NOTE,
   },
   list_signals: {
     paramOverrides: {
