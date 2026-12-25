@@ -1,5 +1,5 @@
-import { expect, it } from "vitest";
-import { normalizeCode, checkoutExpiry, validateOffer } from "../offers.ts";
+import { expect, it, vi } from "vitest";
+import { getOffer, normalizeCode, checkoutExpiry, validateOffer } from "../offers.ts";
 import type Stripe from "stripe";
 
 it("keeps punctuation significant and accepts only ASCII identifiers", () => {
@@ -54,4 +54,29 @@ it("uses quantity one and rejects an ambiguous discount", () => {
   ])
     expect(() => check(change)).toThrow();
   expect(() => check({}, { ...price, product: "meter" })).toThrow();
+});
+
+it("reads the configured product and every meter and fails closed on missing prices", async () => {
+  const { PLANS } = await import("../plans.ts");
+  const { METERED_PRICE_ENV_VARS } = await import("../subscriptionItems.ts");
+  const provider = await import("../stripe.ts");
+  const retrieve = vi.fn(async (id: string) => (id === "plan" ? price : meter));
+  vi.spyOn(provider, "getStripeOrThrow").mockReturnValue({
+    coupons: { retrieve: async () => coupon },
+    prices: { retrieve },
+  } as unknown as Stripe);
+  const previous = PLANS.starter.billingPriceId;
+  try {
+    PLANS.starter.billingPriceId = "plan";
+    for (const name of METERED_PRICE_ENV_VARS) vi.stubEnv(name, name);
+    expect((await getOffer("starter", "discount")).terms.due).toBe(0);
+    expect(retrieve).toHaveBeenCalledTimes(4);
+    vi.stubEnv(METERED_PRICE_ENV_VARS[0], undefined);
+    await expect(getOffer("starter", "discount")).rejects.toThrow();
+    await expect(getOffer("other", "discount")).rejects.toThrow();
+  } finally {
+    PLANS.starter.billingPriceId = previous;
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  }
 });
