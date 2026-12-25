@@ -56,9 +56,17 @@ function reviewId(row: PromoCode, actor: Actor, quote: Quote) {
 export function matchesQuote(
   session: Stripe.Checkout.Session,
   coupon: string,
-  { terms, priceId }: Quote,
+  { terms, priceId, meters }: Quote,
 ) {
   const discounts = session.total_details?.breakdown?.discounts;
+  const items = session.line_items;
+  if (
+    !items ||
+    items.has_more ||
+    items.data.length !== meters.length + 1 ||
+    !meters.every((id) => items.data.some((item) => item.price?.id === id))
+  )
+    return false;
   const line = session.line_items?.data.find((item) => item.price?.id === priceId);
   return (
     session.status === "open" &&
@@ -72,6 +80,16 @@ export function matchesQuote(
     line?.quantity === 1 &&
     line.amount_subtotal === terms.regular &&
     line.amount_total === terms.due
+  );
+}
+
+// After the maximum Session lifetime plus clock skew, even a late replay
+// using this attempt's original expires_at cannot open a fresh Checkout.
+function pastSessionWindow(row: PromoCode) {
+  return (
+    row.pendingPhase === "creating" &&
+    !!row.pendingStartedAt &&
+    Date.now() - row.pendingStartedAt.getTime() > 65 * 60 * 1000
   );
 }
 
@@ -95,6 +113,21 @@ export async function refresh(row: PromoCode, close = false) {
       });
       break;
     }
+  }
+  if (!id && row.pendingCustomerId && pastSessionWindow(row)) {
+    // Every page of Sessions was checked above. Also require a clean invoice
+    // and subscription history, and compare the attempt again under lock.
+    await firstPayment(getStripeOrThrow(), row.pendingCustomerId);
+    await locked(row, row.pendingWorkspaceId, async (tx, current) => {
+      if (
+        current.pendingAttemptId === row.pendingAttemptId &&
+        pastSessionWindow(current) &&
+        !current.pendingSessionId &&
+        !current.pendingSubscriptionId
+      )
+        await release(tx, current);
+    });
+    return;
   }
   if (id) await reconcileSession(id, close || row.revokeRequested);
   else if (close || row.revokeRequested || row.pendingPhase === "reserved") {
@@ -201,7 +234,7 @@ async function createSession(actor: Actor, row: PromoCode, quote: Quote) {
   const expires_at = checkoutExpiry(Math.floor(+started / 1000), Math.ceil(+row.expiresAt / 1000));
   if (expires_at <= Date.now() / 1000) throw busy();
   const metadata = { workspaceId, promoCodeId: row.id, attemptId };
-  const base = process.env.BETTER_AUTH_URL;
+  const base = process.env.BETTER_AUTH_URL ?? "http://localhost:3000";
   const session = await stripe.checkout.sessions.create(
     {
       customer,
@@ -323,6 +356,7 @@ export async function redeem(actor: Actor, request: Action) {
       Date.now() - pending.pendingStartedAt!.getTime() > 120000;
     if (
       !abandoned &&
+      !pastSessionWindow(pending) &&
       (!pending.pendingSessionId ||
         (await stripe.checkout.sessions.retrieve(pending.pendingSessionId)).status !== "expired")
     )
