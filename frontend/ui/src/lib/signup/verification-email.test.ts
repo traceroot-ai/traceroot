@@ -25,10 +25,13 @@ describe("isVerificationMailConfigured", () => {
 });
 
 describe("renderVerificationEmail", () => {
-  it("escapes the query separator once in HTML and keeps the plain-text URL intact", () => {
-    const { text, html } = renderVerificationEmail(url);
-    expect(text).toContain(url);
-    expect(html).toContain(`href="${url.replace("&", "&amp;")}"`);
+  it("escapes each query separator once in HTML and keeps the plain-text URL intact", () => {
+    const link = `${url}&lang=en`;
+    const { text, html } = renderVerificationEmail(link);
+    expect(text).toContain(link);
+    expect(html).toContain(
+      'href="https://app.traceroot.ai/api/auth/verify-email?token=abc&amp;callbackURL=%2Fonboarding&amp;lang=en"',
+    );
   });
 
   it("encodes quotes and angle brackets in the button URL", () => {
