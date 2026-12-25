@@ -1,9 +1,8 @@
 import { Type, type Static } from "@earendil-works/pi-ai";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
+import { dispatch, INTERNAL_BINDINGS } from "@traceroot-ai/tools";
 import type { Executor } from "../executors/interface.js";
-import { agentInternalSecret } from "../internal-secret.js";
-
-const FASTAPI_URL = process.env.BACKEND_INTERNAL_URL || "http://localhost:8000";
+import { backendClient, requireEntry } from "./registry-tools.js";
 
 const downloadTracesSchema = Type.Object({
   label: Type.String({
@@ -15,6 +14,13 @@ const downloadTracesSchema = Type.Object({
 });
 
 type DownloadTracesParams = Static<typeof downloadTracesSchema>;
+type TraceSpan = {
+  span_id: string;
+  parent_span_id?: string | null;
+  name?: string | null;
+  [key: string]: unknown;
+};
+type TraceResponse = { name?: string | null; spans?: TraceSpan[]; [key: string]: unknown };
 
 function sanitizeName(name: string): string {
   return (
@@ -45,21 +51,12 @@ export async function downloadOneTrace(
   if (traceId === "." || traceId === "..") {
     throw new Error("Invalid trace ID");
   }
-  const url = `${FASTAPI_URL}/api/v1/projects/${encodeURIComponent(projectId)}/traces/${encodeURIComponent(traceId)}?fields=full`;
-  const res = await fetch(url, {
-    headers: {
-      "Content-Type": "application/json",
-      "x-user-id": userId,
-      "X-Internal-Secret": agentInternalSecret(),
-    },
-    signal,
-  });
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`HTTP ${res.status} ${text}`);
-  }
-
-  const trace = await res.json();
+  const trace = (await dispatch(
+    requireEntry("get_trace"),
+    { trace_id: traceId, project_id: projectId, fields: "full" },
+    backendClient(userId),
+    { pathOverride: INTERNAL_BINDINGS.get_trace, signal },
+  )) as TraceResponse;
   const spans = trace.spans || [];
   const traceName = sanitizeName(trace.name || "unnamed");
   const traceDir = `${targetDir}/${traceId}_${traceName}`;
@@ -70,7 +67,7 @@ export async function downloadOneTrace(
   await executor.writeFile(`${traceDir}/trace.jsonl`, JSON.stringify(traceMetadata) + "\n");
 
   // tree.json — span hierarchy
-  const spanLookup = new Map(spans.map((s: any) => [s.span_id, s]));
+  const spanLookup = new Map(spans.map((span) => [span.span_id, span]));
   const childrenMap = new Map<string | null, string[]>();
   for (const span of spans) {
     const parentId = span.parent_span_id || null;
@@ -82,7 +79,7 @@ export async function downloadOneTrace(
     const children = childrenMap.get(spanId) || [];
     const subtree: Record<string, any> = {};
     for (const childId of children) {
-      const child = spanLookup.get(childId) as any;
+      const child = spanLookup.get(childId)!;
       const key = `${childId}_${sanitizeName(child.name || "unnamed")}`;
       subtree[key] = buildSubtree(childId);
     }
@@ -99,7 +96,7 @@ export async function downloadOneTrace(
   await executor.writeFile(`${traceDir}/tree.json`, JSON.stringify(tree, null, 2));
 
   // spans.jsonl — one span per line
-  const spanLines = spans.map((s: any) => JSON.stringify(s));
+  const spanLines = spans.map((span) => JSON.stringify(span));
   await executor.writeFile(`${traceDir}/spans.jsonl`, spanLines.join("\n") + "\n");
 
   return { dir: traceDir, spanCount: spans.length, traceName };
