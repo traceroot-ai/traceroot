@@ -11,6 +11,8 @@
  */
 
 import { redactValue } from "@traceroot/core/capture-policy";
+import { parseJsonString } from "./messages.js";
+import { forEachSpanRow } from "./span-line.js";
 import type { JsonValue } from "./typesafe-client.js";
 
 /** A 60k-char state measured ~14k input tokens against the live API. */
@@ -71,17 +73,6 @@ interface Reduction {
 export interface JevState {
   state: { trace: JsonValue };
   stats: Record<string, number>;
-}
-
-/** Parse a string that holds a JSON object, array or string; otherwise keep the text. */
-export function parseJsonString(text: string): JsonValue {
-  const head = text.trimStart()[0];
-  if (head !== "{" && head !== "[" && head !== '"') return text;
-  try {
-    return JSON.parse(text) as JsonValue;
-  } catch {
-    return text;
-  }
 }
 
 function projectSpan(row: Record<string, unknown>, redact: boolean): SpanState {
@@ -158,25 +149,11 @@ export function buildJevState(
   const redact = opts?.redact ?? false;
 
   let traceId: string | null = null;
-  let skippedLines = 0;
   const spans: SpanState[] = [];
-  for (const line of spansJsonl.split("\n")) {
-    if (!line.trim()) continue;
-    let row: unknown;
-    try {
-      row = JSON.parse(line);
-    } catch {
-      skippedLines++;
-      continue;
-    }
-    if (row === null || typeof row !== "object" || Array.isArray(row)) {
-      skippedLines++;
-      continue;
-    }
-    const record = row as Record<string, unknown>;
-    if (traceId === null && typeof record.trace_id === "string") traceId = record.trace_id;
-    spans.push(projectSpan(record, redact));
-  }
+  const skippedLines = forEachSpanRow(spansJsonl, (row) => {
+    if (traceId === null && typeof row.trace_id === "string") traceId = row.trace_id;
+    spans.push(projectSpan(row, redact));
+  });
 
   const spanCount = spans.length;
   const size = (s: JsonValue[]) => JSON.stringify(wrap(traceId, spanCount, s)).length;
