@@ -12,6 +12,116 @@ import {
 import { signalsAvailable } from "./config.js";
 import { deliverSignalWebhook } from "./webhook.js";
 
+/** Max consecutive all-channel delivery failures before dropping the pending digest. */
+export const SIGNAL_DIGEST_MAX_RETRIES = 5;
+/** Initial retry delay (doubles on each failed attempt, capped at 40m). */
+export const SIGNAL_DIGEST_BACKOFF_BASE_MS = 5 * 60_000;
+export const SIGNAL_DIGEST_BACKOFF_MAX_MS = 40 * 60_000;
+const RETRY_KEY_TTL_MS = 7 * 24 * 3_600_000;
+
+interface RetryState {
+  attempts: number;
+  nextRetryAt: number;
+}
+
+interface FallbackRetryEntry extends RetryState {
+  expiresAt: number;
+}
+
+interface RedisLike {
+  get(key: string): Promise<string | null>;
+  set(key: string, value: string, mode: "PX", ttlMs: number): Promise<unknown>;
+  del(key: string): Promise<unknown>;
+}
+
+const fallbackRetryState = new Map<string, FallbackRetryEntry>();
+
+export function nextRetryDelayMs(attempts: number): number {
+  return Math.min(
+    SIGNAL_DIGEST_BACKOFF_BASE_MS * 2 ** (attempts - 1),
+    SIGNAL_DIGEST_BACKOFF_MAX_MS,
+  );
+}
+
+function retryKey(projectId: string): string {
+  return `signal-digest:retry:${projectId}`;
+}
+
+async function resolveRetryRedis(): Promise<RedisLike | null> {
+  if (!(process.env.REDIS_URL || process.env.REDIS_HOST)) return null;
+  const queue = getDigestQueue() as { client?: Promise<RedisLike> };
+  if (!queue.client) return null;
+  try {
+    return await queue.client;
+  } catch {
+    return null;
+  }
+}
+
+function readFallbackRetryState(projectId: string, now: number): RetryState | null {
+  const entry = fallbackRetryState.get(projectId);
+  if (!entry) return null;
+  if (now >= entry.expiresAt) {
+    fallbackRetryState.delete(projectId);
+    return null;
+  }
+  return { attempts: entry.attempts, nextRetryAt: entry.nextRetryAt };
+}
+
+async function readRetryState(projectId: string, now: number): Promise<RetryState | null> {
+  const redis = await resolveRetryRedis();
+  if (!redis) return readFallbackRetryState(projectId, now);
+  try {
+    const raw = await redis.get(retryKey(projectId));
+    if (!raw) {
+      // Redis key is absent or expired: do not resurrect stale in-memory state.
+      fallbackRetryState.delete(projectId);
+      return null;
+    }
+    const parsed = JSON.parse(raw) as Partial<RetryState>;
+    if (typeof parsed.attempts === "number" && typeof parsed.nextRetryAt === "number") {
+      return { attempts: parsed.attempts, nextRetryAt: parsed.nextRetryAt };
+    }
+    return null;
+  } catch {
+    // Fail closed on Redis read error: preserve in-process state or treat as near-cap so
+    // an outage cannot reset attempts to zero and bypass the retry cap.
+    return (
+      readFallbackRetryState(projectId, now) ?? {
+        attempts: SIGNAL_DIGEST_MAX_RETRIES - 1,
+        nextRetryAt: now + SIGNAL_DIGEST_BACKOFF_MAX_MS,
+      }
+    );
+  }
+}
+
+async function writeRetryState(projectId: string, state: RetryState, now: number): Promise<void> {
+  fallbackRetryState.set(projectId, { ...state, expiresAt: now + RETRY_KEY_TTL_MS });
+  const redis = await resolveRetryRedis();
+  if (!redis) return;
+  try {
+    await redis.set(retryKey(projectId), JSON.stringify(state), "PX", RETRY_KEY_TTL_MS);
+  } catch {
+    // In-process fallbackRetryState already holds the updated state.
+  }
+}
+
+async function clearRetryState(projectId: string): Promise<void> {
+  fallbackRetryState.delete(projectId);
+  const redis = await resolveRetryRedis();
+  if (!redis) return;
+  try {
+    await redis.del(retryKey(projectId));
+  } catch {
+    // Best-effort cleanup.
+  }
+}
+
+/** Reset in-memory retry state (for tests where Queue.client is not mocked). */
+export function resetSignalDigestRetryStateForTests(): void {
+  fallbackRetryState.clear();
+}
+
 /** The project's notification window in ms (its alert window setting). */
 async function projectWindowMs(
   db: Pick<PrismaClient, "detectorAlertConfig">,
@@ -248,8 +358,14 @@ export async function sweepSignalDigests(
     ORDER BY oldest
     LIMIT 500`;
   const due = rows.filter((r) => now - r.oldest.getTime() >= alertWindowMs(r.alertWindow));
-  for (const r of due) await enqueueSignalDigest(r.projectId, 0);
-  return due.length;
+  let enqueued = 0;
+  for (const r of due) {
+    const retry = await readRetryState(r.projectId, now);
+    if (retry && now < retry.nextRetryAt) continue;
+    await enqueueSignalDigest(r.projectId, 0);
+    enqueued++;
+  }
+  return enqueued;
 }
 
 /**
@@ -301,12 +417,26 @@ export async function flushSignalDigest(
           );
         }
       });
-      // Every send failed: leave the changes unreported so the sweeper sends
-      // them again. A channel that is not set up (no SMTP, no Slack plan)
-      // counts as no channel, like a project without recipients.
+      // Every send failed: back off with a retry cap. Once retries are
+      // exhausted, escalate to console.error and record the digest so the
+      // sweeper does not retry a broken channel forever.
       const delivered = results.some((r) => r.status === "fulfilled" && r.value);
       if (!delivered && results.some((r) => r.status === "rejected")) {
-        console.log(`[Digest] signals project=${projectId} not sent; retrying later`);
+        const prev = await readRetryState(projectId, now);
+        const attempts = (prev?.attempts ?? 0) + 1;
+        if (attempts >= SIGNAL_DIGEST_MAX_RETRIES) {
+          console.error(
+            `[Digest] signals project=${projectId} failed after ${attempts} attempts; stopping retries`,
+          );
+          await clearRetryState(projectId);
+          await recordDigest(db, plan, new Date(now));
+          return plan;
+        }
+        const delayMs = nextRetryDelayMs(attempts);
+        await writeRetryState(projectId, { attempts, nextRetryAt: now + delayMs }, now);
+        console.warn(
+          `[Digest] signals project=${projectId} not sent (attempt ${attempts}/${SIGNAL_DIGEST_MAX_RETRIES}); retrying in ${Math.round(delayMs / 60_000)}m`,
+        );
         return plan;
       }
       // The webhook is sent after the digest is recorded, below: a retry of a
@@ -321,6 +451,7 @@ export async function flushSignalDigest(
     }
   }
   await recordDigest(db, plan, new Date(now));
+  await clearRetryState(projectId);
   // Its outcome never changes what was recorded; a failure is only logged (no retry).
   if (webhook) {
     try {
