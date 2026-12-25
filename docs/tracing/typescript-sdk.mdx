@@ -145,12 +145,27 @@ async function main() {
   try {
     // ... your application logic ...
   } finally {
-    // Ensure all batched spans are exported before exiting, even on failure
-    await TraceRoot.shutdown();
+    // Ensure all batched spans are exported before exiting, even on failure.
+    // shutdown() rejects when the export fails, so catch it here if a
+    // tracing outage must not fail your own work (see below).
+    await TraceRoot.shutdown().catch((err) => console.error('TraceRoot export failed', err));
   }
 }
 main();
 ```
+
+**Warning:** `flush()` and `shutdown()` reject when the trace export fails — for example a wrong `TRACEROOT_API_KEY` (401), an unreachable host, or a batch over the ingest size limit (413). Background exports only log the error, but an awaited flush propagates it. In a serverless handler that flushes before returning, an uncaught rejection fails the request even though your own work succeeded:
+
+```typescript
+async function handler(event) {
+  const result = await doWork(event);
+  // Log and continue: a tracing failure should not fail the response.
+  await TraceRoot.flush().catch((err) => console.error('TraceRoot export failed', err));
+  return result;
+}
+```
+
+Only leave the rejection uncaught when you deliberately want export failure to surface to the caller.
 
 Alternatively, for tests or short scripts, you can disable batching:
 
