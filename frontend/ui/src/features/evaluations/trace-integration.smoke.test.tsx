@@ -389,16 +389,16 @@ describe("SpanDatasetChip", () => {
       .closest("[data-radix-popper-content-wrapper], [role='dialog']") as HTMLElement;
     expect(card.textContent).toContain("v12");
     expect(card.textContent).toContain("8 cases");
-    // The snippet addresses the dataset by its real SDK id and uses the real
-    // project name — NEVER a slug of the display name, which would target a
+    // The snippet calls a function the SDK has and addresses the dataset by its real
+    // SDK id — NEVER a slug of the display name, which would target a
     // wrong/non-existent dataset (regression guard for the W3 bug).
-    expect(card.textContent).toContain('traceroot.init_dataset("support-bot"');
-    expect(card.textContent).toContain('"dataset": "ds_billing_9f2c"');
+    expect(card.textContent).toContain("from traceroot import pull_dataset");
+    expect(card.textContent).toContain('pull_dataset("ds_billing_9f2c")');
     expect(card.textContent).not.toContain("billing-routing");
 
     fireEvent.click(screen.getAllByRole("button", { name: "TypeScript" })[0]);
-    await waitFor(() => expect(card.textContent).toContain("traceroot.initDataset"));
-    expect(card.textContent).toContain('dataset: "ds_billing_9f2c"');
+    await waitFor(() => expect(card.textContent).toContain('pullDataset("ds_billing_9f2c")'));
+    expect(card.textContent).toContain('import { pullDataset } from "@traceroot-ai/traceroot"');
   });
 
   it("addresses a UI-authored dataset (no SDK id) by its cuid, not a name slug", async () => {
@@ -413,7 +413,7 @@ describe("SpanDatasetChip", () => {
     const card = screen
       .getAllByRole("button", { name: "Python" })[0]
       .closest("[data-radix-popper-content-wrapper], [role='dialog']") as HTMLElement;
-    expect(card.textContent).toContain('"dataset": "ds1"');
+    expect(card.textContent).toContain('pull_dataset("ds1")');
     expect(card.textContent).not.toContain("billing-routing");
   });
 
