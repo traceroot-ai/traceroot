@@ -8,6 +8,7 @@ Usage:
 
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import sys
@@ -180,9 +181,14 @@ def sync(check: bool = False) -> int:
     return 0
 
 
-def main() -> int:
-    check = "--check" in sys.argv
-    return sync(check=check)
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Regenerate the CLI command reference in docs/cli/get-started.mdx.",
+        allow_abbrev=False,
+    )
+    parser.add_argument("--check", action="store_true", help="Fail if the reference is stale")
+    args = parser.parse_args(argv)
+    return sync(check=args.check)
 
 
 if __name__ == "__main__":
