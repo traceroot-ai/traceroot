@@ -1,4 +1,5 @@
 import { spawn, execFile } from "child_process";
+import { StringDecoder } from "string_decoder";
 import { promisify } from "util";
 import type { Executor, ExecResult, ExecOptions } from "./interface.js";
 import { ASKPASS_PATH, ASKPASS_SCRIPT, buildCloneCommand } from "./git-clone-command.js";
@@ -107,6 +108,10 @@ export class DockerExecutor implements Executor {
 
       let stdout = "";
       let stderr = "";
+      // A chunk can end in the middle of a multi-byte character, so each stream keeps
+      // its own decoder to carry the partial bytes over to the next chunk.
+      const stdoutDecoder = new StringDecoder("utf8");
+      const stderrDecoder = new StringDecoder("utf8");
       let timedOut = false;
       const MAX_BYTES = 10 * 1024 * 1024; // 10MB, matches Mom
 
@@ -128,17 +133,20 @@ export class DockerExecutor implements Executor {
       }
 
       child.stdout?.on("data", (data: Buffer) => {
-        stdout += data.toString();
+        stdout += stdoutDecoder.write(data);
         if (stdout.length > MAX_BYTES) stdout = stdout.slice(0, MAX_BYTES);
       });
 
       child.stderr?.on("data", (data: Buffer) => {
-        stderr += data.toString();
+        stderr += stderrDecoder.write(data);
         if (stderr.length > MAX_BYTES) stderr = stderr.slice(0, MAX_BYTES);
       });
 
       child.on("close", (code) => {
         clearTimeout(timeoutHandle);
+        // The flush can add a character, so apply the limit once more.
+        stdout = (stdout + stdoutDecoder.end()).slice(0, MAX_BYTES);
+        stderr = (stderr + stderrDecoder.end()).slice(0, MAX_BYTES);
         if (timedOut) {
           resolve({ stdout, stderr: `Command timed out after ${timeoutMs / 1000}s`, code: 1 });
           return;
