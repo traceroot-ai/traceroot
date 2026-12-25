@@ -188,6 +188,33 @@ describe("A4: publish an immutable version from changes", () => {
     );
   });
 
+  it("keeps the originating run and result when an SDK edits a case saved from a result", async () => {
+    const first = await publishVersion(
+      req({ base_version_id: null, changes: [{ op: "upsert", test_case_id: "tc_1", input: "x" }] }),
+      dsParams("ds1"),
+    );
+    const base = (await readJson(first)).dataset_version_id;
+    // The UI records these links when saving a result. The SDK never sends them.
+    const source = { sourceRunId: "run1", sourceResultId: "res1" };
+    const original = fakePrisma.testCase.rows.find((c) => c.datasetVersionId === base)!;
+    Object.assign(original, source);
+
+    const edited = await publishVersion(
+      req({
+        base_version_id: base,
+        changes: [{ op: "upsert", test_case_id: "tc_1", input: "x", expected: "corrected" }],
+      }),
+      dsParams("ds1"),
+    );
+    expect(edited.status).toBe(201);
+    const next = (await readJson(edited)).dataset_version_id;
+    expect(fakePrisma.testCase.rows.find((c) => c.datasetVersionId === next)).toMatchObject({
+      ...source,
+      expected: '"corrected"',
+    });
+    expect(original.expected).toBeNull();
+  });
+
   it("rejects a stale EXPLICIT base_version_id with 409 and the current version", async () => {
     const first = await publishVersion(
       req({ base_version_id: null, changes: [{ op: "upsert", test_case_id: "tc_1", input: "x" }] }),

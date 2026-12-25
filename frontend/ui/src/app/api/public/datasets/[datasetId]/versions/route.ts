@@ -109,6 +109,8 @@ export async function POST(request: Request, { params }: RouteParams) {
             sourceSpanId: ch.source_span_id ?? prev?.sourceSpanId ?? null,
             sourceSpanName: prev?.sourceSpanName ?? null,
             sourceSpanKind: prev?.sourceSpanKind ?? null,
+            sourceRunId: prev?.sourceRunId ?? null,
+            sourceResultId: prev?.sourceResultId ?? null,
             addedBy: prev?.addedBy ?? null,
             createTime: prev?.createTime, // preserve for existing; new cases default to now
           });
