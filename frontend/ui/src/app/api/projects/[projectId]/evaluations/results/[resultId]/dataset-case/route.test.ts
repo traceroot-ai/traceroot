@@ -28,6 +28,8 @@ vi.mock("@traceroot/core", async (importOriginal) => {
 });
 
 import { fakePrisma } from "@/lib/eval/__tests__/fake-prisma";
+import { stableCaseId } from "@/lib/eval/case-id";
+import { publishDatasetVersion } from "@/lib/eval/versions";
 import { POST } from "./route";
 
 const PROJECT_ID = "proj_1";
@@ -200,9 +202,78 @@ describe("result → dataset: idempotency", () => {
       ),
     );
     expect(second.version_id).toBe(first.version_id);
+    expect(second.test_case_id).toBe(first.test_case_id);
     expect(second.replayed).toBe(true);
     // Only one new case exists — the retry did not duplicate.
     expect(casesIn(currentVersionId("ds2"))).toHaveLength(1);
+  });
+
+  it("replays a save that restored the original case without tripping the circular guard", async () => {
+    fakePrisma.dataset.rows[0].key = "support";
+    const id = stableCaseId("support", '"orig input"');
+    fakePrisma.evaluationResult.rows[0].testCaseId = id;
+    const save = (key: string) =>
+      POST(
+        req({ action: "save_new_case", dataset_id: "ds1", idempotency_key: key }),
+        params("res1"),
+      );
+    const first = await readJson(await save("restore"));
+    expect(first.test_case_id).toBe(id);
+    expect(await readJson(await save("restore"))).toEqual({ ...first, replayed: true });
+    expect((await save("new")).status).toBe(409);
+  });
+
+  it("returns the right variant when several saves share a source result and input", async () => {
+    const duplicate = async (key: string) =>
+      readJson(
+        await POST(
+          req({ action: "duplicate_as_variant", dataset_id: "ds1", idempotency_key: key }),
+          params("res1"),
+        ),
+      );
+    const first = await duplicate("first");
+    const second = await duplicate("second");
+    const latest = await duplicate("third");
+    expect(second.test_case_id).not.toBe(first.test_case_id);
+    // The fake returns whole rows even when Prisma would project only selected fields.
+    const lookup = vi.spyOn(fakePrisma.testCase, "findMany");
+    try {
+      expect(await duplicate("second")).toEqual({ ...second, replayed: true });
+      expect(lookup).toHaveBeenCalledExactlyOnceWith({
+        where: {
+          datasetId: "ds1",
+          projectId: PROJECT_ID,
+          sourceResultId: "res1",
+          version: {
+            datasetId: "ds1",
+            versionNumber: { in: [first.version_number, second.version_number] },
+          },
+        },
+        select: { datasetVersionId: true, testCaseId: true },
+      });
+    } finally {
+      lookup.mockRestore();
+    }
+    expect(currentVersionId("ds1")).toBe(latest.version_id);
+  });
+
+  it("replays an update even after a later version removes the case", async () => {
+    const update = (key: string) =>
+      POST(
+        req({ action: "update_existing_case", expected: "corrected", idempotency_key: key }),
+        params("res1"),
+      );
+    const first = await readJson(await update("edit"));
+    expect(first.test_case_id).toBe("tc-A");
+    const removed = await publishDatasetVersion({
+      projectId: PROJECT_ID,
+      datasetId: "ds1",
+      transform: () => ({ cases: [], focusTestCaseId: "" }),
+    });
+
+    expect(await readJson(await update("edit"))).toEqual({ ...first, replayed: true });
+    expect((await update("another-edit")).status).toBe(409);
+    expect(currentVersionId("ds1")).toBe(removed.versionId);
   });
 });
 

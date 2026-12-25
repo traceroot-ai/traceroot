@@ -125,28 +125,15 @@ export async function saveResultToDataset(opts: {
     return current ?? null;
   };
 
-  // Is the result still backed by a live case in its originating dataset? Also pull the
-  // key/name here so a save back into this same dataset reuses this row (the common case)
-  // instead of issuing a second identical lookup for the id-hash key below.
-  const dataset = await prisma.dataset.findFirst({
-    where: { id: originatingDatasetId, projectId: opts.projectId },
-    select: { currentVersionId: true, key: true, name: true },
-  });
-  const originatingCaseLive =
-    dataset?.currentVersionId != null &&
-    (await prisma.testCase.findFirst({
-      where: { testCaseId: result.testCaseId, datasetVersionId: dataset.currentVersionId },
-      select: { testCaseId: true },
-    })) !== null;
-
   if (opts.action === "update_existing_case") {
-    if (!originatingCaseLive) throw new NoOriginatingCase();
-    return publishDatasetVersion({
+    const published = await publishDatasetVersion({
       datasetId: originatingDatasetId,
       projectId: opts.projectId,
       createdBy: opts.addedBy ?? null,
       idempotencyKey: opts.idempotencyKey ?? null,
       transform: (current) => {
+        // Check the version being edited, after the engine has handled retries.
+        if (!current.some((c) => c.testCaseId === result.testCaseId)) throw new NoOriginatingCase();
         // Update expected/input/metadata only as explicitly supplied; the stable
         // logical testCaseId is preserved, so lineage is unbroken.
         const cases = current.map((c) =>
@@ -162,32 +149,16 @@ export async function saveResultToDataset(opts: {
         return { cases, focusTestCaseId: result.testCaseId };
       },
     });
+    return { ...published, focusTestCaseId: result.testCaseId };
   }
 
   // save_new_case / duplicate_as_variant → append a NEW logical case.
   const targetDatasetId = opts.datasetId ?? originatingDatasetId;
 
-  // Circular guard: a plain save back into the originating dataset, where the case
-  // still exists, is a duplicate — refuse and direct the client to update instead.
-  if (
-    opts.action === "save_new_case" &&
-    targetDatasetId === originatingDatasetId &&
-    originatingCaseLive
-  ) {
-    throw new CircularSaveConflict(result.testCaseId);
-  }
-
-  // The pre-image the case id is hashed from — the target dataset's stable key
-  // (see resolveDatasetKey). Reuse the row already fetched above when the target IS the
-  // originating dataset; only a save into a DIFFERENT dataset needs a fresh lookup.
-  // (publishDatasetVersion re-validates the dataset exists.)
-  const targetDataset =
-    targetDatasetId === originatingDatasetId
-      ? dataset
-      : await prisma.dataset.findFirst({
-          where: { id: targetDatasetId, projectId: opts.projectId },
-          select: { key: true, name: true },
-        });
+  const targetDataset = await prisma.dataset.findFirst({
+    where: { id: targetDatasetId, projectId: opts.projectId },
+    select: { key: true, name: true },
+  });
   // Fail fast rather than fabricating a key from the id: a made-up key would hash a
   // `tc_` id no SDK author could reproduce. (publishDatasetVersion re-validates too.)
   if (!targetDataset) throw new DatasetNotFound();
@@ -231,12 +202,19 @@ export async function saveResultToDataset(opts: {
   // route, which maps it to a 400 (a caller-fixable input) instead of an uncaught 500.
   const canonicalInput = canonicalJson(decodeJsonValue(input));
 
-  return publishDatasetVersion({
+  const published = await publishDatasetVersion({
     datasetId: targetDatasetId,
     projectId: opts.projectId,
     createdBy: opts.addedBy ?? null,
     idempotencyKey: opts.idempotencyKey ?? null,
     transform: (current) => {
+      if (
+        opts.action === "save_new_case" &&
+        targetDatasetId === originatingDatasetId &&
+        current.some((c) => c.testCaseId === result.testCaseId)
+      ) {
+        throw new CircularSaveConflict(result.testCaseId);
+      }
       // CONTENT-addressed id (parity with the SDK's `stableCaseId`): the same input saved
       // here and pushed from the SDK under the same dataset key converge on one `tc_` id,
       // so re-publishing matches (upsert on id) instead of duplicating. `occurrence` is the
@@ -247,4 +225,25 @@ export async function saveResultToDataset(opts: {
       return { cases: [...current, newSeed], focusTestCaseId: testCaseId };
     },
   });
+  if (!published.replayed) return published;
+
+  // A replay skips the transform that assigned the case ID. Several variants
+  // can share a result and input, but only one was added in this version.
+  const rows = await prisma.testCase.findMany({
+    where: {
+      datasetId: targetDatasetId,
+      projectId: opts.projectId,
+      sourceResultId: result.id,
+      version: {
+        datasetId: targetDatasetId,
+        versionNumber: { in: [published.versionNumber - 1, published.versionNumber] },
+      },
+    },
+    select: { datasetVersionId: true, testCaseId: true },
+  });
+  const previous = new Set(
+    rows.filter((r) => r.datasetVersionId !== published.versionId).map((r) => r.testCaseId),
+  );
+  const added = rows.find((r) => !previous.has(r.testCaseId));
+  return { ...published, focusTestCaseId: added?.testCaseId ?? published.focusTestCaseId };
 }
