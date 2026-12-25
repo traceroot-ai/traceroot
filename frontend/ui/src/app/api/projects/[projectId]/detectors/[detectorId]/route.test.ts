@@ -13,8 +13,9 @@ const detectorDeleteMock = vi.fn();
 const auditCreateMock = vi.fn();
 // The handlers delegate to the write service, which runs its own tenancy
 // check and audit inside a transaction on this same client.
-vi.mock("@traceroot/core", () => {
+vi.mock("@traceroot/core", async (importOriginal) => {
   const ROLE_ORDER = ["VIEWER", "MEMBER", "ADMIN"];
+  const { detectorModelProblem } = await importOriginal<typeof import("@traceroot/core")>();
   const client = {
     project: { findUnique: async () => ({ workspaceId: "ws-1", deleteTime: null }) },
     workspaceMember: { findUnique: async () => ({ role: "MEMBER" }) },
@@ -31,6 +32,9 @@ vi.mock("@traceroot/core", () => {
     hasMinRole: (userRole: string, minRole: string) =>
       ROLE_ORDER.indexOf(userRole) >= ROLE_ORDER.indexOf(minRole),
     prisma: client,
+    detectorModelProblem,
+    // A workspace with no BYOK providers configured.
+    listWorkspaceModels: async () => ({ systemModels: [], byokProviders: [] }),
   };
 });
 
@@ -211,6 +215,25 @@ describe("PATCH .../detectors/[detectorId] — trigger conditions", () => {
     );
 
     expect(res.status).toBe(400);
+    expect(detectorUpdateMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("PATCH .../detectors/[detectorId] — model choice", () => {
+  it("refuses a byok provider the workspace does not have, as the create does", async () => {
+    const res = await PATCH(
+      makeRequest({
+        detectionSource: "byok",
+        detectionProvider: "Old Azure",
+        detectionModel: "my-deployment",
+      }),
+      makeParams(),
+    );
+
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toBe(
+      'detection_provider "Old Azure" is not an enabled model provider in this workspace. No BYOK providers are configured.',
+    );
     expect(detectorUpdateMock).not.toHaveBeenCalled();
   });
 });

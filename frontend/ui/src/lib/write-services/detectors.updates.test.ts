@@ -3,7 +3,7 @@ import { DELETE_REASON_MESSAGE, NO_FIELDS_MESSAGE } from "./update-support";
 
 // The transaction client and the root client carry separate auditLog mocks so
 // the tests can tell which one the audit row was written through.
-const { tx, root, order } = vi.hoisted(() => ({
+const { tx, root, order, listWorkspaceModels } = vi.hoisted(() => ({
   tx: {
     project: { findUnique: vi.fn() },
     workspaceMember: { findUnique: vi.fn() },
@@ -12,9 +12,12 @@ const { tx, root, order } = vi.hoisted(() => ({
   },
   root: { auditLog: { create: vi.fn() } },
   order: [] as string[],
+  listWorkspaceModels: vi.fn(),
 }));
-vi.mock("@traceroot/core", () => {
+vi.mock("@traceroot/core", async (importOriginal) => {
   const ROLE_ORDER = ["VIEWER", "MEMBER", "ADMIN"];
+  // The model check itself is real, as in the create tests.
+  const { detectorModelProblem } = await importOriginal<typeof import("@traceroot/core")>();
   return {
     prisma: {
       $transaction: async (fn: (t: unknown) => unknown) => {
@@ -27,6 +30,8 @@ vi.mock("@traceroot/core", () => {
     Role: { VIEWER: "VIEWER", MEMBER: "MEMBER", ADMIN: "ADMIN" },
     hasMinRole: (userRole: string, minRole: string) =>
       ROLE_ORDER.indexOf(userRole) >= ROLE_ORDER.indexOf(minRole),
+    detectorModelProblem,
+    listWorkspaceModels,
   };
 });
 import { deleteDetector, updateDetector } from "./detectors";
@@ -103,6 +108,28 @@ beforeEach(() => {
   root.auditLog.create.mockImplementation(async () => {
     order.push("audit");
     return {};
+  });
+  listWorkspaceModels.mockReset();
+  listWorkspaceModels.mockResolvedValue({
+    systemModels: [
+      {
+        provider: "Anthropic",
+        adapter: "anthropic",
+        source: "system",
+        models: [{ id: "claude-sonnet-5", label: "claude-sonnet-5" }],
+      },
+    ],
+    byokProviders: [
+      {
+        provider: "My OpenAI",
+        adapter: "openai",
+        source: "byok",
+        models: [
+          { id: "gpt-5.4", label: "gpt-5.4", supported: true },
+          { id: "gpt-5.4-mini", label: "gpt-5.4-mini", supported: true },
+        ],
+      },
+    ],
   });
 });
 
@@ -346,11 +373,122 @@ describe("updateDetector", () => {
     expect(await runUpdate({ enableSignals: "yes" })).toMatchObject({ ok: false, status: 400 });
   });
 
-  it("switches the detection source to byok", async () => {
-    mockAccess();
-    expect(await runUpdate({ detectionSource: "byok" })).toMatchObject({
-      ok: true,
-      changed: ["detection_source"],
+  describe("detection model", () => {
+    const byokDetector = {
+      ...storedDetector,
+      detectionSource: "byok",
+      detectionProvider: "My OpenAI",
+      detectionModel: "gpt-5.4",
+    };
+
+    it("switches to a byok model the workspace has, reading the list through the transaction", async () => {
+      mockAccess();
+      const choice = {
+        detectionModel: "gpt-5.4",
+        detectionProvider: "My OpenAI",
+        detectionSource: "byok",
+      };
+      expect(await runUpdate(choice)).toMatchObject({
+        ok: true,
+        changed: ["detection_model", "detection_provider", "detection_source"],
+      });
+      expect(listWorkspaceModels).toHaveBeenCalledWith("w1", { db: tx });
+      expect(tx.detector.update).toHaveBeenCalledWith(expect.objectContaining({ data: choice }));
+    });
+
+    it("rejects a byok provider that is not enabled with 400 and writes nothing", async () => {
+      mockAccess();
+      const r = await runUpdate({
+        detectionSource: "byok",
+        detectionProvider: "Old Azure",
+        detectionModel: "my-deployment",
+      });
+      expect(r).toEqual({
+        ok: false,
+        status: 400,
+        error: expect.stringMatching(
+          /^detection_provider "Old Azure" is not an enabled model provider in this workspace\. /,
+        ),
+      });
+      expect(tx.detector.update).not.toHaveBeenCalled();
+      expect(root.auditLog.create).not.toHaveBeenCalled();
+    });
+
+    it("checks a patch of the model alone against the stored provider", async () => {
+      mockAccess();
+      tx.detector.findFirst.mockResolvedValue(byokDetector);
+      expect(await runUpdate({ detectionModel: "gpt-5.5" })).toEqual({
+        ok: false,
+        status: 400,
+        error:
+          'detection_model "gpt-5.5" is not configured on provider "My OpenAI". Models on "My OpenAI": "gpt-5.4", "gpt-5.4-mini".',
+      });
+      expect(tx.detector.update).not.toHaveBeenCalled();
+      expect(await runUpdate({ detectionModel: "gpt-5.4-mini" })).toMatchObject({
+        ok: true,
+        changed: ["detection_model"],
+      });
+    });
+
+    it("rejects a system model the workspace cannot use with 400", async () => {
+      mockAccess();
+      expect(await runUpdate({ detectionModel: "claude-9" })).toEqual({
+        ok: false,
+        status: 400,
+        error: expect.stringMatching(
+          /^detection_model "claude-9" is not a system model this workspace can use\. /,
+        ),
+      });
+      expect(tx.detector.update).not.toHaveBeenCalled();
+    });
+
+    it("checks a switch to system against the byok model still stored", async () => {
+      mockAccess();
+      tx.detector.findFirst.mockResolvedValue(byokDetector);
+      expect(await runUpdate({ detectionSource: "system" })).toEqual({
+        ok: false,
+        status: 400,
+        error: expect.stringMatching(
+          /^detection_model "gpt-5.4" is not a system model this workspace can use\. /,
+        ),
+      });
+      expect(tx.detector.update).not.toHaveBeenCalled();
+    });
+
+    it("does not read the workspace's models for the default choice", async () => {
+      mockAccess();
+      expect(await runUpdate({ detectionModel: null })).toMatchObject({
+        ok: true,
+        changed: ["detection_model"],
+      });
+      expect(listWorkspaceModels).not.toHaveBeenCalled();
+    });
+
+    it("renames or pauses a detector whose provider was disabled since, without reading the models", async () => {
+      mockAccess();
+      tx.detector.findFirst.mockResolvedValue({ ...byokDetector, detectionProvider: "Old Azure" });
+      expect(await runUpdate({ name: "Renamed", enabled: false })).toMatchObject({
+        ok: true,
+        changed: ["name", "enabled"],
+      });
+      expect(listWorkspaceModels).not.toHaveBeenCalled();
+    });
+
+    it("does not check a model choice the patch resends unchanged", async () => {
+      mockAccess();
+      const stored = { ...byokDetector, detectionProvider: "Old Azure" };
+      tx.detector.findFirst.mockResolvedValue(stored);
+      const r = await runUpdate({
+        name: "Renamed",
+        detectionSource: stored.detectionSource,
+        detectionProvider: stored.detectionProvider,
+        detectionModel: stored.detectionModel,
+      });
+      expect(r).toMatchObject({ ok: true, changed: ["name"] });
+      expect(listWorkspaceModels).not.toHaveBeenCalled();
+      expect(tx.detector.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: { name: "Renamed" } }),
+      );
     });
   });
 
