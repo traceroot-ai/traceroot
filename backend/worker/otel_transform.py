@@ -972,11 +972,15 @@ def transform_otel_to_clickhouse(
 
                 if span_input is not None:
                     span_record["input"] = (
-                        json.dumps(span_input) if not isinstance(span_input, str) else span_input
+                        json.dumps(span_input, ensure_ascii=False)
+                        if not isinstance(span_input, str)
+                        else span_input
                     )
                 if span_output is not None:
                     span_record["output"] = (
-                        json.dumps(span_output) if not isinstance(span_output, str) else span_output
+                        json.dumps(span_output, ensure_ascii=False)
+                        if not isinstance(span_output, str)
+                        else span_output
                     )
 
                 # A failed span with no recorded output. Gates text token estimation
@@ -1350,7 +1354,8 @@ def transform_otel_to_clickhouse(
                             if k != IGNORED_USAGE_METADATA_KEY
                         }
                         span_record["metadata"] = json.dumps(
-                            {**parsed_explicit, **span_path_attrs, **usage_note}
+                            {**parsed_explicit, **span_path_attrs, **usage_note},
+                            ensure_ascii=False,
                         )
                     elif isinstance(explicit_metadata, str):
                         # Not a JSON object (free-text or a scalar): store it as
@@ -1358,7 +1363,7 @@ def transform_otel_to_clickhouse(
                         # and no ignored-usage note (it is still logged above).
                         span_record["metadata"] = explicit_metadata
                     else:
-                        span_record["metadata"] = json.dumps(explicit_metadata)
+                        span_record["metadata"] = json.dumps(explicit_metadata, ensure_ascii=False)
                 else:
                     # Collect non-internal attributes as metadata. The span-path
                     # attributes are not "known" (they have no dedicated column),
@@ -1370,7 +1375,7 @@ def transform_otel_to_clickhouse(
                     }
                     extra_attrs.update(usage_note)
                     if extra_attrs:
-                        span_record["metadata"] = json.dumps(extra_attrs)
+                        span_record["metadata"] = json.dumps(extra_attrs, ensure_ascii=False)
 
                 spans.append(span_record)
 
@@ -1480,7 +1485,7 @@ def transform_otel_to_clickhouse(
                     trace_metadata = span_attrs.get("traceroot.trace.metadata")
                     if trace_metadata is not None:
                         traces[trace_id]["metadata"] = (
-                            json.dumps(trace_metadata)
+                            json.dumps(trace_metadata, ensure_ascii=False)
                             if not isinstance(trace_metadata, str)
                             else trace_metadata
                         )
@@ -1488,13 +1493,13 @@ def transform_otel_to_clickhouse(
                     # Root span input/output becomes trace input/output
                     if span_input is not None:
                         traces[trace_id]["input"] = (
-                            json.dumps(span_input)
+                            json.dumps(span_input, ensure_ascii=False)
                             if not isinstance(span_input, str)
                             else span_input
                         )
                     if span_output is not None:
                         traces[trace_id]["output"] = (
-                            json.dumps(span_output)
+                            json.dumps(span_output, ensure_ascii=False)
                             if not isinstance(span_output, str)
                             else span_output
                         )
