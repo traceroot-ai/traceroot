@@ -138,6 +138,22 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
       expect(await pending()).toBeNull();
     });
 
+    it("expires ordinary checkout opened while the discounted Session was being created", async () => {
+      const preview = await redeem(actor, { action: "preview", code: codes[0] });
+      if (!("review" in preview) || !preview.review) throw new Error();
+      sessions.list
+        .mockReturnValueOnce([])
+        .mockReturnValueOnce([
+          { id: "ordinary", mode: "subscription", metadata: { workspaceId: actor.workspaceId } },
+        ]);
+      await expect(
+        redeem(actor, { action: "continue", review: preview.review }),
+      ).resolves.toHaveProperty("url");
+      const row = await pending();
+      await redeem(actor, { action: "release", attempt: row!.pendingAttemptId! });
+      expect(sessions.expire).toHaveBeenCalledWith("ordinary");
+    });
+
     it("holds a lost write until the Session window closes and Stripe history is clean", async () => {
       const preview = await redeem(actor, { action: "preview", code: codes[0] });
       if (!("review" in preview) || !preview.review) throw new Error();

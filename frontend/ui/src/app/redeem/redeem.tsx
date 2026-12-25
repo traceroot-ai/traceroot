@@ -173,9 +173,11 @@ export function Redeem({ email }: { email: string }) {
                 </p>
               </div>
               <p className="text-xs leading-5 text-muted-foreground">
-                Includes 150,000 events each month. Additional 50,000-event blocks list at $4 before
-                discounts. Chat and RCA each include 100 runs, then $10 per additional 100 runs.
-                Hosted model usage, including detectors, costs 1.05× provider cost.
+                Includes 150,000 events each month. Each extra block of 50,000 events costs $4 at
+                list price. Percentage discounts also apply to event blocks. Chat and RCA each
+                include 100 runs, then $10 per additional 100 runs. Hosted model usage, including
+                detectors, costs 1.05× provider cost. The offer does not discount these separate
+                usage charges.
               </p>
               <p>
                 Payment method required even at $0. Completing checkout uses this offer and retires
