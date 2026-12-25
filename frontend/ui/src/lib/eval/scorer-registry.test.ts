@@ -36,6 +36,35 @@ describe("aggregateScorers", () => {
     ]);
   });
 
+  it("keeps both versions when one manifest emits the same metric twice", () => {
+    const rows = aggregateScorers(
+      [],
+      [
+        {
+          scorers: [
+            {
+              name: "judge_a",
+              version: "v10",
+              emitted_metrics: [
+                { name: "acc", value_type: "numeric", direction: "higher_is_better" },
+              ],
+            },
+            {
+              name: "judge_b",
+              version: "v9",
+              emitted_metrics: [
+                { name: "acc", value_type: "numeric", direction: "higher_is_better" },
+              ],
+            },
+          ],
+        },
+      ],
+    );
+    expect(rows.map((r) => `${r.name}@${r.version}`).sort()).toEqual(["acc@v10", "acc@v9"]);
+    expect(rows.map((r) => r.declaredValueType)).toEqual(["numeric", "numeric"]);
+    expect(rows.map((r) => r.direction)).toEqual(["higher_is_better", "higher_is_better"]);
+  });
+
   it("aggregates one row per (name, version) and preserves all versions", () => {
     const rows = aggregateScorers(
       [
