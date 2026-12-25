@@ -404,16 +404,20 @@ def _price_is_estimated(span: dict) -> bool:
     The row doesn't say which, but ingest prices an estimate from the two token counts it
     stores, so a cost the estimate doesn't come to was reported, a 0 included. Where the
     catalog's price for the model has changed since, an estimate's price no longer matches
-    and is kept as if it had been reported."""
+    and is kept as if it had been reported.
+
+    A span that names a host with a price row of its own (PRICE_HOSTS) has its estimate
+    priced by that row. The span's row doesn't say who served the call, so each host's
+    estimate is tried after the model's own."""
     if span["reported"] or not _has_usage(span) or span["cost"] is None:
         return False
-    from worker.tokens.pricing import estimated_cost
+    from worker.tokens.pricing import PRICE_HOSTS, estimated_cost
 
-    estimate = estimated_cost(
-        span["model"] or "", int(span["input_tokens"] or 0), int(span["output_tokens"] or 0)
-    )
+    model = span["model"] or ""
+    tokens = (int(span["input_tokens"] or 0), int(span["output_tokens"] or 0))
+    estimates = (estimated_cost(model, *tokens, host=host) for host in (None, *PRICE_HOSTS))
     # The column keeps nine decimals and cuts off the rest.
-    return estimate is not None and abs(float(span["cost"]) - estimate) < 2e-9
+    return any(e is not None and abs(float(span["cost"]) - e) < 2e-9 for e in estimates)
 
 
 def _price(span: dict) -> float | None:

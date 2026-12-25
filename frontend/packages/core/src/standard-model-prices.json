@@ -2219,5 +2219,29 @@
       "cacheRead": 0.00000001,
       "cacheWrite": null
     }
+  },
+  {
+    "id": "tr-groq-gpt-oss-120b",
+    "modelName": "groq/openai/gpt-oss-120b",
+    "matchPattern": "(?i)^groq\\/openai\\/gpt-oss-120b$",
+    "provider": "groq",
+    "prices": {
+      "input": 3.3e-7,
+      "output": 7.1e-7,
+      "cacheRead": 1.7e-7,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-groq-gpt-oss-20b",
+    "modelName": "groq/openai/gpt-oss-20b",
+    "matchPattern": "(?i)^groq\\/openai\\/gpt-oss-20b$",
+    "provider": "groq",
+    "prices": {
+      "input": 1.7e-7,
+      "output": 3.6e-7,
+      "cacheRead": 9e-8,
+      "cacheWrite": null
+    }
   }
 ]

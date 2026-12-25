@@ -149,6 +149,53 @@ def _span_aggregates_child_usage(
     )
 
 
+# What says Groq served a call: a provider attribute naming it, Groq's API host (all an
+# OpenAI client pointed at Groq records), or a Groq client instrumentation's scope
+# (OpenInference's Groq releases before 0.1.20 record no provider at all).
+_GROQ_PROVIDER_ATTRIBUTES = (
+    "gen_ai.provider.name",  # OTel GenAI semconv, e.g. Traceloop and AI SDK 7: "groq"
+    "gen_ai.system",  # its older name; AI SDK 6 sets the model's provider, "groq.chat"
+    "llm.provider",  # OpenInference: "groq"
+    "ai.model.provider",  # Vercel AI SDK: "groq.chat"
+)
+_GROQ_API_HOST = "api.groq.com"
+_GROQ_SCOPES = frozenset(
+    {"openinference.instrumentation.groq", "opentelemetry.instrumentation.groq"}
+)
+
+
+def _names_groq(value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+    value = value.strip().lower()
+    return value == "groq" or value.startswith("groq.")
+
+
+def _price_host(
+    attrs: dict[str, Any], scope_name: str | None, model_name: str | None
+) -> str | None:
+    """The host whose own price row prices this span, or None.
+
+    "groq" when the span says Groq served the call and the price file has Groq's row
+    for the model (named groq/<model ID>). Otherwise None, and the model ID is priced
+    by the rows it matches whoever served it, as before.
+    """
+    if not model_name:
+        return None
+    # The address may carry a port, as in api.groq.com:443.
+    address = str(attrs.get("server.address") or "").strip().lower().partition(":")[0]
+    from_groq = (
+        scope_name in _GROQ_SCOPES
+        or address == _GROQ_API_HOST
+        or any(_names_groq(attrs.get(key)) for key in _GROQ_PROVIDER_ATTRIBUTES)
+    )
+    if not from_groq:
+        return None
+    from worker.tokens.pricing import get_model_price
+
+    return "groq" if get_model_price(model_name, "groq") is not None else None
+
+
 # Attributes that are already extracted into dedicated fields
 _KNOWN_ATTRIBUTE_PREFIXES = {
     "traceroot.span.input",
@@ -1013,6 +1060,9 @@ def transform_otel_to_clickhouse(
                         else None
                     )
                 )
+                # Set when the host that served the call has its own row for the model,
+                # which then prices the call.
+                price_host = _price_host(span_attrs, scope_name, model_name)
                 # Agent-invocation and step spans stamp aggregate
                 # gen_ai.usage.* totals restating the SUM of their LLM
                 # children — the same wrapper pattern as the raw ai.usage.*
@@ -1233,7 +1283,7 @@ def transform_otel_to_clickhouse(
                                 buckets.cache_write_1h
                             )
                         cost = cost_from_buckets(
-                            get_model_price(model_name),
+                            get_model_price(model_name, price_host),
                             buckets,
                             long_context=scope_name not in _SUMMED_USAGE_SCOPES,
                         )
@@ -1294,6 +1344,7 @@ def transform_otel_to_clickhouse(
                         output_text = span_record.get("output")
                         usage = calculate_cost(
                             model=model_name,
+                            host=price_host,
                             input_text=input_text and without_inline_images(input_text),
                             output_text=output_text and without_inline_images(output_text),
                         )

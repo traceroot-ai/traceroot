@@ -16,7 +16,7 @@ from shared.span_attributes import (
     SPAN_TREE_ATTRIBUTES,
 )
 from worker.tokens.buckets import TokenBuckets, reconcile_cache_write_1h
-from worker.tokens.pricing import cost_breakdown_from_buckets, get_model_price
+from worker.tokens.pricing import PRICE_HOSTS, cost_breakdown_from_buckets, get_model_price
 
 # Lookback for the trace-detail spans query lower bound:
 # span_start_time >= trace_start_time - this value.
@@ -261,9 +261,11 @@ def span_cost_details(
 
     Rebuilds the disjoint token buckets from the stored GROSS input_tokens and the
     cache counts in usage_details, then prices each bucket with the model's current
-    rates. Display-only: returned only when the values sum to the span's stored
-    `cost`, so a caller-reported cost or a since-changed rate yields {}. Returns {}
-    when the model has no known prices or the span has no cost.
+    rates: the model's own rows first, then each host's own row (PRICE_HOSTS), as the
+    stored span doesn't say which host served it. Display-only: returned only when the
+    values sum to the span's stored `cost`, so a caller-reported cost or a
+    since-changed rate yields {}. Returns {} when the model has no known prices or the
+    span has no cost.
     """
     if not model_name or cost is None:
         return {}
@@ -283,17 +285,20 @@ def span_cost_details(
         cache_write=cache_write,
         cache_write_1h=cache_write_1h,
     )
-    prices = get_model_price(model_name)
-    details = cost_breakdown_from_buckets(prices, buckets) or {}
-    # A span that sums several calls is stored on the short card. Try that when the
-    # long card does not add up to the stored cost.
-    if not math.isclose(sum(details.values()), cost, abs_tol=1e-8):
-        details = cost_breakdown_from_buckets(prices, buckets, long_context=False) or {}
-    # `cost` is Decimal64(9), so storage rounding stays far below this, while a
-    # caller-reported cost or a since-changed list price differs by much more.
-    if not math.isclose(sum(details.values()), cost, abs_tol=1e-8):
-        return {}
-    return details
+    # A host's row prices only that host's spans, so trying it after the model's own
+    # rows changes nothing for a span those rows add up for.
+    for host in (None, *PRICE_HOSTS):
+        prices = get_model_price(model_name, host)
+        details = cost_breakdown_from_buckets(prices, buckets) or {}
+        # A span that sums several calls is stored on the short card. Try that when the
+        # long card does not add up to the stored cost.
+        if not math.isclose(sum(details.values()), cost, abs_tol=1e-8):
+            details = cost_breakdown_from_buckets(prices, buckets, long_context=False) or {}
+        # `cost` is Decimal64(9), so storage rounding stays far below this, while a
+        # caller-reported cost or a since-changed list price differs by much more.
+        if math.isclose(sum(details.values()), cost, abs_tol=1e-8):
+            return details
+    return {}
 
 
 def _extract_span_path_attr(attribute: str) -> str:

@@ -23,7 +23,7 @@ INPUT_PRICE = 0.00000002
 @pytest.fixture(autouse=True)
 def embedding_prices(monkeypatch):
     monkeypatch.setattr(
-        "worker.tokens.pricing.get_model_price", lambda model: {"input": INPUT_PRICE}
+        "worker.tokens.pricing.get_model_price", lambda model, host=None: {"input": INPUT_PRICE}
     )
 
 
@@ -203,7 +203,7 @@ def test_embedding_model_is_a_fallback_and_vector_attributes_are_preserved():
 
 
 def test_embedding_usage_survives_unknown_pricing(monkeypatch):
-    monkeypatch.setattr("worker.tokens.pricing.get_model_price", lambda model: None)
+    monkeypatch.setattr("worker.tokens.pricing.get_model_price", lambda model, host=None: None)
     row = _transform([_legacy_span("ai.embed.doEmbed", "01" * 8, 14)])[0]
     assert row["input_tokens"] == 14
     assert row.get("cost") is None
