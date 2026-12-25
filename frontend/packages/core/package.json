@@ -6,6 +6,7 @@
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
+    "./redeem": "./src/ee/billing/redeem.ts",
     "./settlement": "./src/ee/billing/settlement.ts",
     ".": {
       "types": "./src/index.ts",
