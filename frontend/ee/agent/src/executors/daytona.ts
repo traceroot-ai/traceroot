@@ -2,12 +2,17 @@ import { Daytona } from "@daytonaio/sdk";
 import type { Sandbox } from "@daytonaio/sdk";
 import type { Executor, ExecResult, ExecOptions } from "./interface.js";
 
+const CLEANUP_TIMEOUT_SECONDS = 5;
+
 export class DaytonaExecutor implements Executor {
   private daytona: Daytona | null = null;
   private sandbox: Sandbox | null = null;
   private workDir = "";
+  private ready = false;
+  private generation = 0;
 
   async init(): Promise<void> {
+    const generation = this.generation;
     console.log("[DaytonaExecutor] Creating sandbox...");
 
     this.daytona = new Daytona({
@@ -19,7 +24,7 @@ export class DaytonaExecutor implements Executor {
     // Plain ubuntu:24.04 — a tiny, near-always-warm base (no custom snapshot to
     // build or cold-pull). We install tools at runtime below; the cost lands once
     // per session (init is cached per session, guarded by isReady()).
-    this.sandbox = await this.daytona.create(
+    const sandbox = await this.daytona.create(
       {
         image: "ubuntu:24.04",
         ephemeral: true,
@@ -29,22 +34,42 @@ export class DaytonaExecutor implements Executor {
       { timeout: 60 },
     );
 
-    // Use /workspace consistently with DockerExecutor regardless of what Daytona reports
-    this.workDir = "/workspace";
-    await this.sandbox.process.executeCommand(
-      "mkdir -p /workspace/repos /workspace/traces /workspace/notes",
-    );
-
     // Install required tools. ca-certificates is essential: cloneRepo uses the
     // system `git` CLI (a fresh process that reads the on-disk trust store), so
     // certs must be present before any HTTPS clone. We intentionally do NOT rely
     // on Daytona's native go-git here — its daemon caches an empty cert pool at
     // boot on this image, so its in-process TLS can't be fixed by a later apt.
-    await this.sandbox.process.executeCommand(
-      "apt-get update -qq && apt-get install -y -qq ca-certificates git jq curl > /dev/null 2>&1 || true",
-    );
-
-    console.log(`[DaytonaExecutor] Sandbox ready, workDir: ${this.workDir}`);
+    try {
+      if (generation !== this.generation) {
+        throw new Error("Sandbox was destroyed during initialization");
+      }
+      this.sandbox = sandbox;
+      this.ready = false;
+      // Keep the partial handle available to destroy(), but not to tool readiness.
+      this.workDir = "/workspace";
+      for (const command of [
+        "mkdir -p /workspace/repos /workspace/traces /workspace/notes",
+        "apt-get update -qq && apt-get install -y -qq ca-certificates git jq curl > /dev/null 2>&1",
+      ]) {
+        const result = await sandbox.process.executeCommand(command);
+        if (generation !== this.generation || this.sandbox !== sandbox) {
+          throw new Error("Sandbox was destroyed during initialization");
+        }
+        if (result.exitCode !== 0) {
+          throw new Error(`Sandbox setup failed: ${result.result || "no output"}`);
+        }
+      }
+      this.ready = true;
+      console.log(`[DaytonaExecutor] Sandbox ready, workDir: ${this.workDir}`);
+    } catch (error) {
+      if (this.sandbox === sandbox) {
+        this.sandbox = null;
+        this.ready = false;
+        this.workDir = "";
+      }
+      await this.deleteSandbox(sandbox);
+      throw error;
+    }
   }
 
   async exec(command: string, options?: ExecOptions): Promise<ExecResult> {
@@ -80,18 +105,30 @@ export class DaytonaExecutor implements Executor {
   }
 
   isReady(): boolean {
-    return this.sandbox !== null;
+    return this.ready && this.sandbox !== null;
   }
 
   async destroy(): Promise<void> {
-    if (!this.sandbox) return;
-    console.log("[DaytonaExecutor] Destroying sandbox...");
-    try {
-      await this.sandbox.delete();
-    } catch {
-      // Ignore errors during cleanup
-    }
+    this.generation += 1;
+    const sandbox = this.sandbox;
     this.sandbox = null;
+    this.ready = false;
+    this.workDir = "";
+    if (!sandbox) return;
+    console.log("[DaytonaExecutor] Destroying sandbox...");
+    await this.deleteSandbox(sandbox);
+  }
+
+  private async deleteSandbox(sandbox: Sandbox): Promise<void> {
+    try {
+      // The pinned SDK applies this limit to the delete HTTP request. Failed
+      // cleanup must not keep initialization waiters stuck behind that request.
+      await sandbox.delete(CLEANUP_TIMEOUT_SECONDS);
+    } catch {
+      console.warn(
+        "[DaytonaExecutor] Sandbox cleanup failed; provider expiry remains the fallback",
+      );
+    }
   }
 
   // Git Support
