@@ -4,7 +4,11 @@ import { env } from "@/env";
 import { prisma, Role } from "@traceroot/core";
 import { requireAuth, requireWorkspaceMembership, verifyInternalSecret } from "@/lib/auth-helpers";
 import { isDemoViewer, DEMO_VIEWER_FORBIDDEN } from "@/lib/demo-workspace";
-import { getInstallationToken, type InstallationTokenScope } from "@traceroot/github";
+import {
+  getInstallationToken,
+  GitHubApiError,
+  type InstallationTokenScope,
+} from "@traceroot/github";
 
 /** Access the agent needs: read code, pull requests and repository metadata. */
 const AGENT_PERMISSIONS = {
@@ -12,6 +16,19 @@ const AGENT_PERMISSIONS = {
   pull_requests: "read",
   metadata: "read",
 } as const;
+
+/**
+ * Access a repair's start check needs (`access=repair`): read code and
+ * metadata, and read the repository's Actions workflows to pin its required check.
+ */
+const REPAIR_PERMISSIONS = {
+  contents: "read",
+  metadata: "read",
+  actions: "read",
+} as const;
+
+/** GitHub's message when a token asks for a permission the installation has not accepted. */
+const PERMISSIONS_NOT_GRANTED = /permissions requested are not granted/i;
 
 const REPO_NAME_RE = /^[A-Za-z0-9._-]+$/;
 
@@ -22,6 +39,7 @@ const REPO_NAME_RE = /^[A-Za-z0-9._-]+$/;
  *
  * Two auth paths:
  *   - Internal (agent tools): X-Internal-Secret + x-workspace-id header.
+ *     `access=repair` with a repo gives the repair start check's access instead.
  *   - Browser/session: workspaceId query param + MEMBER role or higher.
  */
 async function handleGET(request: NextRequest) {
@@ -85,10 +103,14 @@ async function handleGET(request: NextRequest) {
 
     // The agent only reads: its token is limited to read access on the one
     // requested repository (every repository of the installation when no repo
-    // is named, as for a status check).
+    // is named, as for a status check). A repair token always names its repository.
     let scope: InstallationTokenScope | undefined;
     if (isInternal) {
-      scope = { permissions: { ...AGENT_PERMISSIONS } };
+      const forRepair = request.nextUrl.searchParams.get("access") === "repair";
+      if (forRepair && !repo) {
+        return NextResponse.json({ error: "A repair token needs a repo" }, { status: 400 });
+      }
+      scope = { permissions: { ...(forRepair ? REPAIR_PERMISSIONS : AGENT_PERMISSIONS) } };
       if (repo) {
         const repoName = repo.split("/")[1];
         if (!repoName || !REPO_NAME_RE.test(repoName)) {
@@ -112,6 +134,24 @@ async function handleGET(request: NextRequest) {
       expires_at,
     });
   } catch (error) {
+    // GitHub refuses a scope the installation cannot grant rather than narrowing it.
+    if (error instanceof GitHubApiError && error.status === 422) {
+      return PERMISSIONS_NOT_GRANTED.test(error.githubMessage ?? "")
+        ? NextResponse.json(
+            {
+              error: "The GitHub App installation has not accepted a permission this token needs",
+              reason: "permissions_not_granted",
+            },
+            { status: 403 },
+          )
+        : NextResponse.json(
+            {
+              error: "The GitHub App installation cannot access this repository",
+              reason: "repository_not_accessible",
+            },
+            { status: 404 },
+          );
+    }
     console.error("GitHub token error:", error);
     return NextResponse.json({ error: "Failed to get installation token" }, { status: 500 });
   }
