@@ -296,12 +296,13 @@ def test_eval_reporting_routes_document_error_and_auth_contract():
 
 
 def test_untyped_dataset_catch_alls_stay_hidden():
-    """The dataset READS are typed and published; the WRITES stay on hidden catch-alls.
+    """The dataset READS and one WRITE are typed and published; the SDK's writes stay hidden.
 
-    The three GETs are published so a client — including the tool registry — can be
-    generated from them. No policy decision has been made for dataset WRITES, and
-    publishing one would be the first step toward handing it to an agent, so the
-    upsert/patch/publish shapes stay unpublished and the catch-alls keep serving them.
+    The GETs are published so a client — including the tool registry — can be
+    generated from them. Saving a trace as a test case is the one dataset write with a
+    tool policy (confirm, MEMBER, project), so it is published as a typed POST on a user
+    credential. The SDK's upsert/patch/publish shapes have no policy: they stay
+    unpublished, and the catch-alls keep serving them on an API key.
     """
     paths = _schema()["paths"]
     dataset_paths = {
@@ -314,6 +315,7 @@ def test_untyped_dataset_catch_alls_stay_hidden():
         "/api/v1/public/datasets": {"get"},
         "/api/v1/public/datasets/{dataset_id}": {"get"},
         "/api/v1/public/datasets/{dataset_id}/versions": {"get"},
+        "/api/v1/public/datasets/{dataset_id}/test-cases": {"post"},
         "/api/v1/public/dataset-versions/{version_id}": {"get"},
     }, dataset_paths
     # The additive per-scorer scores / human-score run subpaths also stay hidden:
@@ -541,6 +543,7 @@ EXPECTED_OPERATION_IDS = {
     "/api/v1/public/datasets": {"get": "list_datasets"},
     "/api/v1/public/datasets/{dataset_id}": {"get": "get_dataset"},
     "/api/v1/public/datasets/{dataset_id}/versions": {"get": "list_dataset_versions"},
+    "/api/v1/public/datasets/{dataset_id}/test-cases": {"post": "create_test_case_from_trace"},
     "/api/v1/public/dataset-versions/{version_id}": {"get": "get_dataset_version"},
     "/api/v1/public/evaluations": {"get": "list_evaluations"},
     "/api/v1/public/evaluation-runs": {"get": "list_evaluation_runs", "post": "register_run"},
@@ -665,6 +668,7 @@ def test_x_tool_enabled_set_and_shape():
         "get_dataset_version",
         "list_dataset_versions",
         "list_datasets",
+        "create_test_case_from_trace",
         "get_evaluation_run",
         "list_evaluations",
         "list_evaluation_runs",
@@ -1058,6 +1062,10 @@ _CREATE_TOOL_POLICIES = {
         "/api/v1/public/loops/{loop_id}/runs",
         {"approvalClass": "confirm", "minRole": "MEMBER", "tenancy": "project"},
     ),
+    "create_test_case_from_trace": (
+        "/api/v1/public/datasets/{dataset_id}/test-cases",
+        {"approvalClass": "confirm", "minRole": "MEMBER", "tenancy": "project"},
+    ),
 }
 
 
@@ -1069,6 +1077,38 @@ def test_create_ops_are_enabled_tools_with_pinned_policy(op_id):
     assert tool["name"] == op_id
     assert tool["description"], f"{op_id} needs an agent-facing description"
     assert tool["policy"] == policy
+
+
+def test_saving_a_trace_as_a_test_case_takes_ids_and_never_a_capture_reason():
+    """The body names the trace and, optionally, the span, the expected answer and
+    metadata. The server copies the input and sets the capture reason, so neither is a
+    field, and the tool tells the model the observed output is never the expected answer."""
+    schema = _schema()
+    path = "/api/v1/public/datasets/{dataset_id}/test-cases"
+    op = schema["paths"][path]["post"]
+    assert op["tags"] == ["Offline Eval"]
+    assert [(p["name"], p["in"]) for p in op["parameters"]] == [("dataset_id", "path")]
+    assert {"200", "400", "401", "403", "404", "409", "422", "503"} <= set(op["responses"])
+    assert "retention" in op["responses"]["403"]["description"]
+    body = schema["components"]["schemas"]["CreateTestCaseFromTraceRequest"]
+    assert body["additionalProperties"] is False
+    assert set(body["properties"]) == {"project_id", "trace_id", "span_id", "expected", "metadata"}
+    assert body["required"] == ["project_id", "trace_id"]
+    assert body["properties"]["expected"]["anyOf"][0]["maxLength"] == 1_000_000
+    answer = schema["components"]["schemas"]["SavedTestCase"]
+    assert answer["properties"]["capture_reason"]["enum"] == [
+        "manual",
+        "error",
+        "failed_tool",
+        "negative_feedback",
+    ]
+    description = op["x-tool"]["description"]
+    assert "never the expected answer" in description
+    assert "list_datasets" in description
+    page = build_docs_schema(schema)["paths"][path]["post"]["x-mint"]
+    assert "MEMBER" in page["metadata"]["description"]
+    for code in ("403", "404", "409"):
+        assert code in page["content"], code
 
 
 # The edit operations, pinned to their exact write-tool policy. Role
@@ -1201,6 +1241,7 @@ def test_update_project_hides_trace_ttl_days_from_the_agent_like_create():
         ("patch", "/api/v1/public/loops/{loop_id}/status", "deleted"),
         ("post", "/api/v1/public/loops", "Loop limit"),
         ("post", "/api/v1/public/loops/{loop_id}/runs", "in progress"),
+        ("post", "/api/v1/public/datasets/{dataset_id}/test-cases", "different expected"),
         ("delete", "/api/v1/public/workspaces/{workspace_id}", "typed name"),
         ("delete", "/api/v1/public/dashboards/{dashboard_id}", "last dashboard"),
     ],

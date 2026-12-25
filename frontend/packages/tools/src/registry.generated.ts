@@ -364,6 +364,55 @@ export const REGISTRY: readonly RegistryEntry[] = [
     },
   },
   {
+    name: "create_test_case_from_trace",
+    description:
+      "Save a trace you investigated as a regression test case in an existing dataset; this publishes a new dataset version. The server copies the input of span_id, or of the trace's root span when span_id is omitted, so pass ids only. Leave expected out unless the user gives you the correct answer: the trace's observed output is what went wrong, so it is never the expected answer. Saving the same trace and span again returns the existing case with created false; a different expected for it is a conflict. The case starts as needs_review. A trace outside the plan's retention window is refused. Resolve the dataset id with list_datasets and match its name; never guess an id.",
+    method: "post",
+    path: "/api/v1/public/datasets/{dataset_id}/test-cases",
+    inputSchema: {
+      type: "object",
+      properties: {
+        dataset_id: {
+          description: "The dataset to add the case to, as list_datasets reports its id",
+          type: "string",
+        },
+        expected: {
+          maxLength: 1000000,
+          type: "string",
+          description:
+            "The correct answer, only when the user gives it; omit it otherwise. The trace's observed output is never the expected answer.",
+        },
+        metadata: {
+          additionalProperties: true,
+          description: "Free-form key/value pairs stored on the case",
+          type: "object",
+        },
+        project_id: {
+          type: "string",
+        },
+        span_id: {
+          description:
+            "The span whose input becomes the case's input; omit it for the trace's root span",
+          minLength: 1,
+          type: "string",
+        },
+        trace_id: {
+          description: "The trace to save as a test case",
+          minLength: 1,
+          type: "string",
+        },
+      },
+      required: ["dataset_id", "project_id", "trace_id"],
+      additionalProperties: false,
+    },
+    bodyParams: ["expected", "metadata", "project_id", "span_id", "trace_id"],
+    policy: {
+      approvalClass: "confirm",
+      minRole: "MEMBER",
+      tenancy: "project",
+    },
+  },
+  {
     name: "create_widget",
     description:
       'Add a widget (title, type, spec) to an existing dashboard. Type "query" charts a metric (spec: view/filters/metric/breakdown/display); type "trace_feed" lists recent traces (spec: predicate filters + limit). Strict create: every call adds a new widget. The spec schema enumerates the only available views, metrics, filter operators, and display types — nothing outside it exists. If the user asks for a visualization or option that is not in the schema (for example a display type the enum lacks), say so explicitly and propose the closest available match instead of silently substituting. Pick the view first — spans and traces expose different fields, and the enums in this schema are the complete field vocabulary for each view. If the user asks for a dimension or metric that exists on neither view, say so and propose the closest available one (for example "traces by model" is built on the spans view via model_name).',

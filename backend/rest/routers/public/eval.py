@@ -305,15 +305,17 @@ _EVAL_READ_RESPONSES: dict[int | str, dict[str, Any]] = {
 }
 
 
-# --- Dataset reads (typed + published; the writes stay on the catch-alls) ---
+# --- Dataset reads (typed + published; the SDK's writes stay on the catch-alls) ---
 #
 # The GETs are declared explicitly so they appear in the published OpenAPI and a
 # client — including the tool registry — can be generated from them. None of them
 # forwards: each calls the evaluation read common with the resolved project, the body any
-# internal project-scoped mirror calls too. The POST/PATCH write
-# shapes deliberately stay on the catch-alls below: no policy decision has been made for
-# dataset writes, and publishing one here would be the first step toward handing it to an
-# agent. Registered BEFORE the catch-alls so they are matched first.
+# internal project-scoped mirror calls too. The SDK's POST/PATCH write shapes (upsert,
+# edit, publish a whole version on an API key) stay unpublished on the catch-alls below:
+# no tool policy covers them. The one dataset write that has a policy, saving a trace as
+# a test case, is typed in `datasets_write.py` on a user credential, and `main.py`
+# includes it before this router so the catch-all never takes its path. Registered
+# BEFORE the catch-alls so they are matched first.
 @router.get(
     "/datasets",
     operation_id="list_datasets",
