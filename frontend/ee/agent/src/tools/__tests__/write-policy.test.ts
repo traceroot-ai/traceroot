@@ -93,7 +93,13 @@ describe("createWritePolicyHook", () => {
   it("fails the agent-bound registry creates closed on a session-less hook (nothing to park on)", async () => {
     // The registry creates carry approvalClass "confirm"; without a session
     // channel there is no user to ask, so they block instead of parking.
-    for (const name of ["create_detector", "create_dashboard", "create_widget", "create_alert"]) {
+    for (const name of [
+      "create_detector",
+      "create_dashboard",
+      "create_widget",
+      "create_alert",
+      "create_test_case_from_trace",
+    ]) {
       await expect(sessionlessHook(contextFor(name))).resolves.toEqual({
         block: true,
         reason: CONFIRMATION_UNAVAILABLE_REASON,
@@ -172,6 +178,40 @@ describe("createWritePolicyHook — parked confirmations", () => {
         args,
       }),
     ]);
+  });
+
+  it("parks create_test_case_from_trace on the registry's confirm policy, and a skip runs nothing", async () => {
+    // The real registry again: saving a trace as a test case publishes a new
+    // dataset version, so it waits on the card like the other creates.
+    const decisions = new PendingDecisions();
+    const emitted: ConfirmationPendingEvent[] = [];
+    decisions.registerChannel("s1", {
+      userId: "u1",
+      emit: (event) => emitted.push(event),
+      keepalive: vi.fn(),
+    });
+    const hook = createWritePolicyHook(undefined, { sessionId: "s1", decisions });
+    const args = { label: "keep it", dataset_id: "ds_row1", trace_id: "t1" };
+    const result = hook(contextFor("create_test_case_from_trace", args));
+    const parked = settlement(result);
+    await tick();
+    expect(parked.settled()).toBe(false);
+    expect(emitted).toEqual([
+      {
+        type: "confirmation_pending",
+        decisionId: expect.any(String),
+        toolCallId: "call-create_test_case_from_trace",
+        toolName: "create_test_case_from_trace",
+        args,
+        approvalClass: "confirm",
+      },
+    ]);
+    decisions.decide(emitted[0].decisionId, "s1", { action: "skip" });
+    // A block result: the runtime never calls the tool, so nothing is written.
+    await expect(result).resolves.toEqual({
+      block: true,
+      reason: userSkipReason("create_test_case_from_trace"),
+    });
   });
 
   it("parks an attended confirm call: emits confirmation_pending and does not settle", async () => {
