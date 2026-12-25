@@ -21,7 +21,8 @@ def test_every_table_is_off_or_expires():
     """Parsing is a check too: a malformed file stops ClickHouse from starting."""
     tables = parse_xml(_CONFIG).getroot()
 
-    off = {table.tag for table in tables if table.get("remove")}
+    # ClickHouse ignores the value, so remove="0" would turn a table off too. Allow only "1".
+    off = {table.tag for table in tables if table.get("remove") == "1"}
     expiry = {table.tag: table.findtext("ttl") for table in tables if table.tag not in off}
 
     assert off == {
