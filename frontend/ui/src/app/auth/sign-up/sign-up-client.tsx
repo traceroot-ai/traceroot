@@ -86,7 +86,8 @@ function SignUpContent({
   const router = useRouter();
   const searchParams = useSearchParams();
   // Attacker-suppliable query param; only same-origin destinations may pass.
-  const callbackUrl = safeCallbackUrl(searchParams.get("callbackUrl"));
+  const rawCallbackUrl = safeCallbackUrl(searchParams.get("callbackUrl"));
+  const callbackUrl = rawCallbackUrl.split("?")[0] === "/redeem" ? "/redeem" : rawCallbackUrl;
   const destination = postSignUpDestination(callbackUrl);
   const signInHref =
     callbackUrl !== "/"
