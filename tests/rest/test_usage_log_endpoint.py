@@ -1,8 +1,8 @@
 """Internal usage endpoints without a server.
 
-The SQL itself runs against a live ClickHouse in
-``tests/integration/test_usage_log_reader.py``; this pins what each endpoint sends,
-how it bounds and schedules the reads, and how it combines the counts.
+For usage logs, check query bounds, scheduling and how counts are combined.
+``tests/integration/test_usage_log_reader.py`` exercises the log SQL on ClickHouse.
+For stored totals and details, check only the thread scheduling here.
 """
 
 from __future__ import annotations
