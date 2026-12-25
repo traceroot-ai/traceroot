@@ -695,7 +695,7 @@ def get_span_kind(attrs: dict[str, Any], otel_kind: int | str | None) -> str:
         SpanKind.DECISION,
     ) or (
         explicit_type in EVALUATION_SPAN_KINDS
-        and any(key.startswith("traceroot.eval.") for key in attrs)
+        and any(isinstance(key, str) and key.startswith("traceroot.eval.") for key in attrs)
     ):
         return explicit_type
 
