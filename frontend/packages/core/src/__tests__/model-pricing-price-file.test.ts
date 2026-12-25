@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import standardModels from "../standard-model-prices.json" with { type: "json" };
 
-// A process prices a zeroed long-context model from the catalogue. Its copy of the
+// A process prices a long-context model's calls from the catalogue. Its copy of the
 // price table is loaded once, at its first lookup, and reloaded only after its own
 // sync; the detector worker never syncs. These tests load a fresh module per case,
 // as a fresh process would, with `findMany` standing for the table it reads.

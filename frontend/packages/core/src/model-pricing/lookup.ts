@@ -159,8 +159,8 @@ export interface PriceFileRow {
 
 /**
  * The price file this build ships, read the way syncStandardPrices writes it to the
- * table. The model resolver reads the same file when it zeroes a long-context row's
- * stream rates, so the call is priced from the card that zeroing assumed.
+ * table. The model resolver streams a tier or long-context row's short Standard card
+ * from the same file, and priceReportedCall reprices that row's calls from it.
  */
 const fileModels: CachedModel[] = (standardModels as PriceFileRow[]).map((row) => {
   const priceMap: Record<string, number> = {};
