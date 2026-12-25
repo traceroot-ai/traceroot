@@ -170,3 +170,34 @@ describe("BYOK run cost", () => {
     );
   });
 });
+
+describe("BYOK run cost for a regional Bedrock profile row", () => {
+  // A row named after a regional ID carries the global card plus regionalPremium.
+  const KIMI = { input: 1_000, output: 100, cacheRead: 0, cacheWrite: 0 };
+
+  it.each([
+    ["global.moonshotai.kimi-k3", 3, 15, 0.3, 3.75, 0.0045],
+    ["us.moonshotai.kimi-k3", 3.3, 16.5, 0.33, 4.125, 0.00495],
+    ["in.moonshotai.kimi-k3", 3.3, 16.5, 0.33, 4.125, 0.00495],
+  ])(
+    "streams and records %s at AWS's rate",
+    async (id, input, output, cacheRead, cacheWrite, total) => {
+      const model = resolvePiModel(id, byok("amazon-bedrock"));
+      expect(model.cost.input).toBeCloseTo(input, 9);
+      expect(model.cost.output).toBeCloseTo(output, 9);
+      expect(model.cost.cacheRead).toBeCloseTo(cacheRead, 9);
+      expect(model.cost.cacheWrite).toBeCloseTo(cacheWrite, 9);
+      const { streamed, recorded } = await priceCall(model, KIMI);
+      expect(streamed).toBeCloseTo(total, 12);
+      expect(recorded).toBeCloseTo(total, 12);
+    },
+  );
+
+  it("leaves a bare-name row with a regionalPremium unscaled", () => {
+    const fable = row("claude-fable-5-2");
+    expect(fable.regionalPremium).toBe(1.1);
+    const model = resolvePiModel("claude-fable-5-2", byok("anthropic"));
+    expect(model.cost.input).toBeCloseTo((fable.prices.input ?? 0) * 1e6, 9);
+    expect(model.cost.output).toBeCloseTo((fable.prices.output ?? 0) * 1e6, 9);
+  });
+});
