@@ -115,7 +115,7 @@ describe("ConsentClient", () => {
 
     await screen.findByTestId("consent-project");
     expect(screen.getByText("Can read").nextElementSibling?.textContent).toBe(
-      "Traces and sessions, findings, detectors, alerts, dashboards, datasets, evaluations and their runs, and SQL",
+      "Traces and sessions, findings, signals, detectors, alerts, dashboards, datasets, evaluations and their runs, and SQL",
     );
   });
 
