@@ -33,6 +33,33 @@ export async function POST(req: NextRequest) {
   }
 
   try {
+    if (event.type === "invoice.paid") {
+      const invoice = event.data.object;
+      if (
+        invoice.subscription_details?.metadata?.promoCodeId &&
+        typeof invoice.subscription === "string"
+      ) {
+        const { reconcileSubscription } = await import("@traceroot/core/settlement");
+        await reconcileSubscription(invoice.subscription);
+      }
+    }
+    if (event.type === "checkout.session.expired" || event.type === "checkout.session.completed") {
+      if (event.data.object.metadata?.promoCodeId) {
+        const { reconcileSession } = await import("@traceroot/core/settlement");
+        await reconcileSession(event.data.object.id);
+      }
+    }
+    if (
+      event.type === "customer.subscription.created" ||
+      event.type === "customer.subscription.updated" ||
+      event.type === "customer.subscription.deleted"
+    ) {
+      if (event.data.object.metadata.promoCodeId || event.data.object.metadata.attemptId) {
+        const { reconcileSubscription } = await import("@traceroot/core/settlement");
+        await reconcileSubscription(event.data.object.id);
+        return NextResponse.json({ received: true });
+      }
+    }
     switch (event.type) {
       case "customer.subscription.created":
       case "customer.subscription.updated": {
@@ -100,7 +127,7 @@ export async function POST(req: NextRequest) {
         }
 
         const { count } = await prisma.workspace.updateMany({
-          where: { id: workspaceId },
+          where: { id: workspaceId, billingSubscriptionId: subscription.id },
           data: {
             billingSubscriptionId: null,
             billingPriceId: null,
