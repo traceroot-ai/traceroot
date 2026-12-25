@@ -43,6 +43,8 @@ const view = (props: Partial<React.ComponentProps<typeof CompareRunsView>> = {})
     baselineId={null}
     onChangeBaseline={vi.fn()}
     onChangeRuns={vi.fn()}
+    inspected={null}
+    onInspect={vi.fn()}
     {...props}
   />
 );
@@ -113,7 +115,12 @@ describe("CompareRunsView — run legend", () => {
     openMenu(/#2 candidate-v2/);
     fireEvent.click(await screen.findByRole("menuitem", { name: "Set as baseline" }));
     // With the table's search, filters and sort, which this comparison doesn't have.
-    expect(onChangeBaseline).toHaveBeenCalledWith(CANDIDATE_RUN.id, NO_ANALYSIS);
+    expect(onChangeBaseline).toHaveBeenCalledWith(
+      CANDIDATE_RUN.id,
+      NO_ANALYSIS,
+      BASELINE_RUN.id,
+      null,
+    );
   });
 
   it("keeps every run's colour when the baseline changes", () => {
@@ -135,6 +142,8 @@ describe("CompareRunsView — run legend", () => {
       [BASELINE_RUN.id, FAST_RUN.id],
       BASELINE_RUN.id,
       NO_ANALYSIS,
+      null,
+      BASELINE_RUN.id,
     );
     rerender(view({ onChangeRuns, runIds: [BASELINE_RUN.id, FAST_RUN.id] }));
     expect(dotOf(/#3 fast-v3/)).toBe(fastDot);
@@ -145,7 +154,13 @@ describe("CompareRunsView — run legend", () => {
     render(view({ onChangeRuns }));
     openMenu(/#1 baseline-v1/);
     fireEvent.click(await screen.findByRole("menuitem", { name: "Remove from comparison" }));
-    expect(onChangeRuns).toHaveBeenCalledWith([CANDIDATE_RUN.id, FAST_RUN.id], null, NO_ANALYSIS);
+    expect(onChangeRuns).toHaveBeenCalledWith(
+      [CANDIDATE_RUN.id, FAST_RUN.id],
+      null,
+      NO_ANALYSIS,
+      null,
+      CANDIDATE_RUN.id,
+    );
   });
 
   it("sets the baseline from a run's menu only on a run that isn't the baseline", async () => {

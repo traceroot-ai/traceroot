@@ -88,6 +88,8 @@ const view = (
     baselineId={null}
     onChangeBaseline={vi.fn()}
     onChangeRuns={onChangeRuns}
+    inspected={null}
+    onInspect={vi.fn()}
   />
 );
 const mount = (onChangeRuns = vi.fn()) => {
@@ -132,6 +134,7 @@ describe("CompareRunsView — add runs", () => {
       [...SELECTED, NEWER_RUN.id],
       CANDIDATE_RUN.id,
       NO_ANALYSIS,
+      null,
     );
   });
 
@@ -143,6 +146,7 @@ describe("CompareRunsView — add runs", () => {
       [...SELECTED, OLDEST_RUN.id],
       CANDIDATE_RUN.id,
       NO_ANALYSIS,
+      null,
     );
   });
 

@@ -290,6 +290,37 @@ describe("SpanInfoPanel in diff mode, at the trace root", () => {
   });
 });
 
+describe("SpanInfoPanel on a reconstruction, whose spans carry their values", () => {
+  const plan = node("plan") as Extract<UnionNode, { state: "matched" }>;
+  const carried = { ...plan.candidate, input: '"refund?"', output: null, metadata: null };
+
+  it("asks for nothing stored for the reconstructed side of a diff", () => {
+    renderPanel(
+      { type: "span", span: carried },
+      {
+        node: { ...plan, candidate: carried },
+        reconstructed: { baseline: false, candidate: true },
+      },
+    );
+    expect(new Set(io.calls)).toEqual(new Set(["tb/b1"]));
+    expect(box("Input").textContent).toContain("refund?");
+    expect(box("Output").textContent).toContain("No output");
+  });
+
+  it("asks for nothing without a diff either", () => {
+    render(
+      <SpanInfoPanel
+        projectId="p1"
+        trace={CANDIDATE}
+        selection={{ type: "span", span: carried }}
+        isEvalShaped
+      />,
+    );
+    expect(io.calls).toEqual([]);
+    expect(box("Input").textContent).toContain("refund?");
+  });
+});
+
 describe("SpanInfoPanel in diff mode with image references", () => {
   const HASH = "1".repeat(64);
   const REF = `traceroot-attachment://v1/sha256/${HASH}?bytes=68&mime=image/png`;
@@ -314,20 +345,32 @@ describe("SpanInfoPanel in diff mode with image references", () => {
   });
 
   it("keeps references as text on a side that is a reconstruction", () => {
-    // A reconstruction has no stored spans to load an image through.
+    // A reconstruction has no stored spans to load an image through: its spans carry their
+    // values, the reference among them.
+    const search = { ...shown(node("web_search")), input: REF };
     renderPanel(
-      { type: "span", span: shown(node("web_search")) },
-      { measured: false, reconstructed: { baseline: true, candidate: false } },
+      { type: "span", span: search },
+      {
+        node: { ...node("web_search"), baseline: search } as UnionNode,
+        measured: false,
+        reconstructed: { baseline: true, candidate: false },
+      },
     );
     expect(image()).toBeNull();
     expect(box("Input").textContent).toContain(REF);
     cleanup();
 
+    const answer = { ...shown(node("answer")), input: REF };
     renderPanel(
-      { type: "span", span: shown(node("answer")) },
-      { measured: false, reconstructed: { baseline: false, candidate: true } },
+      { type: "span", span: answer },
+      {
+        node: { ...node("answer"), candidate: answer } as UnionNode,
+        measured: false,
+        reconstructed: { baseline: false, candidate: true },
+      },
     );
     expect(image()).toBeNull();
+    expect(box("Input").textContent).toContain(REF);
     cleanup();
 
     // The other side's images still load when only one side is a reconstruction.

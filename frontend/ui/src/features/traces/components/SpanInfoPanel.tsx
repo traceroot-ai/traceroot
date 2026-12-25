@@ -103,8 +103,9 @@ export function SpanInfoPanel({
   const timestamp = isTrace ? trace.trace_start_time : selection.span.span_start_time;
   // Per-span I/O is fetched lazily (the trace skeleton no longer ships it).
   // Trace-level I/O still lives on the trace object and needs no fetch.
-  // In diff mode each side's I/O is fetched under its own trace instead.
-  const selectedSpanId = isTrace || diff ? null : selection.span.span_id;
+  // In diff mode each side's I/O is fetched under its own trace instead, and a reconstructed
+  // trace's spans aren't stored anywhere: they carry theirs.
+  const selectedSpanId = isTrace || diff || isEvalShaped ? null : selection.span.span_id;
   const { data: spanIO, isLoading: isLoadingIO } = useSpanIO(
     projectId,
     trace.trace_id,
@@ -113,8 +114,7 @@ export function SpanInfoPanel({
 
   // Per-span I/O comes from the lazy fetch, but fall back to whatever the span
   // object itself carries — a provided trace (e.g. an evaluation's reconstructed
-  // trace) ships I/O on the span, and the `/io` fetch returns nothing for those
-  // synthetic span ids. Production skeleton spans have null here, so normal traces
+  // trace) ships I/O on the span. Production skeleton spans have null here, so normal traces
   // are unchanged (the fetch stays the source).
   const input = isTrace ? trace.input : (spanIO?.input ?? selection.span.input ?? null);
   const output = isTrace ? trace.output : (spanIO?.output ?? selection.span.output ?? null);
