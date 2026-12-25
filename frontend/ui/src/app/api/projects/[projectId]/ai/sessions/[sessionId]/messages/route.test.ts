@@ -146,4 +146,23 @@ describe("POST /api/projects/[projectId]/ai/sessions/[sessionId]/messages", () =
     });
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it("returns 400 on malformed or non-object JSON bodies", async () => {
+    const badJson = await POST(
+      {
+        json: async () => {
+          throw new SyntaxError("bad json");
+        },
+      } as unknown as Parameters<typeof POST>[0],
+      { params },
+    );
+    expect(badJson.status).toBe(400);
+
+    const nullBody = await POST(makeRequest(null), { params });
+    expect(nullBody.status).toBe(400);
+
+    const arrayBody = await POST(makeRequest([]), { params });
+    expect(arrayBody.status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });
