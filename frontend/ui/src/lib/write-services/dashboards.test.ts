@@ -616,6 +616,24 @@ describe("createWidget", () => {
         agentSessionId: null,
       }),
     });
+    expect(root.auditLog.create.mock.calls[0][0].data).not.toHaveProperty("oauthClientId");
+  });
+
+  it("records an mcp write's transport and OAuth client on the audit row", async () => {
+    mockAccess();
+    mockDashboard();
+    tx.widget.create.mockResolvedValue(widgetRow);
+    const r = await runWidget({ provenance: { transport: "mcp", oauthClientId: "client-1" } });
+    expect(r).toEqual({ ok: true, created: true, data: widgetRow });
+    expect(root.auditLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        operation: "create_widget",
+        resourceId: "wid1",
+        transport: "mcp",
+        oauthClientId: "client-1",
+        agentSessionId: null,
+      }),
+    });
   });
 
   it("always creates even when a same-title widget exists and forwards agent provenance", async () => {

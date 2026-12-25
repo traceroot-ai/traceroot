@@ -28,7 +28,7 @@ import {
 } from "@/features/detectors/templates";
 import { validateOutputSchema } from "@/features/detectors/output-schema";
 import { validateTriggerConditions } from "@/features/detectors/trigger-fields";
-import { writeAudit, type AuditEntry } from "./audit";
+import { auditProvenance, writeAudit, type AuditEntry } from "./audit";
 import { requireProjectMember } from "./project-access";
 import type { DeleteResult, EditOutcome, Provenance, ServiceResult, UpdateResult } from "./types";
 import { NO_FIELDS_MESSAGE, definedKeys, diffPatch, validateDeleteReason } from "./update-support";
@@ -264,8 +264,7 @@ export async function createDetector(input: {
             sampleRate: resolvedSampleRate,
             enabled: resolvedEnabled,
           },
-          transport: input.provenance.transport,
-          agentSessionId: input.provenance.agentSessionId ?? null,
+          ...auditProvenance(input.provenance),
         },
         created: {
           projectId: input.projectId,

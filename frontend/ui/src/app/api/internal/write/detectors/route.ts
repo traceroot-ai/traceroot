@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { verifyInternalSecret } from "@/lib/auth-helpers";
+import {
+  oauthClientIdField,
+  parseInternalWrite,
+  provenanceOf,
+  serviceErrorResponse,
+} from "@/lib/internal-write-route";
 import { createDetector } from "@/lib/write-services/detectors";
 
 // Shape-level checks only: the deep field validation (exact messages, ranges,
@@ -27,8 +32,10 @@ const bodySchema = z.object({
   detectionProvider: z.string().nullable().optional(),
   enableRca: z.boolean().optional(),
   enabled: z.boolean().optional(),
-  transport: z.enum(["public-api", "agent"]),
+  // In the MCP write set, so it also takes `mcp`.
+  transport: z.enum(["public-api", "agent", "mcp"]),
   agentSessionId: z.string().min(1).optional(),
+  oauthClientId: oauthClientIdField,
 });
 
 // POST /api/internal/write/detectors — trusted-caller write. The caller
@@ -36,26 +43,13 @@ const bodySchema = z.object({
 // actor; trust is the X-Internal-Secret plus that verified identity. The
 // role/validation decision itself lives in the write service. Never log ids.
 export async function POST(request: NextRequest) {
-  if (!verifyInternalSecret(request)) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
-  }
-  const parsed = bodySchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ error: parsed.error.issues[0].message }, { status: 400 });
-  }
-  const { transport, agentSessionId, ...fields } = parsed.data;
+  const parsed = await parseInternalWrite(request, bodySchema);
+  if (!parsed.ok) return parsed.response;
+  const { transport, agentSessionId, oauthClientId, ...fields } = parsed.data;
   const result = await createDetector({
     ...fields,
-    provenance: { transport, agentSessionId: agentSessionId ?? null },
+    provenance: provenanceOf({ transport, agentSessionId, oauthClientId }),
   });
-  if (!result.ok) {
-    return NextResponse.json({ error: result.error }, { status: result.status });
-  }
+  if (!result.ok) return serviceErrorResponse(result);
   return NextResponse.json({ created: result.created, detector: result.data });
 }

@@ -1,4 +1,5 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
+import type { Provenance } from "./types";
 
 /** The subset of the root client the writer needs. */
 export type AuditLogClient = Pick<PrismaClient, "auditLog">;
@@ -11,8 +12,21 @@ export interface AuditEntry {
   workspaceId?: string | null;
   projectId?: string | null;
   summary: Record<string, unknown>;
-  transport: "public-api" | "agent" | "ui";
+  transport: Provenance["transport"];
   agentSessionId?: string | null;
+  oauthClientId?: string | null;
+}
+
+/** The audit row's provenance columns for a write. A service MCP can reach
+ *  builds its entry with this, so an `mcp` row names the assistant. */
+export function auditProvenance(
+  provenance: Provenance,
+): Pick<AuditEntry, "transport" | "agentSessionId" | "oauthClientId"> {
+  return {
+    transport: provenance.transport,
+    agentSessionId: provenance.agentSessionId ?? null,
+    ...(provenance.oauthClientId ? { oauthClientId: provenance.oauthClientId } : {}),
+  };
 }
 
 // Best-effort by design: losing an audit row is better than failing the
@@ -33,6 +47,8 @@ export async function writeAudit(db: AuditLogClient, entry: AuditEntry): Promise
         summary: entry.summary as Prisma.InputJsonValue,
         transport: entry.transport,
         agentSessionId: entry.agentSessionId ?? null,
+        // Only an mcp write names a client; every other row leaves the column null.
+        ...(entry.oauthClientId ? { oauthClientId: entry.oauthClientId } : {}),
       },
     });
   } catch (err) {

@@ -235,4 +235,17 @@ describe("POST /api/internal/write/projects", () => {
       project: { id: "p1", name: "Checkout", workspaceId: "w1" },
     });
   });
+
+  // Not an MCP write: its service records no OAuth client, so mcp is refused here.
+  it.each([
+    ["an OAuth client outside mcp", { transport: "public-api", oauthClientId: "c1" }],
+    ["the mcp transport", { transport: "mcp", oauthClientId: "c1" }],
+  ])("refuses %s", async (_label, envelope) => {
+    const res = await POST(
+      makeRequest({ actorUserId: "u1", workspaceId: "w1", name: "Checkout", ...envelope }),
+    );
+
+    expect(res.status).toBe(400);
+    expect(createProjectMock).not.toHaveBeenCalled();
+  });
 });
