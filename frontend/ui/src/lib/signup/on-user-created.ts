@@ -8,7 +8,7 @@ import { sendWelcomeEmail } from "@/lib/email/welcome/send-welcome-email";
 import { scheduleWelcome } from "@/lib/email/welcome/welcome-schedule";
 import { isCloud } from "@/lib/server/cloud";
 import { ensureDemoMembership } from "@/lib/demo-workspace";
-import { AGENTID_PROVIDER_ID } from "@/lib/social-providers";
+import { AGENTID_PROVIDER_ID, PASSWORD_PROVIDER_ID } from "@/lib/social-providers";
 import { findPostHogPerson } from "./posthog-person";
 import { notifySignupSlack } from "./notify-slack";
 import { buildSignupWebhookEvent, sendSignupWebhook } from "./signup-webhook";
@@ -83,6 +83,15 @@ export const ANNOUNCE_ON_VERIFY_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 export async function onEmailVerified(user: CreatedUser, now: Date = new Date()): Promise<void> {
   if (now.getTime() - user.createdAt.getTime() > ANNOUNCE_ON_VERIFY_MAX_AGE_MS) return;
+
+  // AgentID users can also request a verification link. Only a password
+  // identity qualifies for the follow-ups deferred at email sign-up.
+  const passwordAccount = await prisma.account.findFirst({
+    where: { userId: user.id, providerId: PASSWORD_PROVIDER_ID },
+    select: { id: true },
+  });
+  if (!passwordAccount) return;
+
   await runSignupFollowUps(user, { path: "/sign-up/email" }, "verified");
 }
 

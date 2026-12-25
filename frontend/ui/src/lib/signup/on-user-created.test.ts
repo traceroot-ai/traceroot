@@ -7,6 +7,7 @@ const envState = vi.hoisted(() => ({
   TRACEROOT_SIGNUP_WEBHOOK_SECRET: undefined as string | undefined,
 }));
 const inviteFindFirst = vi.hoisted(() => vi.fn());
+const accountFindFirst = vi.hoisted(() => vi.fn());
 const userCount = vi.hoisted(() => vi.fn());
 const findPostHogPerson = vi.hoisted(() => vi.fn());
 const notifySignupSlack = vi.hoisted(() => vi.fn());
@@ -24,7 +25,11 @@ vi.mock("@/lib/demo-workspace", () => ({ ensureDemoMembership }));
 vi.mock("@traceroot/core/email", () => ({ ensureContact, isProductMailConfigured }));
 vi.mock("@/lib/email/welcome/send-welcome-email", () => ({ sendWelcomeEmail }));
 vi.mock("@traceroot/core", () => ({
-  prisma: { invite: { findFirst: inviteFindFirst }, user: { count: userCount } },
+  prisma: {
+    account: { findFirst: accountFindFirst },
+    invite: { findFirst: inviteFindFirst },
+    user: { count: userCount },
+  },
 }));
 vi.mock("./posthog-person", () => ({ findPostHogPerson }));
 vi.mock("./notify-slack", () => ({ notifySignupSlack }));
@@ -69,6 +74,7 @@ beforeEach(() => {
   envState.TRACEROOT_SIGNUP_WEBHOOK_URL = undefined;
   envState.TRACEROOT_SIGNUP_WEBHOOK_SECRET = undefined;
   isProductMailConfigured.mockReturnValue(true);
+  accountFindFirst.mockResolvedValue({ id: "password-account" });
   inviteFindFirst.mockResolvedValue({ id: "inv1" });
   findPostHogPerson.mockResolvedValue({ city: "SF", country: "US" });
   userCount.mockResolvedValue(154);
@@ -246,6 +252,27 @@ it("holds the welcome and Slack notice while the address is unverified", async (
   for (const fn of everything) expect(fn).not.toHaveBeenCalled();
 });
 
+it("does not announce an AgentID-only account that verifies its email later", async () => {
+  deployment.cloud = true;
+  enableWebhook();
+  const agent = { ...user, createdAt: new Date() };
+  accountFindFirst.mockResolvedValue(null);
+
+  await onUserCreated(
+    agent,
+    { path: "/callback/:id", provider: "agentid" },
+    { awaitingVerification: true },
+  );
+  await onEmailVerified(agent);
+
+  expect(ensureDemoMembership).toHaveBeenCalledExactlyOnceWith(agent.id);
+  for (const fn of everything) expect(fn).not.toHaveBeenCalled();
+  expect(accountFindFirst).toHaveBeenCalledExactlyOnceWith({
+    where: { userId: agent.id, providerId: "credential" },
+    select: { id: true },
+  });
+});
+
 it("sends the held welcome and Slack notice once the address is verified", async () => {
   await onEmailVerified({ ...user, createdAt: new Date() });
   expect(sendWelcomeEmail).toHaveBeenCalledWith({
@@ -263,6 +290,7 @@ it("does not announce an old account that only now verified", async () => {
   const now = new Date("2026-11-10T00:00:00Z");
   const createdAt = new Date(now.getTime() - ANNOUNCE_ON_VERIFY_MAX_AGE_MS - 1);
   await onEmailVerified({ ...user, createdAt }, now);
+  expect(accountFindFirst).not.toHaveBeenCalled();
   for (const fn of everything) expect(fn).not.toHaveBeenCalled();
 });
 
