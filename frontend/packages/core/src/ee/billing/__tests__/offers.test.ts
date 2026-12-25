@@ -43,14 +43,23 @@ function check(changes = {}, base = price) {
   );
 }
 it("uses quantity one and rejects an ambiguous discount", () => {
-  expect(check()).toMatchObject({ due: 0, regular: 3000, months: 2 });
-  expect(check({ percent_off: 20 })).toMatchObject({ due: 2400 });
+  expect(check()).toMatchObject({ due: 0, regular: 3000, months: 2, percent: 100 });
+  expect(check({ percent_off: 20 })).toMatchObject({ due: 2400, percent: 20 });
+  expect(check({ percent_off: null, amount_off: 3000, currency: "usd" })).toMatchObject({
+    due: 0,
+    regular: 3000,
+    percent: 100,
+    months: 2,
+  });
   for (const change of [
     { valid: false },
     { metadata: { plan: "pro" } },
     { applies_to: { products: ["meter", "base"] } },
     { redeem_by: 1 },
     { max_redemptions: 2, times_redeemed: 2 },
+    { percent_off: null, amount_off: 3000, currency: "eur" },
+    { percent_off: null, amount_off: 3500, currency: "usd" },
+    { percent_off: 20, amount_off: 600, currency: "usd" },
   ])
     expect(() => check(change)).toThrow();
   expect(() => check({}, { ...price, product: "meter" })).toThrow();
@@ -70,7 +79,7 @@ it("reads the configured product and every meter and fails closed on missing pri
     PLANS.starter.billingPriceId = "plan";
     for (const name of METERED_PRICE_ENV_VARS) vi.stubEnv(name, name);
     expect((await getOffer("starter", "discount")).terms.due).toBe(0);
-    expect(retrieve).toHaveBeenCalledTimes(4);
+    expect(retrieve.mock.calls.map(([id]) => id)).toEqual(["plan", ...METERED_PRICE_ENV_VARS]);
     vi.stubEnv(METERED_PRICE_ENV_VARS[0], undefined);
     await expect(getOffer("starter", "discount")).rejects.toThrow();
     await expect(getOffer("other", "discount")).rejects.toThrow();
