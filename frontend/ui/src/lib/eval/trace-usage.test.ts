@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { attributeTraceUsage, type UsageSpan } from "./trace-usage";
+import { attributeTraceUsage, attributionOf, spanTotalTokens, type UsageSpan } from "./trace-usage";
 
 function span(
   id: string,
@@ -59,6 +59,40 @@ describe("attributeTraceUsage", () => {
     expect(u.state).toBe("unknown");
     expect(u.combined.totalTokens).toBe(0);
     expect(u.combined.spanCount).toBe(0);
+  });
+
+  it("is unknown for a streaming trace none of whose spans has reported usage yet", () => {
+    // A span that hasn't reported usage arrives without the usage keys, not with nulls.
+    const streamed = (id: string, parent: string | null, kind: string) =>
+      ({ span_id: id, parent_span_id: parent, span_kind: kind }) as UsageSpan;
+    const u = attributeTraceUsage([
+      streamed("root", null, "EVALUATION"),
+      streamed("task", "root", "TASK"),
+      streamed("search", "task", "TOOL"),
+    ]);
+    expect(u.state).toBe("unknown");
+    expect(u.task.spanCount).toBe(0);
+  });
+
+  it("leaves the cost unknown for a span that reported tokens without a cost key", () => {
+    const u = attributeTraceUsage([
+      span("root", null, "EVALUATION"),
+      { span_id: "llm", parent_span_id: "root", span_kind: "LLM", total_tokens: 40 } as UsageSpan,
+    ]);
+    expect(u.task.totalTokens).toBe(40);
+    expect(u.task.costKnown).toBe(false);
+  });
+
+  it("leaves the tokens unknown for a span that reported only a cost", () => {
+    const u = attributeTraceUsage([
+      span("root", null, "EVALUATION"),
+      { span_id: "llm", parent_span_id: "root", span_kind: "LLM", cost: 0.03 } as UsageSpan,
+    ]);
+    expect(u.state).toBe("present");
+    expect(u.task.cost).toBe(0.03);
+    expect(u.task.costKnown).toBe(true);
+    expect(u.task.tokensKnown).toBe(false);
+    expect(u.task.spanCount).toBe(1);
   });
 
   it("attributes the task's LLM leaf to task cost (lab shape: non-LLM scorers)", () => {
@@ -170,5 +204,39 @@ describe("attributeTraceUsage", () => {
     const u = attributeTraceUsage(evalTrace({ scorerLlm: true }));
     expect(u.task.models).toEqual([]);
     expect(u.scorer.models).toEqual([]);
+  });
+});
+
+describe("spanTotalTokens", () => {
+  it("is the reported total, else input + output, else unknown", () => {
+    expect(spanTotalTokens(span("a", null, "LLM", { total_tokens: 7, input_tokens: 1 }))).toBe(7);
+    expect(spanTotalTokens(span("a", null, "LLM", { input_tokens: 3, output_tokens: 4 }))).toBe(7);
+    expect(spanTotalTokens(span("a", null, "LLM", { output_tokens: 4 }))).toBe(4);
+    expect(spanTotalTokens(span("a", null, "LLM", { cost: 0.1 }))).toBeNull();
+  });
+
+  it("is unknown for a live span that carries no usage keys at all", () => {
+    // Streamed TOOL/AGENT spans arrive without the token fields rather than with nulls.
+    expect(spanTotalTokens({} as Parameters<typeof spanTotalTokens>[0])).toBeNull();
+  });
+});
+
+describe("attributionOf", () => {
+  it("puts a span under a SCORER, or the SCORER itself, on the evaluation's side", () => {
+    const spans = [
+      span("root", null, "EVALUATION"),
+      span("task", "root", "TASK"),
+      span("llm", "task", "LLM"),
+      span("scorer", "root", "SCORER"),
+      span("judge", "scorer", "LLM"),
+    ];
+    const byId = new Map(spans.map((s) => [s.span_id, s]));
+    expect(spans.map((s) => attributionOf(s, byId))).toEqual([
+      "task",
+      "task",
+      "task",
+      "scorer",
+      "scorer",
+    ]);
   });
 });
