@@ -154,6 +154,22 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
       expect(sessions.expire).toHaveBeenCalledWith("ordinary");
     });
 
+    it("leaves ordinary checkout alone when release overtakes resume during listing", async () => {
+      const preview = await redeem(actor, { action: "preview", code: codes[0] });
+      if (!("review" in preview) || !preview.review) throw new Error();
+      await redeem(actor, { action: "continue", review: preview.review });
+      const attempt = (await pending())!.pendingAttemptId!;
+      sessions.list.mockReturnValueOnce(
+        (async function* () {
+          await redeem(actor, { action: "release", attempt });
+          yield { id: "later", mode: "subscription", metadata: { workspaceId: actor.workspaceId } };
+        })(),
+      );
+      await expect(redeem(actor, { action: "resume", attempt })).rejects.toThrow();
+      expect(await pending()).toBeNull();
+      expect(sessions.expire).not.toHaveBeenCalledWith("later");
+    });
+
     it("holds a lost write until the Session window closes and Stripe history is clean", async () => {
       const preview = await redeem(actor, { action: "preview", code: codes[0] });
       if (!("review" in preview) || !preview.review) throw new Error();
