@@ -2,7 +2,7 @@
 
 Chromium captured two local builds using separate PostgreSQL databases and synthetic accounts. Both builds used the same mail settings. A local test double accepted outgoing requests. No message reached an inbox.
 
-| Action | Before · `b1b128599` | After · `bc1b43a9e` |
+| Action | Before · `b1b128599` | After · `cfa7ac3ac` |
 | --- | --- | --- |
 | Submit a new email and password | Enter workspace onboarding with a session. | See **Check your inbox**. No session starts. |
 | Sign in with the correct password before verification | Enter workspace onboarding. | Stay on the sign-in page. The server returns `403 EMAIL_NOT_VERIFIED` and requests another verification email. |
