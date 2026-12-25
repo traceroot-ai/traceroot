@@ -720,11 +720,11 @@ def get_span_kind(attrs: dict[str, Any], otel_kind: int | str | None) -> str:
     if _is_vercel_embedding_call(attrs):
         return SpanKind.LLM
 
-    # GenAI semconv operation name (pydantic-ai, native OTel GenAI instrumentors)
+    # GenAI semconv operation name (pydantic-ai, native OTel GenAI instrumentors, Gemini CLI)
     operation_name = str_attr(attrs.get("gen_ai.operation.name")).lower()
     if operation_name in ("chat", "text_completion", "embeddings"):
         return SpanKind.LLM
-    if operation_name == "execute_tool":
+    if operation_name in ("execute_tool", "tool_call"):
         return SpanKind.TOOL
     # Agent-invocation roots carry gen_ai.request.model too; decide AGENT here
     # so the model fallback below cannot flip them to LLM.

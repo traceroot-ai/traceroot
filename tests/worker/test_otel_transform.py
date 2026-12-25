@@ -1320,6 +1320,45 @@ class TestGetSpanKindGenAI:
     def test_gen_ai_operation_name_execute_tool_is_tool(self):
         assert get_span_kind({"gen_ai.operation.name": "execute_tool"}, None) == "TOOL"
 
+    def test_gen_ai_operation_name_tool_call_is_tool(self):
+        # Gemini CLI emits gen_ai.operation.name="tool_call" alongside tool metadata.
+        attrs = {
+            "gen_ai.operation.name": "tool_call",
+            "gen_ai.agent.name": "gemini-cli",
+            "gen_ai.tool.name": "read_file",
+            "gen_ai.tool.call_id": "read_file__call_18043994988179044186",
+            "gen_ai.tool.description": "Reads and returns the content of a specified file.",
+            "gen_ai.conversation.id": "235abf88-35ac-45ed-9fe6-18f1ee2cd730",
+        }
+        assert get_span_kind(attrs, None) == "TOOL"
+
+    def test_gen_ai_operation_name_tool_call_case_insensitive(self):
+        assert get_span_kind({"gen_ai.operation.name": "TOOL_CALL"}, None) == "TOOL"
+
+    def test_gen_ai_operation_name_schedule_tool_calls_stays_span(self):
+        attrs = {
+            "gen_ai.operation.name": "schedule_tool_calls",
+            "gen_ai.agent.name": "gemini-cli",
+            "gen_ai.conversation.id": "235abf88-35ac-45ed-9fe6-18f1ee2cd730",
+        }
+        assert get_span_kind(attrs, None) == "SPAN"
+
+    def test_traceroot_type_takes_priority_over_tool_call(self):
+        assert (
+            get_span_kind(
+                {"traceroot.span.type": "SPAN", "gen_ai.operation.name": "tool_call"}, None
+            )
+            == "SPAN"
+        )
+
+    def test_openinference_takes_priority_over_tool_call(self):
+        assert (
+            get_span_kind(
+                {"openinference.span.kind": "AGENT", "gen_ai.operation.name": "tool_call"}, None
+            )
+            == "AGENT"
+        )
+
     def test_gen_ai_operation_name_unknown_falls_through(self):
         assert get_span_kind({"gen_ai.operation.name": "unknown_op"}, None) == "SPAN"
 
@@ -1817,6 +1856,56 @@ class TestGenAIInputOutputFallback:
         _, spans = transform_otel_to_clickhouse(payload, "proj-1")
         assert spans[0]["span_kind"] == "TOOL"
         assert spans[0]["name"] == "get_weather"
+
+    def test_gemini_cli_tool_call_classified_as_tool_with_name(self):
+        trace_hex = "aa" * 16
+        schedule_hex = "11" * 8
+        tool_hex = "22" * 8
+        payload = make_otel_payload(
+            [
+                make_span(
+                    trace_hex,
+                    schedule_hex,
+                    name="schedule_tool_calls",
+                    attributes=[
+                        make_attr("gen_ai.operation.name", "schedule_tool_calls"),
+                        make_attr("gen_ai.agent.name", "gemini-cli"),
+                        make_attr("gen_ai.conversation.id", "235abf88-35ac-45ed-9fe6-18f1ee2cd730"),
+                    ],
+                ),
+                make_span(
+                    trace_hex,
+                    tool_hex,
+                    parent_span_id_hex=schedule_hex,
+                    name="tool_call",
+                    attributes=[
+                        make_attr("gen_ai.operation.name", "tool_call"),
+                        make_attr("gen_ai.agent.name", "gemini-cli"),
+                        make_attr("gen_ai.tool.name", "read_file"),
+                        make_attr("gen_ai.tool.call_id", "read_file__call_18043994988179044186"),
+                        make_attr(
+                            "gen_ai.tool.description",
+                            "Reads and returns the content of a specified file.",
+                        ),
+                        make_attr("gen_ai.conversation.id", "235abf88-35ac-45ed-9fe6-18f1ee2cd730"),
+                        make_attr(
+                            "gen_ai.input.messages",
+                            '{"callId":"read_file__call_18043994988179044186","name":"read_file","args":{"file_path":"notes.txt"}}',
+                        ),
+                        make_attr(
+                            "gen_ai.output.messages",
+                            '{"status":"success","response":{"content":"Project: Alpha Widget"}}',
+                        ),
+                    ],
+                ),
+            ]
+        )
+        _, spans = transform_otel_to_clickhouse(payload, "proj-1")
+        by_id = {s["span_id"]: s for s in spans}
+        assert by_id[schedule_hex]["span_kind"] == "SPAN"
+        assert by_id[schedule_hex]["name"] == "schedule_tool_calls"
+        assert by_id[tool_hex]["span_kind"] == "TOOL"
+        assert by_id[tool_hex]["name"] == "read_file"
 
     def test_non_tool_span_name_not_overridden(self):
         # tool.name present but span is LLM kind — name should not change
