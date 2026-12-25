@@ -39,6 +39,7 @@ async def list_sessions(
     response: Response,
     auth: DualStampedAuth,
     limit: int = Query(50, ge=1, le=200, description="Items per page"),
+    page: int = Query(0, ge=0, le=10_000, description="0-based page index"),
     search_query: str | None = Query(None, description="Search by session_id"),
     start_after: datetime | None = Query(
         None,
@@ -56,6 +57,7 @@ async def list_sessions(
             session token); scopes the read to its project and stamps the
             rate-limit identity.
         limit (int): Items per page (1-200).
+        page (int): 0-based page index (0-10000).
         search_query (str | None): Substring match on session id.
         start_after (datetime | None): Inclusive lower bound on trace time.
         end_before (datetime | None): Exclusive upper bound on trace time.
@@ -71,6 +73,7 @@ async def list_sessions(
         service = get_trace_reader_service()
         return service.list_sessions(
             project_id=auth.project_id,
+            page=page,
             limit=limit,
             search_query=search_query,
             start_after=start_after,
