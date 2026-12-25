@@ -262,8 +262,8 @@ class DetectorReaderService:
             # when the catalog resolves the selector and the entry has an ID. Keep
             # raw matching for deleted detectors and when Postgres is unavailable.
             matches = self._resolve_detectors(project_id, detector)
-            params["detector_ids"] = [detector] + [detector_id for detector_id, _ in matches]
-            params["detector_names"] = [detector] + [name for _, name in matches]
+            params["detector_ids"] = [detector_id for detector_id, _ in matches] or [detector]
+            params["detector_names"] = [name for _, name in matches] or [detector]
             name_match = "JSONExtractString(x, 'detectorName') IN {detector_names:Array(String)}"
             if matches:
                 name_match = f"empty(JSONExtractString(x, 'detectorId')) AND {name_match}"

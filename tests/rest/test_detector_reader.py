@@ -130,7 +130,7 @@ def _detector_filter_params(reader, detector):
     return set(params["detector_names"]), set(params["detector_ids"])
 
 
-def test_list_findings_detector_filter_includes_token_and_resolved_ids(reader, monkeypatch):
+def test_list_findings_detector_filter_resolves_template_to_ids_and_names(reader, monkeypatch):
     captured = {}
 
     def fake_pg(sql, params):
@@ -141,8 +141,8 @@ def test_list_findings_detector_filter_includes_token_and_resolved_ids(reader, m
 
     names, ids = _detector_filter_params(reader, "hallucination")
 
-    assert names == {"hallucination", "First", "Second"}
-    assert ids == {"hallucination", "d1", "d2"}
+    assert names == {"First", "Second"}
+    assert ids == {"d1", "d2"}
     assert "p1" in captured["params"]  # resolution scoped to the project
 
 
@@ -155,9 +155,7 @@ def test_list_findings_detector_filter_matches_findings_from_before_a_rename(rea
     assert "d1" in ids
 
 
-def test_list_findings_detector_filter_by_id_ignores_a_reused_name(reader, monkeypatch):
-    # d2 took the name "Hallucination" after d1 was renamed away from it. Matching
-    # d2's name would also return the findings d1 stored under that name.
+def test_list_findings_detector_filter_by_id_resolves_a_legacy_name(reader, monkeypatch):
     detector = {"id": "d2", "name": "Hallucination"}
 
     def fake_pg(sql, params):
@@ -168,10 +166,7 @@ def test_list_findings_detector_filter_by_id_ignores_a_reused_name(reader, monke
 
     names, ids = _detector_filter_params(reader, "d2")
     assert ids == {"d2"}
-    assert names == {"d2", "Hallucination"}
-    for query, params in reader._client.calls:
-        if params and "detector_ids" in params:
-            assert "empty(JSONExtractString(x, 'detectorId')) AND" in query
+    assert names == {"Hallucination"}
 
 
 def test_list_findings_detector_filter_matches_detector_id_without_resolution(reader, monkeypatch):

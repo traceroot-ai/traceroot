@@ -183,15 +183,41 @@ def test_finding_filter_tracks_the_detector_across_renames(
     assert [item.finding_id for item in items] == ["f-detector"] * expected
 
 
+def test_filter_reused_name_returns_only_current_detector(live, reader, monkeypatch):
+    project = "it_reused_name"
+    rows = [
+        _finding("old", "t1", _payload("d1", "Latency", "old"), DETECTOR_AT),
+        _finding("current", "t2", _payload("d2", "Latency", "new"), DETECTOR_AT),
+    ]
+    for row in rows:
+        row["project_id"] = project
+    _insert(live.admin, "detector_findings", rows)
+
+    def lookup(sql, params):
+        return [("d2", "Latency")] if "FROM detectors" in sql else []
+
+    monkeypatch.setattr(reader, "_pg_rows", lookup)
+    for token in ("d2", "Latency"):
+        items, total = reader.list_findings(project, 50, None, None, token, None)
+        assert total == 1
+        assert [item.finding_id for item in items] == ["current"]
+
+
 def test_filter_legacy_finding_by_resolved_name(live, reader, monkeypatch):
-    row = _finding("legacy", "legacy-trace", '[{"detectorName":"Timeouts"}]', DETECTOR_AT)
-    row["project_id"] = "it_legacy_findings"
-    _insert(live.admin, "detector_findings", [row])
+    project = "it_legacy_findings"
+    rows = [
+        _finding("legacy", "t1", '[{"detectorName":"Timeouts"}]', DETECTOR_AT),
+        _finding("unrelated", "t2", '[{"detectorName":"failure"}]', DETECTOR_AT),
+    ]
+    for row in rows:
+        row["project_id"] = project
+    _insert(live.admin, "detector_findings", rows)
 
     def lookup(sql, params):
         return [("d1", "Timeouts")] if "FROM detectors" in sql else []
 
     monkeypatch.setattr(reader, "_pg_rows", lookup)
-    items, total = reader.list_findings(row["project_id"], 50, None, None, "d1", None)
-    assert total == 1
-    assert [item.finding_id for item in items] == ["legacy"]
+    for token in ("d1", "failure"):
+        items, total = reader.list_findings(project, 50, None, None, token, None)
+        assert total == 1
+        assert [item.finding_id for item in items] == ["legacy"]
