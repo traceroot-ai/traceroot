@@ -1,3 +1,4 @@
+import type { Server } from "node:http";
 import { createApp, listen } from "./app.js";
 import { directoryVerification, parseCommaList } from "./directory-verification.js";
 import { FeedbackDesk, parseFeedbackConfig } from "./feedback.js";
@@ -25,20 +26,44 @@ const app = createApp({
 });
 app.route("/", directoryVerification(process.env));
 
-listen(app, PORT);
+// listen() passes serve() no createServer option, so this is a plain HTTP server.
+const server = listen(app, PORT) as Server;
 console.log(
   `TraceRoot MCP server listening on :${PORT}` +
     (exportOrigin ? `; exporting tool-call spans to ${exportOrigin}` : ""),
 );
 
-// Send the spans still waiting before the container stops (at most 5 s).
-if (exportOrigin) {
-  for (const signal of ["SIGTERM", "SIGINT"] as const) {
-    process.once(signal, () => {
-      void Promise.race([
-        flushTelemetry(),
-        new Promise((resolve) => setTimeout(resolve, 5_000)),
-      ]).then(() => process.exit(0));
+// The calls being answered right now, so a stop can let them finish. A stop
+// waits for these, not for the connections: a keep-alive connection that was
+// busy when the server closed stays open after its call. A call ends on
+// "close", which also comes when the client hangs up before the answer.
+let running = 0;
+let lastCallDone = () => {};
+server.on("request", (_request, response) => {
+  running += 1;
+  response.once("close", () => {
+    running -= 1;
+    if (running === 0) lastCallDone();
+  });
+});
+
+// Stop on SIGTERM and SIGINT, with or without telemetry. In the container Node
+// is PID 1, which keeps running through a stop signal the program doesn't
+// handle, so the stop would wait out the grace period and end in a kill. Take
+// no new connections, let the calls already running finish, send the spans
+// still waiting, then exit: all of it within 5 s.
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  process.once(signal, () => {
+    server.close();
+    const finished = new Promise<void>((resolve) => {
+      lastCallDone = resolve;
+      if (running === 0) resolve();
     });
-  }
+    // With no call left, close the kept connections too, so no new call can
+    // start on one while the spans go out.
+    const idle = finished.then(() => server.closeIdleConnections());
+    const done = exportOrigin ? idle.then(flushTelemetry) : idle;
+    const limit = new Promise((resolve) => setTimeout(resolve, 5_000));
+    void Promise.race([done, limit]).then(() => process.exit(0));
+  });
 }
