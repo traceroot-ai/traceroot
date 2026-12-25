@@ -159,8 +159,14 @@ export interface PriceFileRow {
 
 /**
  * The price file this build ships, read the way syncStandardPrices writes it to the
- * table. The model resolver streams a tier or long-context row's short Standard card
- * from the same file, and priceReportedCall reprices that row's calls from it.
+ * table. For a row with tier rates, priceReportedCall reads the served tier back
+ * against the row's short Standard card here. It reprices from this file every call on
+ * a row with a long-context card and every call read back as Fast or Flex. The model
+ * resolver streams that card for a model a long-card row names, for a
+ * bring-your-own-key model a row names, and for an OpenAI key's model that only
+ * matches the pattern of a row with tier rates or a long card. A hosted model on a row
+ * with only tier rates, such as gpt-5-mini, streams pi-ai's registry rates, which
+ * equal the card; any other model streams the registry rates or zero.
  */
 const fileModels: CachedModel[] = (standardModels as PriceFileRow[]).map((row) => {
   const priceMap: Record<string, number> = {};
