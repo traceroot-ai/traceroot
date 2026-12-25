@@ -148,7 +148,7 @@ Every span also records its start and end time, so the latency of each step show
 
 ## Embedding usage
 
-`embed` and `embedMany` record reported input-token usage on their provider-call spans. Cost is calculated when the model matches an entry in traceroot's pricing table; otherwise, cost remains unset. The current standard pricing table has no embedding models. The operation wrapper remains in the trace, but its aggregate legacy usage is not counted again. This also applies when a batch is split across multiple provider calls.
+`embed` and `embedMany` record reported input-token usage on their provider-call spans. Cost is calculated when the model matches an entry in traceroot's pricing table; otherwise, cost remains unset. The pricing table has OpenAI's embedding models. The operation wrapper remains in the trace, but its aggregate legacy usage is not counted again. This also applies when a batch is split across multiple provider calls.
 
 Embedding spans without reported usage keep their token counts unset. traceroot does not estimate embedding tokens from input text or output vectors, avoiding duplicate estimates on orchestration spans whose provider-call children report the actual usage.
 
