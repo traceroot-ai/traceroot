@@ -1,0 +1,31 @@
+-- The index behind the backfill's recheck of recently derived results
+-- (worker.ingest_tasks._recently_derived).
+--
+-- Each run pages through the results derived within the last hour, newest first, on
+-- (cost_derived_at, id), and re-derives those whose trace now holds more spans than
+-- `derived_span_count`. The predicate is implied by the recheck's WHERE (a row with
+-- `cost_derived_at > ...` is not NULL there), so the planner can use the index.
+--
+-- Built CONCURRENTLY, so writes to `evaluation_results` carry on while it builds; a plain
+-- CREATE INDEX blocks them until it finishes. Prisma sends a migration file to Postgres
+-- as one query string, and Postgres runs a string of several statements as one
+-- transaction, where CONCURRENTLY is refused. So this file holds this statement alone: no
+-- BEGIN and no SET LOCAL. The build waits for every transaction in the database that
+-- started before it, and a lock_timeout on the connection ends the build when one of them
+-- stays open longer than that.
+--
+-- When it fails or its job is killed, Prisma refuses the next deploy (P3009) until this
+-- migration is resolved. Look at the index first. A failed build leaves it INVALID: the
+-- planner never uses it, and IF NOT EXISTS would keep it, so the statement has none. But a
+-- build whose job was killed carries on in Postgres and can still finish. Once
+-- pg_stat_progress_create_index is empty, run
+--   SELECT indisvalid FROM pg_index
+--     WHERE indexrelid = to_regclass('ix_eval_result_recheck')
+-- and on true:
+--   prisma migrate resolve --applied 20261225000001_eval_result_recheck_index
+-- or, on false or no row:
+--   DROP INDEX CONCURRENTLY IF EXISTS ix_eval_result_recheck
+--   prisma migrate resolve --rolled-back 20261225000001_eval_result_recheck_index
+-- and deploy again. It rolls back with DROP INDEX CONCURRENTLY.
+CREATE INDEX CONCURRENTLY "ix_eval_result_recheck" ON "evaluation_results" ("cost_derived_at", "id")
+    WHERE "cost_derived_at" IS NOT NULL AND "trace_id" IS NOT NULL;

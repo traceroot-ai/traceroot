@@ -25,6 +25,11 @@ SCORER_BACKFILL_INDEX = (
     / "frontend/packages/core/prisma/migrations"
     / "20261127020000_eval_result_scorer_backfill_index/migration.sql"
 )
+RECHECK_INDEX = (
+    Path(__file__).resolve().parents[2]
+    / "frontend/packages/core/prisma/migrations"
+    / "20261225000001_eval_result_recheck_index/migration.sql"
+)
 
 
 @pytest.fixture()
@@ -478,18 +483,29 @@ def _unquoted(expression: exp.Expression) -> exp.Expression:
     )
 
 
+def _is_recheck(sql: str) -> bool:
+    """Whether ``sql`` is the backfill's selection of recently derived results."""
+    return sql.startswith("SELECT id, project_id, trace_id, derived_span_count")
+
+
 class FakeCursor:
     """Records every `execute()` call and answers `fetchall()` from a canned
-    result, so a test can assert on exactly which statements were issued."""
+    result, so a test can assert on exactly which statements were issued.
 
-    def __init__(self, fetchall_result):
+    The backfill's recheck of recently derived results reads `recheck_result` instead,
+    rows of ``(id, project_id, trace_id, derived_span_count, cost_derived_at)``."""
+
+    def __init__(self, fetchall_result, recheck_result=()):
         self._fetchall_result = fetchall_result
+        self._recheck_result = list(recheck_result)
         self.executed: list[tuple[str, tuple]] = []
 
     def execute(self, sql, params=None):
         self.executed.append((sql, params))
 
     def fetchall(self):
+        if _is_recheck(self.executed[-1][0]):
+            return self._recheck_result
         return self._fetchall_result
 
     def __enter__(self):
@@ -530,7 +546,13 @@ class OneResultRow(FakeCursor):
         sql = self.executed[-1][0]
         if "SELECT DISTINCT trace_id" in sql:
             return [(self.row["trace_id"],)]
-        return [(self.row["project_id"], self.row["trace_id"])] if _selects(sql, self.row) else []
+        if not _selects(sql, self.row):
+            return []
+        if _is_recheck(sql):
+            row = self.row
+            count = row.get("derived_span_count")
+            return [("r1", row["project_id"], row["trace_id"], count, row["cost_derived_at"])]
+        return [(self.row["project_id"], self.row["trace_id"])]
 
 
 # A worker without the scorer split, rewriting the result of one nested model call: its fold
@@ -690,6 +712,7 @@ class TestUpdateEvalResultCosts:
             None,
             0,
             0,
+            2,  # derived_span_count: the distinct spans the metrics were taken over
             "proj-1",
             "t-costed",
         )
@@ -707,6 +730,7 @@ class TestUpdateEvalResultCosts:
             None,
             0,
             0,
+            1,
             "proj-1",
             "t-zero",
         )
@@ -803,6 +827,8 @@ class TestUpdateEvalResultCosts:
         class TwoQueryCursor(FakeCursor):
             def fetchall(self):
                 sql = self.executed[-1][0]
+                if _is_recheck(sql):
+                    return []
                 if "scorer_metrics_derived_at IS NULL" in sql:
                     return [("p1", "t-old"), ("p1", "t1")]
                 return [("p1", "t1")]
@@ -822,7 +848,11 @@ class TestUpdateEvalResultCosts:
         # A trace both selections return is derived once.
         assert out == {"projects": 1, "traces": 2}
         assert calls == [("p1", {"t1", "t-old"})]
-        selects = [(sql, p) for sql, p in cursor.executed if sql.strip().startswith("SELECT")]
+        selects = [
+            (sql, p)
+            for sql, p in cursor.executed
+            if sql.strip().startswith("SELECT") and not _is_recheck(sql)
+        ]
         assert len(selects) == 2
         scorer_sql, scorer_params = selects[1]
         assert _null_checks(scorer_sql) == {"scorer_metrics_derived_at": True, "trace_id": False}
@@ -839,7 +869,13 @@ class TestUpdateEvalResultCosts:
         cursor = FakeCursor(fetchall_result=[])
         self._patch_connect(monkeypatch, cursor)
         ingest_tasks.backfill_eval_result_costs(batch_size=10)
-        selects = [sql for sql, _ in cursor.executed if sql.strip().startswith("SELECT")]
+        # The selections of rows to derive for the first time or again. The recheck of
+        # recently derived rows is tested on its own.
+        selects = [
+            sql
+            for sql, _ in cursor.executed
+            if sql.strip().startswith("SELECT") and not _is_recheck(sql)
+        ]
 
         stamped = datetime(2026, 11, 27, tzinfo=UTC)
         derived = {
@@ -1045,6 +1081,179 @@ class TestUpdateEvalResultCosts:
         predicate = index.this.args["params"].args["where"].this
         where = sqlglot.parse_one(f"SELECT 1 WHERE {_where(scorer_sql)}", read="postgres")
         assert _unquoted(predicate) == _unquoted(where.args["where"].this)
+
+    def _recheck(self, monkeypatch, derived, spans_now, underived=(), batch_size=10):
+        """Run the backfill with recently `derived` rows ``(project, trace, count read)`` and
+        ClickHouse holding `spans_now[project][trace]` distinct spans (or raising it)."""
+        from worker import ingest_tasks
+
+        when = datetime(2026, 12, 24, 12, 0)
+        recheck = [(f"r{i}", p, t, n, when) for i, (p, t, n) in enumerate(derived)]
+        cursor = FakeCursor(fetchall_result=list(underived), recheck_result=recheck)
+        self._patch_connect(monkeypatch, cursor)
+        calls: list = []
+        monkeypatch.setattr(
+            ingest_tasks,
+            "_update_eval_result_costs",
+            lambda project_id, trace_ids, ch: calls.append((project_id, set(trace_ids))),
+        )
+        ch = MagicMock()
+
+        def query(sql, parameters):
+            if isinstance(spans_now, Exception):
+                raise spans_now
+            counts = spans_now.get(parameters["pid"], {})
+            return MagicMock(result_rows=[(t, counts[t]) for t in parameters["ids"] if t in counts])
+
+        ch.query.side_effect = query
+        monkeypatch.setattr("db.clickhouse.client.get_clickhouse_client", lambda: ch)
+        out = ingest_tasks.backfill_eval_result_costs(batch_size=batch_size)
+        return out, dict(calls), cursor, ch
+
+    def test_backfill_rederives_only_a_trace_that_gained_spans(self, monkeypatch):
+        """A batch of LLM spans processed after the TASK batch carries no eval-kind span,
+        so ingest never re-derives for it. The backfill must, and only for that trace."""
+        out, calls, cursor, ch = self._recheck(
+            monkeypatch,
+            derived=[("p1", "t-stale", 2), ("p1", "t-settled", 3), ("p2", "t-other", 1)],
+            spans_now={"p1": {"t-stale": 3, "t-settled": 3}, "p2": {"t-other": 1}},
+        )
+        assert calls == {"p1": {"t-stale"}}
+        assert out == {"projects": 1, "traces": 1}
+        # One ClickHouse read per project, scoped by project_id (the sort-key prefix).
+        assert {c.kwargs["parameters"]["pid"] for c in ch.query.call_args_list} == {"p1", "p2"}
+        assert all("uniqExact(span_id)" in c.args[0] for c in ch.query.call_args_list)
+        (recheck_sql, recheck_params) = next(e for e in cursor.executed if _is_recheck(e[0]))
+        assert "cost_derived_at > now() - interval '1 hour'" in recheck_sql
+        assert "ORDER BY cost_derived_at DESC, id DESC" in recheck_sql
+        assert recheck_params == (10,)
+
+    def test_backfill_takes_the_lowest_count_of_a_traces_results(self, monkeypatch):
+        """A trace with several results is re-derived if any of them read fewer spans."""
+        _, calls, _, _ = self._recheck(
+            monkeypatch,
+            derived=[("p1", "t1", 3), ("p1", "t1", 2)],
+            spans_now={"p1": {"t1": 3}},
+        )
+        assert calls == {"p1": {"t1"}}
+
+    def test_backfill_treats_a_count_from_before_the_column_as_zero(self, monkeypatch):
+        """A row derived before `derived_span_count` existed reads NULL, so a trace with any
+        spans is re-derived once and then settles."""
+        _, calls, _, _ = self._recheck(
+            monkeypatch,
+            derived=[("p1", "t1", None), ("p1", "t-empty", None)],
+            spans_now={"p1": {"t1": 4}},
+        )
+        assert calls == {"p1": {"t1"}}
+
+    def test_backfill_merges_underived_and_stale_traces_of_a_project(self, monkeypatch):
+        out, calls, _, _ = self._recheck(
+            monkeypatch,
+            underived=[("p1", "t-new")],
+            derived=[("p1", "t-stale", 1)],
+            spans_now={"p1": {"t-stale": 2}},
+        )
+        assert calls == {"p1": {"t-new", "t-stale"}}
+        assert out == {"projects": 1, "traces": 2}
+
+    def test_backfill_recheck_failure_still_derives_underived_rows(self, monkeypatch):
+        """ClickHouse failing on the recheck must not cost the not-yet-derived rows."""
+        out, calls, _, _ = self._recheck(
+            monkeypatch,
+            underived=[("p1", "t1")],
+            derived=[("p2", "t2", 0)],
+            spans_now=RuntimeError("clickhouse down"),
+        )
+        assert calls == {"p1": {"t1"}}
+        assert out == {"projects": 1, "traces": 1}
+
+    def test_the_recheck_pages_past_the_newest_batch(self, monkeypatch):
+        """Only checking the newest `batch_size` derived results would let older ones age
+        out of the window unchecked under load, so a full page asks for the next one,
+        after the last row it read."""
+        from worker import ingest_tasks
+
+        when = [datetime(2026, 12, 24, 12, 0, s) for s in range(5, 0, -1)]
+        rows = [(f"r{i}", "p1", f"t{i}", 1, when[i]) for i in range(5)]
+        pages = [rows[0:2], rows[2:4], rows[4:5]]
+
+        class PagedCursor(FakeCursor):
+            def fetchall(self):
+                return pages.pop(0) if _is_recheck(self.executed[-1][0]) else []
+
+        cursor = PagedCursor(fetchall_result=[])
+        self._patch_connect(monkeypatch, cursor)
+        ch = MagicMock()
+        ch.query.return_value.result_rows = [("t4", 2)]
+        monkeypatch.setattr("db.clickhouse.client.get_clickhouse_client", lambda: ch)
+        calls: list = []
+        monkeypatch.setattr(
+            ingest_tasks,
+            "_update_eval_result_costs",
+            lambda project_id, trace_ids, ch: calls.append((project_id, set(trace_ids))),
+        )
+
+        ingest_tasks.backfill_eval_result_costs(batch_size=2)
+
+        rechecks = [(sql, params) for sql, params in cursor.executed if _is_recheck(sql)]
+        assert len(rechecks) == 3
+        assert "(cost_derived_at, id) <" not in rechecks[0][0]
+        assert rechecks[1][1] == (when[1], "r1", 2)
+        assert rechecks[2][1] == (when[3], "r3", 2)
+        # The oldest trace, on the last page, is the one that gained a span.
+        assert calls == [("p1", {"t4"})]
+        # ClickHouse is read in chunks of batch_size ids.
+        assert [len(c.kwargs["parameters"]["ids"]) for c in ch.query.call_args_list] == [2, 2, 1]
+
+    def test_the_recheck_stops_after_its_page_limit(self, monkeypatch, caplog):
+        from worker import ingest_tasks
+
+        monkeypatch.setattr(ingest_tasks, "_RECHECK_MAX_PAGES", 2)
+        when = datetime(2026, 12, 24, 12, 0)
+
+        class FullPages(FakeCursor):
+            def fetchall(self):
+                if not _is_recheck(self.executed[-1][0]):
+                    return []
+                n = len(self.executed)
+                return [(f"r{n}", "p1", f"t{n}", 1, when)]
+
+        cursor = FullPages(fetchall_result=[])
+        self._patch_connect(monkeypatch, cursor)
+        ch = MagicMock()
+        ch.query.return_value.result_rows = []
+        monkeypatch.setattr("db.clickhouse.client.get_clickhouse_client", lambda: ch)
+
+        with caplog.at_level("WARNING", logger="worker.ingest_tasks"):
+            ingest_tasks.backfill_eval_result_costs(batch_size=1)
+
+        assert sum(_is_recheck(sql) for sql, _ in cursor.executed) == 2
+        assert "rechecked the newest" in caplog.text
+
+    def test_the_recheck_index_is_built_concurrently_on_its_order(self, monkeypatch):
+        """The recheck reads newest first on (cost_derived_at, id), so the index carries
+        both, and is partial on what the recheck's WHERE implies. Built CONCURRENTLY, the
+        file must hold that statement alone (see the scorer index test above)."""
+        from worker import ingest_tasks
+
+        cursor = FakeCursor(fetchall_result=[])
+        self._patch_connect(monkeypatch, cursor)
+        ingest_tasks.backfill_eval_result_costs(batch_size=10)
+        recheck_sql = next(sql for sql, _ in cursor.executed if _is_recheck(sql))
+
+        statements = [s for s in sqlglot.parse(RECHECK_INDEX.read_text(), "postgres") if s]
+        assert len(statements) == 1
+        index = statements[0]
+        assert isinstance(index, exp.Create)
+        assert index.args["concurrently"] is True
+        columns = [c.name for c in index.this.args["params"].args["columns"]]
+        assert columns == ["cost_derived_at", "id"]
+        assert "ORDER BY cost_derived_at DESC, id DESC" in recheck_sql
+        predicate = _unquoted(index.this.args["params"].args["where"].this).sql("postgres")
+        assert predicate == "NOT cost_derived_at IS NULL AND NOT trace_id IS NULL"
+        assert "cost_derived_at >" in _where(recheck_sql)
+        assert "trace_id IS NOT NULL" in _where(recheck_sql)
 
     def test_backfill_no_null_cost_results_is_a_noop(self, monkeypatch):
         from worker import ingest_tasks
