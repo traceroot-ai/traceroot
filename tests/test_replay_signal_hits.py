@@ -2,6 +2,7 @@
 signal hits, and with --apply delete their give-up rows and mark their
 detectors pending so the worker assigns them again."""
 
+import os
 import subprocess
 import sys
 import sysconfig
@@ -11,6 +12,8 @@ from unittest.mock import MagicMock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = REPO_ROOT / "scripts" / "replay_signal_hits.py"
+# Windows refuses to initialise sockets without SYSTEMROOT (WinError 10106).
+_HOST_ENV = {name: os.environ[name] for name in ("SYSTEMROOT",) if name in os.environ}
 
 from scripts.replay_signal_hits import LOOKBACK, replay  # noqa: E402
 
@@ -35,7 +38,7 @@ def test_runs_without_pythonpath_set():
     result = subprocess.run(
         [sys.executable, "-S", str(SCRIPT), "--help"],
         cwd=REPO_ROOT,
-        env={"PATH": "/usr/bin:/bin", "PYTHONPATH": site_packages},
+        env={"PATH": "/usr/bin:/bin", "PYTHONPATH": site_packages, **_HOST_ENV},
         capture_output=True,
         text=True,
     )

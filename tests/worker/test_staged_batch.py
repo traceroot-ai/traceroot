@@ -4,6 +4,7 @@ import gzip
 import io
 import json
 import logging
+import os
 import subprocess
 import sys
 import zlib
@@ -27,6 +28,8 @@ from worker.otel_transform import transform_otel_to_clickhouse
 from worker.staged_batch import UndecodableBatchError, load_staged_batch
 
 ROOT = Path(__file__).resolve().parents[2]
+# Windows refuses to initialise sockets without SYSTEMROOT (WinError 10106).
+_HOST_ENV = {name: os.environ[name] for name in ("SYSTEMROOT",) if name in os.environ}
 TRACE_ID = bytes.fromhex("0af7651916cd43dd8448eb211c80319c")
 ROOT_SPAN = bytes.fromhex("b7ad6b7169203331")
 CHILD_SPAN = bytes.fromhex("00f067aa0ba902b7")
@@ -366,7 +369,11 @@ def test_worker_module_does_not_import_the_api_routers():
     result = subprocess.run(
         [sys.executable, "-c", code],
         cwd=ROOT,
-        env={"PYTHONPATH": f"{ROOT}:{ROOT / 'backend'}", "TRACEROOT_ENABLED": "false"},
+        env={
+            "PYTHONPATH": os.pathsep.join([str(ROOT), str(ROOT / "backend")]),
+            "TRACEROOT_ENABLED": "false",
+            **_HOST_ENV,
+        },
         capture_output=True,
         text=True,
         timeout=60,
