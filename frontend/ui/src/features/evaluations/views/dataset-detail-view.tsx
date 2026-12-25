@@ -43,6 +43,8 @@ import { TestCaseEditorModal, type TestCaseEditorMode } from "../components/test
 import { DeleteTestCaseDialog } from "../components/delete-test-case-dialog";
 import type { TestCaseRow } from "../types";
 
+const CURRENT_VERSION = "current";
+
 /** A dash for the list; empty reads as a placeholder, not a blank cell. */
 function orDash(value: string | null): React.ReactNode {
   return value && value.trim() !== "" ? value : <span className="text-muted-foreground">-</span>;
@@ -89,9 +91,11 @@ export function DatasetDetailView({
     `datasets:${projectId}`,
     `/projects/${projectId}/datasets`,
   );
-  // null = the current version. Selecting an older version loads its snapshot
-  // (read-only — editing always branches from the current version).
-  const [selectedVersionId, setSelectedVersionId] = React.useState<string | null>(null);
+  // null = the current version. A row opened in a new tab pins the snapshot
+  // it came from so the case deep link resolves against the same rows.
+  const [selectedVersionId, setSelectedVersionId] = React.useState<string | null>(
+    () => searchParams.get("version_id") || null,
+  );
   const { data, isLoading, error, refetch, isFetching } = useDataset(
     projectId,
     datasetId,
@@ -128,7 +132,6 @@ export function DatasetDetailView({
 
   const dataset = data?.dataset ?? null;
   const versions = React.useMemo(() => data?.versions ?? [], [data]);
-  const selectedVersion = data?.selectedVersion ?? null;
   // A freshly created dataset has no versions yet: `isCurrentVersion` computes
   // to `undefined === null` -> false on the server, which would otherwise lock
   // the page read-only before the first row can ever be added.
@@ -254,20 +257,21 @@ export function DatasetDetailView({
                 <div className="flex items-center gap-1.5">
                   <span className="text-[12px] text-muted-foreground">Version</span>
                   <Select
-                    value={selectedVersion?.id ?? ""}
-                    onValueChange={(v) => setSelectedVersionId(v)}
+                    value={selectedVersionId ?? CURRENT_VERSION}
+                    onValueChange={(v) => setSelectedVersionId(v === CURRENT_VERSION ? null : v)}
                   >
                     {/* The version id IS the time-sortable snowflake (`v.id`); the
                           dropdown pairs each version NUMBER with that id so both the
-                          ordering and the exact id are visible. w-auto hugs the id (no
+                          ordering and the exact id are visible. w-auto hugs the label (no
                           dead gap before the chevron); the dropdown grows to fit its
                           wider "<n>  <snowflake>" rows on its own. */}
                     <SelectTrigger className="h-8 w-auto gap-2 text-[13px]" title="Dataset version">
                       <span className="whitespace-nowrap font-mono text-[12px]">
-                        {selectedVersion ? selectedVersion.id : "Current version"}
+                        {selectedVersionId ?? "Current version"}
                       </span>
                     </SelectTrigger>
                     <SelectContent align="end">
+                      <SelectItem value={CURRENT_VERSION}>Current version</SelectItem>
                       {versions.map((v) => (
                         <SelectItem key={v.id} value={v.id}>
                           <span className="flex items-center gap-2">
@@ -570,7 +574,13 @@ function CasePanel({
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => window.open(`/projects/${projectId}/datasets/${datasetId}`, "_blank")}
+            onClick={() => {
+              const params = new URLSearchParams({
+                case: testCase.testCaseId,
+                version_id: testCase.datasetVersionId,
+              });
+              window.open(`/projects/${projectId}/datasets/${datasetId}?${params}`, "_blank");
+            }}
             className="h-7 w-7 p-0"
             title="Open in new tab"
           >
