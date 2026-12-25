@@ -1844,3 +1844,37 @@ model OauthClientAssertion {
   @@index([expiresAt], map: "ix_oauth_client_assertion_expires_at")
   @@map("oauth_client_assertions")
 }
+
+// One campaign can contain independent codes and mutually exclusive pairs.
+// Partial unique indexes in SQL protect pending and redeemed groups.
+model PromoCode {
+  id                    String    @id @default(uuid()) @db.Uuid
+  code                  String    @unique @db.VarChar(128)
+  campaign              String
+  slot                  String
+  groupId               String?
+  plan                  String
+  stripeCouponId        String
+  expiresAt             DateTime  @db.Timestamptz(3)
+  status                String    @default("active")
+  redeemedAt            DateTime? @db.Timestamptz(3)
+  redeemedByWorkspaceId String?   @unique
+  redeemedByUserId      String?
+  subscriptionId        String?   @unique
+
+  pendingAttemptId      String?   @unique
+  pendingWorkspaceId    String?   @unique
+  pendingUserId         String?
+  pendingCustomerId     String?
+  pendingStartedAt      DateTime? @db.Timestamptz(3)
+  pendingSessionId      String?   @unique
+  pendingSubscriptionId String?
+  pendingPhase          String?
+  pendingTerms          String?
+  revokeRequested       Boolean   @default(false)
+
+  @@unique([campaign, slot, plan])
+  @@unique([campaign, groupId, plan])
+  @@index([campaign, redeemedAt])
+  @@map("promo_codes")
+}
