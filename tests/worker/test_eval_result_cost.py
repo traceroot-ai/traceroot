@@ -698,7 +698,11 @@ def _span(
     prompt, and ``output``, ``usage`` (input, output) and ``cost`` only when given."""
     attributes = [make_attr("openinference.span.kind", kind)]
     if kind in ("EVALUATION", "TASK", "SCORER"):
-        attributes = [make_attr("traceroot.span.type", kind.lower())]
+        # The eval engine stamps traceroot.eval.run_name on these spans.
+        attributes = [
+            make_attr("traceroot.span.type", kind.lower()),
+            make_attr("traceroot.eval.run_name", "nightly-eval"),
+        ]
     if kind == "LLM":
         attributes += [
             make_attr("llm.model_name", model),
