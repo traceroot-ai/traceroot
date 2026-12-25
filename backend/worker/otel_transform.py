@@ -324,6 +324,11 @@ def _count_or_none(value: Any) -> int | None:
     return None if value is None else int_or_zero(value)
 
 
+def _usable_count(value: Any) -> int | None:
+    """The count when it is usable, else None. For fields inside a parsed payload."""
+    return int(value) if _usable_token_value(value) else None
+
+
 def int_or_zero(value: Any) -> int:
     """Convert a present OTEL numeric attribute to int; missing/invalid -> 0.
 
@@ -363,6 +368,147 @@ def int_or_zero(value: Any) -> int:
         )
         return 0
     return parsed
+
+
+def _dict_or_empty(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def parse_vercel_provider_usage(
+    raw: Any, *, trace_id: str | None, span_id: str | None
+) -> ReportedUsage:
+    """Read Claude's cache counts from the Vercel AI SDK's provider metadata.
+
+    ``ai.response.providerMetadata`` is a JSON string that holds the provider's fields as
+    the API sent them: Anthropic's ``usage``, and the cache-write part of Bedrock's. AI
+    SDK 7 repeats Bedrock's entry under ``amazonBedrock``, so only ``bedrock``, which AI
+    SDK 6 also sends, is read.
+
+    Args:
+        raw (Any): The raw attribute value. Untrusted wire input.
+        trace_id (str | None): The span's trace, named in the warning.
+        span_id (str | None): The span, named in the warning.
+
+    Returns:
+        ReportedUsage: The counts found, None where the metadata has none. ``input_tokens``
+            is Anthropic's own count, which leaves out the cache.
+    """
+    if raw is None:
+        return ReportedUsage()
+    try:
+        metadata = json.loads(raw)
+    # RecursionError: deeply-nested JSON, as in parse_manual_usage.
+    except (TypeError, ValueError, RecursionError):
+        metadata = None
+    if not isinstance(metadata, dict):
+        logger.warning(
+            "AI SDK provider metadata on span %s in trace %s is not a JSON object; "
+            "the cache counts in it are not used",
+            span_id,
+            trace_id,
+        )
+        return ReportedUsage()
+    anthropic = _dict_or_empty(_dict_or_empty(metadata.get("anthropic")).get("usage"))
+    if anthropic:
+        split = _dict_or_empty(anthropic.get("cache_creation"))
+        return ReportedUsage(
+            input_tokens=_usable_count(anthropic.get("input_tokens")),
+            cache_read_tokens=_usable_count(anthropic.get("cache_read_input_tokens")),
+            cache_write_tokens=_usable_count(anthropic.get("cache_creation_input_tokens")),
+            cache_write_1h_tokens=_usable_count(split.get("ephemeral_1h_input_tokens")),
+        )
+    bedrock = _dict_or_empty(_dict_or_empty(metadata.get("bedrock")).get("usage"))
+    details = bedrock.get("cacheDetails")
+    if not isinstance(details, list):
+        return ReportedUsage()
+    return ReportedUsage(
+        cache_write_1h_tokens=sum(
+            _usable_count(detail.get("inputTokens")) or 0
+            for detail in details
+            if isinstance(detail, dict) and detail.get("ttl") == "1h"
+        )
+    )
+
+
+def _vercel_metadata_to_read(attrs: dict[str, Any], counts: ReportedUsage) -> Any:
+    """The provider metadata, or None when it cannot add a cache count to the span."""
+    raw = attrs.get("ai.response.providerMetadata")
+    if counts.cache_write_tokens is not None:
+        needs_split = counts.cache_write_tokens and counts.cache_write_1h_tokens is None
+        return raw if needs_split else None
+    # Every provider's metadata comes in this attribute, and can be long. A span with no
+    # write count can be any provider's; only these two send cache counts in it.
+    has_cache_counts = '"anthropic"' in str(raw) or '"bedrock"' in str(raw)
+    return raw if counts.input_tokens is not None and has_cache_counts else None
+
+
+def add_vercel_cache_totals(
+    counts: ReportedUsage,
+    provider: ReportedUsage,
+    attrs: dict[str, Any],
+    *,
+    model_name: str,
+    input_is_net: bool | None,
+) -> ReportedUsage:
+    """Add the cache read and write that the Vercel AI SDK leaves off a Claude span.
+
+    ``generateObject`` and ``streamObject`` spans have no write count, and AI SDK 6 leaves
+    the read off ``generateObject`` too. AI SDK 7 reports the uncached input
+    (``noCacheTokens``), so the write is what is left of the input after it and the read.
+    Older versions have both counts only in Anthropic's provider metadata.
+
+    AI SDK 5 has them only there on every call, and reports Anthropic's own input count,
+    which leaves out the cache. The metadata has that count too, so when the two are equal
+    the cache is added to the input. Only for Claude models: another vendor's API behind
+    the Anthropic provider can count the cache in that number.
+
+    Args:
+        counts (ReportedUsage): The span's counts so far.
+        provider (ReportedUsage): The counts from the span's provider metadata.
+        attrs (dict[str, Any]): Span attributes.
+        model_name (str): The model the span is priced as.
+        input_is_net (bool | None): Whether the span's input count leaves out the cache,
+            None when the span does not declare it.
+
+    Returns:
+        ReportedUsage: ``counts`` with the missing counts added. When the write is
+            known, only its 1-hour part is. Unchanged when the parts do not add up to the
+            input.
+    """
+    if counts.cache_write_tokens is not None:
+        # A write from traceroot.llm.usage can come without its 1-hour part.
+        if counts.cache_write_tokens and counts.cache_write_1h_tokens is None:
+            one_hour = provider.cache_write_1h_tokens
+            return dataclasses.replace(counts, cache_write_1h_tokens=one_hour)
+        return counts
+    if counts.input_tokens is None:
+        return counts
+    read = counts.cache_read_tokens
+    if read is None:
+        read = provider.cache_read_tokens
+    is_claude = "claude" in model_name.lower()
+    no_cache = _usable_count(attrs.get("ai.usage.inputTokenDetails.noCacheTokens"))
+    # Without a read count, what is left of the input could be reads or writes.
+    can_subtract = no_cache is not None and read is not None and not input_is_net
+    if can_subtract and is_claude:
+        uncached, write = no_cache, counts.input_tokens - no_cache - read
+    elif provider.input_tokens is not None:
+        uncached, write = provider.input_tokens, provider.cache_write_tokens or 0
+        read = read or 0
+    else:
+        return counts
+    whole = uncached + read + write
+    if is_claude and input_is_net is None and uncached == counts.input_tokens:
+        counts = dataclasses.replace(counts, input_tokens=whole)
+    if write < 0 or counts.input_tokens != (uncached if input_is_net else whole):
+        return counts
+    one_hour = counts.cache_write_1h_tokens
+    return dataclasses.replace(
+        counts,
+        cache_read_tokens=read,
+        cache_write_tokens=write,
+        cache_write_1h_tokens=provider.cache_write_1h_tokens if one_hour is None else one_hour,
+    )
 
 
 def str_or_none(value: Any) -> str | None:
@@ -1149,6 +1295,20 @@ def transform_otel_to_clickhouse(
                         cache_write_1h_tokens=_count_or_none(api_cache_write_1h_tokens),
                         reasoning_tokens=_count_or_none(api_reasoning_tokens),
                     )
+                    # The AI SDK sends the 1-hour part of a cache write only in its
+                    # provider metadata.
+                    provider_usage = ReportedUsage()
+                    if not aggregate_wrapper:
+                        provider_usage = parse_vercel_provider_usage(
+                            _vercel_metadata_to_read(span_attrs, attr_counts),
+                            trace_id=trace_id,
+                            span_id=span_id,
+                        )
+                    if attr_counts.cache_write_tokens and attr_counts.cache_write_1h_tokens is None:
+                        attr_counts = dataclasses.replace(
+                            attr_counts,
+                            cache_write_1h_tokens=provider_usage.cache_write_1h_tokens,
+                        )
 
                     # Aggregate wrappers never read traceroot.llm.usage: it must not
                     # resurrect counts on a span we suppressed.
@@ -1164,6 +1324,15 @@ def transform_otel_to_clickhouse(
                             )
                         )
                     counts, ignored_usage = resolve_usage(attr_counts, manual_counts, input_is_net)
+                    # After resolve_usage, so cache counts the caller reported come first.
+                    if not aggregate_wrapper:
+                        counts = add_vercel_cache_totals(
+                            counts,
+                            provider_usage,
+                            span_attrs,
+                            model_name=model_name,
+                            input_is_net=input_is_net,
+                        )
                     if ignored_usage:
                         logger.warning(
                             "Manual usage fields %s on span %s in trace %s were not used (%s)",
