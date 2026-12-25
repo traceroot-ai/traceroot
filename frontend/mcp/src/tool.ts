@@ -122,7 +122,9 @@ export function narrowingHint(schema: InputSchema, limit: number): string {
   const paging = ["cursor", "page"].filter(has);
   const narrow = ways.length > 0 ? `Ask for less (${ways.join(", ")})` : "Narrow the request";
   const page =
-    paging.length > 0 ? `, or page through with ${paging.join("/")} once nothing is dropped` : "";
+    paging.length > 0
+      ? `, or page through with ${paging.join("/")} once no items are dropped from the page`
+      : "";
   return (
     `This result was over the ${limit}-character limit and was shortened: a cut value ends ` +
     `in "…[truncated N chars]" and dropped list items are counted in _truncated, by path. ` +
