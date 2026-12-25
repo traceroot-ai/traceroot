@@ -139,18 +139,18 @@ function SignUpContent({
       <AuthLayout>
         <AuthHeader
           title="Check your inbox"
-          subtitle="Open the verification link we sent to this address to finish creating your account."
+          subtitle="If you receive a verification email, open the link to finish signing up."
         />
-        <p className="wrap-anywhere mt-2 text-sm font-medium">{pendingEmail}</p>
+        <p className="mt-2 text-sm font-medium [overflow-wrap:anywhere]">{pendingEmail}</p>
         <p className="mt-5 text-[13px] text-muted-foreground">
-          No email? Check spam, or{" "}
+          Already have an account or need a new link?{" "}
           <Link
             href={`/auth/sign-in?callbackUrl=${encodeURIComponent(destination)}`}
             className="font-medium text-primary hover:underline"
           >
-            sign in
-          </Link>{" "}
-          to get a new link.
+            Sign in
+          </Link>
+          .
         </p>
       </AuthLayout>
     );

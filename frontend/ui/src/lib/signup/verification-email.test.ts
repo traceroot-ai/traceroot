@@ -59,6 +59,7 @@ describe("sendVerificationEmail", () => {
     );
     expect(body).toMatchObject({ to: [user.email], subject: VERIFICATION_SUBJECT });
     expect(body.topic_id).toBeUndefined();
+    expect(body.headers).toBeUndefined();
     expect(body.text).toContain(url);
   });
 
