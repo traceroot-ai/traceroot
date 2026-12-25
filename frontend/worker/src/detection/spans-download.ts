@@ -10,6 +10,7 @@
 import { UnrecoverableError } from "bullmq";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
+import { TRACE_READ_TIMEOUT_MS } from "./trace-timeout.js";
 
 const BACKEND_URL = process.env.BACKEND_INTERNAL_URL || "http://localhost:8000";
 const INTERNAL_API_SECRET = process.env.INTERNAL_API_SECRET || "";
@@ -25,18 +26,28 @@ function staleSocketCode(err: unknown): string | undefined {
 export async function downloadSpansJsonl(projectId: string, traceId: string): Promise<string> {
   const url = `${BACKEND_URL}/api/v1/internal/traces/${traceId}/spans-jsonl?project_id=${projectId}`;
   const headers = { "X-Internal-Secret": INTERNAL_API_SECRET };
+  // A fresh connection must use the time left on the original download.
+  const signal = AbortSignal.timeout(TRACE_READ_TIMEOUT_MS);
   let status: number;
   try {
-    const response = await fetch(url, { headers });
+    const response = await fetch(url, {
+      headers,
+      signal,
+    });
     if (response.ok) return await response.text();
     status = response.status;
   } catch (err) {
+    signal.throwIfAborted();
     const code = staleSocketCode(err);
     if (!code) throw err;
     console.warn(
       `[Detector] GET ${new URL(url).pathname} failed (${code}); retrying once on a new connection`,
     );
-    const retried = await getOnNewConnection(url, { ...headers, "Accept-Encoding": "identity" });
+    const retried = await getOnNewConnection(
+      url,
+      { ...headers, "Accept-Encoding": "identity" },
+      signal,
+    );
     if (retried.status >= 200 && retried.status < 300) return retried.body;
     status = retried.status;
   }
@@ -51,19 +62,18 @@ export async function downloadSpansJsonl(projectId: string, traceId: string): Pr
 function getOnNewConnection(
   url: string,
   headers: Record<string, string>,
+  signal: AbortSignal,
 ): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
     const send = url.startsWith("https:") ? httpsRequest : httpRequest;
-    // node:http has no default timeout; match fetch's 300 s idle limit so a stalled retry can't hang the job.
-    const req = send(url, { headers, agent: false, timeout: 300_000 }, (res) => {
+    const req = send(url, { headers, agent: false, signal }, (res) => {
       let body = "";
       res.setEncoding("utf8");
       res.on("data", (chunk: string) => (body += chunk));
       res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
       res.on("error", reject);
     });
-    req.on("timeout", () => req.destroy(new Error(`No data from ${url} for 300 s`)));
-    req.on("error", reject);
+    req.on("error", (err) => reject(signal.aborted ? signal.reason : err));
     req.end();
   });
 }

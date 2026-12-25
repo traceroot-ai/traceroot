@@ -163,6 +163,26 @@ beforeEach(() => {
 });
 
 describe("handleDetectorRunJob — quiescence gate", () => {
+  it("propagates a stalled quiescence check to BullMQ", async () => {
+    const controller = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
+    try {
+      mockFetch.mockImplementationOnce((_url, { signal }: RequestInit) => {
+        if (!signal) throw new Error("Missing deadline");
+        return new Promise((_, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        });
+      });
+      const attempt = handleDetectorRunJob(makeJob());
+      controller.abort(new DOMException("Timed out", "TimeoutError"));
+      await expect(attempt).rejects.toBe(controller.signal.reason);
+      expect(timeout).toHaveBeenCalledWith(300_000);
+      expect(mockDownloadSpans).not.toHaveBeenCalled();
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
   it("evaluates when the trace has been quiet >= EVALUATOR_DELAY", async () => {
     mockFetches(60_000); // quiet 60s == EVALUATOR_DELAY
     const job = makeJob();

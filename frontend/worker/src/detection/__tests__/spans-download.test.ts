@@ -22,6 +22,54 @@ afterEach(async () => {
 });
 
 describe("downloadSpansJsonl", () => {
+  it("times out while reading a partial response without retrying", async () => {
+    const controller = new AbortController();
+    let requests = 0;
+    const { downloadSpansJsonl } = await serve((_req, res) => {
+      requests++;
+      res.write('{"span":');
+    });
+    vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
+    const read = vi.spyOn(Response.prototype, "text");
+    const attempt = downloadSpansJsonl("p1", "t1");
+    await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+    controller.abort(new DOMException("Timed out", "TimeoutError"));
+
+    await expect(attempt).rejects.toMatchObject({ name: "TimeoutError" });
+    expect(requests).toBe(1);
+  });
+
+  it.each(["headers", "body"])("keeps the original deadline during retry %s", async (phase) => {
+    const controller = new AbortController();
+    let requests = 0;
+    const { downloadSpansJsonl } = await serve((req, res) => {
+      if (++requests === 1) return req.socket.destroy();
+      const expire = () => controller.abort(new DOMException("Timed out", "TimeoutError"));
+      if (phase === "body") res.write('{"span":', expire);
+      else expire();
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
+
+    await expect(downloadSpansJsonl("p1", "t1")).rejects.toMatchObject({ name: "TimeoutError" });
+    expect(timeout).toHaveBeenCalledOnce();
+    expect(requests).toBe(2);
+  });
+
+  it("propagates a stalled download without a stale-socket retry", async () => {
+    const controller = new AbortController();
+    let requests = 0;
+    const { downloadSpansJsonl } = await serve((_req, res) => {
+      if (++requests === 1) controller.abort(new DOMException("Timed out", "TimeoutError"));
+      else res.end("unexpected retry");
+    });
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
+
+    await expect(downloadSpansJsonl("p1", "t1")).rejects.toMatchObject({ name: "TimeoutError" });
+    expect(timeout).toHaveBeenCalledWith(300_000);
+    expect(requests).toBe(1);
+  });
+
   it("retries once on a new connection when the server closes the socket", async () => {
     let requests = 0;
     const { downloadSpansJsonl } = await serve((req, res) => {
