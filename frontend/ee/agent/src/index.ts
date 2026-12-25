@@ -38,6 +38,7 @@ import {
 } from "./self-trace.js";
 import { messageTurnAttribution, TRACE_KIND } from "./turn-attribution.js";
 import { loopRunRoute } from "./loop-run-route.js";
+import { repairRoute, stopRepairReproductions } from "./repair-route.js";
 import { getSystemPrompt } from "./prompts/system.js";
 import { createExecutor, sandboxProvider } from "./executors/index.js";
 import { reclaimOrphanedSandboxes } from "./executors/docker.js";
@@ -239,6 +240,9 @@ app.route("/", decisionsRoute);
 // One Loop run's agent turn, called by the worker that owns the run
 app.route("/", loopRunRoute);
 
+// Repair: capabilities, the start check, and one reproduction for the lease holder
+app.route("/", repairRoute);
+
 // Message route — SSE streaming via agent runner
 app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) => {
   const projectId = c.req.param("projectId");
@@ -434,6 +438,7 @@ const cleanupSandboxes = createCleanup(
     consumer: () => stopLoopConsumer(),
     clones: closeCloneWorkers,
     sessions: () => sessionExecutors.destroyAll(),
+    repairs: stopRepairReproductions,
   },
   { daytona: closeDaytonaV2Client },
 );
