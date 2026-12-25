@@ -123,13 +123,16 @@ it("narrows the score read to this scorer name and keeps manifests project-wide"
   expect(prismaMock.evaluationRun.findMany.mock.calls[0][0].where).toEqual({ projectId: "p1" });
 });
 
-it("decodes a URL-encoded scorer name from the path", async () => {
-  prismaMock.score.findMany.mockResolvedValue([scoreRow({ scorerName: "answer relevance" })]);
-  const b = await detail(await GET({} as never, params("answer%20relevance")));
-  expect(b.name).toBe("answer relevance");
-  expect(prismaMock.score.findMany.mock.calls[0][0].where.scorerName).toBe("answer relevance");
-  expect(b.versions).toHaveLength(1);
-});
+it.each(["answer relevance", "answer%20relevance", "accuracy%", "一致率", "score%2Fv1"])(
+  "looks up the exact scorer name supplied by Next.js: %s",
+  async (name) => {
+    prismaMock.score.findMany.mockResolvedValue([scoreRow({ scorerName: name })]);
+    const b = await detail(await GET({} as never, params(name)));
+    expect(prismaMock.score.findMany.mock.calls[0][0].where.scorerName).toBe(name);
+    expect(b.name).toBe(name);
+    expect(b.versions).toHaveLength(1);
+  },
+);
 
 it("excludes other scorer families the aggregator may see via manifests", async () => {
   prismaMock.score.findMany.mockResolvedValue([scoreRow()]);
