@@ -112,6 +112,8 @@ describe("schedule columns", () => {
   const cases: LoopSchedule[] = [
     { kind: "interval", intervalHours: 3 },
     { kind: "daily", hour: 9, timezone: "Europe/Berlin" },
+    // Older writes could store an offset accepted by Intl.
+    { kind: "daily", hour: 9, timezone: "-05:00" },
     { kind: "weekly", weekday: 3, hour: 14, timezone: "America/New_York" },
   ];
 

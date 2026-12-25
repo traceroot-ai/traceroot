@@ -27,6 +27,24 @@ const schedule = { kind: "daily", hour: 9, timezone: "UTC" } as const;
 const firstIssue = (r: { success: boolean; error?: { issues: { message: string }[] } }) =>
   r.success ? null : r.error!.issues[0].message;
 
+describe("Loop schedule writes", () => {
+  it.each([
+    { kind: "daily", hour: 9, timezone: "-05" },
+    { kind: "weekly", weekday: 3, hour: 9, timezone: "+05:30" },
+  ])("rejects a numeric offset in $kind schedules", (schedule) => {
+    const create = createLoopSchema.safeParse({
+      name: "Review",
+      instructions: "Check errors",
+      schedule,
+    });
+    const update = updateLoopSchema.safeParse({ schedule });
+    for (const result of [create, update]) {
+      expect(firstIssue(result)).toBe("timezone must be a valid IANA timezone name");
+      expect(result.error?.issues[0].path).toEqual(["schedule", "timezone"]);
+    }
+  });
+});
+
 describe("createLoopSchema", () => {
   it("requires instructions for every Loop, templated or custom", () => {
     for (const template of ["coding-agents", null, undefined]) {
