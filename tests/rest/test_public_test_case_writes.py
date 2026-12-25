@@ -55,7 +55,8 @@ CASE_ROW = {
 SAVED = {
     "created": True,
     "testCase": CASE_ROW,
-    "datasetRowId": "clx-ds-row",
+    # The dataset row the web page loads by, beside the public id the case carries.
+    "dataset": {"id": "clx-ds-row", "name": "Billing regressions"},
     "datasetVersionId": "dv-2",
     "versionNumber": 2,
 }
@@ -150,7 +151,7 @@ def test_a_repeat_save_answers_the_existing_case_as_stored():
 
 
 @respx.mock
-def test_the_dataset_row_id_stays_out_of_the_answer():
+def test_the_dataset_row_stays_out_of_the_answer():
     _mock_account_auth()
     _mock_write(WRITE_URL, SAVED)
 
@@ -163,7 +164,8 @@ def test_the_dataset_row_id_stays_out_of_the_answer():
         "version_number",
         "url",
     }
-    assert "dataset_row_id" not in resp.json()["test_case"]
+    assert "dataset" not in resp.json()
+    assert "Billing regressions" not in resp.text
 
 
 @respx.mock
@@ -333,8 +335,13 @@ def test_a_timeout_is_a_503():
 @pytest.mark.parametrize(
     "payload",
     [
-        {key: value for key, value in SAVED.items() if key != "datasetRowId"},
-        {**SAVED, "datasetRowId": None},
+        {key: value for key, value in SAVED.items() if key != "dataset"},
+        {**SAVED, "dataset": None},
+        {**SAVED, "dataset": {"name": "Billing regressions"}},
+        {**SAVED, "dataset": {"id": None, "name": "Billing regressions"}},
+        {**SAVED, "dataset": {"id": "", "name": "Billing regressions"}},
+        {**SAVED, "dataset": {"id": 7, "name": "Billing regressions"}},
+        {**SAVED, "dataset": "clx-ds-row"},
         {key: value for key, value in SAVED.items() if key != "testCase"},
         {**SAVED, "testCase": {key: v for key, v in CASE_ROW.items() if key != "testCaseId"}},
         {**SAVED, "testCase": {**CASE_ROW, "review": "approved"}},

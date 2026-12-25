@@ -135,6 +135,11 @@ async def create_test_case_from_trace(
     body.update({key: value for key, value in optionals.items() if value is not None})
     data = await _send_internal_write("POST", "/api/internal/write/test-cases", body)
     try:
+        # The page loads a dataset by its row id, not the public id the case
+        # carries. The row id and the name stay out of the public answer.
+        dataset_row_id = data["dataset"]["id"]
+        if not isinstance(dataset_row_id, str) or not dataset_row_id:
+            raise _write_service_error()
         case = data["testCase"]
         return CreateTestCaseFromTraceResponse(
             created=data["created"],
@@ -153,7 +158,7 @@ async def create_test_case_from_trace(
             dataset_version_id=data["datasetVersionId"],
             version_number=data["versionNumber"],
             url=build_dataset_url(
-                settings.traceroot_public_ui_url, payload.project_id, data["datasetRowId"]
+                settings.traceroot_public_ui_url, payload.project_id, dataset_row_id
             ),
         )
     except (KeyError, TypeError, ValidationError) as e:
