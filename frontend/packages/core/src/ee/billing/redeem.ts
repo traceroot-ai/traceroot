@@ -189,12 +189,19 @@ async function checkOwner(
     throw busy();
 }
 
-async function clearOrdinarySessions(customer: string, workspaceId: string, attemptId: string) {
+async function clearOrdinarySessions(customer: string, actor: Actor, row: PromoCode) {
   const stripe = getStripeOrThrow();
   for await (const session of stripe.checkout.sessions.list({ customer, status: "open" })) {
     if (session.mode !== "subscription") continue;
-    if (session.metadata?.attemptId === attemptId) continue;
-    if (session.metadata?.workspaceId !== workspaceId || session.metadata.promoCodeId) throw busy();
+    if (session.metadata?.attemptId === row.pendingAttemptId) continue;
+    if (session.metadata?.workspaceId !== actor.workspaceId || session.metadata.promoCodeId)
+      throw busy();
+    // Listing may outlive the attempt. Authorize this specific Session after
+    // seeing its ID, keeping Stripe network calls outside the transaction.
+    await locked(row, actor.workspaceId, async (tx, current) => {
+      await checkOwner(tx, actor, row, current);
+      if (current.pendingCustomerId !== customer || current.pendingSubscriptionId) throw busy();
+    });
     const closed = await stripe.checkout.sessions.expire(session.id);
     if (closed.status !== "expired") throw busy();
   }
@@ -223,7 +230,7 @@ async function createSession(actor: Actor, row: PromoCode, quote: Quote) {
       await tx.promoCode.update({ where: { id: row.id }, data: { pendingCustomerId: customer } });
     });
   }
-  await clearOrdinarySessions(customer, workspaceId, attemptId);
+  await clearOrdinarySessions(customer, actor, row);
   const started = await locked(row, workspaceId, async (tx, current) => {
     await checkOwner(tx, actor, row, current);
     if (current.pendingSessionId) throw busy();
@@ -288,7 +295,7 @@ async function handoff(actor: Actor, row: PromoCode, quote: Quote) {
     const customer = await eligible(prisma, actor);
     if (!customer || !row.pendingAttemptId) throw busy();
     verifySession({ ...row, pendingCustomerId: customer }, session);
-    await clearOrdinarySessions(customer, actor.workspaceId, row.pendingAttemptId);
+    await clearOrdinarySessions(customer, actor, row);
     await locked(row, actor.workspaceId, async (tx, current) => {
       await checkOwner(tx, actor, row, current);
       verifySession(current, session);

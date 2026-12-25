@@ -489,14 +489,14 @@ it("sends only the bare redemption path through signup while preserving campaign
     );
 
     const tagged = new NextRequest(
-      "https://example.org/redeem?utm_source=hirey&utm_campaign=partner&code=ignored",
+      "https://example.org/redeem?utm_source=sample&utm_campaign=partner&code=ignored",
     );
     const signedOut = proxy(tagged);
     expect(signedOut.headers.get("location")).toBe(
-      "https://example.org/auth/sign-up?callbackUrl=%2Fredeem&utm_source=hirey&utm_campaign=partner",
+      "https://example.org/auth/sign-up?callbackUrl=%2Fredeem&utm_source=sample&utm_campaign=partner",
     );
     expect(readAttributionCookie(signedOut.headers.get("set-cookie"))?.utm).toEqual({
-      utm_source: "hirey",
+      utm_source: "sample",
       utm_campaign: "partner",
     });
 
