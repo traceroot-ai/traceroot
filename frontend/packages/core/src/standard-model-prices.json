@@ -2163,7 +2163,7 @@
   {
     "id": "tr-mistral-large-2512",
     "modelName": "mistral-large-2512",
-    "matchPattern": "(?i)^(mistral\\/)?mistral-large-2512(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(mistral\\/|mistralai\\/)?mistral-large-2512(-[\\d-]+)?$",
     "provider": "mistral",
     "prices": {
       "input": 0.0000005,
