@@ -1357,8 +1357,8 @@ class TraceReaderService:
                 sum(sa.trace_input_tokens) as total_input_tokens,
                 sum(sa.trace_output_tokens) as total_output_tokens,
                 sum(sa.trace_cost) as total_cost,
-                argMin(td.trace_input, td.trace_start_time) as trace_input,
-                argMax(td.trace_output, td.trace_start_time) as trace_output
+                argMin(td.trace_input, (td.trace_start_time, td.trace_id)) as trace_input,
+                argMax(td.trace_output, (td.trace_start_time, td.trace_id)) as trace_output
             FROM traces_dedup AS td
             LEFT JOIN span_agg AS sa ON td.trace_id = sa.trace_id
             GROUP BY td.session_id
@@ -1424,7 +1424,7 @@ class TraceReaderService:
                     LIMIT 1 BY t.project_id, t.trace_id
                 ),
                 spans_dedup AS (
-                    SELECT trace_id, project_id, input, output, span_start_time, span_end_time
+                    SELECT trace_id, project_id, span_id, input, output, span_start_time, span_end_time
                     FROM spans
                     WHERE project_id = {{project_id:String}}
                       AND trace_id IN (SELECT trace_id FROM session_traces)
@@ -1433,8 +1433,12 @@ class TraceReaderService:
                 )
                 SELECT
                     st.session_id,
-                    argMin(s.input, s.span_start_time) as first_input,
-                    argMax(s.output, s.span_end_time) as last_output
+                    argMinIf(s.input, (s.span_start_time, s.trace_id, s.span_id),
+                             trimBoth(s.input) NOT IN ('', '{{}}', 'null', 'None')) as first_input,
+                    -- A tuple containing NULL is not NULL. Keep unfinished spans out of argMax.
+                    argMaxIf(s.output, (s.span_end_time, s.trace_id, s.span_id),
+                             s.span_end_time IS NOT NULL
+                             AND trimBoth(s.output) NOT IN ('', '{{}}', 'null', 'None')) as last_output
                 FROM session_traces AS st
                 JOIN spans_dedup AS s
                     ON st.trace_id = s.trace_id AND st.project_id = s.project_id
@@ -1547,7 +1551,7 @@ class TraceReaderService:
             FROM traces_dedup AS t
             LEFT JOIN spans_dedup AS s ON t.trace_id = s.trace_id AND t.project_id = s.project_id
             GROUP BY t.trace_id, t.name, t.trace_start_time, t.user_id, t.input, t.output
-            ORDER BY t.trace_start_time ASC
+            ORDER BY t.trace_start_time ASC, t.trace_id ASC
         """
         traces_result = self._client.query(traces_query, parameters=params)
 
@@ -1587,10 +1591,13 @@ class TraceReaderService:
             span_io_query = """
                 SELECT
                     trace_id,
-                    argMin(input, span_start_time) as first_input,
-                    argMax(output, span_end_time) as last_output
+                    argMinIf(input, (span_start_time, span_id),
+                             trimBoth(input) NOT IN ('', '{}', 'null', 'None')) as first_input,
+                    argMaxIf(output, (span_end_time, span_id),
+                             span_end_time IS NOT NULL
+                             AND trimBoth(output) NOT IN ('', '{}', 'null', 'None')) as last_output
                 FROM (
-                    SELECT trace_id, input, output, span_start_time, span_end_time
+                    SELECT trace_id, span_id, input, output, span_start_time, span_end_time
                     FROM spans
                     WHERE project_id = {project_id:String}
                       AND trace_id IN ({trace_ids:Array(String)})
