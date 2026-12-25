@@ -47,14 +47,20 @@ def test_eval_engine_task_span_stays_an_evaluation():
 
 
 def test_eval_kind_with_another_eval_attribute_stays_an_evaluation():
-    assert get_span_kind(
-        {"traceroot.span.type": "scorer", "traceroot.eval.scorer_name": "accuracy"},
-        None,
-    ) == "SCORER"
+    assert (
+        get_span_kind(
+            {"traceroot.span.type": "scorer", "traceroot.eval.scorer_name": "accuracy"},
+            None,
+        )
+        == "SCORER"
+    )
 
 
 def test_user_task_kind_still_uses_other_kind_signals():
-    assert get_span_kind(
-        {"traceroot.span.type": "task", "openinference.span.kind": "TOOL"},
-        None,
-    ) == "TOOL"
+    assert (
+        get_span_kind(
+            {"traceroot.span.type": "task", "openinference.span.kind": "TOOL"},
+            None,
+        )
+        == "TOOL"
+    )
