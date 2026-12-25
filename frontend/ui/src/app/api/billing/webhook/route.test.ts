@@ -223,6 +223,8 @@ it.each([
   "checkout.session.completed",
   "checkout.session.expired",
 ])("routes %s through the reservation verifier", async (type) => {
+  reconcile.reconcileSession.mockReset();
+  reconcile.reconcileSubscription.mockReset();
   const metadata = { promoCodeId: "offer" };
   constructEventMock.mockReturnValue({
     type,
@@ -232,9 +234,11 @@ it.each([
   });
   const response = await POST(makeRequest());
   expect(response.status).toBe(200);
-  const handler = type.startsWith("checkout.")
-    ? reconcile.reconcileSession
-    : reconcile.reconcileSubscription;
+  const isCheckout = type.startsWith("checkout.");
+  const handler = isCheckout ? reconcile.reconcileSession : reconcile.reconcileSubscription;
+  const other = isCheckout ? reconcile.reconcileSubscription : reconcile.reconcileSession;
+  expect(handler).toHaveBeenCalledTimes(1);
   expect(handler).toHaveBeenCalledWith(type === "invoice.paid" ? "sub" : "object");
+  expect(other).not.toHaveBeenCalled();
   expect(workspaceUpdateManyMock).not.toHaveBeenCalled();
 });
