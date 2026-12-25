@@ -183,7 +183,10 @@ class TestOrdinaryIngestDoesNotTouchPostgres:
                     make_span(
                         "cc" * 16,
                         "dd" * 8,
-                        attributes=[make_attr("traceroot.span.type", "EVALUATION")],
+                        attributes=[
+                            make_attr("traceroot.span.type", "EVALUATION"),
+                            make_attr("traceroot.eval.run_name", "nightly-eval"),
+                        ],
                     )
                 ]
             ),

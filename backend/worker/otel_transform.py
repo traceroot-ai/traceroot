@@ -686,10 +686,21 @@ def get_span_kind(attrs: dict[str, Any], otel_kind: int | str | None) -> str:
     # classification: cost attribution walks the scorer subtree to keep judge cost out
     # of the candidate's cost.
     explicit_type = str_attr(attrs.get("traceroot.span.type")).upper()
-    if (
-        explicit_type
-        in (SpanKind.LLM, SpanKind.SPAN, SpanKind.AGENT, SpanKind.TOOL, SpanKind.DECISION)
-        or explicit_type in EVALUATION_SPAN_KINDS
+    if explicit_type in (
+        SpanKind.LLM,
+        SpanKind.SPAN,
+        SpanKind.AGENT,
+        SpanKind.TOOL,
+        SpanKind.DECISION,
+    ):
+        return explicit_type
+    # EVALUATION, TASK and SCORER are reserved for the SDK eval engine, which
+    # stamps traceroot.eval.* on those spans. @observe(type="task") and other
+    # senders can set the same type without those attributes; treating the kind
+    # alone as an evaluation hides an ordinary trace. Keep the eval kind only
+    # when an eval attribute is present, otherwise infer the kind as usual.
+    if explicit_type in EVALUATION_SPAN_KINDS and any(
+        isinstance(key, str) and key.startswith("traceroot.eval.") for key in attrs
     ):
         return explicit_type
 

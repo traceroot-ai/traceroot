@@ -20,7 +20,11 @@ SCORER_SPAN_ID = "03" * 8
 
 
 def _eval_span(span_id, kind, *, parent=None, environment=None, name="eval-span"):
-    attributes = [make_attr("traceroot.span.type", kind)]
+    # The eval engine stamps traceroot.eval.* next to the eval span kind.
+    attributes = [
+        make_attr("traceroot.span.type", kind),
+        make_attr("traceroot.eval.run_name", "nightly-eval"),
+    ]
     if environment is not None:
         attributes.append(make_attr("traceroot.environment", environment))
     return make_span(
