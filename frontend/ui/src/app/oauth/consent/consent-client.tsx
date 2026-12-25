@@ -4,7 +4,7 @@ import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { hasMinRole, Role } from "@traceroot/core";
-import { MCP_WRITE_SCOPE } from "@traceroot/core/oauth-scopes";
+import { MCP_READ_SCOPE, MCP_WRITE_SCOPE } from "@traceroot/core/oauth-scopes";
 import { authClient } from "@/lib/auth-client";
 import { getProjectSelection, type ProjectSelection } from "@/lib/api/oauth";
 import { AccountLine } from "@/components/account-line";
@@ -69,6 +69,13 @@ export function ConsentClient({
   // Allow always names what it grants: without it the provider grants every
   // requested scope, mcp:write included.
   const granted = requested.filter((scope) => scope !== MCP_WRITE_SCOPE || changing);
+  // A connection needs a scope that reaches project data. One that asked only to
+  // make changes, with or without offline_access, can't connect while changes
+  // are off: its token would reach nothing.
+  const reachesData = granted.some(
+    (scope) => scope === MCP_READ_SCOPE || scope === MCP_WRITE_SCOPE,
+  );
+  const cannotConnect = granted.length === 0 || (changesRequested && !reachesData);
 
   // Back through the authorization: it asks for the project again, and for the
   // account too when the user has signed out first.
@@ -234,7 +241,7 @@ export function ConsentClient({
                     </div>
                   )}
 
-                  {granted.length === 0 && (
+                  {cannotConnect && (
                     <p className="text-[12px] text-muted-foreground">
                       {name} asked only to make changes, so it can&apos;t connect read-only.
                     </p>
@@ -266,7 +273,7 @@ export function ConsentClient({
                     <Button
                       size="sm"
                       className="h-8 min-w-0 flex-1 text-[13px]"
-                      disabled={pending !== null || granted.length === 0}
+                      disabled={pending !== null || cannotConnect}
                       onClick={() => decide(true)}
                     >
                       <span className="truncate">

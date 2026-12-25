@@ -280,22 +280,23 @@ describe("ConsentClient", () => {
       );
     });
 
-    it("keeps Allow off until the toggle is on when changes are all it asked for", async () => {
-      searchParams = new URLSearchParams({ ...QUERY, scope: "mcp:write" });
-      renderConsent({ client: CLAUDE });
+    it.each(["mcp:write", "mcp:write offline_access"])(
+      "keeps Allow off until the toggle is on when changes are all it asked for (%s)",
+      async (scope) => {
+        searchParams = new URLSearchParams({ ...QUERY, scope });
+        renderConsent({ client: CLAUDE });
 
-      const allow = await screen.findByRole("button", { name: "Allow Claude to read mcp-e2e" });
-      expect((allow as HTMLButtonElement).disabled).toBe(true);
-      expect(screen.getByText(/asked only to make changes/)).toBeTruthy();
+        const allow = await screen.findByRole("button", { name: "Allow Claude to read mcp-e2e" });
+        expect((allow as HTMLButtonElement).disabled).toBe(true);
+        expect(screen.getByText(/asked only to make changes/)).toBeTruthy();
 
-      fireEvent.click(screen.getByRole("switch", { name: "Allow changes in mcp-e2e" }));
-      fireEvent.click(
-        screen.getByRole("button", { name: "Allow Claude to read and change mcp-e2e" }),
-      );
-      await waitFor(() =>
-        expect(mocks.consent).toHaveBeenCalledWith({ accept: true, scope: "mcp:write" }),
-      );
-    });
+        fireEvent.click(screen.getByRole("switch", { name: "Allow changes in mcp-e2e" }));
+        fireEvent.click(
+          screen.getByRole("button", { name: "Allow Claude to read and change mcp-e2e" }),
+        );
+        await waitFor(() => expect(mocks.consent).toHaveBeenCalledWith({ accept: true, scope }));
+      },
+    );
 
     it("refuses with Cancel, as without the toggle", async () => {
       renderConsent({ client: CLAUDE });
