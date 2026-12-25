@@ -8,7 +8,7 @@
  * verifies it (see credential-check.ts for how its verdict becomes a 401).
  */
 
-import { MCP_OAUTH_SCOPES } from "@traceroot/core/oauth-scopes";
+import { MCP_GRANTABLE_SCOPES, MCP_OAUTH_SCOPES } from "@traceroot/core/oauth-scopes";
 
 export interface OAuthConfig {
   /** This endpoint's public URL, as an assistant addresses it (the token audience). */
@@ -113,6 +113,8 @@ export function resourceMetadataUrl(config: OAuthConfig): string {
   return new URL(resourceMetadataPath(config), config.resourceUrl).toString();
 }
 
+// Advertises read access only, like the authorization server's metadata; the
+// challenge below is what asks for write access.
 export function protectedResourceMetadata(config: OAuthConfig, issuer: string) {
   return {
     resource: config.resourceUrl,
@@ -124,10 +126,16 @@ export function protectedResourceMetadata(config: OAuthConfig, issuer: string) {
 }
 
 /**
- * The `WWW-Authenticate` value for a 401. A missing credential gets a challenge
- * that points at the metadata and names the scopes to ask for; a refused one
- * says why with `invalid_token`, which is what makes a client refresh or sign
- * in again. With OAuth off there is no metadata to point at.
+ * The `WWW-Authenticate` value for a 401. It points at the metadata and names
+ * the scopes to ask for; a refused credential also says why with
+ * `invalid_token`, which is what makes a client refresh or sign in again. The
+ * scopes come with a refusal too: a client signing in again after one asks for
+ * what the challenge names, and an assistant reconnected after Disconnect
+ * should be offered "Allow changes" like a new one. With OAuth off there is no
+ * metadata to point at.
+ *
+ * The scopes include mcp:write, so the sign-in offers "Allow changes"; it is off
+ * by default, and the token then carries read access only.
  */
 export function challenge(
   config: OAuthConfig | undefined,
@@ -141,7 +149,7 @@ export function challenge(
     params.push(`resource_metadata="${resourceMetadataUrl(config)}"`);
     // offline_access too: a client that asks for exactly these scopes still gets
     // a refresh token, so it can keep the connection past the first hour.
-    if (!error) params.push(`scope="${MCP_OAUTH_SCOPES.join(" ")}"`);
+    params.push(`scope="${MCP_GRANTABLE_SCOPES.join(" ")}"`);
   }
   return params.length > 0 ? `Bearer ${params.join(", ")}` : "Bearer";
 }

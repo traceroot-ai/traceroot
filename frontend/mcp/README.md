@@ -98,9 +98,10 @@ MEMBER role or higher in the project:
 
 All three are `readOnlyHint: false, openWorldHint: false`. An API key, an
 OAuth sign-in without "Allow changes", an answer without the field and a check
-that did not answer all get the reads only, and instructions that say the
-tools cannot change anything. A connection with the writes is told to say what
-a change will do and wait for the user's yes, and that nothing can be deleted.
+that did not answer all get the reads only, and their instructions say that
+changes need reconnecting with "Allow changes" turned on. A connection with
+the writes is told to say what a change will do and wait for the user's yes,
+and that nothing can be deleted.
 
 - **The project is the credential's.** As on the reads, `project_id` is hidden;
   the server sends the project from the credential check's answer with every
@@ -210,11 +211,14 @@ The web app needs the same `MCP_RESOURCE_URL`, and rest needs
 `TRACEROOT_OAUTH_ISSUER` and `TRACEROOT_OAUTH_AUDIENCES` (see `docker-compose.prod.yml`).
 With both set, an unauthenticated request is answered 401 with a pointer to
 `/.well-known/oauth-protected-resource/mcp`, which names the sign-in server: the
-issuer the web app's own authorization-server metadata names, read on first use. The
-server does not verify OAuth tokens itself: like a key, a token is forwarded to
-rest, which checks the signature, the audience, the read scope, the project
-chosen at consent, and that the connection has not been revoked. API keys keep
-working.
+issuer the web app's own authorization-server metadata names, read on first use.
+The 401 asks for `mcp:read mcp:write offline_access`; the sign-in offers the write
+scope as an "Allow changes" switch that is off by default (see
+[Making changes](#making-changes)). The server does not verify OAuth tokens itself:
+like a key, a token is forwarded to rest, which checks the signature, the audience,
+the scope (`mcp:write`, on the token and the user's live consent, for the three
+writes), the project chosen at consent, and that the connection has not been
+revoked. API keys keep working.
 
 Before a request reaches the SDK, the server asks rest about its bearer
 (`GET /api/v1/public/whoami/check`, which runs the tools' own auth) and answers a

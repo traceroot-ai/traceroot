@@ -607,7 +607,7 @@ describe("write access", () => {
     ["a can_write that is not a boolean", { body: oauth({ can_write: "true" }) }],
     ["a refusal that says can_write", { status: 403, body: oauth({ can_write: true }) }],
     ["no answer (an outage)", { status: 503, body: {} }],
-  ])("lists only the reads to %s, with the read-only instructions", async (_name, probe) => {
+  ])("lists only the reads to %s, and says changes need Allow changes", async (_name, probe) => {
     for (const modern of [false, true]) {
       const { app } = appAnswering(probe);
       const client = await connect(app, "tr-test-key", { modern });

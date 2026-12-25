@@ -72,6 +72,7 @@ describe("protected-resource metadata", () => {
     );
   });
 
+  // Write access is asked for in the challenge, not advertised here.
   it("names the resource, the authorization server and the read scope", () => {
     expect(protectedResourceMetadata(OAUTH, ISSUER)).toEqual({
       resource: OAUTH.resourceUrl,
@@ -88,17 +89,18 @@ describe("challenge", () => {
     expect(challenge(undefined)).toBe("Bearer");
   });
 
-  it("points at the metadata and names the scopes when OAuth is on", () => {
+  it("points at the metadata and asks for read and write access when OAuth is on", () => {
     expect(challenge(OAUTH)).toBe(
       'Bearer resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp", ' +
-        'scope="mcp:read offline_access"',
+        'scope="mcp:read mcp:write offline_access"',
     );
   });
 
-  it("says why a token was refused, without asking for scopes", () => {
+  it("says why a token was refused, and names the scopes to sign in again with", () => {
     expect(challenge(OAUTH, { code: "invalid_token", description: "expired" })).toBe(
       'Bearer error="invalid_token", error_description="expired", ' +
-        'resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp"',
+        'resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp", ' +
+        'scope="mcp:read mcp:write offline_access"',
     );
   });
 
