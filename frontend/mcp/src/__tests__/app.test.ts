@@ -773,6 +773,13 @@ describe("write access", () => {
     }
   });
 
+  // A viewer's sign-in is read-only too, and the switch is off for them.
+  it("tells a user who can't turn on Allow changes what they need first", () => {
+    expect(READ_ONLY_WRITE_RESULT).toContain(
+      'signing in with "Allow changes" turned on (a viewer first needs the member role from a workspace admin)',
+    );
+  });
+
   it.each([
     ["an API key", { body: apiKey }],
     ["no answer (an outage)", { status: 503, body: {} }],
