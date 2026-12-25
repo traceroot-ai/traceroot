@@ -551,6 +551,27 @@ traceroot.initialize(integrations=[Integration.GOOGLE_GENAI])`,
     },
   },
   {
+    id: "groq",
+    name: "Groq",
+    href: "https://traceroot.ai/docs/integrations/groq",
+    category: "provider",
+    // The Groq SDK, and GROQ_API_KEY — but LLMAdapter has no Groq adapter.
+    providerKey: { kind: "none", provider: "Groq" },
+    logo: "/logo/integrations/groq.svg",
+    setup: {
+      kind: "sdk",
+      languages: {
+        python: {
+          installCommand: PYTHON_INSTALL_COMMAND,
+          initSnippet: `import traceroot
+from traceroot import Integration
+
+traceroot.initialize(integrations=[Integration.GROQ])`,
+        },
+      },
+    },
+  },
+  {
     id: "mistral",
     name: "Mistral",
     href: "https://traceroot.ai/docs/integrations/mistral",
