@@ -30,6 +30,7 @@ Key sqlglot empirical findings (confirmed before writing tests)
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -576,6 +577,27 @@ def _view_call(rendered: str, view: str) -> str:
     raise AssertionError(f"{view} call not closed in {rendered}")
 
 
+def _view_calls(rendered: str, view: str) -> list[str]:
+    """Return every ``view(...)`` call in order, for queries that read one view twice."""
+    calls, offset = [], 0
+    while (found := rendered.find(view, offset)) != -1:
+        call = _view_call(rendered[found:], view)
+        calls.append(call)
+        offset = found + len(call)
+    return calls
+
+
+def _view_calls_by_alias(rendered: str, view: str) -> dict[str, str]:
+    """Map each alias to its ``view(...)`` call, so a test can tell the two sides apart."""
+    by_alias = {}
+    for call in _view_calls(rendered, view):
+        after = rendered[rendered.index(call) + len(call) :]
+        match = re.match(r"\s+AS\s+(\w+)", after)
+        assert match, f"{view} call has no alias in {rendered}"
+        by_alias[match.group(1)] = call
+    return by_alias
+
+
 # A view argument has to be a constant, so none of these can become a bound:
 # a column belongs to a row, and a subquery would be spliced into the call
 # un-rewritten. They used to leave that side open and run anyway, which is the
@@ -925,6 +947,53 @@ class TestTimeRange:
         )
         assert "'2026-09-01'" in _view_call(rendered, "spans_public_v1")
         assert "'2026-08-01'" in _view_call(rendered, "traces_public_v1")
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "SELECT spans.span_id, p.name FROM spans JOIN spans AS p"
+            " ON spans.parent_span_id = p.span_id WHERE spans.span_start_time >= '2026-09-01'",
+            "SELECT spans.span_id, p.name FROM spans AS p JOIN spans"
+            " ON spans.parent_span_id = p.span_id WHERE spans.span_start_time >= '2026-09-01'",
+        ],
+        ids=["unaliased-first", "aliased-first"],
+    )
+    def test_a_self_join_bounds_only_the_side_the_bare_name_qualifies(self, sql: str) -> None:
+        # In ``spans JOIN spans AS p`` the bare name ``spans`` is the unaliased
+        # side's. Lending it to ``p`` as well bounded the parent lookup by the
+        # child's window, so every parent that started before it silently
+        # vanished from the join instead of being returned.
+        rendered, _ = scope_and_render(sql, PID)
+        by_alias = _view_calls_by_alias(rendered, "spans_public_v1")
+        assert set(by_alias) == {"spans", "p"}
+        assert "'2026-09-01'" in by_alias["spans"]
+        assert "'1900-01-01 00:00:00.000'" not in by_alias["spans"]
+        assert "'2026-09-01'" not in by_alias["p"]
+        assert "'1900-01-01 00:00:00.000'" in by_alias["p"]
+
+    def test_a_derived_table_that_takes_the_bare_name_keeps_it(self) -> None:
+        # Here ``spans`` names the derived table, so the predicate belongs to it
+        # and to neither view call. Lending it to ``p`` drops parents as above.
+        rendered, _ = scope_and_render(
+            "SELECT spans.span_id, p.name FROM"
+            " (SELECT span_id, parent_span_id, span_start_time FROM spans) AS spans"
+            " JOIN spans AS p ON spans.parent_span_id = p.span_id"
+            " WHERE spans.span_start_time >= '2026-09-01'",
+            PID,
+        )
+        calls = _view_calls(rendered, "spans_public_v1")
+        assert len(calls) == 2
+        assert not any("'2026-09-01'" in call for call in calls)
+
+    def test_a_bare_table_name_still_qualifies_its_only_aliased_source(self) -> None:
+        # Regression guard for the fix above: with one source per table the bare
+        # name is unambiguous, so it keeps bounding the aliased source as before.
+        rendered, _ = scope_and_render(
+            "SELECT s.span_id FROM spans AS s JOIN traces AS t ON s.trace_id = t.trace_id"
+            " WHERE spans.span_start_time >= '2026-09-01'",
+            PID,
+        )
+        assert "'2026-09-01'" in _view_call(rendered, "spans_public_v1")
 
     def test_a_nested_predicate_does_not_widen_the_outer_window(self) -> None:
         # The failure mode this guards: a global walk lets the subquery's 1999
