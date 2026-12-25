@@ -546,7 +546,7 @@ describe("POST loop-runs/:runId — the turn", () => {
     expect(recordCalls).toBe(9);
   });
 
-  it("holds a First look run to one new key, and says it started automatically", async () => {
+  it("lets a First look run record every new key it confirms, and says it started automatically", async () => {
     mocks.findRun.mockResolvedValue({
       ...RUN,
       trigger: "first_look",
@@ -574,12 +574,12 @@ describe("POST loop-runs/:runId — the turn", () => {
     });
     const body = await (await post(BODY)).json();
     vi.unstubAllGlobals();
-    expect(config!.systemPrompt).toContain("New finding keys allowed this run: 1.");
+    expect(config!.systemPrompt).toContain("New finding keys allowed this run: no limit.");
     expect(config!.systemPrompt).toContain(
       "Run: #7 of this loop, started automatically, once, as this project's first look at its traces.",
     );
-    expect(replies[1]).toContain("already recorded 1 new keys");
-    expect(body.findings.map((f: { key: string }) => f.key)).toEqual(["new-a"]);
+    expect(replies[1]).not.toContain("already recorded");
+    expect(body.findings.map((f: { key: string }) => f.key)).toEqual(["new-a", "new-b"]);
   });
 
   it("counts keys earlier runs recorded as existing, before their signal exists", async () => {
