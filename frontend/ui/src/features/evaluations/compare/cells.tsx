@@ -4,6 +4,7 @@ import * as React from "react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { changeSentiment, SENTIMENT_CLASS } from "@/features/offline-eval/utils";
 import type { ScorerDirection } from "@/lib/eval/comparison";
+import type { DiffSegment } from "@/lib/eval/line-diff";
 import { cn } from "@/lib/utils";
 import { CELL_STATE_LABEL, type CellState } from "./cell-state";
 
@@ -67,11 +68,50 @@ export function Delta({
   return <span className={cn("ml-1", SENTIMENT_CLASS[sentiment])}>{text}</span>;
 }
 
-/** Text cut off at the cell's edge, with its full value on hover (no click, no chrome). */
-export function TextValue({ text }: { text: string | null }) {
+/** Truncated text that reveals its full value on hover (no click, no chrome). `changes`
+ *  marks the words that changed against a reference (`ChangedWords`), under the text and
+ *  without touching it. */
+export function TextValue({
+  text,
+  changes,
+}: {
+  text: string | null;
+  /** The trimmed text in segments, the changed ones marked. */
+  changes?: readonly DiffSegment[] | null;
+}) {
   const t = text?.trim();
   if (!text || !t) return <span className="text-muted-foreground">—</span>;
-  return <ClippedText text={t} />;
+  return (
+    <span className="relative block">
+      {changes && <ChangedWords segments={changes} />}
+      <ClippedText text={t} />
+    </span>
+  );
+}
+
+/** The changed words of a value, marked under its text: a layer laid out like the text
+ *  (clipped the same way) whose words are transparent, drawn from `data-text` so the
+ *  layer adds nothing to find, select or copy, and whose changed words' fill shows through
+ *  the text above it. The text itself stays one plain text node. */
+function ChangedWords({ segments }: { segments: readonly DiffSegment[] }) {
+  return (
+    <span
+      aria-hidden
+      className="pointer-events-none absolute inset-0 select-none truncate text-transparent"
+    >
+      {segments.map((segment, i) =>
+        segment.changed ? (
+          <mark
+            key={i}
+            data-text={segment.text}
+            className="rounded-[2px] bg-warning-soft text-transparent before:content-[attr(data-text)]"
+          />
+        ) : (
+          <span key={i} data-text={segment.text} className="before:content-[attr(data-text)]" />
+        ),
+      )}
+    </span>
+  );
 }
 
 /** One line of text, cut off at the cell's edge, with its full value on hover. The
