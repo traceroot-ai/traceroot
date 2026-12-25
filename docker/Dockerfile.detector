@@ -7,6 +7,7 @@ FROM base AS deps
 WORKDIR /app
 
 COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./
+COPY frontend/patches ./patches
 COPY frontend/.npmrc ./.npmrc
 COPY frontend/worker/package.json ./worker/package.json
 COPY frontend/packages/core/package.json ./packages/core/package.json
@@ -59,6 +60,7 @@ RUN apk upgrade --no-cache && apk add --no-cache openssl && \
 COPY --from=builder /app/node_modules ./node_modules
 # Copy compiled core package (including node_modules for CJS resolution)
 COPY --from=builder /app/packages/core/dist ./packages/core/dist
+COPY --from=builder /app/packages/core/email-assets ./packages/core/email-assets
 COPY --from=builder /app/packages/core/package.json ./packages/core/package.json
 COPY --from=builder /app/packages/core/node_modules ./packages/core/node_modules
 # Copy compiled slack package
@@ -73,5 +75,9 @@ COPY --from=builder /app/worker/node_modules ./worker/node_modules
 COPY --from=builder /tmp/prisma-engines/.prisma ./node_modules/.prisma
 
 USER detectorjs
+# Verify packaged fonts, artwork and native bindings from the runtime directory.
+RUN node --input-type=module -e 'import {renderHeaderPng} from "./packages/core/dist/lib/email/header-png.js"; \
+  await renderHeaderPng({line1:"1 SIGNAL OPEN",line2:"1 NEW",kind:"signals"}); \
+  await renderHeaderPng({line1:"YOU ARE INVITED",line2:"JOIN 数据 AS A MEMBER"});'
 
 CMD ["node", "worker/dist/detector-main.js"]

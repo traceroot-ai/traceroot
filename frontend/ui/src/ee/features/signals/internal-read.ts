@@ -7,15 +7,23 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { prisma } from "@traceroot/core";
-import { SIGNAL_STATUSES, listSignals } from "@traceroot/core/signals";
+import { PlanType, prisma } from "@traceroot/core";
+import {
+  SIGNAL_STATUSES,
+  listSignals,
+  readSignalSource,
+  recentSignalHits,
+} from "@traceroot/core/signals";
 import { verifyInternalSecret } from "@/lib/auth-helpers";
+import { clampStartAfter } from "@/lib/server/retention";
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
 // `skip` is a 32-bit int in Prisma; at MAX_LIMIT this is still far more pages
 // than a project holds signals.
 const MAX_PAGE = 10_000;
+/** The latest hits returned with one signal. */
+const RECENT_HITS_LIMIT = 20;
 
 const bodySchema = z.object({
   projectId: z.string("projectId is required").min(1, "projectId is required"),
@@ -33,7 +41,9 @@ function serializeListed(s: ListedSignal) {
   return {
     id: s.id,
     detectorId: s.detectorId,
+    // Null for a Loop's signal: its hidden detector's name is internal, `source` names the Loop.
     detectorName: s.detectorName,
+    source: s.source,
     title: s.title,
     status: s.status,
     hitCount: s.hitCount,
@@ -43,6 +53,30 @@ function serializeListed(s: ListedSignal) {
     createTime: s.createTime.toISOString(),
     rcaState: s.rca.currentState,
   };
+}
+
+/**
+ * The signal's latest hits whose trace started inside the retention window of the
+ * plan of the workspace that owns the project, so each trace still opens with the
+ * public trace read. An unreadable or absent workspace falls back to the most
+ * restrictive plan; a plan with unlimited retention reads with no lower bound.
+ */
+async function recentHits(projectId: string, signalId: string) {
+  const project = await prisma.project.findUnique({
+    where: { id: projectId },
+    select: { workspace: { select: { billingPlan: true } } },
+  });
+  const cutoff = clampStartAfter(project?.workspace?.billingPlan || PlanType.FREE, null);
+  const hits = await recentSignalHits(prisma, {
+    signalId,
+    from: cutoff ? new Date(cutoff) : undefined,
+    limit: RECENT_HITS_LIMIT,
+  });
+  return hits.map((hit) => ({
+    traceId: hit.traceId,
+    findingId: hit.findingId,
+    traceStartTime: hit.traceStartTime.toISOString(),
+  }));
 }
 
 async function readOne(projectId: string, signalId: string) {
@@ -64,15 +98,14 @@ async function readOne(projectId: string, signalId: string) {
     },
   });
   if (!signal) return null;
-  // Signals keep no relation to detectors (a detector can be deleted first).
-  const detector = await prisma.detector.findFirst({
-    where: { id: signal.detectorId, projectId },
-    select: { name: true },
-  });
+  const [sourceFields, hits] = await Promise.all([
+    readSignalSource(prisma, signal.detectorId),
+    recentHits(projectId, signal.id),
+  ]);
   return {
     id: signal.id,
     detectorId: signal.detectorId,
-    detectorName: detector?.name ?? null,
+    ...sourceFields,
     title: signal.title,
     status: signal.status,
     hitCount: signal.hitCount,
@@ -86,6 +119,7 @@ async function readOne(projectId: string, signalId: string) {
     mergedIntoId: signal.mergedIntoId,
     rcaState:
       signal.rcas.find((opening) => opening.reopenSeq === signal.reopenSeq)?.rca.status ?? null,
+    recentHits: hits,
   };
 }
 

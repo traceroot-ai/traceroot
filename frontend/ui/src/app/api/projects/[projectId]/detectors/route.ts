@@ -1,7 +1,9 @@
 import { withImpersonationPolicy } from "@/lib/support/route-guard";
 import { NextRequest } from "next/server";
 import { prisma, Role, detectorModelProblem, listWorkspaceModels } from "@traceroot/core";
+import { USER_DETECTOR_WHERE } from "@traceroot/core/detectors";
 import { isPrismaKnownError } from "@/lib/eval/prisma-errors";
+import { captureDetectorCreated } from "@/lib/detector-created-event";
 import { validateOutputSchema } from "@/features/detectors/output-schema";
 import { DEFAULT_DETECTOR_SAMPLE_RATE } from "@/features/detectors/templates";
 import { validateTriggerConditions } from "@/features/detectors/trigger-fields";
@@ -33,16 +35,18 @@ async function handleGET(req: NextRequest, { params }: RouteParams) {
   const page = isNaN(rawPage) ? 0 : Math.max(rawPage, 0);
   const searchQuery = searchParams.get("search_query")?.trim() || null;
 
+  // A Loop's hidden detector is not a detector the user manages.
   const where = searchQuery
     ? {
         projectId,
+        ...USER_DETECTOR_WHERE,
         OR: [
           { name: { contains: searchQuery, mode: "insensitive" as const } },
           { template: { contains: searchQuery, mode: "insensitive" as const } },
           { prompt: { contains: searchQuery, mode: "insensitive" as const } },
         ],
       }
-    : { projectId };
+    : { projectId, ...USER_DETECTOR_WHERE };
 
   const [data, total] = await prisma.$transaction([
     prisma.detector.findMany({
@@ -217,6 +221,20 @@ async function handlePOST(req: NextRequest, { params }: RouteParams) {
     if (!isPrismaKnownError(e, "P2002")) throw e;
     return errorResponse("A detector with this name already exists", 409);
   }
+
+  captureDetectorCreated(user.id, "ui", {
+    projectId,
+    workspaceId,
+    template,
+    prompt,
+    detectionSource: sourceStr,
+    detectionModel: resolvedModel,
+    triggerConditions,
+    sampleRate: resolvedSampleRate,
+    enabled: resolvedEnabled,
+    enableRca: resolvedEnableRca,
+    enableSignals: resolvedEnableSignals,
+  });
 
   return successResponse({ detector }, 201);
 }

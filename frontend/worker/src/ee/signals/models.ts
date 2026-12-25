@@ -140,6 +140,9 @@ export function createChatModels(apiKey: string, usage: ModelUsage[]): Assignmen
           isByok: false,
           inputTokens: response.usage?.input ?? 0,
           outputTokens: response.usage?.output ?? 0,
+          cacheReadTokens: response.usage?.cacheRead ?? 0,
+          cacheWriteTokens: response.usage?.cacheWrite ?? 0,
+          cacheWrite1hTokens: response.usage?.cacheWrite1h ?? 0,
           cost: response.usage?.cost?.total ?? 0,
         });
         if (response.stopReason === "error") {
@@ -176,7 +179,7 @@ export function createChatModels(apiKey: string, usage: ModelUsage[]): Assignmen
   };
 }
 
-/** Jev calls on TraceRoot's own TypeSafe key. Usage is recorded as ours, not BYOK. */
+/** Jev calls on traceroot's own TypeSafe key. Usage is recorded as ours, not BYOK. */
 export function createJevModels(
   apiKey: string,
   usage: ModelUsage[],
