@@ -312,6 +312,9 @@ services:
       NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
       AUTH_GOOGLE_CLIENT_ID: ${AUTH_GOOGLE_CLIENT_ID:-}
       AUTH_GOOGLE_CLIENT_SECRET: ${AUTH_GOOGLE_CLIENT_SECRET:-}
+      # CIDRs of the proxies in front of web, comma-separated, so rate limits see
+      # the real caller. Blank trusts no proxy.
+      AUTH_TRUSTED_PROXY_CIDRS: ${AUTH_TRUSTED_PROXY_CIDRS:-}
       AUTH_AGENTID_CLIENT_ID: ${AUTH_AGENTID_CLIENT_ID:-}
       AUTH_AGENTID_CLIENT_SECRET: ${AUTH_AGENTID_CLIENT_SECRET:-}
       AUTH_GITHUB_CLIENT_ID: ${AUTH_GITHUB_CLIENT_ID:-}
@@ -326,6 +329,8 @@ services:
       # but also lists "none". Off unless set to "true".
       MCP_OAUTH_UNSIGNED_CLIENTS: ${MCP_OAUTH_UNSIGNED_CLIENTS:-false}
       # --- Content-Security-Policy ---
+      # "report-only" reports what the policy would block without blocking it.
+      CSP_MODE: ${CSP_MODE:-enforce}
       # HTTPS origins the trace viewer may load span image and video previews
       # from, comma-separated. Read at request time, so no rebuild is needed.
       CSP_MEDIA_ORIGINS: ${CSP_MEDIA_ORIGINS:-}
@@ -371,6 +376,7 @@ services:
       TRACEROOT_SMTP_MAIL_FROM: ${TRACEROOT_SMTP_MAIL_FROM:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       RESEND_PRODUCT_TOPIC_ID: ${RESEND_PRODUCT_TOPIC_ID:-}
+      FIRST_LOOP_START_AT: ${FIRST_LOOP_START_AT:-}
       TRACEROOT_UPDATES_EMAIL_FROM: ${TRACEROOT_UPDATES_EMAIL_FROM:-}
       TRACEROOT_UPDATES_EMAIL_REPLY_TO: ${TRACEROOT_UPDATES_EMAIL_REPLY_TO:-}
       TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET: ${TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET:-}
@@ -659,6 +665,7 @@ services:
       SANDBOX_IDLE_TTL_MINUTES: ${SANDBOX_IDLE_TTL_MINUTES:-30}
       SANDBOX_RECLAIM_ON_START: ${SANDBOX_RECLAIM_ON_START:-true}
       DAYTONA_API_KEY: ${DAYTONA_API_KEY:-}
+      DAYTONA_API_VERSION: ${DAYTONA_API_VERSION:-v0}
       SMOL_CLOUD_TOKEN: ${SMOL_CLOUD_TOKEN:-}
       # --- AI keys ---
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}

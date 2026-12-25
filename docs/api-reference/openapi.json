@@ -4554,6 +4554,87 @@
         "title": "PublicFindingListResponse",
         "type": "object"
       },
+      "PublicLabel": {
+        "description": "One label assignment. ``span_id`` is null for a trace label.",
+        "properties": {
+          "create_time": {
+            "format": "date-time",
+            "title": "Create Time",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "source": {
+            "description": "`human` for a label a project member applied in TraceRoot, `sdk` for one sent with a project API key.",
+            "enum": [
+              "human",
+              "sdk"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "span_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Span Id"
+          },
+          "trace_id": {
+            "title": "Trace Id",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "trace_id",
+          "span_id",
+          "value",
+          "source",
+          "create_time"
+        ],
+        "title": "PublicLabel",
+        "type": "object"
+      },
+      "PublicLabelListResponse": {
+        "description": "A keyset page of label assignments ordered by ``(create_time, id)``.",
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/PublicLabel"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "data",
+          "next_cursor"
+        ],
+        "title": "PublicLabelListResponse",
+        "type": "object"
+      },
       "PublicLoopListResponse": {
         "description": "Paginated list of the project's Loops (oldest first).",
         "properties": {
@@ -5288,6 +5369,17 @@
               }
             ],
             "title": "Task Error Count"
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunUsage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The run's cost and LLM calls. Null when the server can't report them yet, for example while an update is rolling out."
           }
         },
         "required": [
@@ -5578,6 +5670,114 @@
           "observed_count"
         ],
         "title": "RunMetricItem",
+        "type": "object"
+      },
+      "RunUsage": {
+        "description": "Totals over the run's results whose traces TraceRoot has processed. The scorers'\ncost is never part of ``metrics`` (cost), which stays the task-only mean.",
+        "properties": {
+          "combined": {
+            "$ref": "#/components/schemas/RunUsageBucket",
+            "description": "The task plus the scorers."
+          },
+          "currency": {
+            "const": "USD",
+            "description": "Currency of every cost.",
+            "title": "Currency",
+            "type": "string"
+          },
+          "results_pending": {
+            "description": "Results with a trace TraceRoot has not processed yet.",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Results Pending",
+            "type": "integer"
+          },
+          "results_processed": {
+            "description": "Results whose trace TraceRoot has processed and found spans for.",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Results Processed",
+            "type": "integer"
+          },
+          "results_without_trace": {
+            "description": "Results the totals leave out: no trace linked, no spans in the trace, or from before these totals were kept.",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Results Without Trace",
+            "type": "integer"
+          },
+          "scorers": {
+            "$ref": "#/components/schemas/RunUsageBucket",
+            "description": "The scorers."
+          },
+          "task": {
+            "$ref": "#/components/schemas/RunUsageBucket",
+            "description": "The task under test."
+          }
+        },
+        "required": [
+          "currency",
+          "results_processed",
+          "results_pending",
+          "results_without_trace",
+          "task",
+          "scorers",
+          "combined"
+        ],
+        "title": "RunUsage",
+        "type": "object"
+      },
+      "RunUsageBucket": {
+        "description": "What one part of a run cost: the task, the scorers, or both.",
+        "properties": {
+          "cost": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Cost in USD: the priced LLM calls, plus what other spans, such as a paid tool call, reported. Null when none of them had a cost: a missing price is never reported as $0.",
+            "title": "Cost"
+          },
+          "llm_calls": {
+            "description": "LLM calls made, priced or not. Embedding and decision calls count as LLM calls.",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Llm Calls",
+            "type": "integer"
+          },
+          "priced_llm_calls": {
+            "description": "LLM calls that carried a price.",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Priced Llm Calls",
+            "type": "integer"
+          },
+          "state": {
+            "description": "How far the totals can be trusted, as of the spans received so far: spans that arrive later can still change them. First match wins. `processing`: some result's trace is still being processed. `unavailable`: no result was processed, as in a run from before these totals were kept. `no_calls`: no LLM call was received; a paid tool can still give a `cost`. `unpriced`: calls were received and none was priced. `partial`: some calls are unpriced or some results aren't in the totals. `complete`: every call received so far was priced and every result is in the totals.",
+            "enum": [
+              "processing",
+              "unavailable",
+              "no_calls",
+              "unpriced",
+              "partial",
+              "complete"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cost",
+          "llm_calls",
+          "priced_llm_calls",
+          "state"
+        ],
+        "title": "RunUsageBucket",
         "type": "object"
       },
       "ScoreInput": {
@@ -8523,6 +8723,7 @@
           },
           "key_scope": {
             "enum": [
+              "read",
               "ingest",
               "admin"
             ],
@@ -12871,13 +13072,13 @@
           "Offline Eval"
         ],
         "x-mint": {
-          "content": "Numeric scores return a mean and Boolean scores a pass rate. Categorical, mixed-type, or unobserved scores return null. This endpoint summarizes a single run.",
+          "content": "Numeric scores return a mean and Boolean scores a pass rate. Categorical, mixed-type, or unobserved scores return null. `usage` totals the run's LLM calls and its cost (USD, paid tools included) for the task, the scorers and both, as of the spans received so far, with a `state` for how complete each total is. This endpoint summarizes a single run.",
           "metadata": {
             "description": "Read an evaluation run's status and counts. Numeric scores are averaged, boolean scores are pass rates, and scores without a supported aggregate are null."
           }
         },
         "x-tool": {
-          "description": "Read one evaluation run's summary: its status, result counts, per-scorer scores, and mean cost and duration per case. scored_count, task_error_count and scorer_error_count are null until the run completes. A case is errored or not_scored; passed and failed are older statuses, so passed_count and failed_count are usually 0. Each score and metric carries observed_count, the number of results it was taken over. A numeric score's value is its mean and a boolean score's is its pass rate. A categorical or mixed-type score, or one no result reported, has a null value: it has no mean, and is not a score of 0.",
+          "description": "Read one evaluation run's summary: its status, result counts, per-scorer scores, and per-case means of duration, cost, prompt/completion/total tokens, LLM calls and time spent in model calls (summed over a case's calls, so it can exceed the case's duration). The LLM metrics cover the task under test, not its scorers, and count embedding and decision calls as LLM calls. Each is averaged over the cases that have it rather than counted as 0, so a case that made no model call is left out. A model call that reported no token counts takes them from the nearest model-call span around it when that span reported them and wraps no other call, and otherwise usually carries an estimate ingest made from its text. A case is left out of a token metric when its calls' counts for it are missing or add up to 0, so llm_calls and the token metrics can have different observed_count values. scored_count, task_error_count and scorer_error_count are null until the run completes. A case is errored or not_scored; passed and failed are older statuses, so passed_count and failed_count are usually 0. Each score and metric carries observed_count, the number of results it was taken over. A numeric score's value is its mean and a boolean score's is its pass rate. A categorical or mixed-type score, or one no result reported, has a null value: it has no mean, and is not a score of 0. `usage` totals the run's cost and LLM calls for the task and for the scorers, as of the spans received so far. The cost includes what paid tools reported, and is null when nothing had a price. Each has a state: `processing` means traces are still being processed, and `unavailable` means the run has no totals, as when it predates them.",
           "enabled": true,
           "name": "get_evaluation_run"
         }
@@ -13299,6 +13500,208 @@
       }
     },
     "/api/v1/public/labels": {
+      "get": {
+        "description": "List the project's label assignments, oldest applied first.\n\nKeep reading until `next_cursor` is null. Pages may contain fewer than `limit`\nitems while `next_cursor` is set when traces are skipped (evaluations, out of\nretention, or deleted). Labels from the last 30 seconds are held back; poll with\nan overlapping `created_after` and dedupe on `id`.\nRemoved labels do not appear in the feed.",
+        "operationId": "list_labels",
+        "parameters": [
+          {
+            "description": "Only labels on these traces (repeatable, at most 100).",
+            "in": "query",
+            "name": "trace_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "maxLength": 128,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "maxItems": 100,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only labels on these traces (repeatable, at most 100).",
+              "title": "Trace Id"
+            }
+          },
+          {
+            "description": "Only labels applied at or after this time (ISO 8601, inclusive; UTC when no offset is given).",
+            "in": "query",
+            "name": "created_after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only labels applied at or after this time (ISO 8601, inclusive; UTC when no offset is given).",
+              "title": "Created After"
+            }
+          },
+          {
+            "description": "Only labels applied before this time (ISO 8601, exclusive; UTC when no offset is given).",
+            "in": "query",
+            "name": "created_before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only labels applied before this time (ISO 8601, exclusive; UTC when no offset is given).",
+              "title": "Created Before"
+            }
+          },
+          {
+            "description": "Only labels with exactly this name.",
+            "in": "query",
+            "name": "value",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "minLength": 1,
+                  "pattern": "^\\S(?:.*\\S)?$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only labels with exactly this name.",
+              "title": "Value"
+            }
+          },
+          {
+            "description": "Most labels to return in one page.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "Most labels to return in one page.",
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The next_cursor of the previous page. Send the same filters with it.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The next_cursor of the previous page. Send the same filters with it.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project.",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicLabelListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication failed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication service unavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List label assignments",
+        "tags": [
+          "Labels"
+        ],
+        "x-mint": {
+          "content": "Keep reading until `next_cursor` is null; a page can be short or empty before then. Labels from the last 30 seconds wait for a later read. To follow new labels, poll with `created_after` a little before the newest `create_time` you have and dedupe on `id`. Removed labels do not appear.",
+          "metadata": {
+            "description": "Read the label assignments in a traceroot project as a feed ordered by when each label was applied, with filters for trace, label name and time."
+          }
+        },
+        "x-tool": {
+          "description": "List the project's label assignments (id, trace_id, span_id or null for a whole-trace label, label value, source human or sdk, create_time), oldest applied first. Filter by trace_id (repeatable, up to 100), value (exact label name) and created_after / created_before (when the label was applied, not when the trace ran). Pass next_cursor back as cursor with the same filters and keep going until it is null; a page can be short or empty before the end. Labels on evaluation traces, on traces outside retention and on deleted traces are left out. Labels from the last 30 seconds appear on a later read.",
+          "enabled": true,
+          "name": "list_labels"
+        }
+      },
       "post": {
         "description": "Apply a project label to a production trace or one of its spans.\n\nUse a project API key and the same idempotency key on retry. Retrying the\nsame trace, span, author and value returns the original assignment ID.",
         "operationId": "write_label",

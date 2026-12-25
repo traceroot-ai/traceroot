@@ -1,8 +1,9 @@
 /**
- * saveResultToDataset must JSON-ENCODE the values it writes, so a result value
- * that looks like JSON (`42`, `true`, `[1,2]`) stays that literal string in the
- * immutable snapshot instead of decoding to a different type on pull. We assert on
- * the seeds the code hands to publishDatasetVersion (mocked to capture the transform).
+ * saveResultToDataset must JSON-ENCODE the values it writes, so a value keeps its type in the
+ * immutable snapshot. A result holds only text: the case it ran says whether that text is a
+ * string or JSON, and without it a scalar that looks like JSON (`42`, `true`) stays a string
+ * while an object or array is read as one. We assert on the seeds the code hands to
+ * publishDatasetVersion (mocked to capture the transform).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -10,6 +11,7 @@ const prismaMock = vi.hoisted(() => ({
   evaluationResult: { findFirst: vi.fn() },
   evaluationRun: { findFirst: vi.fn() },
   dataset: { findFirst: vi.fn() },
+  testCase: { findFirst: vi.fn() },
 }));
 const publishMock = vi.hoisted(() => vi.fn(async (_opts: unknown) => ({}) as unknown));
 
@@ -36,8 +38,12 @@ function casesFrom(current: Seed[] = []): Seed[] {
 beforeEach(() => {
   vi.clearAllMocks();
   publishMock.mockResolvedValue({});
-  prismaMock.evaluationRun.findFirst.mockResolvedValue({ datasetId: "ds1" });
+  prismaMock.evaluationRun.findFirst.mockResolvedValue({
+    datasetId: "ds1",
+    datasetVersionId: "dv-run",
+  });
   prismaMock.dataset.findFirst.mockResolvedValue({ key: "support" });
+  prismaMock.testCase.findFirst.mockResolvedValue(null);
 });
 
 describe("saveResultToDataset — values are JSON-encoded on write", () => {
@@ -81,7 +87,8 @@ describe("saveResultToDataset — values are JSON-encoded on write", () => {
       useCandidateAsExpected: true,
     });
 
-    expect(casesFrom([]).at(-1)!.expected).toBe('"[1,2]"'); // "[1,2]" encoded as a string
+    // An SDK sends a list the task returned as JSON, and a string as it is.
+    expect(casesFrom([]).at(-1)!.expected).toBe("[1,2]");
   });
 
   it("update path encodes the edited input keeping the previous value's kind", async () => {
@@ -106,6 +113,108 @@ describe("saveResultToDataset — values are JSON-encoded on write", () => {
       { testCaseId: "tc_src", input: '"old"', expected: null, metadata: null },
     ]).find((c) => c.testCaseId === "tc_src")!;
     expect(updated.input).toBe('"99"');
+  });
+});
+
+describe("saveResultToDataset — a new case keeps the values of the case the result ran", () => {
+  const OBJECT_INPUT = '{"question":"refund?","lang":"en"}';
+  type Source = { input: string; expected: string | null; metadata: unknown };
+  /** Save a new case or variant of a result whose case is `source` in the version it ran. */
+  const save = async (
+    source: Source | null,
+    result: { input: string; candidateOutput?: string | null },
+    opts: Partial<Parameters<typeof saveResultToDataset>[0]> = {},
+  ) => {
+    prismaMock.evaluationResult.findFirst.mockResolvedValue({
+      id: "r1",
+      runId: "run1",
+      testCaseId: "tc_src",
+      traceId: null,
+      candidateOutput: null,
+      ...result,
+    });
+    prismaMock.dataset.findFirst.mockResolvedValue({ currentVersionId: null, key: "k", name: "n" });
+    // Only in the version the run pinned: the case may be gone from the live one.
+    prismaMock.testCase.findFirst.mockImplementation(
+      async ({ where }: { where: { datasetVersionId: string; testCaseId: string } }) =>
+        where.datasetVersionId === "dv-run" && where.testCaseId === "tc_src" ? source : null,
+    );
+    await saveResultToDataset({
+      projectId: "p1",
+      resultId: "r1",
+      action: "duplicate_as_variant",
+      datasetId: "ds1",
+      ...opts,
+    });
+    return casesFrom([]).at(-1)!;
+  };
+
+  it("keeps an object input an object, under the id an SDK gives it", async () => {
+    const source = { input: OBJECT_INPUT, expected: null, metadata: null };
+    // The result's text differs, so only the case's own input gives these values.
+    const added = await save(source, { input: '{"lang": "en", "question": "changed"}' });
+    expect(JSON.parse(added.input)).toEqual({ question: "refund?", lang: "en" });
+    expect(added.testCaseId).toBe(stableCaseId("k", '{"lang":"en","question":"refund?"}', 0));
+  });
+
+  it("keeps a string that looks like JSON a string, exactly as it was", async () => {
+    const text = '{"a": 1}';
+    const source = { input: JSON.stringify(text), expected: JSON.stringify("[1]"), metadata: null };
+    const added = await save(source, { input: text }, { expected: "[1]" });
+    expect(JSON.parse(added.input)).toBe(text);
+    expect(JSON.parse(added.expected!)).toBe("[1]");
+  });
+
+  it("keeps a number input a number", async () => {
+    const added = await save(
+      { input: "42", expected: "7", metadata: null },
+      { input: "42" },
+      {
+        expected: "8",
+      },
+    );
+    expect([added.input, added.expected]).toEqual(["42", "8"]);
+  });
+
+  it("keeps a null input null, though its result holds no text for it", async () => {
+    const source = { input: "null", expected: null, metadata: null };
+    const added = await save(source, { input: "" });
+    expect(added.input).toBe("null");
+    expect(added.testCaseId).toBe(stableCaseId("k", "null", 0));
+  });
+
+  it("reads an object or array as one when the case the result ran isn't known", async () => {
+    const added = await save(null, { input: OBJECT_INPUT }, { expected: '["a"]' });
+    expect(JSON.parse(added.input)).toEqual({ question: "refund?", lang: "en" });
+    expect(JSON.parse(added.expected!)).toEqual(["a"]);
+  });
+
+  it("reads the candidate output as the type the expected answer had", async () => {
+    const flag = { useCandidateAsExpected: true };
+    const source = (expected: string | null) => ({ input: '"q"', expected, metadata: null });
+    const object = { input: "q", candidateOutput: '{"route":"billing"}' };
+    expect((await save(source('{"route":"tech"}'), object, flag)).expected).toBe(
+      '{"route":"billing"}',
+    );
+    vi.clearAllMocks();
+    expect((await save(source(null), object, flag)).expected).toBe('{"route":"billing"}');
+    vi.clearAllMocks();
+    const number = { input: "q", candidateOutput: "42" };
+    expect((await save(source("40"), number, flag)).expected).toBe("42");
+  });
+
+  it("carries the case's metadata over, unless the caller gives its own", async () => {
+    const source = { input: '"q"', expected: null, metadata: { tier: "pro" } };
+    expect((await save(source, { input: "q" })).metadata).toEqual({ tier: "pro" });
+    vi.clearAllMocks();
+    expect((await save(source, { input: "q" }, { metadata: null })).metadata).toBeNull();
+  });
+
+  it("leaves a new case without an expected answer when it is given none", async () => {
+    const source = { input: '"q"', expected: '"a"', metadata: null };
+    expect((await save(source, { input: "q" }, { expected: null })).expected).toBeNull();
+    vi.clearAllMocks();
+    expect((await save(source, { input: "q" })).expected).toBeNull();
   });
 });
 

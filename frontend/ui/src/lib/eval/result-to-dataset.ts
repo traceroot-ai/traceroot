@@ -6,7 +6,7 @@ import {
   type TestCaseSeed,
 } from "./versions";
 import { nextCaseId, resolveDatasetKey } from "./case-id";
-import { encodeEditedText } from "./json-value";
+import { decodeJsonValue, encodeEditedText, encodeJsonValue } from "./json-value";
 
 /**
  * Save an evaluation result into a dataset — the three explicit result-driven
@@ -46,11 +46,21 @@ export class NoOriginatingCase extends Error {
 export class CircularSaveConflict extends Error {
   constructor(public readonly existingTestCaseId: string) {
     super(
-      "This result already maps to a test case in its originating dataset. Use " +
-        "update_existing_case, or duplicate_as_variant to intentionally add a second case.",
+      "This result already has a case in this dataset. Use “Update source case” to change it, " +
+        "or “Duplicate as a variant” to add a second one.",
     );
     this.name = "CircularSaveConflict";
   }
+}
+
+/**
+ * Encode a result's text when no stored value says what it was. The SDKs send a string as it
+ * is and any other value as JSON, so an object or array is read as one; a bare number, boolean
+ * or null stays the string it may well be.
+ */
+function encodeResultText(text: string): string {
+  const value = decodeJsonValue(text);
+  return encodeJsonValue(value !== null && typeof value === "object" ? value : text);
 }
 
 export async function saveResultToDataset(opts: {
@@ -84,7 +94,7 @@ export async function saveResultToDataset(opts: {
   if (!result) throw new ResultNotFound();
   const run = await prisma.evaluationRun.findFirst({
     where: { id: result.runId, projectId: opts.projectId },
-    select: { datasetId: true },
+    select: { datasetId: true, datasetVersionId: true },
   });
   if (!run) throw new ResultNotFound();
 
@@ -96,16 +106,23 @@ export async function saveResultToDataset(opts: {
   // Never default expected to candidate: only an explicit value or explicit opt-in.
   // Raw sources (candidate output, drawer text) are JSON-ENCODED on write so their
   // type round-trips on pull — matching every other write path (trace-save, editor,
-  // public publish). `currentExpected` is already encoded, so it passes through; a
-  // null previous makes `encodeEditedText` fall back to encoding the text as-is.
-  const resolveExpected = (currentExpected: string | null): string | null => {
-    if (opts.useCandidateAsExpected)
-      return result.candidateOutput == null
-        ? null
-        : encodeEditedText(currentExpected, result.candidateOutput);
-    if (expectedProvided)
-      return opts.expected == null ? null : encodeEditedText(currentExpected, opts.expected);
-    return currentExpected;
+  // public publish). `current` is the stored value the text replaces: already encoded, it
+  // says which type the text is. It is null for a case with none, undefined when the case
+  // itself isn't known.
+  const resolveExpected = (current: string | null | undefined): string | null => {
+    if (opts.useCandidateAsExpected) {
+      if (result.candidateOutput == null) return null;
+      return current == null
+        ? encodeResultText(result.candidateOutput)
+        : encodeEditedText(current, result.candidateOutput);
+    }
+    if (expectedProvided) {
+      if (opts.expected == null) return null;
+      return current === undefined
+        ? encodeResultText(opts.expected)
+        : encodeEditedText(current, opts.expected);
+    }
+    return current ?? null;
   };
 
   if (opts.action === "update_existing_case") {
@@ -147,16 +164,28 @@ export async function saveResultToDataset(opts: {
   if (!targetDataset) throw new DatasetNotFound();
   const targetDatasetKey = resolveDatasetKey(targetDataset);
 
-  // The raw text of a brand-new case's input: the caller's value, or the result's own.
-  const rawInputText = inputProvided ? (opts.input ?? "") : result.input;
+  // The case the result ran, in the version its run pinned. The result holds only text, so
+  // the case's own values say whether that text is a string or JSON: an object input stays an
+  // object in the new case, and the string "42" stays a string.
+  const source = await prisma.testCase.findFirst({
+    where: { testCaseId: result.testCaseId, datasetVersionId: run.datasetVersionId },
+    select: { input: true, expected: true, metadata: true },
+  });
+
+  // An input the caller didn't give is copied as the case stored it, not read from the result,
+  // which holds a null one as an empty string.
+  const input = source
+    ? inputProvided
+      ? encodeEditedText(source.input, opts.input ?? "")
+      : source.input
+    : encodeResultText(inputProvided ? (opts.input ?? "") : result.input);
 
   const newSeedBase: Omit<TestCaseSeed, "testCaseId"> = {
-    // No prior stored value, so encode the raw text as-is (a JSON-looking string like
-    // "42" stays the string "42" instead of decoding to the number 42 on pull).
-    input: encodeEditedText(null, rawInputText),
+    input,
     // A brand-new case: expected defaults to null (never the candidate) unless set.
-    expected: resolveExpected(null),
-    metadata: metadataProvided ? opts.metadata : null,
+    expected:
+      opts.useCandidateAsExpected || expectedProvided ? resolveExpected(source?.expected) : null,
+    metadata: metadataProvided ? opts.metadata : (source?.metadata ?? null),
     review: "needs_review",
     captureReason: "manual",
     sourceTraceId: result.traceId ?? null,
@@ -167,12 +196,11 @@ export async function saveResultToDataset(opts: {
     sourceResultId: result.id,
     addedBy: opts.addedBy ?? null,
   };
-  // Canonical-JSON of the case's input, computed on the raw string value (identical to the
-  // stored value decoded, without the encode/decode round-trip) — what the id is hashed
-  // from, matching an SDK author whose SDK canonicalizes the native input. A lone UTF-16
+  // Canonical-JSON of the case's native input — what the id is hashed from, matching an SDK
+  // author whose SDK canonicalizes the native input. A lone UTF-16
   // surrogate can't be canonicalized; the LoneSurrogateError it throws propagates to the
   // route, which maps it to a 400 (a caller-fixable input) instead of an uncaught 500.
-  const canonicalInput = canonicalJson(rawInputText);
+  const canonicalInput = canonicalJson(decodeJsonValue(input));
 
   const published = await publishDatasetVersion({
     datasetId: targetDatasetId,

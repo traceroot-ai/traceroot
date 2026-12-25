@@ -40,6 +40,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from shared.enums import EVALUATION_SPAN_KINDS, SpanKind, SpanStatus
+from shared.secret_redaction import redact_records
 from shared.span_attributes import (
     CAPTURE_MARKER_ATTRIBUTES,
     SPAN_IDS_PATH,
@@ -49,6 +50,14 @@ from shared.span_attributes import (
 from worker.tokens.reported_usage import USAGE_FIELDS, ReportedUsage, resolve_usage
 
 logger = logging.getLogger(__name__)
+
+# The stored text fields that credential redaction rewrites (see
+# shared.secret_redaction). Ids, names, model names, user/session ids and the git
+# ref and source file are left alone; a trace's `git_repo` is a remote URL, which
+# can carry `user:token@`. Spans store no git repo. `error_type` is the sender's
+# `exception.type`, free text like the status message.
+_REDACTED_SPAN_FIELDS = ("input", "output", "metadata", "status_message", "error_type")
+_REDACTED_TRACE_FIELDS = ("input", "output", "metadata", "git_repo")
 
 # Scopes whose LLM spans intentionally leave per-turn token counts unset (usage is
 # aggregated onto a few result spans). Skip text-based estimation for them, else the
@@ -190,6 +199,9 @@ _KNOWN_ATTRIBUTE_EXACT = frozenset(
         # -> cost column (OpenInference caller-reported total). Consumed on any
         # non-wrapper span, with or without a model name.
         "llm.cost.total",
+        # -> usage_details (1-hour cache write). Exact, so the compaction counts
+        # under anthropic.usage.*, which nothing extracts, still reach metadata.
+        "anthropic.usage.cache_creation.ephemeral_1h_input_tokens",
     }
 )
 
@@ -1067,6 +1079,9 @@ def transform_otel_to_clickhouse(
                             # (python + ts) spells the same bucket with
                             # Anthropic's "cache_creation" word:
                             "llm.token_count.prompt_details.cache_creation",
+                            # OTel GenAI semantic conventions: the current name, then
+                            # the name it was renamed from, still sent by older senders.
+                            "gen_ai.usage.cache_write.input_tokens",
                             "gen_ai.usage.cache_creation.input_tokens",
                             "gen_ai.usage.cache_creation_input_tokens",
                             # traceroot-pi-extension (src/handlers/llm.ts) spells the
@@ -1093,6 +1108,9 @@ def transform_otel_to_clickhouse(
                             "llm.token_count.prompt_details.cache_write_1h",
                             "gen_ai.usage.cache_creation.ephemeral_1h_input_tokens",
                             "gen_ai.usage.cache_creation_ephemeral_1h_input_tokens",
+                            # The Anthropic SDKs' own tracing (anthropic>=1.14 in Python,
+                            # @anthropic-ai/sdk in TS) uses its own namespace for the split.
+                            "anthropic.usage.cache_creation.ephemeral_1h_input_tokens",
                         ],
                     )
                     # Reasoning tokens (o-series / GPT-5): a SUBSET of output
@@ -1102,6 +1120,8 @@ def transform_otel_to_clickhouse(
                         span_attrs,
                         [
                             "llm.token_count.completion_details.reasoning",
+                            # OTel GenAI semantic conventions spelling:
+                            "gen_ai.usage.reasoning.output_tokens",
                             "gen_ai.usage.reasoning_tokens",
                             "gen_ai.usage.output_details.reasoning_tokens",
                             "gen_ai.usage.details.reasoning_tokens",
@@ -1526,4 +1546,13 @@ def transform_otel_to_clickhouse(
             if attrs["git_repo"] is not None:
                 traces[trace_id]["git_repo"] = attrs["git_repo"]
 
-    return list(traces.values()), spans
+    # Credentials are redacted last, once every stored text field is final. Token
+    # estimation above has already read the original text, so counts and cost are
+    # what the sender's content implies; the size cut (attachment extraction) runs
+    # after this, so it only ever shortens redacted text. Every caller (the ingest
+    # task, the detector self-trace route) gets redacted rows from here.
+    trace_list = list(traces.values())
+    redact_records(spans, _REDACTED_SPAN_FIELDS, project_id=project_id, kind="spans")
+    redact_records(trace_list, _REDACTED_TRACE_FIELDS, project_id=project_id, kind="traces")
+
+    return trace_list, spans

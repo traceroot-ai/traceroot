@@ -133,12 +133,9 @@ describe("every follow-up", () => {
         `<a href="${UNSUB}" style="color:#5F646B;text-decoration:underline">Unsubscribe from product emails</a>`,
       );
       expect(html).toContain("Best,<br>Xinwei He<br>traceroot | CEO");
-      // Only the header's two images (the wordmark and the art), above the
-      // greeting; no second logo by the signature.
-      const images = html.match(/<img [^>]*>/g) ?? [];
-      expect(images).toHaveLength(2);
-      for (const img of images) expect(img).toMatch(/\/images\/email_header_\w+\.png"/);
-      expect(html.lastIndexOf("<img ")).toBeLessThan(html.indexOf("Hi "));
+      expect(html).toContain("<!-- header:start -->");
+      expect(html.indexOf("<!-- header:end -->")).toBeLessThan(html.indexOf("Hi "));
+      expect(html).not.toContain("<img ");
       // The provider fills the postal address in, under the opt-out line.
       expect(html.indexOf("<!--traceroot:postal-address-->")).toBeGreaterThan(
         html.indexOf("Unsubscribe from product emails"),
@@ -160,4 +157,22 @@ describe("every follow-up", () => {
     });
     expect(html).toContain("https://x.test/?a=&quot;b&quot;&amp;c=&lt;d&gt;");
   });
+});
+
+it.each([
+  ["new", "Set up your first loop", "Select Create loop"],
+  ["single", "Open your loop", "Open your Loop"],
+  ["list", "Choose a loop", "Choose an active Loop"],
+] as const)("renders %s invitation in both parts", (kind, label, copy) => {
+  const url = "https://example.test/projects/p/loops";
+  const email = renderFollowUp({
+    campaign: "first_loop",
+    firstName: "Kai",
+    links: { ...LINKS, loop: { kind, url } },
+    unsubscribeUrl: UNSUB,
+  });
+  expect(email.subject).toBe("What keeps showing up in your traces?");
+  for (const part of [email.html, email.text]) {
+    for (const value of [label, copy, url, UNSUB, "Run now"]) expect(part).toContain(value);
+  }
 });
