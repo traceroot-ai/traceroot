@@ -40,8 +40,8 @@ describe("createDownloadSessionTool", () => {
     expect(url.hash).toBe("");
   });
 
-  it.each([".", ".."])(
-    "rejects a dot segment session ID before fetching: %s",
+  it.each(["", ".", ".."])(
+    "rejects empty or dot-segment session ID before fetching: %s",
     async (sessionId) => {
       const fetchMock = vi.fn();
       vi.stubGlobal("fetch", fetchMock);
@@ -54,4 +54,66 @@ describe("createDownloadSessionTool", () => {
       expect(executor.writeFile).not.toHaveBeenCalled();
     },
   );
+
+  it.each([
+    "../../tmp/evil",
+    "x/../../../victim-project/sessions/victim-session",
+    "..\\..\\tmp\\evil",
+  ])(
+    "sanitizes sessionId and trace_id in sandbox writeFile paths under /workspace/sessions/: %s",
+    async (sessionId) => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({
+            traces: [{ trace_id: "t/../../escape", name: "demo" }],
+          }),
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ name: "demo", spans: [] }),
+        });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const tool = createDownloadSessionTool("proj-1", "user-1", executor);
+      await tool.execute("call-1", { label: "session", sessionId });
+
+      const writtenPaths = vi.mocked(executor.writeFile).mock.calls.map(([path]) => String(path));
+      // 1 session.json + 3 trace files (trace.jsonl, tree.json, spans.jsonl)
+      expect(writtenPaths).toHaveLength(4);
+      for (const writtenPath of writtenPaths) {
+        expect(writtenPath.startsWith("/workspace/sessions/")).toBe(true);
+        expect(writtenPath).not.toContain("..");
+        expect(writtenPath).not.toContain("\\");
+      }
+      expect(writtenPaths[0]).toMatch(/^\/workspace\/sessions\/[a-zA-Z0-9_%-]+\/session\.json$/);
+    },
+  );
+
+  it("maps distinct session IDs (e.g. a/b, a_b, a%2Fb) to distinct sandbox directories", async () => {
+    const dirs: string[] = [];
+    for (const sessionId of ["a/b", "a_b", "a%2Fb"]) {
+      vi.clearAllMocks();
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ traces: [{ trace_id: "tid-1", name: "demo" }] }),
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ name: "demo", spans: [] }),
+        });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const tool = createDownloadSessionTool("proj-1", "user-1", executor);
+      await tool.execute("call-1", { label: "session", sessionId });
+
+      const sessionJsonPath = String(vi.mocked(executor.writeFile).mock.calls[0]?.[0]);
+      dirs.push(sessionJsonPath);
+    }
+
+    expect(new Set(dirs).size).toBe(3);
+  });
 });
