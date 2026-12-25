@@ -124,6 +124,13 @@ function compact(value: JsonValue): string {
   return typeof value === "string" ? value : JSON.stringify(value);
 }
 
+/** Preserve short data URI headers, but never pass raw or malformed payloads through. */
+function inlineDescriptor(data: string, marker: string): string {
+  if (!/^data:/i.test(data)) return marker;
+  const comma = data.indexOf(",");
+  return comma > 0 && comma <= 128 ? data.slice(0, comma + 1) + marker : marker;
+}
+
 /** Text of one content part: OpenAI, Anthropic and Vercel AI SDK shapes. */
 function partText(part: JsonValue): string {
   if (!isObject(part)) return compact(part);
@@ -133,10 +140,30 @@ function partText(part: JsonValue): string {
     return `[tool call] ${compact(tool ?? "")}(${compact(part.args ?? part.input ?? "")})`;
   }
   if (part.type === "tool-result" || part.type === "tool_result") {
-    return `[tool result${tool ? ` ${compact(tool)}` : ""}] ${compact(part.result ?? part.output ?? part.content ?? "")}`;
+    const label = part.is_error === true ? "tool error" : "tool result";
+    return `[${label}${tool ? ` ${compact(tool)}` : ""}] ${compact(part.result ?? part.output ?? part.content ?? "")}`;
   }
   if (part.type === "image" || part.type === "image_url" || part.type === "file") {
     return `[${part.type}]`;
+  }
+  // Responses input_image and input_file retain their existing remote references.
+  // Keep Chat image_url opaque as above, including potentially signed URLs.
+  if (
+    part.type === "input_image" &&
+    typeof part.image_url === "string" &&
+    /^data:/i.test(part.image_url)
+  ) {
+    return JSON.stringify({ ...part, image_url: inlineDescriptor(part.image_url, "[image]") });
+  }
+  if (
+    part.type === "input_audio" &&
+    isObject(part.input_audio) &&
+    typeof part.input_audio.data === "string"
+  ) {
+    return JSON.stringify({ ...part, input_audio: { ...part.input_audio, data: "[audio]" } });
+  }
+  if (part.type === "input_file" && typeof part.file_data === "string") {
+    return JSON.stringify({ ...part, file_data: inlineDescriptor(part.file_data, "[file]") });
   }
   return JSON.stringify(part);
 }
@@ -155,8 +182,11 @@ function messageJson(message: Record<string, JsonValue>): string {
 function messageText(message: Record<string, JsonValue>): string {
   const { content } = message;
   const pieces: string[] = [];
-  if (Array.isArray(content)) pieces.push(...content.map(partText));
-  else if (content !== null && content !== undefined) pieces.push(compact(content));
+  if (Array.isArray(content)) {
+    for (const part of content) pieces.push(partText(part));
+  } else if (content !== null && content !== undefined) {
+    pieces.push(compact(content));
+  }
   const calls = message.tool_calls;
   if (Array.isArray(calls)) {
     for (const call of calls) {

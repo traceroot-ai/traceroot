@@ -173,6 +173,19 @@ describe("buildJudgeInput", () => {
     expect(text.split("\n")[0]).toMatch(/^L\d+: TRACE t1 · 200 spans/);
   });
 
+  it("shortens a single message with more content parts than a spread can pass as arguments", () => {
+    const content = Array.from({ length: 200_000 }, (_, i) => ({
+      type: "text",
+      text: `part ${i}`,
+    }));
+    const input = JSON.stringify([{ role: "user", content }]);
+    const { text } = buildJudgeInput("t1", row({ span_kind: "LLM", input }));
+
+    expect(text.length).toBeLessThanOrEqual(JUDGE_INPUT_BUDGET_CHARS);
+    expect(text.slice(0, 200)).toContain("input user:\npart 0\npart 1");
+    expect(text.slice(-200)).toContain("part 199999");
+  });
+
   it("samples a span with more messages than a spread can pass as arguments", () => {
     // One field per message: spreading this many into push() or Math.max() overflows the stack.
     const messages = Array.from({ length: 200_000 }, (_, i) => ({
@@ -438,6 +451,27 @@ describe("buildJudgeInput", () => {
     });
   });
 
+  it("distinguishes an Anthropic tool error from a successful result with the same body", () => {
+    const content = "No matching customer for the supplied account number";
+    const input = (isError: boolean) =>
+      JSON.stringify([
+        {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: "search", content, is_error: isError }],
+        },
+      ]);
+    const jsonl = [
+      row({ span_id: "parent", span_kind: "AGENT", input: input(true) }),
+      row({ parent_span_id: "parent", span_kind: "LLM", input: input(false) }),
+    ].join("\n");
+
+    const { text, stats } = buildJudgeInput("t1", jsonl);
+
+    expect(stats.collapsed_fields).toBe(0);
+    expect(text).toContain(`[tool error] ${content}`);
+    expect(text).toContain(`[tool result] ${content}`);
+  });
+
   it("shows a record that has a role field whole, not as an empty message", () => {
     const user = { id: 42, name: "Ann Lee", role: "admin", plan: "enterprise" };
     const jsonl = row({
@@ -472,6 +506,40 @@ describe("buildJudgeInput", () => {
 
     expect(text).toContain(`input user: ${JSON.stringify(question)}`);
     expect(text).toContain(`output assistant: ${JSON.stringify(answer)}`);
+  });
+
+  it("keeps inline OpenAI media out of the judge's budget without losing the question", () => {
+    const bytes = "AAAA".repeat(40_000);
+    const content = [
+      { type: "input_image", image_url: `data:image/png;base64,${bytes}` },
+      { type: "input_text", text: "Which item is missing?" },
+      { type: "input_audio", input_audio: { data: bytes, format: "wav" } },
+      {
+        type: "input_file",
+        filename: "order.pdf",
+        file_data: `data:application/pdf;base64,${bytes}`,
+      },
+      { type: "input_file", file_data: bytes },
+      { type: "input_image", image_url: `data:${bytes}` },
+      { type: "image_url", image_url: { url: "https://example.org/chat.png" } },
+      { type: "input_image", image_url: "https://example.org/items.png" },
+      { type: "input_file", file_id: "file-123" },
+    ];
+    const input = JSON.stringify([{ role: "user", content }]);
+    const { text, stats } = buildJudgeInput("t1", row({ span_kind: "LLM", input }));
+
+    expect(stats.pass).toBe(1);
+    expect(text).not.toContain("AAAA");
+    expect(text).toContain("input_image");
+    expect(text).toContain("data:image/png;base64,[image]");
+    expect(text).toContain("data:application/pdf;base64,[file]");
+    expect(text).toContain("[image_url]");
+    expect(text).not.toContain("https://example.org/chat.png");
+    expect(text).toContain("wav");
+    expect(text).toContain("order.pdf");
+    expect(text).toContain("https://example.org/items.png");
+    expect(text).toContain("Which item is missing?");
+    expect(text).toContain("file-123");
   });
 
   it("leaves the bytes of an inline file out of a message shown whole", () => {
