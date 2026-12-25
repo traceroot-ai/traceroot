@@ -13,6 +13,13 @@ from shared.config import settings
 logger = logging.getLogger(__name__)
 
 
+def _event_time(value: datetime | None) -> datetime | None:
+    """OTLP gives us naive UTC, but the driver reads naive times as host local."""
+    if value is not None and value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value
+
+
 class ClickHouseClient:
     """ClickHouse client wrapper for trace data operations."""
 
@@ -96,7 +103,7 @@ class ClickHouseClient:
                 [
                     t["trace_id"],
                     t["project_id"],
-                    t["trace_start_time"],
+                    _event_time(t["trace_start_time"]),
                     t["name"],
                     t.get("source", "user"),
                     t.get("user_id"),
@@ -211,8 +218,8 @@ class ClickHouseClient:
                     s["trace_id"],
                     s.get("parent_span_id"),
                     s["project_id"],
-                    s["span_start_time"],
-                    s.get("span_end_time"),
+                    _event_time(s["span_start_time"]),
+                    _event_time(s.get("span_end_time")),
                     s["name"],
                     s["span_kind"],
                     s.get("source", "user"),
