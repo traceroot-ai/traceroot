@@ -144,9 +144,10 @@ pnpm parity --url http://localhost:8200/mcp --key tr-… --host http://localhost
   [--only get_trace] [--run-id <evaluation run id>]
 ```
 
-Each id a case needs comes from the first row of its list tool; `get_evaluation_run`
-reads the newest run unless `--run-id` names another. A call with no seed data
-is reported as SKIP and the run exits non-zero.
+Each id a case needs comes from the first row of its list tool, and a widget's
+from the first widget `get_dashboard` returns; `get_evaluation_run` reads the
+newest run unless `--run-id` names another. A call with no seed data is reported
+as SKIP and the run exits non-zero.
 
 ## Signing in with OAuth
 
