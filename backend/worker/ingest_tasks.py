@@ -39,6 +39,10 @@ def _publish_live_spans(spans: list[dict], project_id: str) -> None:
     Groups spans by trace_id and publishes to per-trace channels.
     Never raises — Redis failures must not break the ingest pipeline.
     """
+    if not spans:
+        return
+
+    redis_client = None
     try:
         import redis as redis_lib
 
@@ -73,10 +77,15 @@ def _publish_live_spans(spans: list[dict], project_id: str) -> None:
                     )
                     break
 
-        redis_client.close()
-
     except Exception:
         logger.warning("Failed to publish live spans to Redis", exc_info=True)
+    finally:
+        close_fn = getattr(redis_client, "close", None)
+        if callable(close_fn):
+            try:
+                close_fn()
+            except Exception:
+                logger.debug("Failed to close live-span Redis client", exc_info=True)
 
 
 # The span kinds that are model calls. Ingest prices both: it sets the model, tokens and cost.
