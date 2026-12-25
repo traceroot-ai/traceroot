@@ -129,6 +129,9 @@ export const CLIENT_DISCONNECTED_SKIP_REASON =
 export const SESSION_DELETED_SKIP_REASON =
   "The session was deleted before the user decided. The call was not performed.";
 
+export const AGENT_SHUTDOWN_SKIP_REASON =
+  "The agent service shut down before the user decided. The call was not performed.";
+
 export const SESSION_PARK_LIMIT_REASON =
   "This proposal was not parked: this session already has a proposal waiting for a decision. " +
   "The call was not performed; wait for that decision, then propose again if still needed.";

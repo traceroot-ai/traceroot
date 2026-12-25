@@ -6,7 +6,7 @@ import { deleteSession, getSession } from "../session.js";
 import { getOrCreateAgent, removeAgent, runAgent, type AgentEventHandler } from "../agent.js";
 import { createExecutor } from "../executors/index.js";
 import { clearSessionDeleted, isSessionDeleted } from "../executors/deleted-session-fence.js";
-import { waitForRunToSettle } from "../run-stream.js";
+import { setAcceptingRuns, waitForRunToSettle } from "../run-stream.js";
 import { createTools } from "../tools/index.js";
 import { createWritePolicyHook } from "../tools/write-policy.js";
 import { getSystemPrompt } from "../prompts/system.js";
@@ -639,5 +639,34 @@ describe("POST messages — page window", () => {
     });
     await (await post({ message: "x" })).text();
     expect(vi.mocked(createTools).mock.calls[1][0].window).toBeUndefined();
+  });
+});
+
+describe("shutdown guard", () => {
+  it("503s a new chat turn or Loop turn once shutdown has begun, before touching the session", async () => {
+    setAcceptingRuns(false);
+    try {
+      const chat = await app.request("/api/v1/projects/p1/sessions/s-shutdown/messages", {
+        method: "POST",
+        headers: { ...AUTH, "content-type": "application/json" },
+        body: JSON.stringify({ message: "hi" }),
+      });
+      expect(chat.status).toBe(503);
+      expect(await chat.json()).toEqual({ error: "agent service is shutting down" });
+
+      const loop = await app.request("/api/v1/projects/p1/loop-runs/run-1", {
+        method: "POST",
+        headers: { ...AUTH, "content-type": "application/json", "x-agent-system-call": "1" },
+        body: JSON.stringify({ sessionId: "s-shutdown" }),
+      });
+      expect(loop.status).toBe(503);
+      expect(getSession).not.toHaveBeenCalledWith(
+        "s-shutdown",
+        expect.anything(),
+        expect.anything(),
+      );
+    } finally {
+      setAcceptingRuns(true);
+    }
   });
 });

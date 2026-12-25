@@ -2,6 +2,7 @@ import type { Agent } from "@earendil-works/pi-agent-core";
 import { runAgent, type AgentEventHandler } from "./agent.js";
 import { clearSessionDeleted } from "./executors/deleted-session-fence.js";
 import {
+  AGENT_SHUTDOWN_SKIP_REASON,
   CLIENT_DISCONNECTED_SKIP_REASON,
   pendingDecisions,
   RUN_ENDED_SKIP_REASON,
@@ -63,6 +64,24 @@ export interface RunStreamResult {
 const activeRuns = new Set<string>();
 
 /**
+ * Claimed sessions the shutdown drain aborted. pi's abort() only reaches a
+ * prompt already under way, so a run claimed but not yet started reads this
+ * instead and ends at once rather than starting a turn the exit will cut off.
+ */
+const drainedRuns = new Set<string>();
+
+/** False once shutdown begins: no new turn may start from then on. */
+let acceptingRuns = true;
+
+export function setAcceptingRuns(accepting: boolean): void {
+  acceptingRuns = accepting;
+}
+
+export function isAcceptingRuns(): boolean {
+  return acceptingRuns;
+}
+
+/**
  * Claim a session for a run; false when one is already in flight. The route
  * claims BEFORE persisting the user row or touching the cached agent, and
  * runAgentStream releases the claim when the run settles: a rival prompt on
@@ -78,6 +97,7 @@ export function claimRun(sessionId: string): boolean {
 
 export function releaseRun(sessionId: string): void {
   activeRuns.delete(sessionId);
+  drainedRuns.delete(sessionId);
   // The run is over, so the fence it was raised against has nothing left to
   // stop. Dropping it here — not in the delete route — is what bounds it: a
   // run that outlived the route's wait still releases its own mark.
@@ -125,6 +145,42 @@ export function waitForRunToSettle(
     const timer = setTimeout(() => finish(false), timeoutMs);
     waiters.add(wake);
   });
+}
+
+/**
+ * Abort every in-flight run and wait for them to settle, so each one reaches
+ * persister.finish and writes its usage row before the process exits — a
+ * turn cut off by exit never bills its tokens. The waits run concurrently,
+ * so the whole drain shares one timeoutMs window. False when any timed out.
+ */
+export async function drainActiveRuns(
+  abort: (sessionId: string) => void,
+  timeoutMs: number = RUN_SETTLE_TIMEOUT_MS,
+  decisions: PendingDecisions = pendingDecisions,
+): Promise<boolean> {
+  const sessionIds = [...activeRuns];
+  if (sessionIds.length === 0) return true;
+  for (const sessionId of sessionIds) {
+    drainedRuns.add(sessionId);
+    // One session failing to abort must not leave the rest running, nor skip
+    // its own release: a parked call can never be decided now.
+    try {
+      abort(sessionId);
+    } catch (error) {
+      console.error(`[Agent] Failed to abort run for session ${sessionId}:`, error);
+    }
+    try {
+      decisions.releaseSession(sessionId, AGENT_SHUTDOWN_SKIP_REASON);
+      // Without a channel, a confirm-class call proposed after this release
+      // fails closed at once instead of parking past the drain's deadline.
+      const channel = decisions.channelFor(sessionId);
+      if (channel) decisions.unregisterChannel(sessionId, channel);
+    } catch (error) {
+      console.error(`[Agent] Failed to release decisions for session ${sessionId}:`, error);
+    }
+  }
+  const settled = await Promise.all(sessionIds.map((id) => waitForRunToSettle(id, timeoutMs)));
+  return settled.every(Boolean);
 }
 
 /**
@@ -288,7 +344,11 @@ export async function runAgentStream(
           }
         },
       };
-      runAgent(agent, message, handler, options.attribution.turnKind);
+      if (drainedRuns.has(sessionId)) {
+        void handler.onError(new Error("The agent service shut down before this turn started."));
+      } else {
+        runAgent(agent, message, handler, options.attribution.turnKind);
+      }
     });
 
   try {
