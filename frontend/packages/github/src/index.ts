@@ -2,6 +2,7 @@ export { generateJWT } from "./jwt";
 export {
   getInstallationToken,
   getInstallation,
+  GitHubApiError,
   type GitHubInstallation,
   type InstallationTokenScope,
 } from "./auth";

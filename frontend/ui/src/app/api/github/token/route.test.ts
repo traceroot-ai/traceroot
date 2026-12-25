@@ -42,8 +42,19 @@ vi.mock("@/lib/auth-helpers", () => ({
 }));
 
 const getInstallationTokenMock = vi.fn();
+const { GitHubApiError } = vi.hoisted(() => ({
+  GitHubApiError: class GitHubApiError extends Error {
+    constructor(
+      readonly status: number,
+      readonly githubMessage: string | null,
+    ) {
+      super(`GitHub API error: ${status}`);
+    }
+  },
+}));
 vi.mock("@traceroot/github", () => ({
   getInstallationToken: (...args: unknown[]) => getInstallationTokenMock(...args),
+  GitHubApiError,
 }));
 
 import { GET } from "./route";
@@ -53,6 +64,7 @@ interface RequestInit {
   internalSecret?: boolean;
   workspaceIdQuery?: string | null;
   repo?: string | null;
+  access?: string | null;
 }
 
 function makeRequest({
@@ -60,6 +72,7 @@ function makeRequest({
   internalSecret = false,
   workspaceIdQuery = null,
   repo = null,
+  access = null,
 }: RequestInit = {}) {
   const headers: Record<string, string> = {};
   if (workspaceIdHeader) headers["x-workspace-id"] = workspaceIdHeader;
@@ -68,6 +81,7 @@ function makeRequest({
   const params = new URLSearchParams();
   if (workspaceIdQuery) params.set("workspaceId", workspaceIdQuery);
   if (repo) params.set("repo", repo);
+  if (access) params.set("access", access);
 
   return {
     headers: { get: (k: string) => headers[k] ?? null },
@@ -269,5 +283,58 @@ describe("GET /api/github/token scoping", () => {
     requireMembershipMock.mockResolvedValue({ membership: { role: "MEMBER" } });
     await GET(makeRequest({ workspaceIdQuery: "ws_1" }));
     expect(getInstallationTokenMock).toHaveBeenCalledWith("1", "123456", "fake-key", undefined);
+  });
+});
+
+describe("GET /api/github/token for a repair", () => {
+  const agent = { workspaceIdHeader: "ws_1", internalSecret: true };
+
+  beforeEach(() => {
+    findManyMock.mockResolvedValue([{ installationId: "1", accountLogin: "acme" }]);
+    verifyInternalSecretMock.mockReturnValue(true);
+  });
+
+  it("adds Actions read, drops pull requests and keeps the one repository", async () => {
+    const res = await GET(makeRequest({ ...agent, repo: "acme/api", access: "repair" }));
+    expect(res.status).toBe(200);
+    expect(getInstallationTokenMock).toHaveBeenCalledWith("1", "123456", "fake-key", {
+      permissions: { contents: "read", metadata: "read", actions: "read" },
+      repositories: ["api"],
+    });
+  });
+
+  it("refuses a repair token that names no repository", async () => {
+    const res = await GET(makeRequest({ ...agent, access: "repair" }));
+    expect(res.status).toBe(400);
+    expect(getInstallationTokenMock).not.toHaveBeenCalled();
+  });
+
+  it("ignores the repair access on the signed-in path", async () => {
+    verifyInternalSecretMock.mockReturnValue(false);
+    requireAuthMock.mockResolvedValue({ user: { id: "u_1" } });
+    requireMembershipMock.mockResolvedValue({ membership: { role: "MEMBER" } });
+    await GET(makeRequest({ workspaceIdQuery: "ws_1", repo: "acme/api", access: "repair" }));
+    expect(getInstallationTokenMock).toHaveBeenCalledWith("1", "123456", "fake-key", undefined);
+  });
+
+  it("answers 403 when the installation has not accepted a requested permission", async () => {
+    getInstallationTokenMock.mockRejectedValue(
+      new GitHubApiError(422, "The permissions requested are not granted to this installation."),
+    );
+    const res = await GET(makeRequest({ ...agent, repo: "acme/api", access: "repair" }));
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ reason: "permissions_not_granted" });
+  });
+
+  it("answers 404 when the installation cannot access the repository", async () => {
+    getInstallationTokenMock.mockRejectedValue(
+      new GitHubApiError(
+        422,
+        "There is at least one repository that does not exist or is not accessible to the parent installation.",
+      ),
+    );
+    const res = await GET(makeRequest({ ...agent, repo: "acme/gone", access: "repair" }));
+    expect(res.status).toBe(404);
+    expect(await res.json()).toMatchObject({ reason: "repository_not_accessible" });
   });
 });
