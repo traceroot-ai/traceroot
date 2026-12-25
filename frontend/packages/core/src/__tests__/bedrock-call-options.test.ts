@@ -80,6 +80,43 @@ describe("bedrockCallOptions", () => {
     }
   });
 
+  it.each([
+    ["a slash", "us-east-1/x"],
+    ["a dot", "us-east-1.example.com"],
+    ["upper case", "US-EAST-1"],
+    ["spaces inside", "us east 1"],
+    ["no number", "us-east"],
+  ])("refuses a saved region with %s, which is no AWS region name", (_label, awsRegion) => {
+    for (const key of [STORED_KEYS, BEDROCK_USE_DEFAULT_CREDENTIALS]) {
+      expect(() => bedrockCallOptions(bedrockRow(key, { awsRegion }))).toThrow(
+        "AWS Bedrock provider has an invalid region; set it again in workspace settings",
+      );
+    }
+  });
+
+  it.each([
+    "us-east-1",
+    "us-gov-west-1",
+    "cn-north-1",
+    "ap-southeast-5",
+    "il-central-1",
+    "eusc-de-east-1",
+  ])("passes a saved region of %s", (awsRegion) => {
+    expect(bedrockCallOptions(bedrockRow(STORED_KEYS, { awsRegion }))?.env.AWS_REGION).toBe(
+      awsRegion,
+    );
+  });
+
+  // The AWS SDK sends both forms to the FIPS endpoint of the region they name.
+  it.each(["fips-us-east-1", "us-east-1-fips", "fips-us-gov-west-1", "us-gov-west-1-fips"])(
+    "passes a saved FIPS region of %s",
+    (awsRegion) => {
+      for (const key of [STORED_KEYS, BEDROCK_USE_DEFAULT_CREDENTIALS]) {
+        expect(bedrockCallOptions(bedrockRow(key, { awsRegion }))?.env.AWS_REGION).toBe(awsRegion);
+      }
+    },
+  );
+
   it("leaves every other adapter and a missing row alone", () => {
     expect(bedrockCallOptions(null)).toBeUndefined();
     expect(
@@ -182,9 +219,129 @@ describe("resolvePiModel's Bedrock protocol pairing", () => {
   });
 });
 
-/** Run one Bedrock call for a row against a local HTTP/2 endpoint; return the request headers it saw. */
-async function signedHeaders(row: ProviderModelConfig): Promise<IncomingHttpHeaders[]> {
-  const seen: IncomingHttpHeaders[] = [];
+const ARN_US_WEST_2 =
+  "arn:aws:bedrock:us-west-2:111122223333:inference-profile/us.anthropic.claude-sonnet-4-5-20250929-v1:0";
+const ARN_US_GOV_WEST_1 =
+  "arn:aws-us-gov:bedrock:us-gov-west-1:111122223333:inference-profile/us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0";
+const ARN_EU_WEST_3 =
+  "arn:aws:bedrock:eu-west-3::foundation-model/anthropic.claude-sonnet-4-5-20250929-v1:0";
+const ARN_REGION_REFUSAL =
+  "AWS Bedrock model ARN is in region us-west-2, not this provider's region eu-west-3; " +
+  "use a model in eu-west-3 or a provider saved for us-west-2";
+const CREDENTIAL_MODES = [
+  ["saved keys", STORED_KEYS],
+  ["the default credential chain", BEDROCK_USE_DEFAULT_CREDENTIALS],
+] as const;
+
+describe("resolvePiModel's Bedrock model ARNs", () => {
+  // pi-ai's Bedrock transport takes the region from a Bedrock ARN model ID over AWS_REGION.
+  it.each([
+    ["an inference profile", ARN_US_WEST_2],
+    [
+      "an application inference profile",
+      "arn:aws:bedrock:us-west-2:111122223333:application-inference-profile/a1b2c3d4e5f6",
+    ],
+    [
+      "a foundation model",
+      "arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-sonnet-4-5-20250929-v1:0",
+    ],
+    ["a provisioned model", "arn:aws:bedrock:us-west-2:111122223333:provisioned-model/abc123"],
+  ])("refuses %s ARN in another region than the provider's", (_label, modelId) => {
+    for (const [, key] of CREDENTIAL_MODES) {
+      const row = bedrockRow(key, { awsRegion: "eu-west-3" });
+      expect(() => resolvePiModel(modelId, row)).toThrow(ProviderConfigError);
+      expect(() => resolvePiModel(modelId, row)).toThrow(ARN_REGION_REFUSAL);
+    }
+  });
+
+  it.each(CREDENTIAL_MODES)(
+    "refuses an ARN in another region of the same partition, with %s",
+    (_label, key) => {
+      const row = bedrockRow(key, { awsRegion: "us-gov-west-1" });
+      expect(() =>
+        resolvePiModel(
+          "arn:aws-us-gov:bedrock:us-gov-east-1:111122223333:inference-profile/us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0",
+          row,
+        ),
+      ).toThrow(
+        "AWS Bedrock model ARN is in region us-gov-east-1, not this provider's region us-gov-west-1",
+      );
+    },
+  );
+
+  // pi-ai runs an ARN at its own region's regular endpoint, so no ARN can use a FIPS region.
+  it.each([
+    ["fips-us-west-2", "us-west-2", ARN_US_WEST_2],
+    ["us-west-2-fips", "us-west-2", ARN_US_WEST_2],
+    ["fips-us-gov-west-1", "us-gov-west-1", ARN_US_GOV_WEST_1],
+    ["us-gov-west-1-fips", "us-gov-west-1", ARN_US_GOV_WEST_1],
+  ])("refuses any model ARN on a provider saved for FIPS region %s", (awsRegion, plain, arn) => {
+    const refusal =
+      `AWS Bedrock model ARNs run at their own region's regular endpoint, outside the FIPS ` +
+      `endpoint of this provider's region ${awsRegion}; use a model ID that is not an ARN, ` +
+      `or save the region as ${plain} without FIPS`;
+    for (const [, key] of CREDENTIAL_MODES) {
+      const row = bedrockRow(key, { awsRegion });
+      for (const modelId of [arn, ARN_EU_WEST_3]) {
+        expect(() => resolvePiModel(modelId, row)).toThrow(ProviderConfigError);
+        expect(() => resolvePiModel(modelId, row)).toThrow(refusal);
+      }
+    }
+  });
+
+  it.each(["fips-us-west-2", "us-west-2-fips", "us-gov-west-1-fips"])(
+    "runs a model ID that is not an ARN on a provider saved for FIPS region %s",
+    (awsRegion) => {
+      const modelId = "us.anthropic.claude-sonnet-4-5-20250929-v1:0";
+      for (const [, key] of CREDENTIAL_MODES) {
+        const row = bedrockRow(key, { awsRegion });
+        expect(resolvePiModel(modelId, row).id).toBe(modelId);
+        expect(bedrockCallOptions(row)?.env.AWS_REGION).toBe(awsRegion);
+      }
+    },
+  );
+
+  it.each(CREDENTIAL_MODES)("runs an ARN in the provider's own region, with %s", (_label, key) => {
+    const row = bedrockRow(key, { awsRegion: " us-west-2 " });
+    expect(resolvePiModel(ARN_US_WEST_2, row).id).toBe(ARN_US_WEST_2);
+  });
+
+  it.each(CREDENTIAL_MODES)(
+    "runs an ARN on a provider with no saved region, with %s",
+    (_label, key) => {
+      // Nothing to conflict with: the ARN names the call's region.
+      expect(resolvePiModel(ARN_US_WEST_2, bedrockRow(key)).id).toBe(ARN_US_WEST_2);
+    },
+  );
+
+  it("leaves model IDs that are not Bedrock ARNs to the provider's region", () => {
+    const row = bedrockRow(STORED_KEYS, { awsRegion: "eu-west-3" });
+    for (const modelId of [
+      "eu.anthropic.claude-sonnet-4-5-20250929-v1:0",
+      "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+      "arn:aws:sagemaker:us-west-2:111122223333:endpoint/marketplace-model",
+    ]) {
+      expect(resolvePiModel(modelId, row).id).toBe(modelId);
+    }
+  });
+
+  it("refuses an invalid saved region when resolving the model", () => {
+    const row = bedrockRow(STORED_KEYS, { awsRegion: "us-east-1/x" });
+    expect(() => resolvePiModel("acme.custom-model-v1", row)).toThrow(
+      "AWS Bedrock provider has an invalid region; set it again in workspace settings",
+    );
+  });
+});
+
+/**
+ * Run one Bedrock call for a row as the callers do (resolvePiModel, then bedrockCallOptions),
+ * against a local HTTP/2 endpoint; return the request headers it saw, also pushed to `seen`.
+ */
+async function signedHeaders(
+  row: ProviderModelConfig,
+  modelId = "acme.custom-model-v1",
+  seen: IncomingHttpHeaders[] = [],
+): Promise<IncomingHttpHeaders[]> {
   const server = createServer();
   const sessions: ServerHttp2Session[] = [];
   server.on("session", (session) => sessions.push(session));
@@ -201,19 +358,10 @@ async function signedHeaders(row: ProviderModelConfig): Promise<IncomingHttpHead
   const { port } = server.address() as AddressInfo;
   try {
     const { complete } = await import("@earendil-works/pi-ai/compat");
+    // Only the endpoint is replaced, so a call can never leave this machine.
+    const model = { ...resolvePiModel(modelId, row), baseUrl: `http://127.0.0.1:${port}` };
     const response = await complete(
-      {
-        id: "acme.custom-model-v1",
-        name: "acme.custom-model-v1",
-        provider: "amazon-bedrock",
-        api: "bedrock-converse-stream",
-        baseUrl: `http://127.0.0.1:${port}`,
-        reasoning: false,
-        input: ["text"],
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-        contextWindow: 8192,
-        maxTokens: 1024,
-      },
+      model,
       { messages: [{ role: "user", content: "test", timestamp: 1 }] },
       { apiKey: row.key, maxRetries: 0, ...bedrockCallOptions(row) },
     );
@@ -279,5 +427,57 @@ describe("pi-ai's Bedrock transport with bedrockCallOptions", () => {
     expect(seen).toHaveLength(1);
     expect(String(seen[0].authorization)).toMatch(SIGNED_BY_ROW);
     expect(seen[0]).not.toHaveProperty("x-amz-security-token");
+  });
+
+  /** The credential scope of each request: key ID, date, region and service. */
+  const scopes = (seen: IncomingHttpHeaders[]) =>
+    seen.map((headers) => String(headers.authorization).split(",")[0]);
+
+  it.each(CREDENTIAL_MODES)(
+    "sends nothing for a model ARN in another region than the row's, with %s",
+    async (_label, key) => {
+      vi.stubEnv("AWS_ACCESS_KEY_ID", "AKIDAMBIENTEXAMPLE01");
+      vi.stubEnv("AWS_SECRET_ACCESS_KEY", "ambient-secret");
+      vi.stubEnv("AWS_REGION", "eu-west-3");
+
+      const seen: IncomingHttpHeaders[] = [];
+      const row = bedrockRow(key, { awsRegion: "eu-west-3" });
+      const error = await signedHeaders(row, ARN_US_WEST_2, seen).then(
+        () => undefined,
+        (err: unknown) => err,
+      );
+      expect(scopes(seen)).toEqual([]);
+      expect(error).toBeInstanceOf(ProviderConfigError);
+      expect((error as Error).message).toBe(ARN_REGION_REFUSAL);
+    },
+  );
+
+  it("signs an ARN in the row's own region with the row's keys", async () => {
+    vi.stubEnv("AWS_ACCESS_KEY_ID", "AKIDAMBIENTEXAMPLE01");
+    vi.stubEnv("AWS_SECRET_ACCESS_KEY", "ambient-secret");
+    vi.stubEnv("AWS_REGION", "eu-west-3");
+
+    const seen = await signedHeaders(
+      bedrockRow(STORED_KEYS, { awsRegion: "us-west-2" }),
+      ARN_US_WEST_2,
+    );
+    expect(scopes(seen)).toEqual([
+      expect.stringMatching(
+        /^AWS4-HMAC-SHA256 Credential=AKIDSTOREDKEYEXAMPLE\/\d{8}\/us-west-2\/bedrock\/aws4_request$/,
+      ),
+    ]);
+  });
+
+  it("signs an ARN in its own region on a row with no saved region", async () => {
+    vi.stubEnv("AWS_ACCESS_KEY_ID", "AKIDAMBIENTEXAMPLE01");
+    vi.stubEnv("AWS_SECRET_ACCESS_KEY", "ambient-secret");
+    vi.stubEnv("AWS_REGION", "eu-west-3");
+
+    const seen = await signedHeaders(bedrockRow(STORED_KEYS), ARN_US_WEST_2);
+    expect(scopes(seen)).toEqual([
+      expect.stringMatching(
+        /^AWS4-HMAC-SHA256 Credential=AKIDSTOREDKEYEXAMPLE\/\d{8}\/us-west-2\/bedrock\/aws4_request$/,
+      ),
+    ]);
   });
 });

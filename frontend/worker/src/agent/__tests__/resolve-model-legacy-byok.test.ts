@@ -71,6 +71,21 @@ describe("resolveProjectModel for a legacy BYOK config", () => {
     );
   });
 
+  it("fails an AWS Bedrock provider whose model ARN is in another region instead of running the default model", async () => {
+    const arn =
+      "arn:aws:bedrock:us-west-2:111122223333:inference-profile/us.anthropic.claude-sonnet-4-5-20250929-v1:0";
+    findManyMock.mockResolvedValue([{ provider: "legacy-provider", customModels: [arn] }]);
+    fetchProviderConfigMock.mockResolvedValue({
+      adapter: "amazon-bedrock",
+      key: BEDROCK_KEYS,
+      baseUrl: null,
+      config: { awsRegion: "eu-west-3" },
+    });
+    await expect(resolveProjectModel(arn, null, null, "ws-1")).rejects.toThrow(
+      "AWS Bedrock model ARN is in region us-west-2, not this provider's region eu-west-3",
+    );
+  });
+
   it("still falls back when the provider lookup itself fails", async () => {
     findManyMock.mockRejectedValue(new Error("database unavailable"));
     vi.spyOn(console, "error").mockImplementation(() => {});
