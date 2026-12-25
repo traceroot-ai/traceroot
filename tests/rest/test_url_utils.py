@@ -2,7 +2,7 @@
 
 import inspect
 
-from rest.url_utils import build_trace_url, build_workspace_integrations_url
+from rest.url_utils import build_dataset_url, build_trace_url, build_workspace_integrations_url
 
 
 def test_builds_trace_detail_url():
@@ -14,6 +14,12 @@ def test_builds_trace_detail_url():
 def test_workspace_integrations_url_encodes_workspace_as_one_segment():
     url = build_workspace_integrations_url("https://example.test/traceroot/", "team/workspace")
     assert url == "https://example.test/traceroot/workspaces/team%2Fworkspace/settings/integrations"
+
+
+def test_dataset_url_opens_the_dataset_page_by_row_id():
+    """The dataset page loads by the row id, each id encoded as one path segment."""
+    url = build_dataset_url("https://example.test/traceroot/", "team/proj", "ds 1")
+    assert url == "https://example.test/traceroot/projects/team%2Fproj/datasets/ds%201"
 
 
 def test_strips_trailing_slash_on_base_url():
