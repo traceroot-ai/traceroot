@@ -139,4 +139,43 @@ describe("signal digest rendering", () => {
     expect(email.html).toContain(`href="${manage}"`);
     expect(email.text).toContain(`Manage notifications: ${manage}`);
   });
+
+  it("renders finding evidence alongside covers in Slack and email when present", () => {
+    const withEvidence = item({
+      title: "Agent runs missing LLM spans",
+      summary: "Agent traces with no LLM child spans",
+      evidence: "44 of 45 agent runs contain no LLM span",
+    });
+    const blocks = buildSignalDigestBlocks({
+      projectId: "p1",
+      projectName: "Shop",
+      items: [withEvidence],
+    }) as { text?: { text: string } }[];
+    const slackText = blocks.map((b) => b.text?.text ?? "").find((t) => t.includes("sig1"))!;
+    expect(slackText).toContain(
+      ">44 of 45 agent runs contain no LLM span\n>Agent traces with no LLM child spans",
+    );
+
+    const email = buildSignalDigestEmail({
+      projectId: "p1",
+      projectName: "Shop",
+      items: [withEvidence],
+    });
+    expect(email.text).toContain(
+      "- Agent runs missing LLM spans · Failure · 3 hits\n  44 of 45 agent runs contain no LLM span\n  Agent traces with no LLM child spans",
+    );
+    expect(email.html).toContain("44 of 45 agent runs contain no LLM span");
+    expect(email.html).toContain("Agent traces with no LLM child spans");
+  });
+
+  it("drops a trailing high surrogate when truncating evidence at the cap", () => {
+    const atBoundary = `${"a".repeat(298)}😀tail`;
+    const email = buildSignalDigestEmail({
+      projectId: "p1",
+      projectName: "Shop",
+      items: [item({ evidence: atBoundary, summary: "" })],
+    });
+    expect(email.text).toContain(`  ${"a".repeat(298)}…`);
+    expect(email.text).not.toMatch(/[\uD800-\uDBFF]…/);
+  });
 });

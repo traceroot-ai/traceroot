@@ -108,6 +108,26 @@ describe("planSignalDigest", () => {
     });
   });
 
+  it("carries loop finding evidence from anchorText when distinct from title and covers", () => {
+    const p = plan([
+      sig({
+        groupKey: "loop:no-llm",
+        title: "Missing LLM spans",
+        criteriaCovers: "Agent runs without any LLM span",
+        anchorText: "44 of 45 agent runs contain no LLM span",
+      }),
+      sig({
+        id: "s2",
+        groupKey: "loop:legacy",
+        title: "Legacy finding",
+        criteriaCovers: "Covers",
+        anchorText: "Legacy finding",
+      }),
+    ]);
+    expect(p.items[0].evidence).toBe("44 of 45 agent runs contain no LLM span");
+    expect(p.items[1].evidence).toBeUndefined();
+  });
+
   it("counts more hits on an announced signal silently", () => {
     const p = plan([
       sig(),
@@ -202,6 +222,8 @@ describe("loadDigestInput", () => {
     const input = await loadDigestInput(db as never, "p1");
     expect(queries[0]).toContain("notified_reopen_seq IS DISTINCT FROM reopen_seq");
     expect(queries[0]).toContain('criteria_covers AS "criteriaCovers"');
+    expect(queries[0]).toContain('anchor_text AS "anchorText"');
+    expect(queries[0]).toContain('group_key AS "groupKey"');
     expect([...input.groupingDetectors]).toEqual([["d1", "Failure"]]);
     expect(Object.keys(input)).toEqual(["signals", "groupingDetectors"]);
   });
