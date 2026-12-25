@@ -1,7 +1,7 @@
 """Verification of OAuth access tokens issued by the web app's OAuth provider."""
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import NoReturn
 
 import jwt
@@ -22,6 +22,23 @@ from shared.config import settings
 logger = logging.getLogger(__name__)
 
 OAUTH_READ_SCOPE = "mcp:read"
+# Lets an assistant make the writes in OAUTH_WRITE_OPERATIONS in its project, and
+# implies read: a token carrying it reads like one carrying mcp:read.
+OAUTH_WRITE_SCOPE = "mcp:write"
+_DATA_SCOPES = frozenset({OAUTH_READ_SCOPE, OAUTH_WRITE_SCOPE})
+
+# The only writes an OAuth token can make, pinned to the MCP server's write set:
+# project-scoped, confirm-class writes whose service checks the role and records
+# the assistant on the audit row. Every other write refuses OAuth. Nothing reads
+# this at runtime: tests/rest/test_public_route_scopes.py asserts it is exactly
+# the set of routes that use ProjectWriteAuth.
+OAUTH_WRITE_OPERATIONS = frozenset({"set_signal_status", "create_detector", "create_widget"})
+
+# The MCP server recognises this refusal by its first sentence and adds how to
+# allow changes; rewording that sentence silently drops the guidance.
+OAUTH_READ_ONLY_DETAIL = (
+    'This connection is read-only. Reconnect and turn on "Allow changes" to make changes.'
+)
 
 
 @dataclass(frozen=True)
@@ -34,6 +51,7 @@ class OAuthClaims:
     token_id: str
     # Mint time (`iat`, seconds) checked against live consent so disconnected tokens stay dead.
     issued_at: int
+    scopes: frozenset[str]
 
 
 def configured_audiences() -> list[str]:
@@ -68,7 +86,8 @@ async def verify_oauth_access_token(token: str, jwks: JwksCache) -> OAuthClaims:
     )
 
     scope = claims.get("scope")
-    if not isinstance(scope, str) or OAUTH_READ_SCOPE not in scope.split():
+    scopes = frozenset(scope.split()) if isinstance(scope, str) else frozenset()
+    if not scopes & _DATA_SCOPES:
         raise invalid_token()
 
     values = {k: claims.get(k) for k in ("sub", "project_id", "client_id", "jti")}
@@ -83,7 +102,18 @@ async def verify_oauth_access_token(token: str, jwks: JwksCache) -> OAuthClaims:
         client_id=values["client_id"],
         token_id=values["jti"],
         issued_at=issued_at,
+        scopes=scopes,
     )
+
+
+def _consent_grants_write(data: dict) -> bool:
+    """Return whether every live consent row still grants the write scope.
+
+    The grant answer's ``consentScopes`` lists the scopes all live rows share;
+    a missing or malformed field counts as no write.
+    """
+    scopes = data.get("consentScopes")
+    return isinstance(scopes, list) and OAUTH_WRITE_SCOPE in scopes
 
 
 async def authenticate_oauth_token(
@@ -114,7 +144,11 @@ async def authenticate_oauth_token(
     if result.project_id != claims.project_id:
         logger.error("Auth service response names another project")
         raise auth_service_error()
-    return result
+    return replace(
+        result,
+        oauth_client_id=claims.client_id,
+        write_granted=OAUTH_WRITE_SCOPE in claims.scopes and _consent_grants_write(data),
+    )
 
 
 def require_oauth_read_only(request: Request) -> None:
@@ -125,6 +159,15 @@ def require_oauth_read_only(request: Request) -> None:
         status_code=status.HTTP_403_FORBIDDEN,
         detail="OAuth tokens are read-only",
     )
+
+
+def require_oauth_write(auth: AuthResult) -> None:
+    """Raise 403 unless an OAuth credential's token and every live consent allow writing.
+
+    The role is not checked here: the write service checks it, as for the CLI.
+    """
+    if not auth.write_granted:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=OAUTH_READ_ONLY_DETAIL)
 
 
 async def refuse_oauth_token(token: str, detail: str, jwks: JwksCache) -> NoReturn:
