@@ -208,3 +208,33 @@ describe("POST /api/billing/webhook — signature handling is unchanged", () => 
     expect(res.status).toBe(400);
   });
 });
+
+const reconcile = vi.hoisted(() => ({
+  reconcileSession: vi.fn(),
+  reconcileSubscription: vi.fn(),
+}));
+vi.mock("@traceroot/core/settlement", () => reconcile);
+
+it.each([
+  "customer.subscription.created",
+  "customer.subscription.updated",
+  "customer.subscription.deleted",
+  "invoice.paid",
+  "checkout.session.completed",
+  "checkout.session.expired",
+])("routes %s through the reservation verifier", async (type) => {
+  const metadata = { promoCodeId: "offer" };
+  constructEventMock.mockReturnValue({
+    type,
+    data: {
+      object: { metadata, id: "object", subscription: "sub", subscription_details: { metadata } },
+    },
+  });
+  const response = await POST(makeRequest());
+  expect(response.status).toBe(200);
+  const handler = type.startsWith("checkout.")
+    ? reconcile.reconcileSession
+    : reconcile.reconcileSubscription;
+  expect(handler).toHaveBeenCalledWith(type === "invoice.paid" ? "sub" : "object");
+  expect(workspaceUpdateManyMock).not.toHaveBeenCalled();
+});
