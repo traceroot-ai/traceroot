@@ -49,25 +49,32 @@ export function proxy(req: NextRequest) {
     req.cookies.get("better-auth.session_token") ??
     req.cookies.get("__Secure-better-auth.session_token");
 
+  if (!token && req.nextUrl.pathname === "/api/billing/redeem") {
+    return NextResponse.json(
+      { error: "Sign in again." },
+      { status: 401, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+  const isRedeem = req.nextUrl.pathname === "/redeem";
   const utm = getUtmParams(req.nextUrl.searchParams);
   let response: NextResponse;
   // Auth pages remain public. /device owns its sign-in round-trip, preserving
   // the user_code; approval still requires a session in its server handler.
   if (!token && !req.nextUrl.pathname.startsWith("/auth/") && req.nextUrl.pathname !== "/device") {
-    const signInUrl = new URL("/auth/sign-in", req.url);
+    const authUrl = new URL(isRedeem ? "/auth/sign-up" : "/auth/sign-in", req.url);
     // The query is part of the destination, not decoration: /onboarding keeps
     // its pointer back to a waiting `traceroot setup` run in ?callbackUrl, so a
     // pathname-only value returns the visitor to a bare page with nothing left
-    // to hand the terminal back to. Validated here as well as on the sign-in
-    // page, because the path is attacker-shaped — a request to `//host/x`
-    // arrives as a protocol-relative pathname — and the value we hand onward
-    // should already be a normalized same-origin target.
-    signInUrl.searchParams.set(
+    // to hand the terminal back to. /redeem is the exception: promo codes never
+    // travel in URLs, so only campaign attribution fields are forwarded.
+    authUrl.searchParams.set(
       "callbackUrl",
-      safeCallbackUrl(`${req.nextUrl.pathname}${req.nextUrl.search}`),
+      isRedeem ? "/redeem" : safeCallbackUrl(`${req.nextUrl.pathname}${req.nextUrl.search}`),
     );
-    for (const [key, value] of Object.entries(utm)) signInUrl.searchParams.set(key, value);
-    response = NextResponse.redirect(signInUrl);
+    for (const [key, value] of Object.entries(utm)) authUrl.searchParams.set(key, value);
+    response = NextResponse.redirect(authUrl);
+  } else if (token && isRedeem && req.nextUrl.search) {
+    response = NextResponse.redirect(new URL("/redeem", req.url));
   } else {
     response = nextWithCsp(req);
   }

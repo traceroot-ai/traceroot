@@ -154,6 +154,25 @@ describe("SignUpPage", () => {
     );
   });
 
+  it.each(["/redeem", "/onboarding?callbackUrl=%2Fredeem", "/redeem?code=ignored"])(
+    "returns to bare redemption from %s",
+    async (callbackUrl) => {
+      setParams({ callbackUrl });
+      mocks.signUpEmail.mockResolvedValue({ error: null });
+      await renderPage();
+      if (callbackUrl.startsWith("/redeem")) {
+        expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe(
+          "/auth/sign-in?callbackUrl=%2Fredeem",
+        );
+      }
+      fillForm();
+      fireEvent.click(screen.getByRole("button", { name: "Sign up" }));
+      await waitFor(() =>
+        expect(mocks.push).toHaveBeenCalledWith("/onboarding?callbackUrl=%2Fredeem"),
+      );
+    },
+  );
+
   it("routes a device-login signup through onboarding, carrying the device URL back", async () => {
     // Onboarding has to run before the device code is approved. Approving first
     // releases the waiting CLI, which immediately asks the account for a project
@@ -383,3 +402,31 @@ describe("SignUpPage social buttons", () => {
     ).toBe(true);
   });
 });
+
+it.each(["google", "github"] as const)(
+  "keeps the canonical redemption callback through %s",
+  async (provider) => {
+    setParams({
+      callbackUrl: "/redeem?code=ignored",
+      utm_source: "partner",
+      utm_campaign: "seasonal",
+    });
+    mocks.signInSocial.mockResolvedValue({ error: null });
+    env.AUTH_GITHUB_CLIENT_ID = "configured";
+    env.AUTH_GITHUB_CLIENT_SECRET = "configured";
+    env.AUTH_GOOGLE_CLIENT_ID = "configured";
+    env.AUTH_GOOGLE_CLIENT_SECRET = "configured";
+    await renderPage();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: provider === "google" ? "Continue with Google" : "Continue with GitHub",
+      }),
+    );
+    await waitFor(() =>
+      expect(mocks.signInSocial).toHaveBeenCalledWith({
+        provider,
+        callbackURL: "/onboarding?callbackUrl=%2Fredeem",
+      }),
+    );
+  },
+);

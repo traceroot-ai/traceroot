@@ -31,7 +31,7 @@ export function PricingDialog({
   currentPlan = PlanType.FREE,
   hasSubscription = false,
 }: PricingDialogProps) {
-  const { loopsEnabled } = useLayout();
+  const { loopsEnabled, billingEnabled } = useLayout();
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -76,6 +76,14 @@ export function PricingDialog({
             Start free. Bring your own model keys on every plan, or use hosted models.
           </DialogDescription>
         </DialogHeader>
+        {billingEnabled && (
+          <p className="text-sm text-muted-foreground">
+            Have a promo code?{" "}
+            <a href="/redeem" className="text-foreground underline underline-offset-4">
+              Redeem
+            </a>
+          </p>
+        )}
         {error && (
           <div className="border border-destructive bg-destructive/10 p-3 text-sm text-destructive">
             {error}

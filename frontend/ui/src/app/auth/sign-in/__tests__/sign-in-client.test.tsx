@@ -359,3 +359,24 @@ describe("configuredSocialProviders", () => {
     expect(configuredSocialProviders({ ...unset, ...env })).toEqual(expected);
   });
 });
+
+it.each(["google", "github"] as const)(
+  "keeps the canonical redemption callback through %s",
+  async (provider) => {
+    setParams({
+      callbackUrl: "/redeem?code=ignored",
+      utm_source: "partner",
+      utm_campaign: "seasonal",
+    });
+    mocks.signInSocial.mockResolvedValue({ error: null });
+    render(<SignInClient socialProviders={[provider]} />);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: provider === "google" ? "Continue with Google" : "Continue with GitHub",
+      }),
+    );
+    await waitFor(() =>
+      expect(mocks.signInSocial).toHaveBeenCalledWith({ provider, callbackURL: "/redeem" }),
+    );
+  },
+);

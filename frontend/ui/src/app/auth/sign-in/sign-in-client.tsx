@@ -49,7 +49,8 @@ function SignInContent({
   const router = useRouter();
   const searchParams = useSearchParams();
   // Attacker-suppliable query param; only same-origin destinations may pass.
-  const callbackUrl = safeCallbackUrl(searchParams.get("callbackUrl"));
+  const rawCallbackUrl = safeCallbackUrl(searchParams.get("callbackUrl"));
+  const callbackUrl = rawCallbackUrl.split("?")[0] === "/redeem" ? "/redeem" : rawCallbackUrl;
   // Preserve the callback when switching to sign-up so a new user finishes the
   // same round-trip (e.g. a device login returns to /device to approve).
   const signUpHref =

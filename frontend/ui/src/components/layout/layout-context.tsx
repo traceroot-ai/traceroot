@@ -32,6 +32,7 @@ interface LayoutContextType {
   viewerOwnsAiSlot: boolean;
   registerAiHost: () => () => void;
   // LOOPS_ENABLED, read on the server by the root layout (lib/loops-enabled.ts).
+  billingEnabled: boolean;
   loopsEnabled: boolean;
 }
 
@@ -51,6 +52,7 @@ export const LayoutContext = createContext<LayoutContextType>({
   setHideAiButton: () => {},
   viewerOwnsAiSlot: false,
   registerAiHost: () => () => {},
+  billingEnabled: false,
   loopsEnabled: false,
 });
 
