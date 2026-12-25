@@ -2331,6 +2331,44 @@ class TestBedrockRegionalPremium:
         assert tuple(price[key] for key in keys) == pytest.approx(rates)
 
     @pytest.mark.parametrize(
+        "model_id,owner",
+        [
+            ("ca.anthropic.claude-opus-4-8", "claude-opus-4-8"),
+            ("ca.anthropic.claude-sonnet-4-6", "claude-sonnet-4-6"),
+            ("ca.anthropic.claude-haiku-4-5-20251001-v1:0", "claude-haiku-4-5"),
+            ("ca.anthropic.claude-opus-5", "claude-opus-5"),
+            ("in.anthropic.claude-opus-5-5", "claude-opus-5-5"),
+            ("ca.anthropic.claude-opus-5-5", "claude-opus-5-5"),
+            ("in.anthropic.claude-sonnet-5-5", "claude-sonnet-5-5"),
+        ],
+    )
+    def test_india_and_canada_profiles_are_priced(self, real_cache, model_id, owner):
+        # These rows already price jp. and au.; in. and ca. are the same kind of profile.
+        row = next(e for e in real_cache if e["model_name"] == owner)
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            price = get_model_price(model_id)
+        assert price is not None
+        assert price["input"] == pytest.approx(row["prices"]["input"] * row["regional_premium"])
+
+    def test_rows_with_japan_and_australia_profiles_take_every_regional_prefix(self, real_cache):
+        # _REGIONAL_PREFIXES bills each of these at the premium, so a row that already
+        # takes jp. and au. must take the rest too, or those spans record no cost.
+        from worker.tokens.pricing import _REGIONAL_PREFIXES
+
+        missing = []
+        for entry in real_cache:
+            if not entry.get("regional_premium"):
+                continue
+            pattern = re.compile(entry["match_pattern"])
+            ids = {
+                prefix: f"{prefix}.anthropic.{entry['model_name']}" for prefix in _REGIONAL_PREFIXES
+            }
+            if not (pattern.search(ids["jp"]) and pattern.search(ids["au"])):
+                continue
+            missing += [ids[p] for p in _REGIONAL_PREFIXES if not pattern.search(ids[p])]
+        assert missing == []
+
+    @pytest.mark.parametrize(
         "model_id,input_rate,output_rate,cache_read_rate",
         [
             ("us.anthropic.claude-opus-5-5", 4.4e-6, 2.2e-5, 2.2e-7),
