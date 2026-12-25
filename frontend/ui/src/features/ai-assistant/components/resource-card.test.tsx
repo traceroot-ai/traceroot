@@ -757,6 +757,31 @@ describe("ResourceCard edits and deletes", () => {
     expect(screen.queryByText("Reused")).toBeNull();
   });
 
+  it("labels a test case receipt Saved or Already saved, never Reused, and opens the dataset", () => {
+    const testCase = (overrides: Partial<ResourceCardModel>) =>
+      model({
+        resourceType: "test_case",
+        resourceId: "tc_9",
+        title: "Support",
+        meta: ["Test case", "v3", "Needs review"],
+        href: "/projects/p1/datasets/ds_row1",
+        body: { kind: "receipt", rows: [{ label: "case", value: "tc_9" }] },
+        ...overrides,
+      });
+    const { unmount } = render(<ResourceCard model={testCase({ outcome: "saved" })} />);
+    expect(screen.getByText("Saved")).toBeTruthy();
+    expect(screen.getByText("Test case · v3 · Needs review")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open test case" }).getAttribute("href")).toBe(
+      "/projects/p1/datasets/ds_row1",
+    );
+    unmount();
+
+    render(<ResourceCard model={testCase({ created: false, outcome: "already_saved" })} />);
+    expect(screen.getByText("Already saved")).toBeTruthy();
+    expect(screen.queryByText("Reused")).toBeNull();
+    expect(screen.queryByText("Saved")).toBeNull();
+  });
+
   it("keeps an edit with no chips and no preview on its footer alone", () => {
     const { container } = render(
       <ResourceCard model={model({ body: { kind: "changes", chips: [], preview: null } })} />,

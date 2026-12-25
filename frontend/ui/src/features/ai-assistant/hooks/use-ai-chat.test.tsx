@@ -1761,6 +1761,38 @@ describe("useAiChat revision by chat", () => {
     );
   });
 
+  it("exposes a parked test case save as a confirm decision, so the composer draws its buttons", async () => {
+    const rendered = renderHook(() => useAiChat({ projectId: "p1" }), { wrapper });
+    await act(async () => {
+      await rendered.result.current.handleSend("keep this failure as a regression case", MODEL);
+    });
+    const args = { label: "keep it", dataset_id: "ds_row1", trace_id: "t1" };
+    sse.emit({
+      type: "tool_execution_start",
+      toolCallId: "tc1",
+      toolName: "create_test_case_from_trace",
+      args,
+    });
+    sse.emit({
+      type: "confirmation_pending",
+      decisionId: "d1",
+      toolCallId: "tc1",
+      toolName: "create_test_case_from_trace",
+      args,
+      approvalClass: "confirm",
+    });
+    await waitFor(() =>
+      expect(rendered.result.current.pendingDecision).toEqual({
+        toolCallId: "tc1",
+        decisionId: "d1",
+        resourceType: "test_case",
+        title: null,
+        action: "create",
+        approvalClass: "confirm",
+      }),
+    );
+  });
+
   /** Send a message in session A and park a delete_widget call on it. */
   const parkPendingDelete = async () => {
     const rendered = renderHook(() => useAiChat({ projectId: "p1" }), { wrapper });

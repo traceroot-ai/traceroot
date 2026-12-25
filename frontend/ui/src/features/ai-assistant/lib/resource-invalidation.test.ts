@@ -178,3 +178,22 @@ describe("invalidationKeysForResult — updates and deletes", () => {
     ).toEqual([]);
   });
 });
+
+describe("invalidationKeysForResult — test cases", () => {
+  it("stales the datasets and the trace's test-case chips, as the save drawer does", () => {
+    const save = (created: boolean) =>
+      writeResult({
+        resourceType: "test_case",
+        resourceId: "tc_9",
+        created,
+        projectId: "p1",
+        datasetId: "ds_row1",
+      });
+    for (const created of [true, false]) {
+      expect(invalidationKeysForResult(save(created))).toEqual([
+        ["datasets"],
+        ["evaluations", "trace-test-cases"],
+      ]);
+    }
+  });
+});

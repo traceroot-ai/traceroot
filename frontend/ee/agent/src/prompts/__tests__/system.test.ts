@@ -230,6 +230,18 @@ describe("getSystemPrompt", () => {
     expect(prompt).toContain("use get_dataset for its current version");
   });
 
+  it("saves a trace as a test case only on the user's ask, and never with the observed output as expected", () => {
+    const prompt = getSystemPrompt({ projectId: "p1" });
+    expect(prompt).toContain("### Saving a Trace as a Test Case: create_test_case_from_trace");
+    expect(prompt).toContain(
+      "Use create_test_case_from_trace only when the user asks to keep a trace or a failure as a\nregression test case",
+    );
+    expect(prompt).toContain("Leave expected empty unless the user gives you the correct answer");
+    expect(prompt).toContain("Never use the trace's observed output as expected");
+    // The save is a create, so the confirmation paragraph's "create_" covers its skip and revise.
+    expect(prompt).toContain("Write tools (the create_, update_ and delete_ tools");
+  });
+
   it("forbids assembling links from ids", () => {
     const prompt = getSystemPrompt({ projectId: "p1" });
     expect(prompt).toContain("Link only to a URL a tool result contained");

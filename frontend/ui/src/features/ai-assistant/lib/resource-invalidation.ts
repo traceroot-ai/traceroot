@@ -67,6 +67,11 @@ export function invalidationKeysForResult(result: unknown): QueryKey[] {
       // The alerts feature keys its list, capacity and detail queries under
       // one prefix and its own create invalidates exactly that.
       return [["alerts"]];
+    case "test_case":
+      // What the trace's "Save as test case" drawer stales after its own
+      // save: every dataset query (lists, a dataset's cases and versions)
+      // and the span chips that mark which spans are already saved.
+      return [["datasets"], ["evaluations", "trace-test-cases"]];
     case "project": {
       const keys: QueryKey[] = [["workspaces"]];
       if (workspaceId !== undefined) {

@@ -862,6 +862,7 @@ describe("createTools", () => {
     "create_dashboard",
     "create_widget",
     "create_alert",
+    "create_test_case_from_trace",
     "update_detector",
     "update_dashboard",
     "update_widget",

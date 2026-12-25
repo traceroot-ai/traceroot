@@ -19,7 +19,7 @@ import { publicUiUrl } from "./origins.js";
  * `{ deleted, reason, <resource> }` on a delete. The model-visible schema,
  * the HTTP method and the policy still come from the registry entry.
  */
-interface WriteToolSpec {
+interface WriteToolSpecBase {
   /**
    * Agent-facing wording that replaces the registry description when the
    * chat agent's execution differs from the public API's (the registry
@@ -40,6 +40,10 @@ interface WriteToolSpec {
    * model supplies wins over the default.
    */
   bodyDefaults?: Record<string, unknown>;
+}
+
+/** A write whose route answers a named row with an `id` under the resource's key. */
+interface ResourceWriteSpec extends WriteToolSpecBase {
   /** Key holding the resource in the route's success payload. */
   resourceKey: "detector" | "dashboard" | "widget" | "alert";
   /** Field naming the resource in the success text. */
@@ -53,6 +57,19 @@ interface WriteToolSpec {
 }
 
 /**
+ * The save of a trace as a test case. Its route answers `{ created, testCase,
+ * dataset: { id, name }, datasetVersionId, versionNumber }`: a case has no
+ * name and its id is `testCaseId`, so buildTestCaseSuccess reads the receipt,
+ * named by the dataset and version and linked to the dataset's page.
+ */
+interface TestCaseWriteSpec extends WriteToolSpecBase {
+  /** Key holding the case in the route's success payload. */
+  resourceKey: "testCase";
+}
+
+type WriteToolSpec = ResourceWriteSpec | TestCaseWriteSpec;
+
+/**
  * Structured success payload surfaced to the UI through the tool result's
  * `details` (forwarded verbatim over the agent service's SSE stream), so the
  * panel can link to — or navigate to — the resource a write tool touched.
@@ -60,12 +77,21 @@ interface WriteToolSpec {
 export interface ResourceCreatedDetails {
   kind: "resource_created";
   /**
-   * Wider than WriteToolSpec["resourceKey"]: the chat agent no longer binds
-   * create_workspace / create_project, but older persisted tool_step rows
-   * from when it did still carry "workspace" and "project", and the UI's
-   * receipt cards keep rendering them.
+   * The resource keys, spelled as types ("testCase" is "test_case"), and
+   * wider than them: the chat agent no longer binds create_workspace /
+   * create_project, but older persisted tool_step rows from when it did
+   * still carry "workspace" and "project", and the UI's receipt cards keep
+   * rendering them.
    */
-  resourceType: "workspace" | "project" | "detector" | "dashboard" | "widget" | "alert";
+  resourceType:
+    | "workspace"
+    | "project"
+    | "detector"
+    | "dashboard"
+    | "widget"
+    | "alert"
+    | "test_case";
+  /** A test case's `testCaseId`; every other resource's `id`. */
   resourceId: string;
   /** The name (or title) the resource actually carries — for a dashboard,
    *  possibly not the one the model asked for (see renamedFrom). */
@@ -85,6 +111,26 @@ export interface ResourceCreatedDetails {
    * rule has never run: severity UNKNOWN with no evaluation yet.
    */
   alertState?: AlertState;
+  /**
+   * A saved test case's dataset, by the row id its page is addressed by —
+   * not the case's public `datasetId`, which for an SDK-created dataset is
+   * the client id the page does not answer to.
+   */
+  datasetId?: string;
+  /** What a test case's receipt names it by, since a case has no name. */
+  testCase?: TestCaseReceipt;
+}
+
+/**
+ * A saved test case as its receipt card shows it: the dataset it is in, the
+ * version that holds it (a new one, or on an already-saved answer the
+ * current one), its review state and whether it has an expected answer.
+ */
+export interface TestCaseReceipt {
+  datasetName: string;
+  versionNumber: number;
+  review: string;
+  expectedSet: boolean;
 }
 
 /**
@@ -183,6 +229,11 @@ function alertPageUrl(projectId: string, alertId: string): string {
   return `${publicUiUrl()}/projects/${projectId}/alerts/${alertId}`;
 }
 
+/** The dataset's page, which loads by the Dataset row's id only. */
+function datasetPageUrl(projectId: string, datasetRowId: string): string {
+  return `${publicUiUrl()}/projects/${projectId}/datasets/${datasetRowId}`;
+}
+
 // No workspace or project writes here: the agent's tenancy is force-injected
 // from its session, so a workspace or project it created could never be
 // targeted by any later call, and editing or deleting the scope it runs in
@@ -268,6 +319,19 @@ const WRITE_TOOL_SPECS: Readonly<Record<string, WriteToolSpec>> = {
     resourceKey: "alert",
     displayNameKey: "name",
     pageUrl: alertPageUrl,
+  },
+  // The dataset is a path parameter on the public route; the internal route
+  // takes it in the body. There is no capture reason to map: the server sets
+  // it, and the span's input is copied server-side from the ids.
+  create_test_case_from_trace: {
+    fieldMap: {
+      dataset_id: "datasetId",
+      trace_id: "traceId",
+      span_id: "spanId",
+      expected: "expected",
+      metadata: "metadata",
+    },
+    resourceKey: "testCase",
   },
   // Updates: the same field maps as the creates, minus the immutable fields
   // (a detector's template, a widget's type and dashboard). No bodyDefaults —
@@ -380,7 +444,7 @@ function verbatim(result: unknown): { text: string; details: undefined } {
  * the other routes echo the row, which names a widget by `title`.
  */
 function resourceOf(
-  spec: WriteToolSpec,
+  spec: ResourceWriteSpec,
   payload: Record<string, unknown>,
 ): { resource: Record<string, unknown>; id: string; displayName: string } | null {
   const resource = payload[spec.resourceKey];
@@ -402,7 +466,7 @@ function capitalize(word: string): string {
  * the tool injected into the write.
  */
 function buildCreateSuccess(
-  spec: WriteToolSpec,
+  spec: ResourceWriteSpec,
   tenancyIds: { projectId: string },
   result: unknown,
 ): { text: string; details: ResourceCreatedDetails | undefined } {
@@ -448,6 +512,64 @@ function buildCreateSuccess(
   };
 }
 
+/** The value as a record, or null when it is not a plain object. */
+function objectOf(value: unknown): Record<string, unknown> | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  return value as Record<string, unknown>;
+}
+
+/**
+ * "Saved test case tc_1 to dataset "Support" as version 3 (…) — <dataset
+ * page>", or the already-saved variant when the same span was saved before
+ * and nothing was written, plus the structured details the UI consumes. A
+ * case has no name, so the receipt names its dataset and the version that
+ * holds it. The link is built from `dataset.id`, the row id the page loads
+ * by — never from the case id, nor from `testCase.datasetId`, the public id.
+ * The dataset name is member-controlled, so it is quoted as one JSON token.
+ */
+function buildTestCaseSuccess(
+  tenancyIds: { projectId: string },
+  result: unknown,
+): { text: string; details: ResourceCreatedDetails | undefined } {
+  const payload = objectOf(result);
+  const testCase = objectOf(payload?.testCase);
+  const dataset = objectOf(payload?.dataset);
+  if (payload === null || testCase === null || dataset === null) return verbatim(result);
+  const { testCaseId, review, expectedSet } = testCase;
+  const { id: datasetId, name: datasetName } = dataset;
+  const { versionNumber } = payload;
+  if (
+    typeof testCaseId !== "string" ||
+    typeof review !== "string" ||
+    typeof expectedSet !== "boolean" ||
+    typeof datasetId !== "string" ||
+    typeof datasetName !== "string" ||
+    typeof versionNumber !== "number"
+  ) {
+    return verbatim(result);
+  }
+  const created = payload.created !== false;
+  const details: ResourceCreatedDetails = {
+    kind: "resource_created",
+    resourceType: "test_case",
+    resourceId: testCaseId,
+    created,
+    ...tenancyIds,
+    datasetId,
+    testCase: { datasetName, versionNumber, review, expectedSet },
+  };
+  const name = JSON.stringify(datasetName);
+  const facts = `review: ${review}; expected: ${expectedSet ? "set" : "not set"}`;
+  const link = datasetPageUrl(tenancyIds.projectId, datasetId);
+  return {
+    text: created
+      ? `Saved test case ${testCaseId} to dataset ${name} as version ${versionNumber} (${facts}) — ${link}`
+      : `Already saved as test case ${testCaseId} in dataset ${name} (version ${versionNumber}); ` +
+        `nothing new was written (${facts}) — ${link}`,
+    details,
+  };
+}
+
 /** The public field names an update route reports as changed, or null for a malformed list. */
 function changedFields(value: unknown): string[] | null {
   if (!Array.isArray(value)) return null;
@@ -460,7 +582,7 @@ function changedFields(value: unknown): string[] | null {
  * did to its evaluation state — plus the structured details.
  */
 function buildUpdateSuccess(
-  spec: WriteToolSpec,
+  spec: ResourceWriteSpec,
   tenancyIds: { projectId: string },
   result: unknown,
 ): { text: string; details: ResourceUpdatedDetails | undefined } {
@@ -531,7 +653,7 @@ function cascadedOf(value: unknown): Record<string, number> | undefined {
  * whether an alert's open page went with it — plus the structured details.
  */
 function buildDeleteSuccess(
-  spec: WriteToolSpec,
+  spec: ResourceWriteSpec,
   tenancyIds: { projectId: string },
   result: unknown,
 ): { text: string; details: ResourceDeletedDetails | undefined } {
@@ -696,12 +818,17 @@ export function createRegistryWriteTools(opts: CreateRegistryWriteToolsOptions):
         }
         try {
           const result = await client.request(method, path, { body, signal });
+          // The test case save is a create with its own receipt reader. Were
+          // the registry to make it a PATCH or DELETE, wiring would already
+          // have refused it: it has no testCase_id parameter for the path.
           const { text, details } =
-            method === "post"
-              ? buildCreateSuccess(spec, tenancyBody, result)
-              : method === "patch"
-                ? buildUpdateSuccess(spec, tenancyBody, result)
-                : buildDeleteSuccess(spec, tenancyBody, result);
+            spec.resourceKey === "testCase"
+              ? buildTestCaseSuccess(tenancyBody, result)
+              : method === "post"
+                ? buildCreateSuccess(spec, tenancyBody, result)
+                : method === "patch"
+                  ? buildUpdateSuccess(spec, tenancyBody, result)
+                  : buildDeleteSuccess(spec, tenancyBody, result);
           return { content: [{ type: "text", text }], details };
         } catch (error) {
           // Deliberate divergence from the runtime's throw-on-failure contract:
@@ -727,6 +854,7 @@ export function createRegistryWriteTools(opts: CreateRegistryWriteToolsOptions):
     bind("create_dashboard"),
     bind("create_widget"),
     bind("create_alert"),
+    bind("create_test_case_from_trace"),
     bind("update_detector"),
     bind("update_dashboard"),
     bind("update_widget"),

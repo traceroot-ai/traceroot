@@ -113,6 +113,14 @@ describe("useAiChat cache invalidation on agent writes", () => {
     expect(invalidatedKeys()).toEqual([["detectors"]]);
   });
 
+  it("stales the datasets and the trace's test-case chips when the agent saves a test case", () => {
+    renderHook(() => useAiChat({ projectId: PANEL_PROJECT }), { wrapper });
+    emitToolResult(
+      dashboardResult({ resourceType: "test_case", resourceId: "tc_9", datasetId: "ds_row1" }),
+    );
+    expect(invalidatedKeys()).toEqual([["datasets"], ["evaluations", "trace-test-cases"]]);
+  });
+
   it("stales nothing when the result carries no usable details", () => {
     renderHook(() => useAiChat({ projectId: PANEL_PROJECT }), { wrapper });
     emitToolResult({ content: [{ type: "text", text: "12 traces matched" }] });

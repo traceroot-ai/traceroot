@@ -18,6 +18,11 @@ export interface ResourceCreatedDetails {
   dashboardId?: string;
   /** A created alert's evaluation state, as the write route returned it. */
   alertState?: unknown;
+  /** A saved test case's dataset, by the row id its page is addressed by. */
+  datasetId?: string;
+  /** A saved test case's dataset name, version, review state and whether
+   *  it has an expected answer (TestCaseReceipt in the agent service). */
+  testCase?: unknown;
 }
 
 /**

@@ -41,6 +41,7 @@ import {
 import { formatDate, formatRelativeTime } from "@/lib/utils";
 import { DETECTOR_TEMPLATES } from "@/features/detectors/templates";
 import { triggerFieldDef, triggerOpLabel } from "@/features/detectors/trigger-fields";
+import { REVIEW_STATUS_LABEL, type ReviewStatus } from "@/features/offline-eval/types";
 import { findRangePreset, resolveSiteRange } from "@/features/dashboards/range-presets";
 import {
   clampDateFilter,
@@ -77,11 +78,17 @@ const RESOURCE_TYPE_LABELS = {
   workspace: "Workspace",
   detector: "Detector",
   alert: "Alert",
+  test_case: "Test case",
 } as const;
 
 export type CardResourceType = keyof typeof RESOURCE_TYPE_LABELS;
 
-/** One line of a project/workspace receipt. */
+/** A resource type as a sentence says it: "test_case" reads "test case". */
+export function resourceTypeWords(resourceType: string): string {
+  return resourceType.replace(/_/g, " ");
+}
+
+/** One line of a project, workspace or test case receipt. */
 export interface ReceiptRow {
   label: string;
   value: string;
@@ -226,8 +233,12 @@ export interface ResourceCardModel {
   resourceId: string;
   /** false when the write was idempotent and an existing resource was reused. */
   created: boolean;
-  /** What a receipt is the receipt of, when not a create: the footer labels it. */
-  outcome?: "updated" | "deleted";
+  /**
+   * What the footer labels the receipt with, when a plain create's card
+   * would not say: an update, a delete, or a test case's save — which says
+   * "Already saved" for the idempotent answer rather than "Reused".
+   */
+  outcome?: "updated" | "deleted" | "saved" | "already_saved";
   /** True on the card of a proposed delete: the card reads as destructive. */
   destructive?: boolean;
   title: string;
@@ -746,13 +757,19 @@ function pathSegment(value: unknown): string | null {
 
 /**
  * The page the created resource lives on. A widget has no page of its own —
- * its dashboard is where it shows — and a detector opens its detail page. A
- * project or workspace receipt opens nothing: the panel is scoped to one
- * project, and the receipt is the whole story of the write.
+ * its dashboard is where it shows — and neither has a test case, which opens
+ * its dataset's page (by the row id that page loads by). A detector opens its
+ * detail page. A project or workspace receipt opens nothing: the panel is
+ * scoped to one project, and the receipt is the whole story of the write.
  */
 function resourceHref(
   resourceType: CardResourceType,
-  details: { projectId?: unknown; resourceId: string; dashboardId?: unknown },
+  details: {
+    projectId?: unknown;
+    resourceId: string;
+    dashboardId?: unknown;
+    datasetId?: unknown;
+  },
 ) {
   const projectId = pathSegment(details.projectId);
   if (projectId === null) return null;
@@ -773,9 +790,91 @@ function resourceHref(
       const alertId = pathSegment(details.resourceId);
       return alertId === null ? null : `/projects/${projectId}/alerts/${alertId}`;
     }
+    case "test_case": {
+      const datasetId = pathSegment(details.datasetId);
+      return datasetId === null ? null : `/projects/${projectId}/datasets/${datasetId}`;
+    }
     default:
       return null;
   }
+}
+
+/** A review state in the dataset page's own words; an unknown one as plain words. */
+function reviewLabel(review: string): string {
+  return Object.prototype.hasOwnProperty.call(REVIEW_STATUS_LABEL, review)
+    ? REVIEW_STATUS_LABEL[review as ReviewStatus]
+    : review.replace(/_/g, " ");
+}
+
+/** The facts a test case's receipt carries, each checked — or null when the payload is unreadable. */
+function testCaseFacts(value: unknown): {
+  datasetName: string | null;
+  versionNumber: number | null;
+  review: string | null;
+  expectedSet: boolean | null;
+} | null {
+  const facts = plainObject(value);
+  if (facts === null) return null;
+  const { versionNumber, expectedSet } = facts;
+  return {
+    datasetName: str(facts.datasetName, MAX_TITLE_CHARS),
+    versionNumber:
+      typeof versionNumber === "number" && Number.isInteger(versionNumber) ? versionNumber : null,
+    review: str(facts.review),
+    expectedSet: typeof expectedSet === "boolean" ? expectedSet : null,
+  };
+}
+
+/**
+ * Where a test case's input comes from, as the call named it: the trace and
+ * the span, or the trace's root span when the call named none.
+ */
+function testCaseSourceRows(args: Record<string, unknown> | null): ReceiptRow[] {
+  const rows: ReceiptRow[] = [];
+  const traceId = args === null ? null : str(args.trace_id);
+  if (traceId !== null) rows.push({ label: "trace", value: traceId });
+  rows.push({ label: "span", value: (args === null ? null : str(args.span_id)) ?? "root span" });
+  return rows;
+}
+
+/**
+ * The receipt for a saved test case. A case has no name, so the card is
+ * titled by its dataset and says which version holds it and its review
+ * state; the footer says Saved, or Already saved when the same span was
+ * saved before and nothing was written; the link opens the dataset. The
+ * body lists the case and its source — the expected row from the receipt's
+ * own flag, since an already-saved case keeps the expected it was saved
+ * with, whatever this call sent.
+ */
+function testCaseReceiptModel(
+  step: ToolCallStep,
+  details: ResourceCreatedDetails,
+): ResourceCardModel {
+  const facts = testCaseFacts(details.testCase);
+  const created = details.created !== false;
+  const meta: string[] = [RESOURCE_TYPE_LABELS.test_case];
+  const versionNumber = facts?.versionNumber ?? null;
+  if (versionNumber !== null) meta.push(`v${versionNumber}`);
+  const review = facts?.review ?? null;
+  if (review !== null) meta.push(reviewLabel(review));
+  const rows: ReceiptRow[] = [];
+  const caseId = str(details.resourceId);
+  if (caseId !== null) rows.push({ label: "case", value: caseId });
+  rows.push(...testCaseSourceRows(plainObject(step.args)));
+  const expectedSet = facts?.expectedSet ?? null;
+  if (expectedSet !== null) {
+    rows.push({ label: "expected", value: expectedSet ? "set" : "not set" });
+  }
+  return {
+    resourceType: "test_case",
+    resourceId: details.resourceId,
+    created,
+    outcome: created ? "saved" : "already_saved",
+    title: facts?.datasetName ?? RESOURCE_TYPE_LABELS.test_case,
+    meta,
+    href: resourceHref("test_case", details),
+    body: { kind: "receipt", rows },
+  };
 }
 
 function body(
@@ -842,6 +941,7 @@ export function resourceCardModel(
   const details = resourceCreatedDetails(step.result);
   if (details === null || !isCardResourceType(details.resourceType)) return null;
   const resourceType = details.resourceType;
+  if (resourceType === "test_case") return testCaseReceiptModel(step, details);
 
   const args = plainObject(step.args);
   // The details say what the resource is really called — for a dashboard,
@@ -920,7 +1020,7 @@ export function resourceCardModel(
 /** The resource types a proposal can park as a card in the chat. */
 export type PendingResourceType = Extract<
   CardResourceType,
-  "widget" | "dashboard" | "detector" | "alert"
+  "widget" | "dashboard" | "detector" | "alert" | "test_case"
 >;
 
 /** What a parked write would do to its resource. */
@@ -939,6 +1039,7 @@ const PENDING_TOOLS: Readonly<
   create_dashboard: { resourceType: "dashboard", action: "create" },
   create_detector: { resourceType: "detector", action: "create" },
   create_alert: { resourceType: "alert", action: "create" },
+  create_test_case_from_trace: { resourceType: "test_case", action: "create" },
   update_widget: { resourceType: "widget", action: "update" },
   update_dashboard: { resourceType: "dashboard", action: "update" },
   update_detector: { resourceType: "detector", action: "update" },
@@ -1330,6 +1431,7 @@ export function pendingCardModel(
   if (action !== "create") {
     return pendingChangeModel(step, proposal, panelProjectId, retentionDays, known);
   }
+  if (resourceType === "test_case") return pendingTestCaseModel(step);
 
   let body: ResourceCardBody;
   switch (resourceType) {
@@ -1401,6 +1503,33 @@ export function pendingCardModel(
     href: null,
     ...(description === null ? {} : { description }),
     body,
+  };
+}
+
+/**
+ * The proposal card for saving a trace as a test case: titled by the dataset
+ * as the call names it (the receipt's title is its name; the call only has
+ * the id), with where the input comes from and the expected answer the call
+ * would store — the thing the user most needs to judge, since the case keeps
+ * it as the right answer.
+ */
+function pendingTestCaseModel(step: ToolCallStep): ResourceCardModel {
+  const args = plainObject(step.args);
+  const expected = args === null ? null : str(args.expected, MAX_DESCRIPTION_CHARS);
+  return {
+    resourceType: "test_case",
+    resourceId: step.toolCallId,
+    created: true,
+    title:
+      (args === null ? null : str(args.dataset_id, MAX_TITLE_CHARS)) ??
+      RESOURCE_TYPE_LABELS.test_case,
+    meta: [RESOURCE_TYPE_LABELS.test_case],
+    // Nothing to open: the case does not exist until the user says so.
+    href: null,
+    body: {
+      kind: "receipt",
+      rows: [...testCaseSourceRows(args), { label: "expected", value: expected ?? "not set" }],
+    },
   };
 }
 
