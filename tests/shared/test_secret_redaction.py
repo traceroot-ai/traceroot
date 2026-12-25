@@ -706,3 +706,38 @@ def test_realistic_5mb_payload_within_budget():
     )
     assert ratio < _RATIO_LIMIT
     assert ms < 5 * 500
+
+
+def test_repeated_benign_candidates_do_not_buffer_offsets():
+    import tracemalloc
+
+    # Credential labels occur in ordinary application logs without any value.
+    text = "Status: bearer authentication unavailable. " * 50_000
+    tracemalloc.start()
+    try:
+        tracemalloc.reset_peak()
+        baseline, _ = tracemalloc.get_traced_memory()
+        output, counts = redact_text(text)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert output is text
+    assert not counts
+    # The lowercased text is retained during scanning. Allow a generous fixed
+    # overhead, but never one Python integer per rejected candidate.
+    assert peak - baseline < len(text) + 256 * 1024
+
+
+def test_large_mixed_text_streaming_matches_list_scanner(monkeypatch):
+    log = "Status: bearer authentication unavailable. " * 2_000
+    text = f"{log}\nBearer FAKEfake0000FAKEfake0000\n{ANTHROPIC}"
+    assert len(text) > 64 * 1024
+    streamed = redact_text(text)
+
+    monkeypatch.setattr(secret_redaction, "_stream_starts", secret_redaction._starts_at)
+    assert streamed == redact_text(text)
+    assert streamed == (
+        f"{log}\nBearer {REDACTED}\nsk-ant-{REDACTED}",
+        {"bearer": 1, "anthropic": 1},
+    )
