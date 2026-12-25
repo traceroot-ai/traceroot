@@ -13,7 +13,7 @@ import { ProjectBreadcrumb } from "@/features/projects/components";
 import { TraceViewerPanel } from "@/features/traces/components";
 import { useTrace } from "@/features/traces/hooks";
 import { useListReturnHref } from "@/lib/hooks/use-list-return";
-import { useEvaluationRun } from "../hooks";
+import { runLoadError, useEvaluationRun } from "../hooks";
 import { oldestFirst } from "../compare/run-order";
 import { RunPicker } from "../compare/run-picker";
 import { ReconstructedTraceTag } from "../components/reconstructed-trace-tag";
@@ -44,7 +44,7 @@ function fmtDurationMs(ms: number | null | undefined): string {
  * its scores.
  */
 export function RunDetailView({ projectId, runId }: { projectId: string; runId: string }) {
-  const { data, isLoading, error } = useEvaluationRun(projectId, runId);
+  const { data, isLoading, error, refetch } = useEvaluationRun(projectId, runId);
   const router = useRouter();
   const runsListHref = useListReturnHref(
     `evaluations:${projectId}`,
@@ -55,8 +55,13 @@ export function RunDetailView({ projectId, runId }: { projectId: string; runId: 
   const [saveTestCaseOpen, setSaveTestCaseOpen] = React.useState(false);
   const [saveTestCaseSpanId, setSaveTestCaseSpanId] = React.useState<string | undefined>(undefined);
 
-  const results = React.useMemo(() => data?.results ?? [], [data]);
-  const run = data?.run;
+  const loadError = runLoadError(error);
+  // A refused request (404/401/403) replaces the cached run; only a temporary
+  // failure keeps the last good data on screen.
+  const showData = !!data && loadError === "failed";
+
+  const results = React.useMemo(() => (showData ? (data?.results ?? []) : []), [data, showData]);
+  const run = showData ? data?.run : undefined;
 
   const openResult = openResultId ? (results.find((r) => r.id === openResultId) ?? null) : null;
 
@@ -112,7 +117,7 @@ export function RunDetailView({ projectId, runId }: { projectId: string; runId: 
       <PageBackHeader
         backHref={runsListHref}
         backLabel="Evaluations"
-        title={data?.run.evaluationName ?? "Run"}
+        title={run?.evaluationName ?? "Run"}
         actions={
           run && (
             <RunPicker
@@ -135,12 +140,31 @@ export function RunDetailView({ projectId, runId }: { projectId: string; runId: 
           <div className="flex h-64 items-center justify-center">
             <p className="text-[13px] text-muted-foreground">Loading run...</p>
           </div>
-        ) : error || !data ? (
+        ) : !showData ? (
           <div className="flex h-64 flex-col items-center justify-center gap-2">
-            <p className="text-[13px] text-destructive">Evaluation run not found</p>
-            <Link href={runsListHref} className="text-[12px] text-muted-foreground underline">
-              Back to evaluations
-            </Link>
+            {loadError === "failed" ? (
+              <>
+                <p className="text-[13px] text-destructive">Couldn&apos;t load this run</p>
+                <button
+                  type="button"
+                  onClick={() => refetch()}
+                  className="text-[12px] text-muted-foreground underline"
+                >
+                  Try again
+                </button>
+              </>
+            ) : (
+              <>
+                <p className="text-[13px] text-destructive">
+                  {loadError === "no_access"
+                    ? "You don't have access to this run"
+                    : "Evaluation run not found"}
+                </p>
+                <Link href={runsListHref} className="text-[12px] text-muted-foreground underline">
+                  Back to evaluations
+                </Link>
+              </>
+            )}
           </div>
         ) : (
           <div className="flex min-h-0 flex-1 flex-col">

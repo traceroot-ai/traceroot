@@ -12,7 +12,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const prismaMock = vi.hoisted(() => ({
   evaluationRun: { findFirst: vi.fn() },
-  evaluationResult: { groupBy: vi.fn(), aggregate: vi.fn() },
+  evaluationResult: { groupBy: vi.fn(), aggregate: vi.fn(), count: vi.fn() },
   $queryRaw: vi.fn(),
   dataset: { findFirst: vi.fn() },
   project: { findUnique: vi.fn() },
@@ -24,6 +24,7 @@ vi.mock("@traceroot/core", async (importOriginal) => ({
 }));
 
 import { readRunSummary } from "./run-read";
+import { RUN_METRIC_SELECT } from "./run-summary";
 
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
@@ -72,9 +73,12 @@ beforeEach(() => {
   prismaMock.evaluationResult.groupBy.mockResolvedValue([]);
   prismaMock.evaluationResult.aggregate.mockReset();
   prismaMock.evaluationResult.aggregate.mockResolvedValue({
-    _avg: { durationMs: null, cost: null },
-    _count: { durationMs: 0, cost: 0 },
+    _avg: Object.fromEntries(Object.keys(RUN_METRIC_SELECT).map((f) => [f, null])),
+    _count: { _all: 0, ...Object.fromEntries(Object.keys(RUN_METRIC_SELECT).map((f) => [f, 0])) },
+    _sum: {},
   });
+  prismaMock.evaluationResult.count.mockReset();
+  prismaMock.evaluationResult.count.mockResolvedValue(0);
   prismaMock.$queryRaw.mockReset();
   prismaMock.$queryRaw.mockResolvedValue([]);
   prismaMock.dataset.findFirst.mockResolvedValue({ id: "ds1", clientDatasetId: null });
@@ -89,6 +93,7 @@ describe("retention gate on the run-summary read", () => {
     expect(prismaMock.$queryRaw).not.toHaveBeenCalled();
     expect(prismaMock.evaluationResult.groupBy).not.toHaveBeenCalled();
     expect(prismaMock.evaluationResult.aggregate).not.toHaveBeenCalled();
+    expect(prismaMock.evaluationResult.count).not.toHaveBeenCalled();
     expect(prismaMock.dataset.findFirst).not.toHaveBeenCalled();
   });
 
