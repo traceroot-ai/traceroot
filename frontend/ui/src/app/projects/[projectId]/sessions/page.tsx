@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useLayoutEffect, useRef, useState } from "react";
+import { useMemo, useLayoutEffect, useRef, useState, useEffect } from "react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { useLayout } from "@/components/layout/layout-context";
@@ -55,6 +55,7 @@ export default function SessionsPage() {
     updateKeyword,
     updateLimit,
     goToPage,
+    clampToTotal,
     queryOptions,
   } = useListPageState({ retentionDays: retention.retentionDays });
 
@@ -77,7 +78,12 @@ export default function SessionsPage() {
     setHideAiButton(false);
   }, [setHideAiButton]);
 
-  const { data, isPending: dataPending, error } = useSessions(projectId, sessionQueryOptions);
+  const {
+    data,
+    isPending: dataPending,
+    isFetching,
+    error,
+  } = useSessions(projectId, sessionQueryOptions);
   // Auth-gated React Query reports isLoading: false while disabled (TanStack v5).
   // Use isPending OR'd with auth pending so the loading branch shows during the
   // auth-resolution window instead of falling through to the empty state.
@@ -85,6 +91,15 @@ export default function SessionsPage() {
 
   const sessions = data?.data || [];
   const total = data?.meta?.total ?? 0;
+
+  // A deep link or bookmark (`?page_index=`) can point past the end of the list; pull it
+  // back to the last page with rows instead of showing an empty "No ... found" page.
+  // Skipped while a fetch is in flight: a revisited page first shows its cached response,
+  // whose total may be out of date, so clamp only on data the server has just returned.
+  useEffect(() => {
+    if (dataPending || isFetching || !data) return;
+    clampToTotal(total);
+  }, [clampToTotal, total, data, dataPending, isFetching]);
 
   const buildUrl = (path: string, extraParams?: Record<string, string>) =>
     buildUrlWithFilters(path, {

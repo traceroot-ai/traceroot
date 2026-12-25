@@ -30,6 +30,7 @@ vi.mock("@/lib/hooks/use-list-page-state", () => ({
   useListPageState: () => ({
     state: { dateFilter: "all", customStartDate: null, customEndDate: null, keyword: "" },
     goToPage: vi.fn(),
+    clampToTotal: vi.fn(),
     updateLimit: vi.fn(),
     updateDateFilter: vi.fn(),
     updateCustomRange: vi.fn(),
