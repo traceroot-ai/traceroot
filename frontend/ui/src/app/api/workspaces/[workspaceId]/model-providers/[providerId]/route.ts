@@ -11,7 +11,9 @@ import {
   BEDROCK_USE_DEFAULT_CREDENTIALS,
   BEDROCK_TEMP_CREDENTIALS_ERROR,
   BEDROCK_REGION_REQUIRED_ERROR,
+  BEDROCK_REGION_INVALID_ERROR,
   isTemporaryAwsAccessKeyId,
+  isValidAwsRegion,
 } from "@traceroot/core";
 import {
   requireAuth,
@@ -157,8 +159,14 @@ async function handlePATCH(request: NextRequest, { params }: RouteParams) {
     if (awsRegion !== undefined && !trimmedAwsRegion) {
       return errorResponse(BEDROCK_REGION_REQUIRED_ERROR, 400);
     }
+    if (awsRegion !== undefined && !isValidAwsRegion(trimmedAwsRegion)) {
+      return errorResponse(BEDROCK_REGION_INVALID_ERROR, 400);
+    }
     if (configSpecifiesRegion && awsRegion === undefined && !configRegion) {
       return errorResponse(BEDROCK_REGION_REQUIRED_ERROR, 400);
+    }
+    if (configSpecifiesRegion && awsRegion === undefined && !isValidAwsRegion(configRegion)) {
+      return errorResponse(BEDROCK_REGION_INVALID_ERROR, 400);
     }
     const effectiveRegion =
       awsRegion !== undefined
@@ -168,6 +176,9 @@ async function handlePATCH(request: NextRequest, { params }: RouteParams) {
           : existingRegion;
     if (!effectiveRegion && !isDisableOnly) {
       return errorResponse(BEDROCK_REGION_REQUIRED_ERROR, 400);
+    }
+    if (effectiveRegion && !isDisableOnly && !isValidAwsRegion(effectiveRegion)) {
+      return errorResponse(BEDROCK_REGION_INVALID_ERROR, 400);
     }
     if (config !== undefined || awsRegion !== undefined) {
       data.config = {

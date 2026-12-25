@@ -253,4 +253,34 @@ describe("ModelProvidersTab - Bedrock Base URL", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.getAllByText(tempErr).length).toBe(2));
   });
+
+  it("blocks Save and Test for invalid AWS region formats and accepts FIPS regions", async () => {
+    const invalidErr =
+      "Invalid AWS region format. Use an AWS region such as us-east-1, us-gov-west-1, or a FIPS region (fips-us-east-1 or us-east-1-fips).";
+    renderTab();
+    fireEvent.click(await screen.findByRole("button", { name: /add provider/i }));
+    fireEvent.change(screen.getByRole("combobox", { name: /adapter/i }), {
+      target: { value: "amazon-bedrock" },
+    });
+    fireEvent.click(screen.getByLabelText("Use default AWS credential chain"));
+
+    const regionInput = screen.getByLabelText("Region") as HTMLInputElement;
+    const saveBtn = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    const testBtn = screen.getByRole("button", { name: "Test connection" }) as HTMLButtonElement;
+
+    fireEvent.change(regionInput, { target: { value: "not-a-region" } });
+    expect(screen.getByText(invalidErr)).toBeTruthy();
+    expect(saveBtn.disabled).toBe(true);
+    expect(testBtn.disabled).toBe(true);
+
+    fireEvent.change(regionInput, { target: { value: "fips-us-east-1" } });
+    expect(screen.queryByText(invalidErr)).toBeNull();
+    expect(saveBtn.disabled).toBe(false);
+    expect(testBtn.disabled).toBe(false);
+
+    fireEvent.change(regionInput, { target: { value: "us-east-1-fips" } });
+    expect(screen.queryByText(invalidErr)).toBeNull();
+    expect(saveBtn.disabled).toBe(false);
+    expect(testBtn.disabled).toBe(false);
+  });
 });

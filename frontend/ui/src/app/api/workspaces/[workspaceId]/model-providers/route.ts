@@ -13,7 +13,9 @@ import {
   BEDROCK_USE_DEFAULT_CREDENTIALS,
   BEDROCK_TEMP_CREDENTIALS_ERROR,
   BEDROCK_REGION_REQUIRED_ERROR,
+  BEDROCK_REGION_INVALID_ERROR,
   isTemporaryAwsAccessKeyId,
+  isValidAwsRegion,
 } from "@traceroot/core";
 import {
   requireAuth,
@@ -166,6 +168,9 @@ async function handlePOST(request: NextRequest, { params }: RouteParams) {
   if (adapter === "amazon-bedrock") {
     if (!trimmedAwsRegion) {
       return errorResponse(BEDROCK_REGION_REQUIRED_ERROR, 400);
+    }
+    if (!isValidAwsRegion(trimmedAwsRegion)) {
+      return errorResponse(BEDROCK_REGION_INVALID_ERROR, 400);
     }
     if (useDefaultCredentials) {
       credentialToEncrypt = BEDROCK_USE_DEFAULT_CREDENTIALS;

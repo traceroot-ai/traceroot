@@ -44,8 +44,15 @@ vi.mock("@traceroot/core", () => ({
   BEDROCK_TEMP_CREDENTIALS_ERROR:
     "Temporary AWS credentials (ASIA...) are not supported. Use a long-term access key (AKIA...) or the default AWS credential chain.",
   BEDROCK_REGION_REQUIRED_ERROR: "AWS region is required for AWS Bedrock providers.",
+  BEDROCK_REGION_INVALID_ERROR:
+    "Invalid AWS region format. Use an AWS region such as us-east-1, us-gov-west-1, or a FIPS region (fips-us-east-1 or us-east-1-fips).",
   isTemporaryAwsAccessKeyId: (keyId: string | null | undefined) =>
     typeof keyId === "string" && keyId.trim().toUpperCase().startsWith("ASIA"),
+  isValidAwsRegion: (region: string | null | undefined) =>
+    typeof region === "string" &&
+    /^(?:fips-(?:us|eu|ap|ca|sa|me|af|il|mx|cn|eusc)-(?:gov-|iso[a-z]?-|de-)?(?:north|south|east|west|central|northeast|northwest|southeast|southwest)-[1-9]\d*|(?:us|eu|ap|ca|sa|me|af|il|mx|cn|eusc)-(?:gov-|iso[a-z]?-|de-)?(?:north|south|east|west|central|northeast|northwest|southeast|southwest)-[1-9]\d*(?:-fips)?)$/.test(
+      region.trim(),
+    ),
   prisma: {
     modelProvider: {
       findFirst: (...args: unknown[]) => prismaFindFirstMock(...args),
@@ -687,6 +694,35 @@ describe("POST model-providers/test - amazon-bedrock (no network)", () => {
       makeParams(),
     );
     expect(await res.json()).toEqual({ success: true });
+  });
+
+  it("rejects invalid AWS region formats and accepts FIPS forms", async () => {
+    for (const awsRegion of ["not-a-region", "fips-us-east-1-fips", "us-east-0"]) {
+      const res = await POST(
+        makeRequest({
+          adapter: "amazon-bedrock",
+          useDefaultCredentials: true,
+          awsRegion,
+        }),
+        makeParams(),
+      );
+      expect(await res.json()).toEqual({
+        success: false,
+        error:
+          "Invalid AWS region format. Use an AWS region such as us-east-1, us-gov-west-1, or a FIPS region (fips-us-east-1 or us-east-1-fips).",
+      });
+    }
+    for (const awsRegion of ["us-gov-west-1", "fips-us-east-1", "us-east-1-fips"]) {
+      const res = await POST(
+        makeRequest({
+          adapter: "amazon-bedrock",
+          useDefaultCredentials: true,
+          awsRegion,
+        }),
+        makeParams(),
+      );
+      expect(await res.json()).toEqual({ success: true });
+    }
   });
 });
 

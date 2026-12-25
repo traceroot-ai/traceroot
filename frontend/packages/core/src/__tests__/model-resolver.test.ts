@@ -23,7 +23,11 @@ import {
   invalidateProviderConfigCache,
   type ProviderModelConfig,
 } from "../model-resolver.ts";
-import { SYSTEM_MODELS, DETECTOR_SYSTEM_DEFAULT_MODEL_ID } from "../llm-providers.ts";
+import {
+  SYSTEM_MODELS,
+  DETECTOR_SYSTEM_DEFAULT_MODEL_ID,
+  isValidAwsRegion,
+} from "../llm-providers.ts";
 import { prisma } from "../lib/prisma.ts";
 import { decryptKey } from "../lib/encryption.ts";
 
@@ -521,5 +525,38 @@ describe("byokProviderMissingMessage", () => {
     expect(byokProviderMissingMessage("my-openai")).toBe(
       'BYOK provider "my-openai" not found or disabled in workspace settings',
     );
+  });
+});
+
+describe("isValidAwsRegion", () => {
+  it.each([
+    "us-east-1",
+    " us-west-2 ",
+    "eu-central-1",
+    "ap-southeast-2",
+    "us-gov-west-1",
+    "us-iso-east-1",
+    "eusc-de-east-1",
+    "fips-us-east-1",
+    "us-east-1-fips",
+    "fips-us-gov-west-1",
+    "us-gov-west-1-fips",
+  ])("accepts valid AWS/FIPS region %s", (region) => {
+    expect(isValidAwsRegion(region)).toBe(true);
+  });
+
+  it.each([
+    "",
+    "   ",
+    null,
+    undefined,
+    "not-a-region",
+    "us-east-0",
+    "fips-us-east-1-fips",
+    "US-EAST-1",
+    "us-east-1; rm -rf /",
+    "mars-east-1",
+  ])("rejects invalid region %s", (region) => {
+    expect(isValidAwsRegion(region)).toBe(false);
   });
 });

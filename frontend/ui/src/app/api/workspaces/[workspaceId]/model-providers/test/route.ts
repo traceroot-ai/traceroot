@@ -13,7 +13,9 @@ import {
   ADAPTER_DEFAULT_BASE_URL,
   BEDROCK_TEMP_CREDENTIALS_ERROR,
   BEDROCK_REGION_REQUIRED_ERROR,
+  BEDROCK_REGION_INVALID_ERROR,
   isTemporaryAwsAccessKeyId,
+  isValidAwsRegion,
 } from "@traceroot/core";
 import {
   requireAuth,
@@ -164,14 +166,8 @@ async function testProvider(request: NextRequest) {
     return errorResponse(result.error.issues[0].message, 400);
   }
 
-  const {
-    adapter,
-    baseUrl,
-    awsAccessKeyId,
-    awsSecretAccessKey,
-    awsRegion,
-    useDefaultCredentials,
-  } = result.data;
+  const { adapter, baseUrl, awsAccessKeyId, awsSecretAccessKey, awsRegion, useDefaultCredentials } =
+    result.data;
 
   // Keep input validation separate from failures discovered during DNS lookup.
   if (baseUrl) {
@@ -187,6 +183,9 @@ async function testProvider(request: NextRequest) {
     // Bedrock validates the credential format and region without a network request.
     if (!awsRegion?.trim()) {
       return successResponse({ success: false, error: BEDROCK_REGION_REQUIRED_ERROR });
+    }
+    if (!isValidAwsRegion(awsRegion)) {
+      return successResponse({ success: false, error: BEDROCK_REGION_INVALID_ERROR });
     }
     if (useDefaultCredentials) return successResponse({ success: true });
     const trimmedKeyId = awsAccessKeyId?.trim();

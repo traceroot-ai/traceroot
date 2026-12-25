@@ -30,8 +30,10 @@ import {
   ADAPTER_DEFAULT_BASE_URL,
   ADAPTER_MODELS,
   BEDROCK_REGION_REQUIRED_ERROR,
+  BEDROCK_REGION_INVALID_ERROR,
   defaultAdapterModel,
   defaultApiProtocol,
+  isValidAwsRegion,
 } from "@traceroot/core";
 import type { LLMAdapter } from "@traceroot/core";
 import {
@@ -353,8 +355,18 @@ export function ModelProvidersTab({ workspaceId }: ModelProvidersTabProps) {
         ? true // existing key is kept
         : !!apiKey;
   const hasRequiredBaseUrl = adapterConfig?.requiresBaseUrl ? !!baseUrl.trim() : true;
-  const hasRequiredAwsRegion = adapterConfig?.credentialType === "aws" ? !!awsRegion.trim() : true;
-  const canSave = adapter && providerName && hasCredentials && hasRequiredBaseUrl && hasRequiredAwsRegion;
+  const trimmedAwsRegion = awsRegion.trim();
+  const awsRegionError =
+    adapterConfig?.credentialType === "aws"
+      ? !trimmedAwsRegion
+        ? BEDROCK_REGION_REQUIRED_ERROR
+        : !isValidAwsRegion(trimmedAwsRegion)
+          ? BEDROCK_REGION_INVALID_ERROR
+          : null
+      : null;
+  const hasValidAwsRegion = !awsRegionError;
+  const canSave =
+    adapter && providerName && hasCredentials && hasRequiredBaseUrl && hasValidAwsRegion;
 
   const curatedModelsForAdapter = adapter ? ADAPTER_MODELS[adapter as LLMAdapter] : null;
   const isAddModelDisabled = curatedModelsForAdapter
@@ -363,6 +375,7 @@ export function ModelProvidersTab({ workspaceId }: ModelProvidersTabProps) {
 
   const canTest =
     adapter &&
+    hasValidAwsRegion &&
     (adapterConfig?.credentialType === "aws"
       ? useDefaultCredentials || (awsAccessKeyId && awsSecretAccessKey)
       : !!(apiKey || editProvider));
@@ -563,9 +576,7 @@ export function ModelProvidersTab({ workspaceId }: ModelProvidersTabProps) {
                     }}
                     placeholder="us-east-1"
                   />
-                  {!awsRegion.trim() && (
-                    <p className="text-xs text-destructive">{BEDROCK_REGION_REQUIRED_ERROR}</p>
-                  )}
+                  {awsRegionError && <p className="text-xs text-destructive">{awsRegionError}</p>}
                 </div>
               </div>
             ) : adapterConfig ? (
