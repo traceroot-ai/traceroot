@@ -33,7 +33,8 @@ import {
   type ScorerValueType,
 } from "@/lib/eval/comparison";
 import { parseScorers, toComparisonResults, toComparisonRun } from "@/lib/eval/comparison-db";
-import { canonicalInputKey } from "@/lib/eval/json-value";
+import { canonicalInputKey, decodeJsonValue, losesDigits } from "@/lib/eval/json-value";
+import { normalizeForDiff } from "@/lib/eval/line-diff";
 import type { ResultRow, RunDetail } from "../types";
 import { isCompared, scoreRowsOf, scorerCellState, type CellFailure } from "./cell-state";
 import { inferMetricFormat, type MetricFormat } from "./metric-format";
@@ -105,6 +106,42 @@ export function inputKeyOf(r: ResultRow): string {
   if (key === undefined) {
     key = canonicalInputKey(r.input);
     inputKeys.set(r, key);
+  }
+  return key;
+}
+
+/** A stored value as one key for every way it is written: the text a value diff reads
+ *  (`normalizeForDiff`), whatever the key order, the spacing or a JSON encoding, and a number
+ *  on its own by its value, since one run can store 20.0 where another stores 20. One a
+ *  double can't hold, such as a long id, keeps every digit. */
+function shownKey(stored: string): string {
+  const value = decodeJsonValue(stored);
+  return typeof value === "number" && !losesDigits(stored.trim())
+    ? String(value)
+    : normalizeForDiff(stored);
+}
+
+const shownInputKeys = new WeakMap<ResultRow, string>();
+/** Whether two results' inputs show as one: they line up as the same input (`inputKeyOf`)
+ *  and read the same. Alignment rounds a long number inside an object, so two it lines up
+ *  can still show different ids. Worked out once per result. */
+export function shownInputKeyOf(r: ResultRow): string {
+  let key = shownInputKeys.get(r);
+  if (key === undefined) {
+    key = `${inputKeyOf(r)}\n${shownKey(r.input)}`;
+    shownInputKeys.set(r, key);
+  }
+  return key;
+}
+
+const expectedKeys = new WeakMap<ResultRow, string>();
+/** Whether two results expect the same output, however each is written (`shownKey`). None and
+ *  an empty one stay apart. Worked out once per result. */
+export function expectedKeyOf(r: ResultRow): string {
+  let key = expectedKeys.get(r);
+  if (key === undefined) {
+    key = r.expectedOutput === null ? "" : `v:${shownKey(r.expectedOutput)}`;
+    expectedKeys.set(r, key);
   }
   return key;
 }

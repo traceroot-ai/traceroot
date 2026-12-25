@@ -3,6 +3,9 @@ import {
   buildCompareModel,
   comparePairs,
   countCellsByScorer,
+  expectedKeyOf,
+  inputKeyOf,
+  shownInputKeyOf,
   pairExclusions,
   scorerChanges,
   type CompareModel,
@@ -673,6 +676,50 @@ describe("countCellsByScorer", () => {
       unpaired: 2,
       not_comparable: 2,
     });
+  });
+});
+
+describe("shownInputKeyOf", () => {
+  const key = (input: string) => shownInputKeyOf(fixtureResult("r", "tc-1", input, []));
+
+  it("splits two inputs that line up but show different long ids", () => {
+    const [local, stored] = [
+      '{"order_id":1234567890123456789}',
+      '{"order_id":1234567890123456800}',
+    ];
+    expect(inputKeyOf(fixtureResult("r", "tc-1", local, []))).toBe(
+      inputKeyOf(fixtureResult("r", "tc-1", stored, [])),
+    );
+    expect(key(local)).not.toBe(key(stored));
+  });
+
+  it("keeps one input however it is written", () => {
+    expect(key('{"b":1,"a":2}')).toBe(key('{ "a": 2, "b": 1 }'));
+    expect(key("1000.0")).toBe(key("1000"));
+    expect(key('"hello"')).toBe(key("hello"));
+  });
+});
+
+describe("expectedKeyOf", () => {
+  const expecting = (expectedOutput: string | null) =>
+    fixtureResult(BASELINE_RUN.id, "case-1", "Ticket 1", [], { expectedOutput });
+
+  it("reads one expected output the same in any form it was recorded in", () => {
+    const key = expectedKeyOf(expecting('{"route": "billing", "priority": 1}'));
+    expect(expectedKeyOf(expecting('{"priority":1,"route":"billing"}'))).toBe(key);
+    expect(expectedKeyOf(expecting('"Reset SSO"'))).toBe(expectedKeyOf(expecting("Reset SSO")));
+  });
+
+  it("tells a different expected output, an empty one and none apart", () => {
+    const keys = [expecting("Reset SSO"), expecting("Reset MFA"), expecting(""), expecting(null)];
+    expect(new Set(keys.map(expectedKeyOf)).size).toBe(4);
+  });
+
+  it("reads a number stored two ways as one, and long ids apart", () => {
+    const key = (stored: string) => expectedKeyOf(expecting(stored));
+    expect(key("20.0")).toBe(key("20"));
+    expect(key("1e3")).toBe(key("1000"));
+    expect(key("12345678901234567890")).not.toBe(key("12345678901234567891"));
   });
 });
 
