@@ -106,7 +106,7 @@ function SignInContent({
         title={connection ? `Sign in to connect ${connection.name}` : "Welcome back"}
         subtitle={
           connection
-            ? `Then choose the project ${connection.name} can read.`
+            ? `Then choose the project ${connection.name} can use.`
             : "Sign in to traceroot to see your traces and agents."
         }
       />

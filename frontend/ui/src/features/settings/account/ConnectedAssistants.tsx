@@ -18,8 +18,9 @@ import { formatRelativeTime } from "@/lib/utils";
 import { useConnectedAssistants } from "./hooks";
 
 // The assistants (Claude, ChatGPT and others) this user has connected to a
-// project with a sign-in. Disconnecting removes the grant and its tokens; the
-// assistant loses access on its next call, so it asks first.
+// project with a sign-in, and whether each can make changes there or only read.
+// Disconnecting removes the grant and its tokens; the assistant loses access on
+// its next call, so it asks first.
 export function ConnectedAssistants() {
   const [confirming, setConfirming] = useState<OAuthConnection | null>(null);
   const { connections, isLoading, isError, disconnect: remove } = useConnectedAssistants();
@@ -30,7 +31,7 @@ export function ConnectedAssistants() {
         <div className="flex min-w-0 items-center gap-3">
           <h2 className="text-[15px] font-medium">Connected assistants</h2>
           <p className="truncate text-sm text-muted-foreground">
-            Assistants with read-only access to one of your projects.
+            Assistants with access to one of your projects.
           </p>
         </div>
       </div>
@@ -61,7 +62,7 @@ export function ConnectedAssistants() {
             >
               Set up the MCP server
             </a>{" "}
-            in Claude, ChatGPT, Cursor or another assistant to let it read a project.
+            in Claude, ChatGPT, Cursor or another assistant to connect it to a project.
           </div>
         ) : (
           <Table>
@@ -69,6 +70,7 @@ export function ConnectedAssistants() {
               <TRHead>
                 <Th>Assistant</Th>
                 <Th>Project</Th>
+                <Th>Access</Th>
                 <Th>Published by</Th>
                 <Th>Connected</Th>
                 <Th className="w-28">
@@ -84,6 +86,9 @@ export function ConnectedAssistants() {
                     {connection.projectName ?? (
                       <span className="text-muted-foreground">Deleted project</span>
                     )}
+                  </Td>
+                  <Td className="text-muted-foreground">
+                    {connection.canWrite ? "Can make changes" : "Read-only"}
                   </Td>
                   <Td className="text-muted-foreground">
                     {connection.verifiedHost ?? "Self-registered"}

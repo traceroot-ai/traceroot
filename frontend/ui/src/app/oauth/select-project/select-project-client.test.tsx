@@ -87,6 +87,10 @@ describe("SelectProjectClient", () => {
     expect(screen.getByRole("region", { name: "Side" })).toBeTruthy();
     expect(screen.queryByText("sample")).toBeNull();
     expect(screen.getByRole("heading", { name: "Choose a project for Claude" })).toBeTruthy();
+    // Whether it can also make changes is asked on the next page.
+    expect(
+      screen.getByText(/Claude will get access to this project and no other\./).textContent,
+    ).not.toMatch(/read/);
   });
 
   it("marks the selected project and records it before continuing", async () => {

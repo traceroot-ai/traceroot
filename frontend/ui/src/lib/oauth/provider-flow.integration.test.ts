@@ -129,23 +129,26 @@ async function registerClient(): Promise<string> {
   return ((await response.json()) as { client_id: string }).client_id;
 }
 
-// Runs an authorization through the picker and consent and returns the code.
-async function authorize(
+// Runs an authorization through the picker and returns the consent page it
+// lands on. A parameter given as "" is left out of the request.
+async function toConsentPage(
   clientId: string,
   cookie: string,
   challenge: string,
   extra: Record<string, string> = {},
 ) {
-  const params = new URLSearchParams({
-    response_type: "code",
-    client_id: clientId,
-    redirect_uri: REDIRECT_URI,
-    scope: SCOPE,
-    state: "s1",
-    code_challenge: challenge,
-    code_challenge_method: "S256",
-    ...extra,
-  });
+  const params = new URLSearchParams(
+    Object.entries({
+      response_type: "code",
+      client_id: clientId,
+      redirect_uri: REDIRECT_URI,
+      scope: SCOPE,
+      state: "s1",
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+      ...extra,
+    }).filter(([, value]) => value !== ""),
+  );
   const first = await call(`/oauth2/authorize?${params}`, { cookie });
   const picker = new URL(first.headers.get("location") ?? "", baseURL);
   expect(picker.pathname).toBe("/oauth/select-project");
@@ -157,10 +160,22 @@ async function authorize(
   });
   const consentPage = new URL(((await continued.json()) as { url: string }).url, baseURL);
   expect(consentPage.pathname).toBe("/oauth/consent");
+  return consentPage;
+}
 
+// Runs an authorization through the picker and consent and returns the code.
+// `consent` is what the consent page sends with Allow.
+async function authorize(
+  clientId: string,
+  cookie: string,
+  challenge: string,
+  extra: Record<string, string> = {},
+  consent: { scope?: string } = {},
+) {
+  const consentPage = await toConsentPage(clientId, cookie, challenge, extra);
   const consented = await call("/oauth2/consent", {
     cookie,
-    body: { accept: true, oauth_query: consentPage.search.slice(1) },
+    body: { accept: true, ...consent, oauth_query: consentPage.search.slice(1) },
   });
   const callback = new URL(((await consented.json()) as { url: string }).url);
   const code = callback.searchParams.get("code");
@@ -176,12 +191,16 @@ async function token(form: Record<string, string>) {
 }
 
 async function connect(
-  extra: { authorize?: Record<string, string>; token?: Record<string, string> } = {},
+  extra: {
+    authorize?: Record<string, string>;
+    consent?: { scope?: string };
+    token?: Record<string, string>;
+  } = {},
 ) {
   const cookie = await signUp();
   const clientId = await registerClient();
   const { verifier, challenge } = pkce();
-  const code = await authorize(clientId, cookie, challenge, extra.authorize);
+  const code = await authorize(clientId, cookie, challenge, extra.authorize, extra.consent);
   const exchanged = await token({
     grant_type: "authorization_code",
     code,
@@ -465,6 +484,51 @@ describe("the consent an access token is checked against", () => {
     expect(body.refresh_token).toBeUndefined();
     expect(tables.oauthRefreshToken).toEqual([]);
     expect(grantAccepts(body.access_token as string, clientId)).toBe(true);
+  });
+});
+
+// The consent page sends the scopes the user allows with every Allow; these pin
+// what the provider does with them.
+describe("the scopes a consent grants", () => {
+  it("are offered to the consent page as the assistant asked for them", async () => {
+    const cookie = await signUp();
+    const clientId = await registerClient();
+    const page = await toConsentPage(clientId, cookie, pkce().challenge);
+    expect(page.searchParams.get("scope")).toBe(SCOPE);
+  });
+
+  it("are offered as the registered ones when the request names none", async () => {
+    const cookie = await signUp();
+    const clientId = await registerClient();
+    const page = await toConsentPage(clientId, cookie, pkce().challenge, { scope: "" });
+    expect(page.searchParams.get("scope")).toBe(SCOPE);
+  });
+
+  it("are only those the consent names, in the stored consent and the token", async () => {
+    const { clientId, exchanged } = await connect({ consent: { scope: "mcp:read" } });
+    expect(exchanged.status).toBe(200);
+    const body = exchanged.body as Partial<TokenResponse> & { scope?: string };
+    expect(body.scope).toBe("mcp:read");
+    expect(decodeJwt(body.access_token as string).scope).toBe("mcp:read");
+    expect(body.refresh_token).toBeUndefined();
+    expect(tables.oauthConsent.filter((row) => row.clientId === clientId)).toMatchObject([
+      { scopes: ["mcp:read"] },
+    ]);
+  });
+
+  it("can never include one the assistant did not ask for", async () => {
+    const cookie = await signUp();
+    const clientId = await registerClient();
+    const page = await toConsentPage(clientId, cookie, pkce().challenge, { scope: "mcp:read" });
+    const consented = await call("/oauth2/consent", {
+      cookie,
+      body: { accept: true, scope: SCOPE, oauth_query: page.search.slice(1) },
+    });
+    expect(consented.status).toBe(400);
+    expect(await consented.json()).toMatchObject({
+      error_description: "Scope not originally requested",
+    });
+    expect(tables.oauthConsent).toEqual([]);
   });
 });
 
