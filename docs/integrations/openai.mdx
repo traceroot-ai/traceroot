@@ -100,7 +100,7 @@ Run your code and confirm the trace arrives:
 | Span type | Created for | What it records |
 |---|---|---|
 | LLM | Each Chat Completions or Responses API call | Model name (`llm.model_name`), input messages, output messages and tool calls, invocation parameters, token counts (`llm.token_count.prompt`, `llm.token_count.completion`, `llm.token_count.total`), cached input tokens (`llm.token_count.prompt_details.cache_read`) and reasoning tokens |
-| LLM (embedding) | Each embeddings call | Embedding model name and input text |
+| LLM (embedding) | Each embeddings call | Embedding model name, input text and input token count |
 
 Spans for OpenAI calls made inside an agent framework sit under that framework's spans.
 

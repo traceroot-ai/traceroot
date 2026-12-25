@@ -1400,6 +1400,42 @@
     }
   },
   {
+    "id": "tr-text-embedding-3-small",
+    "modelName": "text-embedding-3-small",
+    "matchPattern": "(?i)^(openai\\/|azure\\/)?(text-embedding-3-small)$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.00000002,
+      "output": 0,
+      "cacheRead": null,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-text-embedding-3-large",
+    "modelName": "text-embedding-3-large",
+    "matchPattern": "(?i)^(openai\\/|azure\\/)?(text-embedding-3-large)$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.00000013,
+      "output": 0,
+      "cacheRead": null,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-text-embedding-ada-002",
+    "modelName": "text-embedding-ada-002",
+    "matchPattern": "(?i)^(openai\\/|azure\\/)?(text-embedding-ada-002(-v2)?)$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.0000001,
+      "output": 0,
+      "cacheRead": null,
+      "cacheWrite": null
+    }
+  },
+  {
     "id": "tr-gemini-3-8-flash",
     "modelName": "gemini-3.8-flash",
     "matchPattern": "(?i)^(google\\/|models\\/)?gemini-3\\.8-flash(-[\\d-]+)?$",
