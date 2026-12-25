@@ -67,6 +67,11 @@ Connection refused (clickhouse:9000)
 | Redis | `127.0.0.1:6379` |
 
 **Fix:** stop the other process, such as a local PostgreSQL or Redis, or another traceroot stack started with `make dev`. Then start again.
+### Next.js / Docker build fails fetching Google Fonts on Windows/WSL2
+
+**Cause:** Building the web image in a Windows/WSL2 environment with restricted or intermittent outbound network/DNS access during `next/font` / Google Font fetching (`fonts.googleapis.com` and `fonts.gstatic.com`) can fail or stall the build.
+
+**Fix:** From WSL2, verify reachability to both font hosts (for example, `curl -I https://fonts.googleapis.com`). If the check fails, check your WSL2/Docker Desktop DNS or proxy settings and wait until outbound network access is restored, then re-run the build.
 
 ## Upgrades and key rotation
 
