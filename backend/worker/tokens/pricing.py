@@ -360,6 +360,22 @@ def cost_breakdown_from_buckets(
     return {key: float(value) for key, value in terms.items()}
 
 
+def estimated_cost(
+    model: str, input_tokens: int, output_tokens: int, *, service_tier: object = None
+) -> float | None:
+    """The catalog price of token counts estimated from text, or None for an unlisted model.
+
+    Text estimation has no cache visibility, so cache buckets are zero. Routing through
+    cost_from_buckets keeps one cost formula across paths. ``service_tier`` is passed to
+    cost_from_buckets.
+    """
+    return cost_from_buckets(
+        get_model_price(model),
+        TokenBuckets(input_uncached=input_tokens, output=output_tokens),
+        service_tier=service_tier,
+    )
+
+
 def calculate_cost(
     model: str,
     input_text: str | None,
@@ -392,19 +408,6 @@ def calculate_cost(
     result["output_tokens"] = output_tokens
     result["total_tokens"] = total_tokens
 
-    prices = get_model_price(model)
-    if prices:
-        # Text estimation has no cache visibility, so cache buckets are zero.
-        # Routing through cost_from_buckets keeps one cost formula across paths.
-        result["cost"] = cost_from_buckets(
-            prices,
-            TokenBuckets(
-                input_uncached=input_tokens,
-                output=output_tokens,
-                cache_read=0,
-                cache_write=0,
-            ),
-            service_tier=service_tier,
-        )
+    result["cost"] = estimated_cost(model, input_tokens, output_tokens, service_tier=service_tier)
 
     return result

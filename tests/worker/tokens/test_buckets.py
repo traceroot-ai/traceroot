@@ -296,6 +296,28 @@ def test_npm_scoped_traceroot_emitters_are_known_no_warning(caplog):
     assert not any("unknown instrumentation scope" in r.message.lower() for r in caplog.records)
 
 
+@pytest.mark.parametrize(
+    "scope",
+    [
+        "com.anthropic.sdk.python",
+        "com.anthropic.sdk.typescript",
+        "com.anthropic.sdk.python.bedrock",
+    ],
+)
+def test_anthropic_sdk_scopes_are_known_inclusive_no_warning(scope, caplog):
+    # The Anthropic SDKs' own tracing adds cache reads and writes to input_tokens.
+    with caplog.at_level(logging.WARNING):
+        b = normalize_token_usage(
+            scope,
+            input_tokens=1300,
+            output_tokens=50,
+            cache_read_tokens=100,
+            cache_write_tokens=200,
+        )
+    assert b == TokenBuckets(input_uncached=1000, output=50, cache_read=100, cache_write=200)
+    assert not any("unknown instrumentation scope" in r.message.lower() for r in caplog.records)
+
+
 def test_declared_net_input_is_all_uncached():
     # Net input excludes cache, so none of it is subtracted, even when cache exceeds it.
     for cache_read in (300, 1000, 1600):
