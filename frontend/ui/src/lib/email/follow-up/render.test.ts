@@ -158,3 +158,21 @@ describe("every follow-up", () => {
     expect(html).toContain("https://x.test/?a=&quot;b&quot;&amp;c=&lt;d&gt;");
   });
 });
+
+it.each([
+  ["new", "Set up your first loop", "Select Create loop"],
+  ["single", "Open your loop", "Open your Loop"],
+  ["list", "Choose a loop", "Choose an active Loop"],
+] as const)("renders %s invitation in both parts", (kind, label, copy) => {
+  const url = "https://example.test/projects/p/loops";
+  const email = renderFollowUp({
+    campaign: "first_loop",
+    firstName: "Kai",
+    links: { ...LINKS, loop: { kind, url } },
+    unsubscribeUrl: UNSUB,
+  });
+  expect(email.subject).toBe("What keeps showing up in your traces?");
+  for (const part of [email.html, email.text]) {
+    for (const value of [label, copy, url, UNSUB, "Run now"]) expect(part).toContain(value);
+  }
+});

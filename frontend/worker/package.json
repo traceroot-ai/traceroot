@@ -28,7 +28,7 @@
     "@traceroot-ai/traceroot": "^0.2.0",
     "@traceroot/core": "workspace:*",
     "@traceroot/slack": "workspace:*",
-    "bullmq": "^5.73.3",
+    "bullmq": "^6.9.0",
     "ioredis": "^5.10.1",
     "node-cron": "^4.6.0",
     "nodemailer": "^10.6.8",

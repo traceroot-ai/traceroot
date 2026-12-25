@@ -13,7 +13,7 @@ services:
   # service that holds data or credentials starts, and names the variable to change.
   # The compose `:?` checks above only catch an unset value, not a copied one.
   preflight:
-    image: docker.io/clickhouse/clickhouse-server:${CLICKHOUSE_VERSION:-26.8}
+    image: docker.io/clickhouse/clickhouse-server:${CLICKHOUSE_VERSION:-25.2}
     environment:
       CLICKHOUSE_PASSWORD: "${CLICKHOUSE_PASSWORD:?required, generate with openssl rand -hex 32}"
       MINIO_ROOT_PASSWORD: "${MINIO_ROOT_PASSWORD:?required, generate with openssl rand -hex 32}"
@@ -59,7 +59,7 @@ services:
       retries: 10
 
   clickhouse:
-    image: docker.io/clickhouse/clickhouse-server:${CLICKHOUSE_VERSION:-26.8}
+    image: docker.io/clickhouse/clickhouse-server:${CLICKHOUSE_VERSION:-25.2}
     restart: always
     depends_on:
       preflight:
@@ -80,8 +80,6 @@ services:
       # Defines sql_gateway_bootstrap, the only account holding access management.
       # Kept off the application account, which rest/worker/billing/detector all use.
       - ./backend/db/clickhouse/bootstrap/sql_gateway_bootstrap_user.xml:/etc/clickhouse-server/users.d/zz-sql-gateway-bootstrap.xml:ro
-      - ./backend/db/clickhouse/bootstrap/server_overrides.xml:/etc/clickhouse-server/config.d/zz-traceroot.xml:ro
-      - ./backend/db/clickhouse/bootstrap/default_profile.xml:/etc/clickhouse-server/users.d/zz-traceroot.xml:ro
     healthcheck:
       test: wget --no-verbose --tries=1 --spider http://localhost:8123/ping || exit 1
       interval: 5s
@@ -172,7 +170,7 @@ services:
   # because the writer can read the raw spans and traces tables. The bootstrap password
   # stays required: migrate-clickhouse authenticates as that account.
   clickhouse-init:
-    image: docker.io/clickhouse/clickhouse-server:${CLICKHOUSE_VERSION:-26.8}
+    image: docker.io/clickhouse/clickhouse-server:${CLICKHOUSE_VERSION:-25.2}
     depends_on:
       clickhouse:
         condition: service_healthy
@@ -314,6 +312,9 @@ services:
       NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
       AUTH_GOOGLE_CLIENT_ID: ${AUTH_GOOGLE_CLIENT_ID:-}
       AUTH_GOOGLE_CLIENT_SECRET: ${AUTH_GOOGLE_CLIENT_SECRET:-}
+      # CIDRs of the proxies in front of web, comma-separated, so rate limits see
+      # the real caller. Blank trusts no proxy.
+      AUTH_TRUSTED_PROXY_CIDRS: ${AUTH_TRUSTED_PROXY_CIDRS:-}
       AUTH_AGENTID_CLIENT_ID: ${AUTH_AGENTID_CLIENT_ID:-}
       AUTH_AGENTID_CLIENT_SECRET: ${AUTH_AGENTID_CLIENT_SECRET:-}
       AUTH_GITHUB_CLIENT_ID: ${AUTH_GITHUB_CLIENT_ID:-}
@@ -328,6 +329,8 @@ services:
       # but also lists "none". Off unless set to "true".
       MCP_OAUTH_UNSIGNED_CLIENTS: ${MCP_OAUTH_UNSIGNED_CLIENTS:-false}
       # --- Content-Security-Policy ---
+      # "report-only" reports what the policy would block without blocking it.
+      CSP_MODE: ${CSP_MODE:-enforce}
       # HTTPS origins the trace viewer may load span image and video previews
       # from, comma-separated. Read at request time, so no rebuild is needed.
       CSP_MEDIA_ORIGINS: ${CSP_MEDIA_ORIGINS:-}
@@ -373,6 +376,7 @@ services:
       TRACEROOT_SMTP_MAIL_FROM: ${TRACEROOT_SMTP_MAIL_FROM:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       RESEND_PRODUCT_TOPIC_ID: ${RESEND_PRODUCT_TOPIC_ID:-}
+      FIRST_LOOP_START_AT: ${FIRST_LOOP_START_AT:-}
       TRACEROOT_UPDATES_EMAIL_FROM: ${TRACEROOT_UPDATES_EMAIL_FROM:-}
       TRACEROOT_UPDATES_EMAIL_REPLY_TO: ${TRACEROOT_UPDATES_EMAIL_REPLY_TO:-}
       TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET: ${TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET:-}
