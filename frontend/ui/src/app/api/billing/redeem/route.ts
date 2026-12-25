@@ -28,7 +28,7 @@ async function handlePOST(req: NextRequest) {
   const session = await getRequestSession();
   if (!session?.user.id) return reply({ error: "Please sign in again." }, 401);
   const userId = session.user.id;
-  const base = process.env.BETTER_AUTH_URL;
+  const base = process.env.BETTER_AUTH_URL ?? "http://localhost:3000";
   if (
     !base ||
     req.headers.get("origin") !== new URL(base).origin ||

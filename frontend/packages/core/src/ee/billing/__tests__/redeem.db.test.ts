@@ -78,7 +78,10 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
             breakdown: { discounts: [{ discount: { coupon: { id: "coupon" } } }] },
           },
           line_items: {
-            data: [{ price: { id: "plan" }, quantity: 1, amount_subtotal: 3000, amount_total: 0 }],
+            data: [
+              { price: { id: "plan" }, quantity: 1, amount_subtotal: 3000, amount_total: 0 },
+              ...["a", "b", "c"].map((id) => ({ price: { id } })),
+            ],
           },
         };
         sessions.retrieve.mockResolvedValue(session);
@@ -135,6 +138,20 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
       expect(await pending()).toBeNull();
     });
 
+    it("holds a lost write until the Session window closes and Stripe history is clean", async () => {
+      const preview = await redeem(actor, { action: "preview", code: codes[0] });
+      if (!("review" in preview) || !preview.review) throw new Error();
+      sessions.create.mockRejectedValueOnce(new Error("unknown"));
+      await expect(redeem(actor, { action: "continue", review: preview.review })).rejects.toThrow();
+      expect(await redeem(actor, { action: "check" })).toHaveProperty("attempt");
+      const row = await pending();
+      await prisma.promoCode.update({
+        where: { id: row!.id },
+        data: { pendingStartedAt: new Date(Date.now() - 66 * 60 * 1000) },
+      });
+      expect(await redeem(actor, { action: "check" })).toEqual({ eligible: true });
+      expect(await pending()).toBeNull();
+    });
     it("recovers a lost create response by metadata and clears on verified expiry", async () => {
       const preview = await redeem(actor, { action: "preview", code: codes[0] });
       if (!("review" in preview) || !preview.review) throw new Error();
