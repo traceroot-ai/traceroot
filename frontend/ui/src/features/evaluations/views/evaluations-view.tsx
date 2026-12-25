@@ -23,6 +23,7 @@ import { useUrlKeywordSearch } from "@/lib/hooks/use-url-keyword-search";
 import { useUrlPagination } from "@/lib/hooks/use-url-pagination";
 import { useRememberListQuery } from "@/lib/hooks/use-list-return";
 import { useScrollToTopOnChange } from "@/lib/hooks/use-scroll-to-top-on-change";
+import { formatCost } from "@/lib/utils";
 import { Table, TBody, Td, Th, THead, TR, TRHead } from "@/components/ui/table";
 import { DatasetActionsMenu, EmptyState, Timestamp } from "@/features/offline-eval/components";
 import { ProjectBreadcrumb } from "@/features/projects/components";
@@ -73,12 +74,6 @@ export function formatElapsed(ms: number | null | undefined): string {
   const m = Math.floor(s / 60);
   const rem = Math.round(s % 60);
   return `${m}m ${rem}s`;
-}
-
-/** Total run cost; "—" when no case reported a cost (never a misleading $0). */
-export function formatCost(cost: number | null | undefined): React.ReactNode {
-  if (cost === null || cost === undefined) return <span className="text-muted-foreground">—</span>;
-  return `$${cost < 1 ? cost.toFixed(4) : cost.toFixed(2)}`;
 }
 
 export function EvaluationsView({ projectId }: { projectId: string }) {
