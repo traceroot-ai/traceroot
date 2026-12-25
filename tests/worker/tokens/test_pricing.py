@@ -431,16 +431,16 @@ XAI_MODEL_CASES = [
     ("grok-4-6", "grok-4.6"),
     ("xai/grok-4.6", "grok-4.6"),
     ("x-ai/grok-4.6", "grok-4.6"),
-    ("global.xai.grok-4.6", "grok-4.6"),
-    ("us.xai.grok-4.6", "grok-4.6"),
+    ("global.xai.grok-4.6", "global.xai.grok-4.6"),
+    ("us.xai.grok-4.6", "global.xai.grok-4.6"),
     ("grok-4.6-20260601", "grok-4.6"),
     ("grok-4.6-latest", "grok-4.6"),
     ("grok-4.7", "grok-4.7"),
     ("grok-4-7", "grok-4.7"),
     ("xai/grok-4.7", "grok-4.7"),
     ("x-ai/grok-4.7", "grok-4.7"),
-    ("global.xai.grok-4.7", "grok-4.7"),
-    ("us.xai.grok-4.7", "grok-4.7"),
+    ("global.xai.grok-4.7", "global.xai.grok-4.7"),
+    ("us.xai.grok-4.7", "global.xai.grok-4.7"),
     ("grok-4.7-20260921", "grok-4.7"),
     ("grok-4.7-latest", "grok-4.7"),
 ]
@@ -461,6 +461,18 @@ XAI_NON_MATCHES = [
     ("grok-4.7", "grok-4.70"),
     ("grok-4.7", "grok-4.7-fast"),
     ("grok-4.7", "grok-4.7-20260601-latest"),
+    # Bedrock bills Grok 4.6 and 4.7 at one rate at any prompt length, and xAI does not,
+    # so each host's IDs stay on its own row.
+    ("grok-4.6", "global.xai.grok-4.6"),
+    ("grok-4.6", "us.xai.grok-4.6"),
+    ("grok-4.7", "global.xai.grok-4.7"),
+    ("grok-4.7", "us.xai.grok-4.7"),
+    ("global.xai.grok-4.6", "grok-4.6"),
+    ("global.xai.grok-4.6", "x-ai/grok-4.6"),
+    ("global.xai.grok-4.6", "global.xai.grok-4.7"),
+    ("global.xai.grok-4.7", "grok-4.7"),
+    ("global.xai.grok-4.7", "x-ai/grok-4.7"),
+    ("global.xai.grok-4.7", "global.xai.grok-4.6"),
 ]
 
 GEMINI_4_CARBON_NON_MATCHES = [
@@ -3206,3 +3218,108 @@ class TestLongContextTiers:
             assert _priced(
                 "claude-haiku-4-5", input_uncached=200_000, output=1_000
             ) == pytest.approx(200_000 * card["input"] + 1_000 * card["output"])
+
+
+# $ per 1M tokens: (input, cached input, output) below 200K prompt tokens, then at or
+# above it, from xAI's models page (https://docs.grok.com/developers/models).
+GROK_LONG_CONTEXT_PUBLISHED_RATES = {
+    "grok-4.3": ((1.25, 0.20, 2.50), (2.50, 0.40, 5.00)),
+    "grok-4.5": ((2.00, 0.30, 6.00), (4.00, 0.60, 12.00)),
+    "grok-4.6": ((2.00, 0.50, 6.00), (4.00, 1.00, 12.00)),
+    "grok-4.7": ((2.00, 0.50, 6.00), (4.00, 1.00, 12.00)),
+    "grok-4.20": ((1.25, 0.20, 2.50), (2.50, 0.40, 5.00)),
+}
+
+
+class TestGrokAndGemini31ProLongContext:
+    """xAI bills every token of a request at the long rate once its prompt reaches 200K
+    tokens, cached tokens included. Google bills gemini-3.1-pro-preview at its long rate
+    only for a prompt over 200K. The long card applies above thresholdTokens, so xAI's
+    rows set 199,999 and Google's 200,000."""
+
+    @pytest.mark.parametrize("model_name,cards", GROK_LONG_CONTEXT_PUBLISHED_RATES.items())
+    def test_grok_cards_are_the_published_rates(self, real_cache, model_name, cards):
+        entry = next(e for e in real_cache if e["model_name"] == model_name)
+        short, long = (dict(zip(("input", "cacheRead", "output"), card)) for card in cards)
+        assert entry["long_context"]["threshold"] == 199_999
+        for usage in short:
+            assert entry["prices"][usage] == pytest.approx(short[usage] / 1e6)
+            assert entry["long_context"]["prices"][usage] == pytest.approx(long[usage] / 1e6)
+
+    def test_gemini_3_1_pro_card_is_the_published_rates(self, real_cache):
+        # Paid tier, Standard, per 1M tokens: input $2.00 / $4.00, output $12.00 / $18.00,
+        # context caching $0.20 / $0.40, for prompts <= 200K / > 200K
+        # (https://ai.google.dev/gemini-api/docs/pricing).
+        entry = next(e for e in real_cache if e["model_name"] == "gemini-3.1-pro-preview")
+        assert entry["prices"]["input"] == pytest.approx(2e-6)
+        assert entry["prices"]["output"] == pytest.approx(1.2e-5)
+        assert entry["prices"]["cacheRead"] == pytest.approx(2e-7)
+        assert entry["long_context"]["threshold"] == 200_000
+        assert entry["long_context"]["prices"] == pytest.approx(
+            {"input": 4e-6, "output": 1.8e-5, "cacheRead": 4e-7}
+        )
+
+    @pytest.mark.parametrize("prompt,long", [(199_999, False), (200_000, True), (200_001, True)])
+    def test_grok_long_rate_starts_when_the_prompt_reaches_200k(self, real_cache, prompt, long):
+        input_rate, output_rate = (4e-6, 1.2e-5) if long else (2e-6, 6e-6)
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            assert _priced("grok-4.7", input_uncached=prompt, output=1_000) == pytest.approx(
+                prompt * input_rate + 1_000 * output_rate
+            )
+
+    @pytest.mark.parametrize("prompt,long", [(199_999, False), (200_000, False), (200_001, True)])
+    def test_gemini_3_1_pro_long_rate_starts_over_200k(self, real_cache, prompt, long):
+        input_rate, output_rate = (4e-6, 1.8e-5) if long else (2e-6, 1.2e-5)
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            assert _priced(
+                "gemini-3.1-pro-preview", input_uncached=prompt, output=1_000
+            ) == pytest.approx(prompt * input_rate + 1_000 * output_rate)
+
+    def test_cached_tokens_count_toward_both_thresholds(self, real_cache):
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            grok_below = _priced("grok-4.7", input_uncached=150_000, cache_read=49_999)
+            grok_at = _priced("grok-4.7", input_uncached=150_000, cache_read=50_000)
+            gemini_at = _priced("gemini-3.1-pro-preview", input_uncached=150_000, cache_read=50_000)
+            gemini_over = _priced(
+                "gemini-3.1-pro-preview", input_uncached=150_000, cache_read=50_001
+            )
+        assert grok_below == pytest.approx(150_000 * 2e-6 + 49_999 * 5e-7)
+        assert grok_at == pytest.approx(150_000 * 4e-6 + 50_000 * 1e-6)
+        assert gemini_at == pytest.approx(150_000 * 2e-6 + 50_000 * 2e-7)
+        assert gemini_over == pytest.approx(150_000 * 4e-6 + 50_001 * 4e-7)
+
+    @pytest.mark.parametrize(
+        "model_id,long_input_rate",
+        [
+            ("x-ai/grok-4.3", 2.5e-6),
+            ("grok-4.5-latest", 4e-6),
+            ("xai/grok-4.6", 4e-6),
+            ("grok-4.7-20260921", 4e-6),
+            ("grok-4.20-0309-reasoning", 2.5e-6),
+            ("grok-4.20-multi-agent-0309", 2.5e-6),
+            ("google/gemini-3.1-pro-preview", 4e-6),
+            ("gemini-3.1-pro-preview-customtools", 4e-6),
+        ],
+    )
+    def test_ids_the_rows_price_get_the_long_card(self, real_cache, model_id, long_input_rate):
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            assert _priced(model_id, input_uncached=300_000) == pytest.approx(
+                300_000 * long_input_rate
+            )
+
+    @pytest.mark.parametrize(
+        "model_id,premium",
+        [
+            ("global.xai.grok-4.6", 1.0),
+            ("us.xai.grok-4.6", 1.1),
+            ("global.xai.grok-4.7", 1.0),
+            ("us.xai.grok-4.7", 1.1),
+        ],
+    )
+    def test_bedrock_grok_keeps_one_rate_at_any_length(self, real_cache, model_id, premium):
+        # AWS's Grok 4.6 and 4.7 model cards list one rate per token type: $2.00 input and
+        # $6.00 output per 1M tokens on Global CRIS, $2.20 and $6.60 on Geo CRIS.
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            assert _priced(model_id, input_uncached=300_000, output=1_000) == pytest.approx(
+                (300_000 * 2e-6 + 1_000 * 6e-6) * premium
+            )

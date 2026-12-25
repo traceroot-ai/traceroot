@@ -14,7 +14,8 @@ LiteLLM's model_prices_and_context_window.json and models.dev's api.json, and re
   leaving out models either catalog marks as retired;
 - model IDs a row should price but does not: the IDs a model has on Bedrock, Vertex AI
   and OpenRouter, and the [1m] ID of a model with a 1M-token context window. One that
-  matches no row records no cost; one that another row matches gets that row's price;
+  matches no row records no cost; one that another row matches gets that row's price,
+  unless that row is the host's own, named after one of the host's IDs of the model;
 - overlapping patterns: an ID that two rows' patterns match at different prices. The
   worker tries patterns in modelName order and the UI in database order, so the two
   can price the same span differently;
@@ -26,7 +27,8 @@ LiteLLM's model_prices_and_context_window.json and models.dev's api.json, and re
   not a number or is out of range, or an input or output rate missing or below the
   row's own;
 - long-context rates to check: a row's longContext threshold that differs from every
-  catalog's that lists the model, or a long-context rate that differs by more than 3%
+  catalog's that lists the model (one below it is the same for xAI, which bills the
+  long rate from that size), or a long-context rate that differs by more than 3%
   from every catalog that lists it, compared as production bills it (a rate the
   longContext leaves out bills the row's own); a longContext on a model the catalogs
   list with no long-context rates is flagged too;

@@ -147,6 +147,41 @@ def test_each_part_of_a_long_context_the_catalogs_disagree_with_is_flagged():
     assert report["long_context"][0]["above"] == 272_000
 
 
+def sized(provider, threshold):
+    """A row of provider's, with a longContext at threshold, and a models.dev catalog
+    that names the long-context size as 200K."""
+    found = row("m-long", provider, input_=2e-6, output=8e-6, cache_read=2e-7)
+    long = {"input": 4e-6, "output": 1.2e-5, "cacheRead": 4e-7}
+    found["longContext"] = {"thresholdTokens": threshold, "prices": long}
+    tier = {**TIER, "tier": {"type": "context", "size": 200_000}}
+    catalog = md_catalog(
+        **{provider: {"m-long": md_model(2e-6, 8e-6, 2e-7, cost={"tiers": [tier]})}}
+    )
+    return report_for([found], {}, catalog)
+
+
+@pytest.mark.parametrize(
+    "provider,threshold,flagged",
+    [
+        ("google", 200_000, False),  # billed over 200K, as the catalogs name it
+        ("google", 199_999, True),  # a 200K prompt would be billed on the long card
+        ("openai", 200_000, False),
+        ("openai", 199_999, True),
+        ("xai", 199_999, False),  # billed from 200K itself, as xAI words it
+        ("xai", 200_000, True),  # a prompt of exactly 200K would be billed short
+        ("xai", 199_998, True),
+        ("xai", 200_001, True),
+    ],
+)
+def test_only_a_provider_that_bills_from_the_size_has_a_threshold_one_below_it(
+    provider, threshold, flagged
+):
+    report = sized(provider, threshold)
+
+    expected = [("thresholdTokens", threshold, threshold, None, 200_000)] if flagged else []
+    assert flags(report) == expected
+
+
 def test_a_long_1h_cache_write_the_row_leaves_out_is_billed_at_its_long_cache_write():
     litellm = {
         "claude-h": ll_entry(
