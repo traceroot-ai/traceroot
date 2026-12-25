@@ -143,6 +143,17 @@ def test_migration_dsn_encoder_survives_repeated_password_blocks(compose_path):
 
 
 @pytest.mark.parametrize("compose_path", _COMPOSE, ids=lambda p: p.name)
+def test_clickhouse_creates_the_migration_database(compose_path):
+    """A fresh volume needs the database before goose can connect to it."""
+    services = yaml.safe_load(compose_path.read_text())["services"]
+    database = services["migrate-clickhouse"]["environment"]["CLICKHOUSE_DATABASE"]
+    assert database == services["clickhouse-init"]["environment"]["CLICKHOUSE_DATABASE"]
+    assert services["clickhouse"]["environment"]["CLICKHOUSE_DB"] == (
+        "${CLICKHOUSE_DB:-" + database + "}"
+    )
+
+
+@pytest.mark.parametrize("compose_path", _COMPOSE, ids=lambda p: p.name)
 def test_database_name_is_validated_before_substitution(compose_path):
     """CLICKHOUSE_DATABASE is pasted into GRANT statements via sed.
 

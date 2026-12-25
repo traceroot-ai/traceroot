@@ -65,7 +65,9 @@ services:
       preflight:
         condition: service_completed_successfully
     environment:
-      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-default}
+      # The server image creates CLICKHOUSE_DB. Use the migration database
+      # unless the operator explicitly overrides the image setting.
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-${CLICKHOUSE_DATABASE:-default}}
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-clickhouse}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?required, generate with openssl rand -hex 32}
       # Read by sql_gateway_bootstrap_user.xml via from_env, so the password for the
