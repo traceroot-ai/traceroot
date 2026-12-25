@@ -205,4 +205,52 @@ describe("ModelProvidersTab - Bedrock Base URL", () => {
       expect.objectContaining({ provider: "OpenAI proxy", baseUrl: PROXY_BASE_URL }),
     );
   });
+
+  it("shows an empty Region field for a Bedrock provider saved without one and blocks saving until entered", async () => {
+    mocks.getModelProviders.mockResolvedValue({
+      byokEnabled: true,
+      providers: [{ ...savedProvider, config: null }],
+    });
+    mocks.updateModelProvider.mockResolvedValue({ id: "provider-1" });
+    renderTab();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+
+    const regionInput = screen.getByLabelText("Region") as HTMLInputElement;
+    expect(regionInput.value).toBe("");
+    expect(screen.getByText("AWS region is required for AWS Bedrock providers.")).toBeTruthy();
+
+    fireEvent.click(screen.getByLabelText("Use default AWS credential chain"));
+    const updateBtn = screen.getByRole("button", { name: "Update" }) as HTMLButtonElement;
+    expect(updateBtn.disabled).toBe(true);
+
+    fireEvent.change(regionInput, { target: { value: "eu-west-1" } });
+    expect(updateBtn.disabled).toBe(false);
+    fireEvent.click(updateBtn);
+    await waitFor(() => expect(mocks.updateModelProvider).toHaveBeenCalledTimes(1));
+    expect(mocks.updateModelProvider).toHaveBeenCalledWith(
+      "ws-1",
+      "provider-1",
+      expect.objectContaining({ awsRegion: "eu-west-1" }),
+    );
+  });
+
+  it("displays refusal errors from Bedrock test connection and save", async () => {
+    const tempErr =
+      "Temporary AWS credentials (ASIA...) are not supported. Use a long-term access key (AKIA...) or the default AWS credential chain.";
+    mocks.testModelProvider.mockResolvedValue({ success: false, error: tempErr });
+    mocks.createModelProvider.mockRejectedValue(new Error(tempErr));
+    renderTab();
+    fireEvent.click(await screen.findByRole("button", { name: /add provider/i }));
+    fireEvent.change(screen.getByRole("combobox", { name: /adapter/i }), {
+      target: { value: "amazon-bedrock" },
+    });
+    fireEvent.change(screen.getByLabelText("Access key ID"), { target: { value: "ASIAEXAMPLE" } });
+    fireEvent.change(screen.getByLabelText("Secret access key"), { target: { value: "secret" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+    expect(await screen.findByText(tempErr)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.getAllByText(tempErr).length).toBe(2));
+  });
 });

@@ -39,6 +39,41 @@ describe("resolvePiModel", () => {
     ).toThrow(/local or private/);
   });
 
+  it("rejects a saved Bedrock provider with temporary ASIA credentials before building a model", () => {
+    expect(() =>
+      resolvePiModel("anthropic.claude-3-5-sonnet-20241022-v2:0", {
+        adapter: "amazon-bedrock",
+        key: JSON.stringify({
+          awsAccessKeyId: "ASIAEXAMPLE",
+          awsSecretAccessKey: "secret",
+        }),
+        baseUrl: null,
+        config: { awsRegion: "us-east-1" },
+      }),
+    ).toThrow(/Temporary AWS credentials \(ASIA\.\.\.\) are not supported/);
+  });
+
+  it("allows a saved Bedrock provider with AKIA credentials or default credentials", () => {
+    const withAkia = resolvePiModel("anthropic.claude-3-5-sonnet-20241022-v2:0", {
+      adapter: "amazon-bedrock",
+      key: JSON.stringify({
+        awsAccessKeyId: "AKIAEXAMPLE",
+        awsSecretAccessKey: "secret",
+      }),
+      baseUrl: null,
+      config: { awsRegion: "us-east-1" },
+    });
+    expect(withAkia.provider).toBe("amazon-bedrock");
+
+    const withDefault = resolvePiModel("anthropic.claude-3-5-sonnet-20241022-v2:0", {
+      adapter: "amazon-bedrock",
+      key: "__BEDROCK_DEFAULT_CREDENTIALS__",
+      baseUrl: null,
+      config: { awsRegion: "us-east-1" },
+    });
+    expect(withDefault.provider).toBe("amazon-bedrock");
+  });
+
   it("uses anthropic-messages for system Claude", () => {
     const m = resolvePiModel("claude-sonnet-4-5", null);
     expect(m.api).toBe("anthropic-messages");

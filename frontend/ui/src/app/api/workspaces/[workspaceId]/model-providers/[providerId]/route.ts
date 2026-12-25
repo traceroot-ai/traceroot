@@ -9,6 +9,9 @@ import {
   encryptKey,
   maskKey,
   BEDROCK_USE_DEFAULT_CREDENTIALS,
+  BEDROCK_TEMP_CREDENTIALS_ERROR,
+  BEDROCK_REGION_REQUIRED_ERROR,
+  isTemporaryAwsAccessKeyId,
 } from "@traceroot/core";
 import {
   requireAuth,
@@ -132,12 +135,52 @@ async function handlePATCH(request: NextRequest, { params }: RouteParams) {
   if (enabled !== undefined) data.enabled = enabled;
 
   // Merge config: existing + new config fields + awsRegion (if Bedrock)
-  if (config !== undefined || awsRegion) {
-    const existingConfig = (existing.config as Record<string, unknown>) || {};
+  const existingConfig = (existing.config as Record<string, unknown>) || {};
+  const trimmedAwsRegion = awsRegion?.trim();
+  if (existing.adapter === "amazon-bedrock") {
+    const configSpecifiesRegion = config !== undefined && "awsRegion" in config;
+    const configRegion = configSpecifiesRegion
+      ? typeof config.awsRegion === "string"
+        ? config.awsRegion.trim()
+        : ""
+      : undefined;
+    const existingRegion =
+      typeof existingConfig.awsRegion === "string" ? existingConfig.awsRegion.trim() : "";
+    const isDisableOnly =
+      enabled === false &&
+      awsRegion === undefined &&
+      !configSpecifiesRegion &&
+      awsAccessKeyId === undefined &&
+      awsSecretAccessKey === undefined &&
+      !useDefaultCredentials;
+
+    if (awsRegion !== undefined && !trimmedAwsRegion) {
+      return errorResponse(BEDROCK_REGION_REQUIRED_ERROR, 400);
+    }
+    if (configSpecifiesRegion && awsRegion === undefined && !configRegion) {
+      return errorResponse(BEDROCK_REGION_REQUIRED_ERROR, 400);
+    }
+    const effectiveRegion =
+      awsRegion !== undefined
+        ? trimmedAwsRegion
+        : configSpecifiesRegion
+          ? configRegion
+          : existingRegion;
+    if (!effectiveRegion && !isDisableOnly) {
+      return errorResponse(BEDROCK_REGION_REQUIRED_ERROR, 400);
+    }
+    if (config !== undefined || awsRegion !== undefined) {
+      data.config = {
+        ...existingConfig,
+        ...(config || {}),
+        ...(effectiveRegion ? { awsRegion: effectiveRegion } : {}),
+      };
+    }
+  } else if (config !== undefined || trimmedAwsRegion) {
     data.config = {
       ...existingConfig,
       ...(config || {}),
-      ...(awsRegion ? { awsRegion } : {}),
+      ...(trimmedAwsRegion ? { awsRegion: trimmedAwsRegion } : {}),
     };
   }
 
@@ -146,10 +189,17 @@ async function handlePATCH(request: NextRequest, { params }: RouteParams) {
     if (useDefaultCredentials) {
       data.keyCipher = encryptKey(BEDROCK_USE_DEFAULT_CREDENTIALS);
       data.keyPreview = "Default AWS credentials";
-    } else if (awsAccessKeyId && awsSecretAccessKey) {
-      const creds = JSON.stringify({ awsAccessKeyId, awsSecretAccessKey });
+    } else if (awsAccessKeyId !== undefined && isTemporaryAwsAccessKeyId(awsAccessKeyId)) {
+      return errorResponse(BEDROCK_TEMP_CREDENTIALS_ERROR, 400);
+    } else if (awsAccessKeyId?.trim() && awsSecretAccessKey?.trim()) {
+      const trimmedKeyId = awsAccessKeyId.trim();
+      const trimmedSecret = awsSecretAccessKey.trim();
+      const creds = JSON.stringify({
+        awsAccessKeyId: trimmedKeyId,
+        awsSecretAccessKey: trimmedSecret,
+      });
       data.keyCipher = encryptKey(creds);
-      data.keyPreview = maskKey(awsAccessKeyId);
+      data.keyPreview = maskKey(trimmedKeyId);
     }
   } else if (apiKey) {
     data.keyCipher = encryptKey(apiKey);

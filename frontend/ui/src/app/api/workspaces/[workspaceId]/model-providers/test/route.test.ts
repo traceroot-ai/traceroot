@@ -41,6 +41,11 @@ vi.mock("@traceroot/core", () => ({
     typesafe: "https://api.typesafe.ai/v1",
     mistral: "https://api.mistral.ai",
   },
+  BEDROCK_TEMP_CREDENTIALS_ERROR:
+    "Temporary AWS credentials (ASIA...) are not supported. Use a long-term access key (AKIA...) or the default AWS credential chain.",
+  BEDROCK_REGION_REQUIRED_ERROR: "AWS region is required for AWS Bedrock providers.",
+  isTemporaryAwsAccessKeyId: (keyId: string | null | undefined) =>
+    typeof keyId === "string" && keyId.trim().toUpperCase().startsWith("ASIA"),
   prisma: {
     modelProvider: {
       findFirst: (...args: unknown[]) => prismaFindFirstMock(...args),
@@ -596,37 +601,88 @@ describe("POST model-providers/test - error responses", () => {
 });
 
 describe("POST model-providers/test - amazon-bedrock (no network)", () => {
-  it("accepts default credentials", async () => {
+  it("accepts default credentials with a region", async () => {
     const res = await POST(
-      makeRequest({ adapter: "amazon-bedrock", useDefaultCredentials: true }),
+      makeRequest({
+        adapter: "amazon-bedrock",
+        useDefaultCredentials: true,
+        awsRegion: "us-east-1",
+      }),
       makeParams(),
     );
     expect(await res.json()).toEqual({ success: true });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("requires a region even for default credentials", async () => {
+    for (const body of [
+      { adapter: "amazon-bedrock", useDefaultCredentials: true },
+      { adapter: "amazon-bedrock", useDefaultCredentials: true, awsRegion: "   " },
+      {
+        adapter: "amazon-bedrock",
+        awsAccessKeyId: "AKIAEXAMPLE",
+        awsSecretAccessKey: "s",
+      },
+    ]) {
+      const res = await POST(makeRequest(body), makeParams());
+      expect(await res.json()).toEqual({
+        success: false,
+        error: "AWS region is required for AWS Bedrock providers.",
+      });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("requires access key id and secret", async () => {
-    const res = await POST(makeRequest({ adapter: "amazon-bedrock" }), makeParams());
+    const res = await POST(
+      makeRequest({ adapter: "amazon-bedrock", awsRegion: "us-east-1" }),
+      makeParams(),
+    );
     expect(await res.json()).toEqual({
       success: false,
       error: "AWS Access Key ID and Secret Access Key are required",
     });
   });
 
+  it("rejects temporary ASIA access key ids", async () => {
+    for (const awsAccessKeyId of ["ASIAEXAMPLE", "  asiaexample  "]) {
+      const res = await POST(
+        makeRequest({
+          adapter: "amazon-bedrock",
+          awsAccessKeyId,
+          awsSecretAccessKey: "s",
+          awsRegion: "us-east-1",
+        }),
+        makeParams(),
+      );
+      expect(await res.json()).toEqual({
+        success: false,
+        error:
+          "Temporary AWS credentials (ASIA...) are not supported. Use a long-term access key (AKIA...) or the default AWS credential chain.",
+      });
+    }
+  });
+
   it("rejects an invalid access key id format", async () => {
     const res = await POST(
-      makeRequest({ adapter: "amazon-bedrock", awsAccessKeyId: "NOPE", awsSecretAccessKey: "s" }),
+      makeRequest({
+        adapter: "amazon-bedrock",
+        awsAccessKeyId: "NOPE",
+        awsSecretAccessKey: "s",
+        awsRegion: "us-east-1",
+      }),
       makeParams(),
     );
     expect(await res.json()).toEqual({ success: false, error: "Invalid AWS Access Key ID format" });
   });
 
-  it("accepts a well-formed AKIA access key id", async () => {
+  it("accepts a well-formed AKIA access key id with a region", async () => {
     const res = await POST(
       makeRequest({
         adapter: "amazon-bedrock",
         awsAccessKeyId: "AKIAEXAMPLE",
         awsSecretAccessKey: "s",
+        awsRegion: "us-west-2",
       }),
       makeParams(),
     );

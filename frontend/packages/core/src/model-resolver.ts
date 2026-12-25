@@ -29,6 +29,9 @@ import {
   defaultApiProtocol,
   isDecisionAdapter,
   isDecisionModelId,
+  BEDROCK_TEMP_CREDENTIALS_ERROR,
+  isTemporaryAwsAccessKeyId,
+  parseBedrockStoredAccessKeyId,
   type LLMAdapter,
 } from "./llm-providers.ts";
 
@@ -214,6 +217,12 @@ export function resolvePiModel(
   // 1. BYOK
   if (providerConfig) {
     if (providerConfig.baseUrl) assertPublicProviderUrl(providerConfig.baseUrl);
+    if (
+      providerConfig.adapter === "amazon-bedrock" &&
+      isTemporaryAwsAccessKeyId(parseBedrockStoredAccessKeyId(providerConfig.key))
+    ) {
+      throw new Error(BEDROCK_TEMP_CREDENTIALS_ERROR);
+    }
     // A decision adapter has no chat model; falling through would silently run
     // a system model on the workspace's behalf.
     if (isDecisionAdapter(providerConfig.adapter)) {

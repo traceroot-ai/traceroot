@@ -39,6 +39,11 @@ vi.mock("@traceroot/core", () => ({
     TYPESAFE: "typesafe",
   },
   BEDROCK_USE_DEFAULT_CREDENTIALS: "__BEDROCK_DEFAULT_CREDENTIALS__",
+  BEDROCK_TEMP_CREDENTIALS_ERROR:
+    "Temporary AWS credentials (ASIA...) are not supported. Use a long-term access key (AKIA...) or the default AWS credential chain.",
+  BEDROCK_REGION_REQUIRED_ERROR: "AWS region is required for AWS Bedrock providers.",
+  isTemporaryAwsAccessKeyId: (keyId: string | null | undefined) =>
+    typeof keyId === "string" && keyId.trim().toUpperCase().startsWith("ASIA"),
 }));
 
 const requireAuthMock = vi.fn();
@@ -299,5 +304,65 @@ it("audits a new custom provider origin without recording credentials or URL par
   expect(auditCreate.mock.calls[0][0].data.summary).toEqual({
     previousOrigin: null,
     origin: "https://proxy.test:8443",
+  });
+});
+
+describe("POST model-providers - amazon-bedrock validation", () => {
+  it("refuses temporary ASIA access keys without saving", async () => {
+    const res = await POST(
+      makeRequest({
+        adapter: "amazon-bedrock",
+        provider: "Bedrock temp",
+        awsAccessKeyId: "ASIAEXAMPLE",
+        awsSecretAccessKey: "secret",
+        awsRegion: "us-east-1",
+      }),
+      makeParams(),
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error:
+        "Temporary AWS credentials (ASIA...) are not supported. Use a long-term access key (AKIA...) or the default AWS credential chain.",
+    });
+    expect(modelProviderCreateMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses missing or blank awsRegion without saving", async () => {
+    for (const awsRegion of [undefined, "", "   "]) {
+      const res = await POST(
+        makeRequest({
+          adapter: "amazon-bedrock",
+          provider: "Bedrock no region",
+          useDefaultCredentials: true,
+          ...(awsRegion !== undefined ? { awsRegion } : {}),
+        }),
+        makeParams(),
+      );
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({
+        error: "AWS region is required for AWS Bedrock providers.",
+      });
+    }
+    expect(modelProviderCreateMock).not.toHaveBeenCalled();
+  });
+
+  it("saves AKIA credentials with a trimmed region", async () => {
+    const res = await POST(
+      makeRequest({
+        adapter: "amazon-bedrock",
+        provider: "Bedrock prod",
+        awsAccessKeyId: " AKIAEXAMPLE ",
+        awsSecretAccessKey: " secret ",
+        awsRegion: " us-west-2 ",
+      }),
+      makeParams(),
+    );
+    expect(res.status).toBe(201);
+    expect(modelProviderCreateMock.mock.calls[0][0].data).toMatchObject({
+      adapter: "amazon-bedrock",
+      keyCipher: 'enc({"awsAccessKeyId":"AKIAEXAMPLE","awsSecretAccessKey":"secret"})',
+      keyPreview: "mask(AKIAEXAMPLE)",
+      config: { awsRegion: "us-west-2" },
+    });
   });
 });

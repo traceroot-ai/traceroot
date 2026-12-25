@@ -493,3 +493,23 @@ export function isDecisionModelId(modelId: string): boolean {
 }
 
 export const BEDROCK_USE_DEFAULT_CREDENTIALS = "__BEDROCK_DEFAULT_CREDENTIALS__";
+
+export const BEDROCK_TEMP_CREDENTIALS_ERROR =
+  "Temporary AWS credentials (ASIA...) are not supported. Use a long-term access key (AKIA...) or the default AWS credential chain.";
+
+export const BEDROCK_REGION_REQUIRED_ERROR =
+  "AWS region is required for AWS Bedrock providers.";
+
+export function isTemporaryAwsAccessKeyId(accessKeyId: string | null | undefined): boolean {
+  return typeof accessKeyId === "string" && accessKeyId.trim().toUpperCase().startsWith("ASIA");
+}
+
+export function parseBedrockStoredAccessKeyId(key: string): string | null {
+  if (!key || key === BEDROCK_USE_DEFAULT_CREDENTIALS) return null;
+  try {
+    const parsed = JSON.parse(key) as { awsAccessKeyId?: unknown };
+    return typeof parsed.awsAccessKeyId === "string" ? parsed.awsAccessKeyId : null;
+  } catch {
+    return null;
+  }
+}
