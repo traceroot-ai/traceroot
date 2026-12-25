@@ -1,4 +1,9 @@
-import { createSlackClient, buildDigestAlertBlocks, type DigestEntry } from "@traceroot/slack";
+import {
+  createSlackClient,
+  buildDigestAlertBlocks,
+  escapeMrkdwn,
+  type DigestEntry,
+} from "@traceroot/slack";
 import { decryptKey, hasEntitlement, prisma, type PlanType } from "@traceroot/core";
 
 const APP_BASE_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
@@ -26,6 +31,7 @@ export async function postSlackMessage(params: {
   encryptedBotToken: string;
   channelId: string;
   blocks: unknown[];
+  /** Plain fallback text; escaped here. */
   text: string;
 }): Promise<boolean> {
   const workspace = await prisma.workspace.findUnique({
@@ -43,7 +49,7 @@ export async function postSlackMessage(params: {
   await client.chat.postMessage({
     channel: params.channelId,
     blocks: params.blocks as any,
-    text: params.text,
+    text: escapeMrkdwn(params.text),
     unfurl_links: false,
     unfurl_media: false,
   });
