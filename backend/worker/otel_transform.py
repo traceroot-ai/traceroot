@@ -614,19 +614,21 @@ def extract_attribute_value(attr_value: dict) -> Any:
     if "stringValue" in attr_value:
         return attr_value["stringValue"]
     elif "intValue" in attr_value:
-        return int(attr_value["intValue"])
+        int_value = attr_value["intValue"]
+        return int(int_value) if int_value is not None else None
     elif "boolValue" in attr_value:
         return attr_value["boolValue"]
     elif "doubleValue" in attr_value:
         return attr_value["doubleValue"]
     elif "arrayValue" in attr_value:
-        return [extract_attribute_value(v) for v in attr_value["arrayValue"].get("values", [])]
+        array_value = attr_value["arrayValue"] or {}
+        return [extract_attribute_value(v) for v in (array_value.get("values") or [])]
     elif "kvlistValue" in attr_value:
-        # proto3 JSON omits an unset `value` and an empty `key`. Read both the way
-        # attributes_to_dict does, so one such entry cannot fail the whole batch.
+        # Proto3 JSON may omit unset values and empty keys; also tolerate explicit nulls.
+        kvlist_value = attr_value["kvlistValue"] or {}
         return {
-            kv.get("key", ""): extract_attribute_value(kv.get("value", {}))
-            for kv in attr_value["kvlistValue"].get("values", [])
+            kv.get("key") or "": extract_attribute_value(kv.get("value") or {})
+            for kv in (kvlist_value.get("values") or [])
         }
     else:
         return None
@@ -643,8 +645,8 @@ def attributes_to_dict(attributes: list[dict]) -> dict[str, Any]:
     """
     result = {}
     for attr in attributes:
-        key = attr.get("key", "")
-        value = attr.get("value", {})
+        key = attr.get("key") or ""
+        value = attr.get("value") or {}
         result[key] = extract_attribute_value(value)
     return result
 
@@ -831,14 +833,14 @@ def transform_otel_to_clickhouse(
     _trace_environment: dict[str, str] = {}  # first non-null environment seen
 
     # camelCase: resourceSpans
-    resource_spans = otel_data.get("resourceSpans", [])
+    resource_spans = otel_data.get("resourceSpans") or []
 
     for resource_span in resource_spans:
         # camelCase: scopeSpans
-        scope_spans = resource_span.get("scopeSpans", [])
+        scope_spans = resource_span.get("scopeSpans") or []
 
         for scope_span in scope_spans:
-            otel_spans = scope_span.get("spans", [])
+            otel_spans = scope_span.get("spans") or []
             scope_name = (scope_span.get("scope") or {}).get("name")
 
             for otel_span in otel_spans:
@@ -860,7 +862,7 @@ def transform_otel_to_clickhouse(
                     continue
 
                 # Parse attributes
-                span_attrs = attributes_to_dict(otel_span.get("attributes", []))
+                span_attrs = attributes_to_dict(otel_span.get("attributes") or [])
 
                 # Determine span kind
                 otel_kind = otel_span.get("kind")
