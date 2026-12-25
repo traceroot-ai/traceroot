@@ -185,7 +185,7 @@ TOOL_SCHEMAS = [
 class ReActAgent:
     """ReAct-style agent using Groq's tool calling API."""
 
-    def __init__(self, model: str = "llama-3.3-70b-versatile"):
+    def __init__(self, model: str = "openai/gpt-oss-120b"):
         self.client = Groq()
         self.model = model
         self.messages: list[dict] = [
