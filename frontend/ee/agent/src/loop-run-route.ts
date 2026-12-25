@@ -140,14 +140,20 @@ export function modelUsed(
   };
 }
 
-/** Which outcome a finished turn reports; a timeout wins, then a submitted summary. */
+/**
+ * Which outcome a finished turn reports; a timeout wins, then a submitted summary.
+ * A summary from a run whose cap refused a call reports budget_exhausted: the run
+ * submitted what it had, as the refusal asks, not a finished review.
+ */
 export function loopRunOutcome(input: {
   timedOut: boolean;
   state: LoopRunState;
   runError: string | null;
 }): LoopAgentOutcome {
   if (input.timedOut) return "timed_out";
-  if (input.state.summary !== null) return "submitted";
+  if (input.state.summary !== null) {
+    return input.state.budgetExhausted ? "budget_exhausted" : "submitted";
+  }
   if (input.runError !== null) return "error";
   if (input.state.budgetExhausted) return "budget_exhausted";
   return "no_summary";

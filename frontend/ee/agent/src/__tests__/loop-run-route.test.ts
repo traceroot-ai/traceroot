@@ -49,7 +49,8 @@ vi.mock("../prompts/system.js", () => ({ getSystemPrompt: vi.fn(() => "") }));
 
 import { app } from "../index.js";
 import type { AgentEventHandler, AgentRunnerConfig } from "../agent.js";
-import { TIMED_OUT_ERROR } from "../loop-run-route.js";
+import { loopRunOutcome, TIMED_OUT_ERROR } from "../loop-run-route.js";
+import { newLoopRunState } from "../tools/loop/budget.js";
 
 const URL_ = "/api/v1/projects/p1/loop-runs/run-1";
 const SYSTEM = { ...AUTH, "content-type": "application/json", "x-agent-system-call": "1" };
@@ -668,6 +669,69 @@ describe("POST loop-runs/:runId — the turn", () => {
     const body = await (await post(BODY)).json();
     expect(body).toMatchObject({ status: "budget_exhausted", tracesRead: 25 });
     expect(agent.abort).toHaveBeenCalled();
+  });
+
+  it("answers budget_exhausted, with the summary, when the model submits after a cap refused a read", async () => {
+    let refusal = "";
+    runs(async () => {
+      for (let i = 0; i < 25; i++) await call("get_trace", { trace_id: `t${i}` });
+      refusal = textOf(await call("get_trace", { trace_id: "t25" }));
+      // What the refusal asks for: submit what it found so far.
+      await call("loop_submit_summary", { summary: "Checked 3 of 5 resolved signals." });
+    });
+    const body = await (await post(BODY)).json();
+    expect(refusal).toContain("call loop_submit_summary with what you have found so far");
+    expect(body).toMatchObject({
+      status: "budget_exhausted",
+      summary: "Checked 3 of 5 resolved signals.",
+      tracesRead: 25,
+      toolCalls: 26,
+      error: null,
+    });
+  });
+
+  it("keeps a capped run's findings when it submits after the tool-call cap", async () => {
+    mocks.findRun.mockResolvedValue({ ...RUN, loop: { ...RUN.loop, dryRun: false } });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () => new Response(JSON.stringify({ trace_id: "t1", trace_start_time: AN_HOUR_AGO })),
+      ),
+    );
+    runs(async () => {
+      await call("get_trace", { trace_id: "t1" });
+      await call("loop_record_finding", {
+        key: "known-timeouts",
+        title: "Timeouts",
+        covers: "Calls that time out.",
+        summary: "1 of 10 traces.",
+        traceIds: ["t1"],
+      });
+      // Two calls ran: 78 more reach the 80-call cap, and the next one is refused.
+      for (let i = 0; i < 78; i++) await call("loop_past_runs");
+      expect(textOf(await call("loop_past_runs"))).toContain("all 80 of its tool calls");
+      await call("loop_submit_summary", { summary: "One known problem." });
+    });
+    const body = await (await post(BODY)).json();
+    vi.unstubAllGlobals();
+    expect(body).toMatchObject({
+      status: "budget_exhausted",
+      summary: "One known problem.",
+      toolCalls: 81,
+    });
+    expect(body.findings.map((f: { key: string }) => f.key)).toEqual(["known-timeouts"]);
+  });
+
+  it.each([
+    [{ timedOut: true, summary: "s", budgetExhausted: true, runError: null }, "timed_out"],
+    [{ timedOut: false, summary: "s", budgetExhausted: true, runError: null }, "budget_exhausted"],
+    [{ timedOut: false, summary: "s", budgetExhausted: false, runError: null }, "submitted"],
+    [{ timedOut: false, summary: null, budgetExhausted: true, runError: "boom" }, "error"],
+    [{ timedOut: false, summary: null, budgetExhausted: true, runError: null }, "budget_exhausted"],
+    [{ timedOut: false, summary: null, budgetExhausted: false, runError: null }, "no_summary"],
+  ] as const)("reports %j as %s", ({ timedOut, summary, budgetExhausted, runError }, outcome) => {
+    const state = { ...newLoopRunState(), summary, budgetExhausted };
+    expect(loopRunOutcome({ timedOut, state, runError })).toBe(outcome);
   });
 
   it("aborts the agent at the deadline and answers timed_out with any summary", async () => {
