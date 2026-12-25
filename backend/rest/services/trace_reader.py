@@ -1429,7 +1429,7 @@ class TraceReaderService:
                     WHERE project_id = {{project_id:String}}
                       AND trace_id IN (SELECT trace_id FROM session_traces)
                     ORDER BY ch_update_time DESC
-                    LIMIT 1 BY span_id
+                    LIMIT 1 BY project_id, trace_id, span_id
                 )
                 SELECT
                     st.session_id,
@@ -1529,7 +1529,7 @@ class TraceReaderService:
                 WHERE project_id = {{project_id:String}}
                   AND trace_id IN (SELECT trace_id FROM traces_dedup)
                 ORDER BY ch_update_time DESC
-                LIMIT 1 BY span_id
+                LIMIT 1 BY project_id, trace_id, span_id
             )
             SELECT
                 t.trace_id,
@@ -1582,7 +1582,7 @@ class TraceReaderService:
         if needs_span_io and trace_ids:
             # Get the first span's input and last span's output per trace
             # (root span = no parent, or earliest AGENT span with real data)
-            # Dedup spans without FINAL (latest per span_id, scoped to these
+            # Dedup spans without FINAL (latest per trace_id and span_id, scoped to these
             # traces), then aggregate I/O over the deduped rows.
             span_io_query = """
                 SELECT
@@ -1595,7 +1595,7 @@ class TraceReaderService:
                     WHERE project_id = {project_id:String}
                       AND trace_id IN ({trace_ids:Array(String)})
                     ORDER BY ch_update_time DESC
-                    LIMIT 1 BY span_id
+                    LIMIT 1 BY project_id, trace_id, span_id
                 )
                 WHERE ((input != '' AND input != '{}') OR (output != '' AND output != '{}'))
                 GROUP BY trace_id
@@ -1618,7 +1618,7 @@ class TraceReaderService:
                         t["output"] = span_io[1]
 
         # Step 3: Get token totals from spans for all traces in this session
-        # Dedup spans without FINAL (latest per span_id), then sum tokens/cost.
+        # Dedup spans without FINAL (latest per trace_id and span_id), then sum tokens/cost.
         tokens_query = """
             SELECT
                 sum(input_tokens) as total_input_tokens,
@@ -1630,7 +1630,7 @@ class TraceReaderService:
                 WHERE project_id = {project_id:String}
                   AND trace_id IN ({trace_ids:Array(String)})
                 ORDER BY ch_update_time DESC
-                LIMIT 1 BY span_id
+                LIMIT 1 BY project_id, trace_id, span_id
             )
         """
         tokens_result = self._client.query(
