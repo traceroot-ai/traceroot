@@ -103,8 +103,8 @@ describe("the server instructions", () => {
     expect(unknown).toEqual([]);
   });
 
-  // The instructions say most lists have no next page, then name the ones that
-  // do; a list that pages but goes unnamed would be read as having no next page.
+  // The instructions name the lists that page and say to narrow any other one
+  // instead; a list that pages but goes unnamed would be read as having no next page.
   it("name every list tool that pages", () => {
     const unnamed = tools
       .filter((tool) => tool.name.startsWith("list_"))
