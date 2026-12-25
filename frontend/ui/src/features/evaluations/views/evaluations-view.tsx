@@ -1,5 +1,6 @@
 "use client";
 
+import { PageHeader } from "@/components/layout/page-header";
 import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -27,6 +28,7 @@ import { DatasetActionsMenu, EmptyState, Timestamp } from "@/features/offline-ev
 import { ProjectBreadcrumb } from "@/features/projects/components";
 import { useEvaluationRuns, useDeleteRuns } from "../hooks";
 import { DeleteRunDialog } from "../components/delete-run-dialog";
+import { oldestFirst } from "../compare/run-order";
 import { EVAL_RUN_STATUS_LABEL, type EvalRunStatus, type RunRow } from "../types";
 
 // The Evaluations page is one flat table of immutable runs. Scorers live in the
@@ -84,7 +86,8 @@ export function EvaluationsView({ projectId }: { projectId: string }) {
     <div className="flex h-full flex-col text-[13px]">
       {/* Populates the app's top breadcrumb bar (workspace / project). Without a
           mounted ProjectBreadcrumb the header goes blank on this route. */}
-      <ProjectBreadcrumb projectId={projectId} current="Evaluations" />
+      <ProjectBreadcrumb projectId={projectId} />
+      <PageHeader title="Evaluations" />
       <RunsTab projectId={projectId} />
     </div>
   );
@@ -147,7 +150,7 @@ function RunTableRow({
         >
           {r.datasetName}
         </Link>{" "}
-        {datasetVersion && <span className="font-mono text-[11px]">{datasetVersion}</span>}
+        {datasetVersion && <span className="font-mono text-[12px]">{datasetVersion}</span>}
       </Td>
       <Td className="text-right tabular-nums text-muted-foreground">{formatCost(r.cost)}</Td>
       <Td className="text-right tabular-nums text-muted-foreground">{formatCost(avgCost)}</Td>
@@ -157,7 +160,7 @@ function RunTableRow({
       <Td className="whitespace-nowrap text-right tabular-nums text-muted-foreground">
         {formatElapsed(avgDurationMs)}
       </Td>
-      <Td className="text-right">
+      <Td className="col-sticky-end text-right">
         <DatasetActionsMenu onDelete={onDelete} />
       </Td>
     </TR>
@@ -296,23 +299,16 @@ function RunsTab({ projectId }: { projectId: string }) {
   const toggleAll = () => setSelectedIds(allSelected ? new Set() : new Set(runs.map((r) => r.id)));
 
   // Compare two OR MORE runs on the shareable /evaluations/compare view. The oldest
-  // (lowest run number) seeds the baseline; the page lets you re-pick it.
+  // (earliest started) seeds the baseline; the page lets you re-pick it. Not the lowest
+  // run number: numbers restart per evaluation, so they can't order runs across them.
   const compareSelected = () => {
-    const chosen = runs
-      .filter((r) => selectedIds.has(r.id))
-      .sort((a, b) => a.runNumber - b.runNumber);
+    const chosen = runs.filter((r) => selectedIds.has(r.id)).sort(oldestFirst);
     if (chosen.length < 2) return;
-    // Rows line up by dataset-row id, which only means something within ONE dataset
-    // (versions may differ). Refuse a cross-dataset selection here — before leaving the
-    // page — rather than landing on an empty comparison.
-    if (new Set(chosen.map((r) => r.datasetName ?? r.datasetId)).size > 1) {
-      toast({
-        title: "Pick runs from the same dataset",
-        description: "Runs can only be compared within a single dataset.",
-        tone: "warning",
-      });
-      return;
-    }
+    // Cross-dataset selections are allowed (no pre-flight refusal): the compare view keys
+    // alignment off the stable `datasetId`, lining rows up by dataset-row id within one
+    // dataset and by shared (canonical) input across datasets. It classifies the selection
+    // there — reliably, and with an explicit empty state when runs share nothing — so a
+    // mixed-dataset selection can't land on a silently-confusing empty page.
     const ids = chosen.map((r) => r.id).join(",");
     router.push(`/projects/${projectId}/evaluations/compare?runs=${ids}&baseline=${chosen[0].id}`);
   };
@@ -349,25 +345,21 @@ function RunsTab({ projectId }: { projectId: string }) {
           {selectedIds.size > 0 && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button size="sm" className="h-7 gap-1.5 text-[12px]">
+                <Button size="sm" className="h-8 gap-1.5 text-[13px]">
                   Actions ({selectedIds.size} selected)
                   <ChevronDown className="h-3.5 w-3.5" aria-hidden />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-32">
-                <DropdownMenuItem
-                  disabled={selectedIds.size < 2}
-                  onSelect={compareSelected}
-                  className="text-[12px]"
-                >
+                <DropdownMenuItem disabled={selectedIds.size < 2} onSelect={compareSelected}>
                   Compare
                   {selectedIds.size < 2 && (
-                    <span className="ml-auto text-[10px] text-muted-foreground">pick 2+</span>
+                    <span className="ml-auto text-[12px] text-muted-foreground">pick 2+</span>
                   )}
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   onSelect={() => setBulkDeleteOpen(true)}
-                  className="text-[12px] text-destructive"
+                  className="text-destructive"
                 >
                   Delete
                 </DropdownMenuItem>
@@ -397,14 +389,16 @@ function RunsTab({ projectId }: { projectId: string }) {
                 />
               </Th>
               <Th className="w-[150px]">Timestamp</Th>
-              <Th>Evaluation Name</Th>
-              <Th>Run Name</Th>
+              <Th>Evaluation name</Th>
+              <Th>Run name</Th>
               <Th>Dataset</Th>
               <Th className="w-[100px] text-right">Cost</Th>
-              <Th className="w-[100px] text-right">Avg Cost</Th>
+              <Th className="w-[100px] text-right">Avg cost</Th>
               <Th className="w-[90px] text-right">Duration</Th>
-              <Th className="w-[100px] text-right">Avg Duration</Th>
-              <Th className="w-[70px] text-right">Actions</Th>
+              <Th className="w-[100px] text-right">Avg duration</Th>
+              <Th className="col-sticky-end-head w-[70px] text-right">
+                <span className="sr-only">Actions</span>
+              </Th>
             </TRHead>
           </THead>
           <TBody>

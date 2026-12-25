@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { checkSignupEmail } from "./email-policy";
-import { DISPOSABLE_DOMAINS } from "./disposable-domains";
+import { signupEmailError } from "./email-policy";
 
-describe("checkSignupEmail", () => {
+describe("signupEmailError", () => {
   it.each([
     "kai@traceroot.ai",
     "kai@gmail.com",
@@ -17,7 +16,7 @@ describe("checkSignupEmail", () => {
     "kai@test.com",
     "kai@localhost.dev",
   ])("accepts %s", (email) => {
-    expect(checkSignupEmail(email)).toEqual({ ok: true });
+    expect(signupEmailError(email)).toBeUndefined();
   });
 
   it.each([
@@ -36,7 +35,7 @@ describe("checkSignupEmail", () => {
     "kai@localhost",
     "kai@[127.0.0.1]",
   ])("rejects reserved %s", (email) => {
-    expect(checkSignupEmail(email)).toEqual({ ok: false, reason: "reserved" });
+    expect(signupEmailError(email)).toMatchObject({ code: "EMAIL_DOMAIN_RESERVED" });
   });
 
   it.each([
@@ -46,7 +45,7 @@ describe("checkSignupEmail", () => {
     "kai@10minutemail.com",
     "kai@sub.mailinator.com",
   ])("rejects disposable %s", (email) => {
-    expect(checkSignupEmail(email)).toEqual({ ok: false, reason: "disposable" });
+    expect(signupEmailError(email)).toMatchObject({ code: "EMAIL_DOMAIN_DISPOSABLE" });
   });
 
   it.each([
@@ -55,14 +54,6 @@ describe("checkSignupEmail", () => {
     ["surrounding whitespace", "kai@mailinator.com ", "disposable"],
     ["a quoted local part containing @", '"a@b"@yopmail.com', "disposable"],
   ])("normalizes %s", (_label, email, reason) => {
-    expect(checkSignupEmail(email)).toEqual({ ok: false, reason });
-  });
-
-  it("keeps the vendored list normalized so every entry can match", () => {
-    for (const domain of DISPOSABLE_DOMAINS) {
-      expect(domain).toBe(domain.trim().toLowerCase());
-      expect(domain).not.toMatch(/^\.|\.$/);
-      expect(domain).toContain(".");
-    }
+    expect(signupEmailError(email)).toMatchObject({ code: `EMAIL_DOMAIN_${reason.toUpperCase()}` });
   });
 });

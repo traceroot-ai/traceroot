@@ -4,9 +4,9 @@
 // the pure row-model logic; this file exercises the actual JSX, which needs
 // @tanstack/react-virtual mocked since jsdom has no real layout to measure.
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { SpanKind, SpanStatus } from "@traceroot/core";
-import type { TraceDetail } from "@/types/api";
+import type { Span, TraceDetail } from "@/types/api";
 import type { TraceSelection } from "../types";
 import { SpanTreeView } from "./SpanTreeView";
 
@@ -153,5 +153,55 @@ describe("SpanTreeView token/cost badges", () => {
     expect(screen.getByText("0.0200").className).toContain("@[100px]:inline-flex");
     expect(screen.getByText("0.0123").className).toContain("@[190px]:inline-flex");
     expect(screen.queryByText("0.5000")).toBeNull();
+  });
+
+  it("shows no token figure on the trace row while no span has reported usage, as for any trace without usage", () => {
+    // Still streaming: a span that hasn't reported usage arrives without the usage keys.
+    const span: Partial<Span> = { ...trace.spans[0], cost: null };
+    delete span.input_tokens;
+    delete span.output_tokens;
+    delete span.total_tokens;
+    renderTree({ ...trace, spans: [span as Span] });
+
+    expect(screen.getByText("root-trace")).toBeTruthy();
+    // Not a token figure that reads 0.
+    expect(screen.queryByText(/→/)).toBeNull();
+  });
+});
+
+describe("SpanTreeView selection", () => {
+  it("selects and highlights a span, then returns to the trace", () => {
+    const onSelect = vi.fn();
+    const onHoverChange = vi.fn();
+    const props = {
+      trace,
+      onSelect,
+      collapsedIds: new Set<string>(),
+      onToggleCollapse: vi.fn(),
+      onHoverChange,
+      scrollRef: { current: null },
+    };
+    const { rerender } = render(
+      <SpanTreeView {...props} selection={{ type: "trace" }} hoveredSpanId={null} />,
+    );
+    const spanRow = screen.getByText("llm-call").closest("div.group")!;
+    fireEvent.mouseEnter(spanRow);
+    expect(onHoverChange).toHaveBeenCalledWith("span-1");
+    fireEvent.click(spanRow);
+    expect(onSelect).toHaveBeenCalledWith({ type: "span", span: trace.spans[0] });
+
+    rerender(
+      <SpanTreeView
+        {...props}
+        selection={{ type: "span", span: trace.spans[0] }}
+        hoveredSpanId="span-1"
+      />,
+    );
+    expect(spanRow.className).toContain("bg-accent");
+    const traceRow = screen.getByText("root-trace").closest("div[style*='translate']")!;
+    fireEvent.click(traceRow);
+    expect(onSelect).toHaveBeenCalledWith({ type: "trace" });
+    fireEvent.mouseLeave(spanRow);
+    expect(onHoverChange).toHaveBeenLastCalledWith(null);
   });
 });

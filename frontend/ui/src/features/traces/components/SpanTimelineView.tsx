@@ -15,11 +15,18 @@ import {
 import { getSpanKindColor } from "./SpanKindIcon";
 import type { TraceDetail } from "@/types/api";
 import type { TraceSelection } from "../types";
+import { unionNodeSpan, visibleUnionNodes, type UnionNode } from "@/lib/eval/union-tree";
+import { diffScaleMs, isSpanSelected, unionBars, type DiffBar } from "../utils/diff";
+import type { SpanTreeDiff } from "./SpanTreeView";
+import { GhostBar, SpanTimelineDiffRow } from "./SpanTimelineDiffRow";
 
 const ROW_HEIGHT = TREE_LAYOUT.ROW_HEIGHT;
 
 // Adaptive ruler: target ≥ 80 px between ticks, snapped to a "nice" interval
-const NICE_STEPS_SEC = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600];
+const NICE_STEPS_SEC = [
+  0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600,
+  1800, 3600,
+];
 
 function formatTickLabel(sec: number): string {
   if (sec === 0) return "0";
@@ -51,7 +58,9 @@ function formatTickLabel(sec: number): string {
 
 type TimelineRow =
   | { type: "trace-root" }
-  | { type: "span"; data: ReturnType<typeof flattenTreeWithMetrics>[number] };
+  | { type: "span"; data: ReturnType<typeof flattenTreeWithMetrics>[number] }
+  // Diff mode: a node of the union of this trace and the baseline's, with its two bars.
+  | { type: "union"; node: UnionNode; bar: DiffBar | null; ghost: DiffBar | null };
 
 interface SpanTimelineViewProps {
   trace: TraceDetail;
@@ -62,6 +71,15 @@ interface SpanTimelineViewProps {
   onScroll?: () => void;
   hoveredSpanId: string | null;
   onHoverChange: (id: string | null) => void;
+  /**
+   * Diff mode (the evaluation comparison): the rows of the union of this trace and a
+   * baseline trace of the same case, as the tree draws them, with the baseline's span as a
+   * ghost behind each matched bar and alone for a span only the baseline has. The timeline
+   * spans the longer run. Unless both traces were `measured` (neither is a reconstruction),
+   * the baseline draws nothing and the timeline spans this trace alone, so no placeholder
+   * timing is compared. Unset in production.
+   */
+  diff?: SpanTreeDiff;
 }
 
 /**
@@ -83,6 +101,7 @@ export function SpanTimelineView({
   onScroll,
   hoveredSpanId,
   onHoverChange,
+  diff,
 }: SpanTimelineViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [timelineWidth, setTimelineWidth] = useState(800);
@@ -97,9 +116,22 @@ export function SpanTimelineView({
   }, []);
 
   const traceDurationMs = useMemo(() => Math.max(1, getTraceDuration(trace) ?? 1), [trace]);
+  // The baseline's whole duration, for its ghost on the trace row; only a measured baseline
+  // draws one.
+  const ghostBaseline = diff?.measured ? diff.baseline : null;
+  const baselineDurationMs = useMemo(
+    () => (ghostBaseline ? (getTraceDuration(ghostBaseline) ?? 0) : 0),
+    [ghostBaseline],
+  );
+  // What the ruler and every bar measure against: this trace, or both runs when diffing
+  // two measured traces.
+  const scaleMs = useMemo(
+    () => (diff?.measured ? diffScaleMs(trace, diff.baseline) : traceDurationMs),
+    [diff, trace, traceDurationMs],
+  );
 
   const ticks = useMemo(() => {
-    const durationSec = traceDurationMs > 0 ? traceDurationMs / 1000 : 1;
+    const durationSec = scaleMs > 0 ? scaleMs / 1000 : 1;
     const maxTicks = Math.max(2, Math.floor(timelineWidth / 80));
     const stepSec = NICE_STEPS_SEC.find((s) => s >= durationSec / maxTicks) ?? 3600;
     const count = Math.ceil(durationSec / stepSec) + 1;
@@ -108,7 +140,7 @@ export function SpanTimelineView({
       if (sec > durationSec) return null;
       return { sec, leftPct: (sec / durationSec) * 100, label: formatTickLabel(sec) };
     }).filter((t): t is { sec: number; leftPct: number; label: string } => t !== null);
-  }, [traceDurationMs, timelineWidth]);
+  }, [scaleMs, timelineWidth]);
 
   const traceAggregates = useMemo(() => {
     // Only coerce input/output to a number when at least one span reports it, so
@@ -128,19 +160,31 @@ export function SpanTimelineView({
 
   const traceIsCollapsed = collapsedIds.has("trace");
   const flattenedItems = useMemo(() => {
-    if (traceIsCollapsed) return [];
+    // Diff mode draws the union's rows instead.
+    if (traceIsCollapsed || diff) return [];
     // Must enrich here too so row count matches SpanTreeView (pending placeholders add rows)
     const enrichedSpans = enrichSpansWithPending(trace.spans);
     return flattenTreeWithMetrics(enrichedSpans, collapsedIds, traceDurationMs, timelineWidth);
-  }, [trace.spans, collapsedIds, traceIsCollapsed, traceDurationMs, timelineWidth]);
+  }, [trace.spans, collapsedIds, traceIsCollapsed, traceDurationMs, timelineWidth, diff]);
 
-  const allRows: TimelineRow[] = useMemo(
-    () => [
+  const allRows: TimelineRow[] = useMemo(() => {
+    if (diff) {
+      // The tree's rows, by the same collapse rule, so the two panels stay aligned.
+      const bars = unionBars(diff.nodes);
+      const nodes = traceIsCollapsed ? [] : visibleUnionNodes(diff.nodes, collapsedIds);
+      return [
+        { type: "trace-root" },
+        ...nodes.map((node) => {
+          const { bar, ghost } = bars.get(node.id)!;
+          return { type: "union" as const, node, bar, ghost: diff.measured ? ghost : null };
+        }),
+      ];
+    }
+    return [
       { type: "trace-root" },
       ...flattenedItems.map((data) => ({ type: "span" as const, data })),
-    ],
-    [flattenedItems],
-  );
+    ];
+  }, [diff, traceIsCollapsed, collapsedIds, flattenedItems]);
 
   const rowVirtualizer = useVirtualizer({
     count: allRows.length,
@@ -152,12 +196,12 @@ export function SpanTimelineView({
   return (
     <div
       ref={containerRef}
-      className="flex h-full flex-col overflow-hidden bg-background font-mono text-[11px]"
+      className="flex h-full flex-col overflow-hidden bg-background text-[12px] tabular-nums"
     >
       {/* TIME RULER — same height as SpanTreeView trace row for scroll alignment */}
       <div
-        className="z-20 flex flex-shrink-0 border-b border-border bg-muted/10"
-        style={{ height: ROW_HEIGHT }}
+        className="z-20 flex flex-shrink-0 border-b border-border"
+        style={{ height: TREE_LAYOUT.HEADER_HEIGHT }}
       >
         <div className="relative flex-1 overflow-hidden">
           {ticks.map((tick) => {
@@ -167,7 +211,11 @@ export function SpanTimelineView({
             return (
               <div
                 key={tick.sec}
-                className="absolute bottom-0 top-0 border-l border-border/40 text-muted-foreground"
+                className={cn(
+                  "absolute bottom-0 top-0 text-muted-foreground",
+                  // The 0 tick sits on the tree divider; a second line there reads as a double rule.
+                  tick.leftPct > 0 && "border-l border-border",
+                )}
                 style={{ left: `${tick.leftPct}%` }}
               >
                 <span
@@ -203,7 +251,10 @@ export function SpanTimelineView({
             {ticks.map((tick) => (
               <div
                 key={tick.sec}
-                className="absolute bottom-0 top-0 border-l border-border/20"
+                className={cn(
+                  "absolute bottom-0 top-0",
+                  tick.leftPct > 0 && "border-l border-border/20",
+                )}
                 style={{ left: `${tick.leftPct}%` }}
               />
             ))}
@@ -222,20 +273,20 @@ export function SpanTimelineView({
                 <div
                   key="trace-root"
                   className={cn(
-                    "group absolute left-0 top-0 z-10 flex w-full cursor-pointer items-center border-b border-border/5 transition-colors hover:bg-muted/50",
-                    hoveredSpanId === "trace" && "bg-muted/60",
-                    isSelected && "bg-muted/60",
+                    "group absolute left-0 top-0 z-10 flex w-full cursor-pointer items-center border-b border-border/5 transition-colors hover:bg-muted",
+                    hoveredSpanId === "trace" && "bg-muted",
+                    isSelected && "bg-accent",
                   )}
                   style={rowStyle}
                   onMouseEnter={() => onHoverChange("trace")}
                   onMouseLeave={() => onHoverChange(null)}
                   onClick={() => onSelect({ type: "trace" })}
                 >
-                  <span className="absolute left-2 z-20 whitespace-nowrap text-[10px] font-medium text-muted-foreground">
+                  <span className="absolute left-2 z-20 whitespace-nowrap text-[12px] font-medium text-muted-foreground">
                     {formatDuration(traceDurationMs)}
                   </span>
                   {(traceAggregates.totalTokens > 0 || traceAggregates.totalCost > 0) && (
-                    <span className="absolute right-2 z-20 inline-flex items-center gap-2 whitespace-nowrap text-[10px] font-medium text-muted-foreground">
+                    <span className="absolute right-2 z-20 inline-flex items-center gap-2 whitespace-nowrap text-[12px] font-medium text-muted-foreground">
                       {traceAggregates.totalTokens > 0 && (
                         <span className="inline-flex items-center gap-0.5 font-sans font-medium">
                           <DOMAIN_ICONS.tokens className="h-2.5 w-2.5" />
@@ -254,14 +305,46 @@ export function SpanTimelineView({
                       )}
                     </span>
                   )}
+                  {diff?.measured && (
+                    <GhostBar
+                      left="0px"
+                      width={`${(baselineDurationMs / scaleMs) * 100}%`}
+                      durationMs={baselineDurationMs}
+                    />
+                  )}
                   <div
                     className={cn(
-                      "absolute z-10 overflow-hidden rounded-[2px] border border-solid border-foreground/30 bg-foreground/[0.06] transition-colors group-hover:bg-foreground/15",
-                      isSelected && "ring-1 ring-border",
+                      "absolute z-10 overflow-hidden rounded-[2px] bg-foreground/[0.06] transition-colors group-hover:bg-foreground/15",
+                      isSelected && "bg-foreground/15",
                     )}
-                    style={{ left: "0px", width: "100%", height: "20px" }}
+                    style={{
+                      left: "0px",
+                      width: diff ? `${(traceDurationMs / scaleMs) * 100}%` : "100%",
+                      height: "24px",
+                    }}
                   />
                 </div>
+              );
+            }
+
+            if (row.type === "union") {
+              const { node } = row;
+              const shown = unionNodeSpan(node);
+              return (
+                <SpanTimelineDiffRow
+                  key={node.id}
+                  node={node}
+                  bar={row.bar}
+                  ghost={row.ghost}
+                  scaleMs={scaleMs}
+                  timelineWidth={timelineWidth}
+                  style={rowStyle}
+                  selected={isSpanSelected(selection, shown)}
+                  hovered={hoveredSpanId === node.id}
+                  onSelect={() => onSelect({ type: "span", span: shown })}
+                  onMouseEnter={() => onHoverChange(node.id)}
+                  onMouseLeave={() => onHoverChange(null)}
+                />
               );
             }
 
@@ -292,8 +375,8 @@ export function SpanTimelineView({
                 key={span.span_id}
                 className={cn(
                   "group absolute left-0 top-0 z-10 flex w-full cursor-pointer items-center border-b border-border/5 transition-colors",
-                  hoveredSpanId === span.span_id ? "bg-muted/60" : "bg-transparent",
-                  isSelected && "bg-muted/80",
+                  hoveredSpanId === span.span_id ? "bg-muted" : "bg-transparent",
+                  isSelected && "bg-accent",
                 )}
                 style={rowStyle}
                 onMouseEnter={(e) => {
@@ -307,12 +390,12 @@ export function SpanTimelineView({
                 onClick={() => onSelect({ type: "span", span })}
               >
                 {showDuration && (
-                  <span className="absolute left-2 z-20 whitespace-nowrap text-[10px] text-muted-foreground">
+                  <span className="absolute left-2 z-20 whitespace-nowrap text-[12px] text-muted-foreground">
                     {durationText}
                   </span>
                 )}
                 {(showTokens || showCost) && (
-                  <span className="absolute right-2 z-20 inline-flex items-center gap-2 whitespace-nowrap text-[10px] text-muted-foreground">
+                  <span className="absolute right-2 z-20 inline-flex items-center gap-2 whitespace-nowrap text-[12px] text-muted-foreground">
                     {showTokens && (
                       <span className="inline-flex items-center gap-0.5 font-sans font-medium">
                         <DOMAIN_ICONS.tokens className="h-2.5 w-2.5" />
@@ -335,18 +418,18 @@ export function SpanTimelineView({
                 ) : (
                   <div
                     className={cn(
-                      "absolute z-10 overflow-hidden rounded-[2px] border border-solid transition-colors",
+                      "absolute z-10 overflow-hidden rounded-[2px] transition-colors",
                       isError
-                        ? "border-red-300 bg-red-100 dark:border-red-800 dark:bg-red-950/60"
+                        ? "bg-red-200 dark:bg-red-950/60"
                         : getSpanKindColor(span.span_kind).surface,
-                      item.metrics.isInProgress && "animate-pulse border-dashed opacity-70",
+                      item.metrics.isInProgress && "animate-pulse border border-dashed opacity-70",
                       // Tinted bars wash out a neutral ring; foreground/50 stays legible on every kind
-                      isSelected && "ring-1 ring-foreground/50",
+                      isSelected && "brightness-95",
                     )}
                     style={{
                       left: `${item.metrics.startOffsetPx}px`,
                       width: `${Math.max(4, item.metrics.widthPx)}px`,
-                      height: "20px",
+                      height: "24px",
                     }}
                   />
                 )}

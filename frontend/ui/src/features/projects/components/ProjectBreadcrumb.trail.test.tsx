@@ -18,7 +18,7 @@ const state = vi.hoisted(() => ({
   setHeaderContent: vi.fn(),
 }));
 
-vi.mock("@/components/layout/app-layout", () => ({
+vi.mock("@/components/layout/layout-context", () => ({
   useLayout: () => ({ setHeaderContent: state.setHeaderContent }),
 }));
 vi.mock("next/navigation", () => ({

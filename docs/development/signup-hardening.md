@@ -1,9 +1,9 @@
 # Signup abuse hardening
 
-## Problem
+## Before the signup changes
 
-`POST /api/auth/sign-up/email` (better-auth, mounted at `app/api/auth/[...all]`) accepts any
-syntactically valid address and immediately creates an active, signed-in account:
+`POST /api/auth/sign-up/email` (better-auth, mounted at `app/api/auth/[...all]`) originally accepted any
+syntactically valid address and immediately signed the user in.
 
 - **No domain check.** Only format is validated, so reserved domains (`example.com`, `*.test`) and
   disposable inboxes pass.
@@ -14,7 +14,7 @@ syntactically valid address and immediately creates an active, signed-in account
   reputation for real customers.
 - **Weak throttling.** The library default for `/sign-up/*` is 3 requests per 10 s per IP, held in
   per-replica memory: N replicas means N budgets, and a restart clears them.
-- **No bot friction.** No CAPTCHA, and the edge WAF only covers the device-code and CLI-token routes.
+- **No bot friction.** No CAPTCHA, and the edge WAF does not cover email signup.
 
 ## Scope
 
@@ -34,7 +34,7 @@ up front, require proof of inbox ownership, throttle per client, and add bot fri
 | PR | Change | Module | Notes |
 | --- | --- | --- | --- |
 | 1 | Reject reserved and disposable domains | `lib/signup/email-policy.ts` | Pure function; enforced server-side in `databaseHooks.user.create.before`, mirrored in the sign-up form schema for a clear inline error. Covers email signup and OAuth. Staff-created accounts are exempt. |
-| 2 | Require email verification | `lib/signup/verification-email.ts` | `requireEmailVerification` when transactional mail is configured, so deployments without mail keep working. Google sign-ups are already verified by the provider (its `email_verified` claim), so they are announced at creation as today. For email sign-ups the welcome email and Slack notice move to `afterEmailVerification`. Existing users are grandfathered by a one-time migration that marks them verified; existing sessions are untouched. |
+| 2 | Require email verification | `lib/signup/verification-email.ts` | `requireEmailVerification` when transactional mail is configured, so deployments without mail keep working. Google sign-ups are already verified by the provider (its `email_verified` claim), so they are announced at creation as today. For email sign-ups the welcome email and Slack notice move to `afterEmailVerification`. The migration marks existing addresses verified except for `@traceroot.ai`. Existing sessions are unchanged. |
 | 3 | Tighter, shared rate limits | `lib/auth-rate-limit.ts` | Explicit `/sign-up/email` rule (10 per hour per IP). Counters move to Redis via `rateLimit.customStorage` when `REDIS_URL` is set (the prod compose file sets it), so every replica shares one budget. Without it, limits stay per-process: correct for a single instance, best-effort for multi-replica. Fails open if Redis is down, so a cache outage cannot lock out sign-in. Sessions stay in Postgres. |
 | 4 | CAPTCHA (optional) | better-auth `captcha` plugin | Turnstile on sign-up, active only when both site and secret keys are set. |
 
@@ -48,8 +48,18 @@ Ordering follows value and risk: PR1 is a pure, well-contained check; PR2 change
 and needs PR1 so fake domains never receive verification mail; PR3 is infrastructure-adjacent;
 PR4 adds a third-party dependency and is optional.
 
+## Integration deltas for email verification
+
+| Area | Behavior after integrating the current signup flow |
+| --- | --- |
+| Domain policy | Keep the Cloud-only email policy from PR 1. Verification depends on the mail configuration. |
+| Signup events | Keep demo membership, analytics and the signed webhook at account creation so the webhook retains campaign attribution. Defer contact creation, welcome scheduling and Slack until verification. |
+| Return path | Both the original link and a resend preserve the validated destination for invitations, CLI device login and assistant authorization. |
+
 ## Testing
 
 - Unit tests per module (policy table, verification wiring, rate-limit storage).
-- Playwright e2e (`frontend/ui/e2e/signup-hardening.spec.ts`): reserved/disposable domains rejected,
-  valid signup requires verification before sign-in, and repeated signups from one IP are throttled.
+- Playwright e2e (`frontend/ui/e2e/signup-hardening.spec.ts`): set `TRACEROOT_CLOUD_ENV=staging`
+  locally to exercise the domain policy. Enable `E2E_EMAIL_VERIFICATION=1` with a dummy Resend key
+  and sender to check that signup issues no session and the verification link completes sign-in.
+  Keep product email, Slack and the signup webhook disabled.

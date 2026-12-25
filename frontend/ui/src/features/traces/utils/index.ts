@@ -44,10 +44,34 @@ export function compareSpansForStableDisplay(a: Span, b: Span): number {
 function parseMetadata(metadata: string | null): Record<string, unknown> {
   if (!metadata) return {};
   try {
-    return JSON.parse(metadata) as Record<string, unknown>;
+    const parsed: unknown = JSON.parse(metadata);
+    // "null", a number or an array is valid JSON but has no keys to read.
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
   } catch {
     return {};
   }
+}
+
+/**
+ * The ancestry the SDK recorded in a span's metadata, as stored: `traceroot.span.path`
+ * (root → span names) and `traceroot.span.ids_path` (root → parent ids). Either is
+ * undefined when the metadata is missing or isn't JSON, or the key isn't a list of strings.
+ */
+export function spanMetadataPaths(span: Pick<Span, "metadata">): {
+  idsPath: string[] | undefined;
+  namePath: string[] | undefined;
+} {
+  const meta = parseMetadata(span.metadata ?? null);
+  const path = (key: string): string[] | undefined => {
+    const value = meta[key];
+    return Array.isArray(value) && value.every((v) => typeof v === "string") ? value : undefined;
+  };
+  return {
+    idsPath: path("traceroot.span.ids_path"),
+    namePath: path("traceroot.span.path"),
+  };
 }
 
 /**
@@ -74,9 +98,7 @@ export function enrichSpansWithPending(spans: Span[]): Span[] {
     // spans carry the same keys inside their full metadata — including spans
     // that set explicit user metadata, which the ingest transform merges the
     // paths into rather than replacing.
-    const meta = parseMetadata(span.metadata ?? null);
-    const idsPath = meta["traceroot.span.ids_path"] as string[] | undefined;
-    const namePath = meta["traceroot.span.path"] as string[] | undefined;
+    const { idsPath, namePath } = spanMetadataPaths(span);
 
     if (!idsPath || !namePath || idsPath.length === 0) continue;
     const ancestorNames = namePath.slice(0, -1);
@@ -135,8 +157,9 @@ export function enrichSpansWithPending(spans: Span[]): Span[] {
 // Layout constants for tree alignment
 export const TREE_LAYOUT = {
   NESTING_INDENT: 22, // Space per nesting level
-  ROW_HEIGHT: 28, // Height of each row (compact)
-  ICON_BOX_SIZE: 18, // Size of icon box
+  ROW_HEIGHT: 32, // Height of each row; equals a table row so list and tree rows line up
+  HEADER_HEIGHT: 32, // Tree/timeline column header, same as a table header row
+  ICON_BOX_SIZE: 20, // Size of icon box
   LEFT_PADDING: 8, // Left padding before first icon
 } as const;
 
@@ -319,13 +342,15 @@ export function getTraceTokenUsage(trace: TraceDetail): {
   cacheWriteTokens: number;
   reasoningTokens: number;
 } | null {
-  const spansWithTokens = trace.spans.filter((s) => s.total_tokens !== null);
+  // A streamed span that hasn't reported usage lacks the keys altogether, so a missing key
+  // reads like a null one: until a span reports usage, the trace's is unknown, not 0.
+  const spansWithTokens = trace.spans.filter((s) => s.total_tokens != null);
   if (spansWithTokens.length === 0) return null;
   // Preserve the unknown-vs-zero distinction: only coerce input/output to a
   // number when at least one span actually reports it, so a total-only trace
   // renders "-" (via formatTokenFlow) instead of a misleading 0.
-  const hasInput = spansWithTokens.some((s) => s.input_tokens !== null);
-  const hasOutput = spansWithTokens.some((s) => s.output_tokens !== null);
+  const hasInput = spansWithTokens.some((s) => s.input_tokens != null);
+  const hasOutput = spansWithTokens.some((s) => s.output_tokens != null);
   const acc = spansWithTokens.reduce(
     (acc, s) => {
       acc.inputTokens += s.input_tokens ?? 0;

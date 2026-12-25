@@ -14,7 +14,11 @@ if (!["localhost", "127.0.0.1"].includes(new URL(base).hostname))
 
 // Accepted signups run the real follow-up hooks. Refuse to run where they could
 // post to Slack or send product mail, rather than trusting the local .env.
-for (const name of ["TRACEROOT_SIGNUP_SLACK_WEBHOOK_URL", "RESEND_PRODUCT_TOPIC_ID"])
+for (const name of [
+  "TRACEROOT_SIGNUP_SLACK_WEBHOOK_URL",
+  "TRACEROOT_SIGNUP_WEBHOOK_URL",
+  "RESEND_PRODUCT_TOPIC_ID",
+])
   if (process.env[name]?.trim()) throw new Error(`E2E must run with ${name} unset`);
 
 const prisma = new PrismaClient();
@@ -50,6 +54,7 @@ test.afterAll(async () => {
 });
 
 test.describe("sign-up domain policy", () => {
+  test.skip(!process.env.TRACEROOT_CLOUD_ENV, "the signup domain policy is Cloud-only");
   for (const [domain, code] of [
     ["example.com", "EMAIL_DOMAIN_RESERVED"],
     ["foo.test", "EMAIL_DOMAIN_RESERVED"],
@@ -73,10 +78,9 @@ test.describe("sign-up domain policy", () => {
 
   test("shows the policy error inline on the sign-up form", async ({ page }) => {
     await page.goto("/auth/sign-up");
-    await page.getByPlaceholder("John Doe").fill("Signup E2E");
-    await page.getByPlaceholder("you@example.com").fill(`${prefix}@mailinator.com`);
-    await page.getByPlaceholder("********").first().fill("correct-horse-battery");
-    await page.getByPlaceholder("********").last().fill("correct-horse-battery");
+    await page.getByLabel("Name", { exact: true }).fill("Signup E2E");
+    await page.getByLabel("Email", { exact: true }).fill(`${prefix}@mailinator.com`);
+    await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
     await page.getByRole("button", { name: "Sign up" }).click();
     await expect(page.getByText(/Disposable email addresses aren't supported/)).toBeVisible();
   });

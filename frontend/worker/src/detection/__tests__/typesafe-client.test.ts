@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { InvalidProviderUrlError } from "@traceroot/core/provider-url";
 import {
   callSystemOne,
   usageFromError,
@@ -118,6 +119,18 @@ describe("callSystemOne (stubbed fetch)", () => {
       });
       expect(init.signal).toBeInstanceOf(AbortSignal);
     });
+
+    it("builds the same request URL quickly from a long stored Base URL", async () => {
+      fetchMock.mockResolvedValue(jsonResponse(200, OK_BODY));
+      const trimmed = `https://api.typesafe.ai/${"/".repeat(80_000)}v1`;
+      const started = performance.now();
+      await call({ baseUrl: `${trimmed}///` });
+      const elapsedMs = performance.now() - started;
+
+      expect(fetchMock.mock.calls[0][0]).toBe(`${trimmed}/systemone`);
+      // A regex trim backtracks for seconds on this input; a linear one takes milliseconds.
+      expect(elapsedMs).toBeLessThan(1_000);
+    });
   });
 
   describe("success", () => {
@@ -235,6 +248,25 @@ describe("callSystemOne (stubbed fetch)", () => {
       const err = await callError();
       expect(err.message).toBe(`TypeSafe systemone returned ${status}: upstream broke`);
       expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([false, true])(
+      "shows the static policy reason for a blocked destination with wrapped=%s",
+      async (wrapped) => {
+        const policyError = new InvalidProviderUrlError();
+        fetchMock.mockRejectedValue(
+          wrapped ? new TypeError("fetch failed", { cause: policyError }) : policyError,
+        );
+        expect((await callError()).message).toBe(`TypeSafe request failed: ${policyError.message}`);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it("keeps ordinary fetch errors unchanged without exposing their cause", async () => {
+      fetchMock.mockRejectedValue(
+        new TypeError("fetch failed", { cause: new Error(`upstream echoed ${API_KEY}`) }),
+      );
+      expect((await callError()).message).toBe("TypeSafe request failed: fetch failed");
     });
 
     it("a network failure is terminal and has no status", async () => {

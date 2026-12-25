@@ -14,26 +14,28 @@ describe("GettingStarted integrations", () => {
       logo: "/logo/integrations/openrouter.svg",
       logoDark: "/logo/integrations/openrouter-dark.svg",
     });
-    expect(openrouter?.languages.python?.installCommand).toBe("pip install traceroot openai");
-    expect(openrouter?.languages.python?.initSnippet).toContain(
-      'base_url="https://openrouter.ai/api/v1"',
-    );
-    expect(openrouter?.languages.python?.initSnippet).toContain("Integration.OPENAI");
-    expect(openrouter?.languages.typescript?.installCommand).toBe(
+    const languages = openrouter?.setup.kind === "sdk" ? openrouter.setup.languages : undefined;
+    expect(languages?.python?.installCommand).toBe("pip install traceroot openai");
+    expect(languages?.python?.initSnippet).toContain('base_url="https://openrouter.ai/api/v1"');
+    expect(languages?.python?.initSnippet).toContain("Integration.OPENAI");
+    expect(languages?.typescript?.installCommand).toBe(
       "npm install @traceroot-ai/traceroot openai",
     );
-    expect(openrouter?.languages.typescript?.initSnippet).toContain(
-      'baseURL: "https://openrouter.ai/api/v1"',
-    );
+    expect(languages?.typescript?.initSnippet).toContain('baseURL: "https://openrouter.ai/api/v1"');
   });
 });
 
-describe("the two groups the picker offers", () => {
+describe("the groups the picker offers", () => {
   it("names them in the order the picker shows them", () => {
-    expect(INTEGRATION_GROUPS.map((group) => group.category)).toEqual(["provider", "framework"]);
+    expect(INTEGRATION_GROUPS.map((group) => group.category)).toEqual([
+      "provider",
+      "framework",
+      "coding-agent",
+    ]);
     expect(INTEGRATION_GROUPS.map((group) => group.label)).toEqual([
       "Model providers",
       "Frameworks & SDKs",
+      "Coding agents",
     ]);
   });
 
@@ -60,6 +62,7 @@ describe("the provider key each integration asks for", () => {
       openai: LLMAdapter.OPENAI,
       gemini: LLMAdapter.GOOGLE,
       openrouter: LLMAdapter.OPENROUTER,
+      mistral: LLMAdapter.MISTRAL,
       "claude-agent-sdk": LLMAdapter.ANTHROPIC,
       "openai-agents-sdk": LLMAdapter.OPENAI,
       "google-adk": LLMAdapter.GOOGLE,
@@ -94,14 +97,10 @@ describe("the provider key each integration asks for", () => {
     }
   });
 
-  it("says outright that Mistral has no adapter rather than naming a wrong one", () => {
-    // The Mistral page is MISTRAL_API_KEY and mistral-large-latest throughout,
-    // and LLMAdapter has no Mistral entry — so there is no key this step could
-    // store for it. Binding it to some other provider's key would be a lie the
-    // field label would then repeat.
+  it("binds Mistral to LLMAdapter.MISTRAL as a fixed provider", () => {
     const mistral = INTEGRATIONS.find((integration) => integration.id === "mistral");
-    expect(mistral?.providerKey).toEqual({ kind: "none", provider: "Mistral" });
-    expect(Object.values(LLMAdapter)).not.toContain("mistral");
+    expect(mistral?.providerKey).toEqual({ kind: "fixed", adapter: LLMAdapter.MISTRAL });
+    expect(Object.values(LLMAdapter)).toContain("mistral");
   });
 
   it("gives every entry a binding, and every named adapter a real config", () => {

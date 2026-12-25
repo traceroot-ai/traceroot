@@ -13,7 +13,7 @@ export class ApiError extends Error {
   }
 }
 
-/** Headers for public-API access with a TraceRoot API key. */
+/** Headers for public-API access with a traceroot API key. */
 export function bearerAuth(apiKey: string): Record<string, string> {
   return { Authorization: `Bearer ${apiKey}` };
 }
@@ -51,11 +51,21 @@ export class ApiClient {
   async request(
     method: ToolMethod,
     path: string,
-    opts: { params?: Record<string, string>; body?: unknown; signal?: AbortSignal } = {},
+    opts: {
+      params?: Record<string, string | string[]>;
+      body?: unknown;
+      signal?: AbortSignal;
+    } = {},
   ): Promise<unknown> {
     const url = new URL(this.options.baseUrl.replace(/\/$/, "") + path);
     for (const [name, value] of Object.entries(opts.params ?? {})) {
-      url.searchParams.set(name, value);
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          url.searchParams.append(name, item);
+        }
+      } else {
+        url.searchParams.set(name, value);
+      }
     }
 
     const signals: AbortSignal[] = [];

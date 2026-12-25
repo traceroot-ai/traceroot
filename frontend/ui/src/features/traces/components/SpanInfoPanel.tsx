@@ -20,6 +20,9 @@ import {
 } from "../utils";
 import { SpanKindIcon } from "./SpanKindIcon";
 import { TraceIOSection } from "./TraceIOValue";
+import { splitInternalMetadata } from "../utils/metadata";
+import { unionNodeName } from "@/lib/eval/union-tree";
+import { DiffStateChip, SpanDiffChips, SpanDiffIO, type SpanInfoDiff } from "./SpanDiffDetail";
 import { useSpanIO } from "../hooks";
 
 interface SpanInfoPanelProps {
@@ -54,32 +57,16 @@ interface SpanInfoPanelProps {
    * offline-eval's "Dataset:" chip). Unset in production.
    */
   extraTags?: ReactNode;
-}
-
-/** Set by an SDK whose redaction function ran on this span before export. */
-const REDACTED_ATTRIBUTE = "traceroot.redacted";
-
-/**
- * Drop internal `traceroot.span.*` keys and the redaction marker (shown as a header chip) so
- * the Metadata panel shows only user metadata. Not the whole `traceroot.` namespace: SDK
- * helpers record user-set values such as `traceroot.llm.model_parameters` here too.
- */
-function splitInternalMetadata(raw: string | null | undefined): {
-  metadata: string | null;
-  redacted: boolean;
-} {
-  if (!raw) return { metadata: raw ?? null, redacted: false };
-  try {
-    const parsed = JSON.parse(raw);
-    const filtered = Object.fromEntries(
-      Object.entries(parsed).filter(
-        ([k]) => !k.startsWith("traceroot.span.") && k !== REDACTED_ATTRIBUTE,
-      ),
-    );
-    return { metadata: JSON.stringify(filtered), redacted: parsed[REDACTED_ATTRIBUTE] === true };
-  } catch {
-    return { metadata: raw, redacted: false };
-  }
+  /**
+   * Diff mode (the evaluation comparison): the selection beside its counterpart in a
+   * baseline trace of the same case. The chips read before → after and say how the span
+   * was paired; Input, Output and Metadata show what changed. A span only the baseline has
+   * is the selection's span, its values fetched under the baseline's trace. Unset in
+   * production.
+   */
+  diff?: SpanInfoDiff;
+  /** Saved labels for the current selection, when offered by the containing view. */
+  labels?: ReactNode;
 }
 
 /**
@@ -97,6 +84,8 @@ export function SpanInfoPanel({
   spanActions,
   headerAction,
   extraTags,
+  diff,
+  labels,
 }: SpanInfoPanelProps) {
   const router = useRouter();
 
@@ -108,13 +97,15 @@ export function SpanInfoPanel({
   // per-value "expand" state resets when you switch spans/traces (and persists
   // within the same selection, e.g. across live updates).
   const selectionId = isTrace ? trace.trace_id : selection.span.span_id;
-  const name = isTrace ? trace.name : selection.span.name;
+  const name = diff?.node ? unionNodeName(diff.node) : isTrace ? trace.name : selection.span.name;
   const kind = isTrace ? "trace" : selection.span.span_kind;
   const duration = isTrace ? getTraceDuration(trace) : getSpanDuration(selection.span);
   const timestamp = isTrace ? trace.trace_start_time : selection.span.span_start_time;
   // Per-span I/O is fetched lazily (the trace skeleton no longer ships it).
   // Trace-level I/O still lives on the trace object and needs no fetch.
-  const selectedSpanId = isTrace ? null : selection.span.span_id;
+  // In diff mode each side's I/O is fetched under its own trace instead, and a reconstructed
+  // trace's spans aren't stored anywhere: they carry theirs.
+  const selectedSpanId = isTrace || diff || isEvalShaped ? null : selection.span.span_id;
   const { data: spanIO, isLoading: isLoadingIO } = useSpanIO(
     projectId,
     trace.trace_id,
@@ -123,8 +114,7 @@ export function SpanInfoPanel({
 
   // Per-span I/O comes from the lazy fetch, but fall back to whatever the span
   // object itself carries — a provided trace (e.g. an evaluation's reconstructed
-  // trace) ships I/O on the span, and the `/io` fetch returns nothing for those
-  // synthetic span ids. Production skeleton spans have null here, so normal traces
+  // trace) ships I/O on the span. Production skeleton spans have null here, so normal traces
   // are unchanged (the fetch stays the source).
   const input = isTrace ? trace.input : (spanIO?.input ?? selection.span.input ?? null);
   const output = isTrace ? trace.output : (spanIO?.output ?? selection.span.output ?? null);
@@ -132,6 +122,18 @@ export function SpanInfoPanel({
     ? trace.metadata
     : (spanIO?.metadata ?? selection.span.metadata ?? null);
   const { metadata, redacted } = splitInternalMetadata(rawMetadata);
+
+  // Image references load through the span whose text holds them. Trace input and
+  // output are the root span's, so they load through the root span. Trace metadata
+  // has no span behind it, and an evaluation's reconstructed trace has no stored
+  // spans, so references there stay text.
+  const attachmentSpanId = isTrace
+    ? trace.spans.find((s) => !s.parent_span_id && !s.pending)?.span_id
+    : selection.span.span_id;
+  const ioAttachments =
+    !isEvalShaped && attachmentSpanId
+      ? { projectId, traceId: trace.trace_id, spanId: attachmentSpanId }
+      : null;
 
   // Trace-level aggregates (also the diff baseline source for the trace selection).
   const traceTotalCost = isTrace ? getTraceTotalCost(trace) : null;
@@ -142,6 +144,9 @@ export function SpanInfoPanel({
   const hasError = isTrace ? false : selection.span.status === SpanStatus.ERROR;
   const statusMessage = !isTrace ? selection.span.status_message : null;
   const errorType = !isTrace ? selection.span.error_type : "";
+  // The trace the selected span ran in, for the repo and commit beside its error: a span
+  // only the baseline has ran at the baseline's, not this run's.
+  const spanTrace = diff?.node?.state === "removed" ? diff.baseline : trace;
 
   const copyToClipboard = (text: string) => {
     navigator.clipboard.writeText(text);
@@ -156,93 +161,99 @@ export function SpanInfoPanel({
     <div className="h-full overflow-y-auto">
       {/* Header */}
       <div className="sticky top-0 z-10 border-b border-border bg-background px-4 py-3">
-        <div className="mb-3 flex items-center justify-between gap-3">
-          <div className="min-w-0">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+          <div className="min-w-0 flex-[1_1_14rem]">
             <div className="mb-1 flex items-center gap-2">
               <SpanKindIcon kind={kind} size="md" selected />
-              <h3 className="text-sm font-medium">{name}</h3>
+              <h3 className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">{name}</h3>
               <CopyButton
                 value={isTrace ? trace.trace_id : selection.span.span_id}
-                className="h-6 w-6 text-muted-foreground hover:text-foreground"
+                className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
                 title="Copy ID"
               />
             </div>
             <div className="text-xs text-muted-foreground">{formatDate(timestamp)}</div>
           </div>
-          {headerAction && <div className="shrink-0">{headerAction}</div>}
+          {headerAction && <div className="max-w-full">{headerAction}</div>}
         </div>
         {/* Row 1: LLM related badges */}
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs">
-            <span className="text-muted-foreground">Span Kind:</span>
+            <span className="text-muted-foreground">Span kind:</span>
             <span className="font-medium">{kind.toLowerCase()}</span>
           </div>
+          {diff?.node && <DiffStateChip node={diff.node} />}
           {extraTags}
-          {/* Duration is fabricated on the offline-eval reconstructed trace (fixed
+          {diff && <SpanDiffChips projectId={projectId} trace={trace} diff={diff} />}
+          {!diff && (
+            <>
+              {/* Duration is fabricated on the offline-eval reconstructed trace (fixed
               placeholder offsets, not a measurement), so it's hidden there. The
               token/cost/git badges below gate on !isEvalShaped for the same reason. */}
-          {!isEvalShaped && (
-            <div className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs">
-              <DOMAIN_ICONS.latency className="h-3 w-3 text-muted-foreground" />
-              <span className="text-muted-foreground">Latency:</span>
-              <span className="font-medium">{formatDuration(duration)}</span>
-            </div>
-          )}
-          {hasError && (
-            <div className="inline-flex items-center gap-1.5 rounded-md bg-red-100 px-2.5 py-1 text-xs font-medium text-red-700 dark:bg-red-950 dark:text-red-400">
-              <DOMAIN_ICONS.error className="h-3 w-3" />
-              ERROR
-            </div>
-          )}
-          {isTrace && trace.environment && (
-            <div className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs">
-              <span className="text-muted-foreground">Env:</span>
-              <span className="font-medium">{trace.environment}</span>
-            </div>
-          )}
-          {/* Token/cost aggregates are meaningless on the offline-eval reconstructed
+              {!isEvalShaped && (
+                <div className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs">
+                  <DOMAIN_ICONS.latency className="h-3 w-3 text-muted-foreground" />
+                  <span className="text-muted-foreground">Latency:</span>
+                  <span className="font-medium">{formatDuration(duration)}</span>
+                </div>
+              )}
+              {hasError && (
+                <div className="inline-flex items-center gap-1.5 rounded-md bg-danger-soft px-2.5 py-1 text-xs font-medium text-danger">
+                  <DOMAIN_ICONS.error className="h-3 w-3" />
+                  ERROR
+                </div>
+              )}
+              {isTrace && trace.environment && (
+                <div className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs">
+                  <span className="text-muted-foreground">Env:</span>
+                  <span className="font-medium">{trace.environment}</span>
+                </div>
+              )}
+              {/* Token/cost aggregates are meaningless on the offline-eval reconstructed
               trace (its spans carry no real usage/cost telemetry), so they're hidden
               there — the trace and span variants below all gate on !isEvalShaped. */}
-          {!isEvalShaped && isTrace && traceTokenUsage && (
-            <TokenChip
-              inputTokens={traceTokenUsage.inputTokens}
-              outputTokens={traceTokenUsage.outputTokens}
-              totalTokens={traceTokenUsage.totalTokens}
-              cacheReadTokens={traceTokenUsage.cacheReadTokens}
-              cacheWriteTokens={traceTokenUsage.cacheWriteTokens}
-              reasoningTokens={traceTokenUsage.reasoningTokens}
-            />
-          )}
-          {!isEvalShaped && isTrace && traceTotalCost != null && (
-            <CostChip cost={traceTotalCost} costDetails={traceCostDetails} />
-          )}
-          {!isTrace && selection.span.model_name && (
-            <div className="inline-flex items-center gap-1.5 rounded-md bg-primary px-2.5 py-1 text-xs text-primary-foreground">
-              <DOMAIN_ICONS.model className="h-3 w-3" />
-              {selection.span.model_name}
-            </div>
-          )}
-          {!isTrace && redacted && (
-            <div
-              className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs"
-              title="Your app ran its redaction function on this span before sending it. Anything it removed never reached TraceRoot."
-            >
-              <EyeOff className="h-3 w-3 text-muted-foreground" />
-              <span className="font-medium">Redacted by your app</span>
-            </div>
-          )}
-          {!isEvalShaped && !isTrace && selection.span.total_tokens != null && (
-            <TokenChip
-              inputTokens={selection.span.input_tokens}
-              outputTokens={selection.span.output_tokens}
-              totalTokens={selection.span.total_tokens}
-              cacheReadTokens={selection.span.usage_details?.cache_read_tokens}
-              cacheWriteTokens={selection.span.usage_details?.cache_write_tokens}
-              reasoningTokens={selection.span.usage_details?.reasoning_tokens}
-            />
-          )}
-          {!isEvalShaped && !isTrace && (
-            <CostChip cost={selection.span.cost} costDetails={selection.span.cost_details} />
+              {!isEvalShaped && isTrace && traceTokenUsage && (
+                <TokenChip
+                  inputTokens={traceTokenUsage.inputTokens}
+                  outputTokens={traceTokenUsage.outputTokens}
+                  totalTokens={traceTokenUsage.totalTokens}
+                  cacheReadTokens={traceTokenUsage.cacheReadTokens}
+                  cacheWriteTokens={traceTokenUsage.cacheWriteTokens}
+                  reasoningTokens={traceTokenUsage.reasoningTokens}
+                />
+              )}
+              {!isEvalShaped && isTrace && traceTotalCost != null && (
+                <CostChip cost={traceTotalCost} costDetails={traceCostDetails} />
+              )}
+              {!isTrace && selection.span.model_name && (
+                <div className="inline-flex items-center gap-1.5 rounded-md bg-primary px-2.5 py-1 text-xs text-primary-ink">
+                  <DOMAIN_ICONS.model className="h-3 w-3" />
+                  {selection.span.model_name}
+                </div>
+              )}
+              {!isTrace && redacted && (
+                <div
+                  className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs"
+                  title="Your app ran its redaction function on this span before sending it. Anything it removed never reached traceroot."
+                >
+                  <EyeOff className="h-3 w-3 text-muted-foreground" />
+                  <span className="font-medium">Redacted by your app</span>
+                </div>
+              )}
+              {!isEvalShaped && !isTrace && selection.span.total_tokens != null && (
+                <TokenChip
+                  inputTokens={selection.span.input_tokens}
+                  outputTokens={selection.span.output_tokens}
+                  totalTokens={selection.span.total_tokens}
+                  cacheReadTokens={selection.span.usage_details?.cache_read_tokens}
+                  cacheWriteTokens={selection.span.usage_details?.cache_write_tokens}
+                  reasoningTokens={selection.span.usage_details?.reasoning_tokens}
+                />
+              )}
+              {!isEvalShaped && !isTrace && (
+                <CostChip cost={selection.span.cost} costDetails={selection.span.cost_details} />
+              )}
+            </>
           )}
         </div>
 
@@ -299,7 +310,7 @@ export function SpanInfoPanel({
                     }),
                   );
                 }}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border bg-muted/40 py-1 pl-2.5 pr-1.5 text-xs transition-colors hover:bg-muted"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-[2px] border bg-background py-1 pl-2.5 pr-1.5 text-xs transition-colors hover:bg-muted"
               >
                 <DOMAIN_ICONS.user className="h-3 w-3 text-muted-foreground" />
                 <span className="text-muted-foreground">User:</span>
@@ -318,7 +329,7 @@ export function SpanInfoPanel({
                     }),
                   );
                 }}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border bg-muted/40 py-1 pl-2.5 pr-1.5 text-xs transition-colors hover:bg-muted"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-[2px] border bg-background py-1 pl-2.5 pr-1.5 text-xs transition-colors hover:bg-muted"
               >
                 <DOMAIN_ICONS.session className="h-3 w-3 text-muted-foreground" />
                 <span className="text-muted-foreground">Session:</span>
@@ -328,6 +339,7 @@ export function SpanInfoPanel({
             )}
           </div>
         )}
+        {labels}
       </div>
 
       {/* Optional injected actions (offline-eval); absent in production. */}
@@ -341,43 +353,44 @@ export function SpanInfoPanel({
       <div className="space-y-3 p-4">
         {/* Error box: shown when an ERROR span has a type or a message to show */}
         {hasError && (errorType || statusMessage) && (
-          <div className="rounded-md border border-red-200 bg-red-50 p-3 dark:border-red-900 dark:bg-red-950/50">
-            <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-red-700 dark:text-red-400">
+          <div className="rounded-md border border-danger-border bg-danger-soft p-3">
+            <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-danger">
               <DOMAIN_ICONS.error className="h-3 w-3" />
               Error
             </div>
             {/* Source location info */}
             {!isTrace &&
-              (errorType || trace.git_repo || trace.git_ref || selection.span.git_source_file) && (
+              (errorType ||
+                spanTrace?.git_repo ||
+                spanTrace?.git_ref ||
+                selection.span.git_source_file) && (
                 <div className="mb-2 flex flex-wrap items-center gap-2">
                   {errorType && (
-                    <div className="inline-flex min-w-0 items-center gap-1.5 rounded bg-red-100 px-2 py-0.5 text-xs dark:bg-red-900/50">
-                      <DOMAIN_ICONS.error className="h-3 w-3 shrink-0 text-red-600 dark:text-red-400" />
-                      <span className="min-w-0 break-all font-mono text-red-700 dark:text-red-300">
-                        {errorType}
+                    <div className="inline-flex min-w-0 items-center gap-1.5 rounded bg-danger-soft px-2 py-0.5 text-xs">
+                      <DOMAIN_ICONS.error className="h-3 w-3 shrink-0 text-danger" />
+                      <span className="min-w-0 break-all font-mono text-danger">{errorType}</span>
+                    </div>
+                  )}
+                  {spanTrace?.git_repo && (
+                    <div className="inline-flex min-w-0 items-center gap-1.5 rounded bg-danger-soft px-2 py-0.5 text-xs">
+                      <GitBranch className="h-3 w-3 shrink-0 text-danger" />
+                      <span className="min-w-0 break-all font-mono text-danger">
+                        {spanTrace.git_repo}
                       </span>
                     </div>
                   )}
-                  {trace.git_repo && (
-                    <div className="inline-flex min-w-0 items-center gap-1.5 rounded bg-red-100 px-2 py-0.5 text-xs dark:bg-red-900/50">
-                      <GitBranch className="h-3 w-3 shrink-0 text-red-600 dark:text-red-400" />
-                      <span className="min-w-0 break-all font-mono text-red-700 dark:text-red-300">
-                        {trace.git_repo}
-                      </span>
-                    </div>
-                  )}
-                  {trace.git_ref && (
-                    <div className="inline-flex items-center gap-1.5 rounded bg-red-100 px-2 py-0.5 text-xs dark:bg-red-900/50">
-                      <GitCommitHorizontal className="h-3 w-3 shrink-0 text-red-600 dark:text-red-400" />
-                      <span className="font-mono text-red-700 dark:text-red-300">
-                        {trace.git_ref.substring(0, 7)}
+                  {spanTrace?.git_ref && (
+                    <div className="inline-flex items-center gap-1.5 rounded bg-danger-soft px-2 py-0.5 text-xs">
+                      <GitCommitHorizontal className="h-3 w-3 shrink-0 text-danger" />
+                      <span className="font-mono text-danger">
+                        {spanTrace.git_ref.substring(0, 7)}
                       </span>
                     </div>
                   )}
                   {selection.span.git_source_file && (
-                    <div className="inline-flex min-w-0 items-center gap-1.5 rounded bg-red-100 px-2 py-0.5 text-xs dark:bg-red-900/50">
-                      <FileCode className="h-3 w-3 shrink-0 text-red-600 dark:text-red-400" />
-                      <span className="min-w-0 break-all font-mono text-red-700 dark:text-red-300">
+                    <div className="inline-flex min-w-0 items-center gap-1.5 rounded bg-danger-soft px-2 py-0.5 text-xs">
+                      <FileCode className="h-3 w-3 shrink-0 text-danger" />
+                      <span className="min-w-0 break-all font-mono text-danger">
                         {selection.span.git_source_file}
                         {selection.span.git_source_line && (
                           <span className="whitespace-nowrap">
@@ -390,7 +403,7 @@ export function SpanInfoPanel({
                 </div>
               )}
             {statusMessage && (
-              <p className="whitespace-pre-wrap break-all font-mono text-xs text-red-600 dark:text-red-400">
+              <p className="whitespace-pre-wrap break-all font-mono text-xs text-danger">
                 {statusMessage}
               </p>
             )}
@@ -400,27 +413,38 @@ export function SpanInfoPanel({
         {/* Input / Output / Metadata — the normal value view with a header format
             switcher. The key resets per-value state when a different span/trace is
             selected. */}
-        <TraceIOSection
-          key={`${selectionId}:input`}
-          title="Input"
-          content={input}
-          loading={ioLoading}
-          onCopy={input ? () => copyToClipboard(input) : undefined}
-        />
-        <TraceIOSection
-          key={`${selectionId}:output`}
-          title="Output"
-          content={output}
-          loading={ioLoading}
-          onCopy={output ? () => copyToClipboard(output) : undefined}
-        />
-        <TraceIOSection
-          key={`${selectionId}:metadata`}
-          title="Metadata"
-          content={metadata}
-          loading={ioLoading}
-          onCopy={metadata ? () => copyToClipboard(metadata) : undefined}
-        />
+        {diff ? (
+          <SpanDiffIO projectId={projectId} trace={trace} diff={diff} selectionId={selectionId} />
+        ) : (
+          <>
+            <TraceIOSection
+              key={`${selectionId}:input`}
+              title="Input"
+              content={input}
+              loading={ioLoading}
+              onCopy={input ? () => copyToClipboard(input) : undefined}
+              attachmentSource={ioAttachments}
+              externalMedia={!isTrace}
+            />
+            <TraceIOSection
+              key={`${selectionId}:output`}
+              title="Output"
+              content={output}
+              loading={ioLoading}
+              onCopy={output ? () => copyToClipboard(output) : undefined}
+              attachmentSource={ioAttachments}
+              externalMedia={!isTrace}
+            />
+            <TraceIOSection
+              key={`${selectionId}:metadata`}
+              title="Metadata"
+              content={metadata}
+              loading={ioLoading}
+              onCopy={metadata ? () => copyToClipboard(metadata) : undefined}
+              attachmentSource={isTrace ? null : ioAttachments}
+            />
+          </>
+        )}
       </div>
     </div>
   );

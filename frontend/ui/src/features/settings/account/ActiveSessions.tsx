@@ -2,6 +2,7 @@
 
 import { Button } from "@/components/ui/button";
 import { LoadingState } from "@/components/ui/loading-state";
+import { Table, TBody, Td, Th, THead, TR, TRHead } from "@/components/ui/table";
 import { formatRelativeTime } from "@/lib/utils";
 import { useActiveSessions, type SessionRow } from "./hooks";
 import { formatSessionAgent } from "./utils/session-label";
@@ -29,9 +30,9 @@ export function ActiveSessions() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-xl font-semibold">Active sessions</h2>
+      <div className="-mx-4 -mt-4 flex h-11 items-center justify-between gap-3 border-b border-border px-4">
+        <div className="flex min-w-0 items-center gap-3">
+          <h2 className="text-[15px] font-medium">Active sessions</h2>
           <p className="text-sm text-muted-foreground">
             Browser and CLI sessions currently signed in to your account.
           </p>
@@ -64,21 +65,19 @@ export function ActiveSessions() {
         ) : sessions.length === 0 ? (
           <div className="px-3 py-3 text-[13px] text-muted-foreground">No active sessions.</div>
         ) : (
-          <table className="w-full text-[13px]">
-            <thead>
-              <tr className="border-b bg-muted/30 text-left">
-                <th className="px-3 py-2 text-[12px] font-medium text-muted-foreground">Device</th>
-                <th className="px-3 py-2 text-[12px] font-medium text-muted-foreground">Created</th>
-                <th className="px-3 py-2 text-[12px] font-medium text-muted-foreground">
-                  Last active
-                </th>
-                <th className="px-3 py-2 text-[12px] font-medium text-muted-foreground">
-                  IP address
-                </th>
-                <th className="w-28 px-3 py-2 text-[12px] font-medium text-muted-foreground" />
-              </tr>
-            </thead>
-            <tbody>
+          <Table>
+            <THead>
+              <TRHead>
+                <Th>Device</Th>
+                <Th>Created</Th>
+                <Th>Last active</Th>
+                <Th>IP address</Th>
+                <Th className="w-28">
+                  <span className="sr-only">Actions</span>
+                </Th>
+              </TRHead>
+            </THead>
+            <TBody>
               {sessions.map((session) => (
                 <SessionTableRow
                   key={session.id}
@@ -88,8 +87,8 @@ export function ActiveSessions() {
                   isRevoking={isRevoking && revokingToken === session.token}
                 />
               ))}
-            </tbody>
-          </table>
+            </TBody>
+          </Table>
         )}
       </div>
     </div>
@@ -106,19 +105,19 @@ interface SessionTableRowProps {
 
 function SessionTableRow({ session, canRevoke, onRevoke, isRevoking }: SessionTableRowProps) {
   return (
-    <tr className="border-b last:border-b-0 hover:bg-muted/20">
-      <td className="px-3 py-2">
+    <TR className="last:border-b-0 hover:bg-muted">
+      <Td>
         {formatSessionAgent(session.userAgent)}
         {session.isCurrent && (
-          <span className="ml-2 border px-1.5 py-0.5 text-[11px] text-muted-foreground">
+          <span className="ml-2 border px-1.5 py-0.5 text-[12px] text-muted-foreground">
             This device
           </span>
         )}
-      </td>
-      <td className="px-3 py-2 text-muted-foreground">{formatRelativeTime(session.createdAt)}</td>
-      <td className="px-3 py-2 text-muted-foreground">{formatRelativeTime(session.updatedAt)}</td>
-      <td className="px-3 py-2 text-muted-foreground">{session.ipAddress || "-"}</td>
-      <td className="px-3 py-2 text-right">
+      </Td>
+      <Td className="text-muted-foreground">{formatRelativeTime(session.createdAt)}</Td>
+      <Td className="text-muted-foreground">{formatRelativeTime(session.updatedAt)}</Td>
+      <Td className="text-muted-foreground">{session.ipAddress || "-"}</Td>
+      <Td className="text-right">
         {/* Revoking your own session logs you out immediately, so the current
             row intentionally offers no plain revoke control — only other
             sessions get a per-row destructive action. Also withheld while
@@ -135,7 +134,7 @@ function SessionTableRow({ session, canRevoke, onRevoke, isRevoking }: SessionTa
             {isRevoking ? "Revoking..." : "Revoke"}
           </Button>
         )}
-      </td>
-    </tr>
+      </Td>
+    </TR>
   );
 }

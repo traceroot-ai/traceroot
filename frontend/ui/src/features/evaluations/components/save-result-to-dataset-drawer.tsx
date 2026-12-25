@@ -23,12 +23,24 @@ import {
   DrawerDescription,
 } from "@/components/ui/drawer";
 import { useToast } from "@/components/ui/toast";
-import { EditableValueBlock } from "@/features/offline-eval/components";
+import { EditableValueBlock, seedFormat } from "@/features/offline-eval/components";
 import { encodeEditedText } from "@/lib/eval/json-value";
 import { useDatasets } from "../hooks";
 
 /** Read-only fields never edit, so onChange is a no-op. */
 const noop = () => {};
+
+/**
+ * Whether a field's text was edited from the value it opened with. A field that shows JSON
+ * (an object or array, which it lays out when it opens) compares the way the value is saved,
+ * so that layout isn't an edit. Any other field compares its text exactly: a result holds a
+ * string as it is, so "123 " and "1.00" can be edits to a string that reads as a number.
+ */
+function isEdited(recorded: string | null, text: string): boolean {
+  const seed = recorded ?? "";
+  if (seedFormat(seed, "expanded").kind === "text") return text !== seed;
+  return encodeEditedText(recorded, text) !== encodeEditedText(recorded, seed);
+}
 
 /** The three result→dataset actions the backend `dataset-case` route accepts. */
 export type ResultDatasetAction = "update_existing_case" | "save_new_case" | "duplicate_as_variant";
@@ -41,7 +53,7 @@ export interface ResultForDataset {
   testCaseId: string;
 }
 
-const ACTION_META: Record<
+export const ACTION_META: Record<
   ResultDatasetAction,
   { title: string; blurb: string; picksDataset: boolean }
 > = {
@@ -95,6 +107,7 @@ export function SaveResultToDatasetDrawer({
   result,
   sourceDatasetId,
   sourceDatasetName,
+  onCloseAutoFocus,
 }: {
   projectId: string;
   open: boolean;
@@ -103,6 +116,9 @@ export function SaveResultToDatasetDrawer({
   result: ResultForDataset;
   sourceDatasetId: string;
   sourceDatasetName: string;
+  /** Where focus goes once the drawer has closed, when it was opened from a menu rather
+   *  than a trigger of its own; `preventDefault` replaces the default. */
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   const meta = ACTION_META[action];
   const qc = useQueryClient();
@@ -114,7 +130,10 @@ export function SaveResultToDatasetDrawer({
   } = useDatasets(projectId, { limit: 200 });
   const datasets = datasetsData?.data ?? [];
 
-  const [targetDatasetId, setTargetDatasetId] = React.useState(sourceDatasetId);
+  // A new case starts with no dataset picked: its source dataset refuses it while the
+  // source case is still there, which only the server knows.
+  const initialTargetId = action === "save_new_case" ? "" : sourceDatasetId;
+  const [targetDatasetId, setTargetDatasetId] = React.useState(initialTargetId);
   const [input, setInput] = React.useState(result.input);
   const [expected, setExpected] = React.useState(result.expectedOutput ?? "");
   const [useCandidateAsExpected, setUseCandidateAsExpected] = React.useState(false);
@@ -125,24 +144,34 @@ export function SaveResultToDatasetDrawer({
   // fresh idempotency key so a genuinely new save is never deduped against the last.
   React.useEffect(() => {
     if (!open) return;
-    setTargetDatasetId(sourceDatasetId);
+    setTargetDatasetId(initialTargetId);
     setInput(result.input);
     setExpected(result.expectedOutput ?? "");
     setUseCandidateAsExpected(false);
     setIdempotencyKey(newIdempotencyKey());
     setError(null);
-  }, [open, action, result.id, result.input, result.expectedOutput, sourceDatasetId]);
+  }, [open, action, result.id, result.input, result.expectedOutput, initialTargetId]);
+
+  const inputEdited = isEdited(result.input, input);
+  const expectedEdited = isEdited(result.expectedOutput, expected);
+  // The expected answer to send: as recorded unless edited, where cleared means none. An
+  // update leaves an unedited one out, so the case keeps its own.
+  const expectedToSend = () => {
+    if (expectedEdited) return expected === "" ? null : expected;
+    return action === "update_existing_case" ? undefined : result.expectedOutput;
+  };
 
   const save = useMutation({
     mutationFn: async () => {
       const body = {
         action,
         dataset_id: meta.picksDataset ? targetDatasetId : undefined,
-        input,
+        // Left out unless edited: an update then keeps the case's input, which may be newer
+        // than this result's, and a new case copies the input this result ran on.
+        input: inputEdited ? input : undefined,
         // The candidate output only lands in `expected` through the explicit flag —
-        // never by copying the field. When the flag is off we send the typed expected
-        // (empty string → no reference answer, not the candidate's text).
-        expected: useCandidateAsExpected ? undefined : expected,
+        // never by copying the field.
+        expected: useCandidateAsExpected ? undefined : expectedToSend(),
         use_candidate_as_expected: useCandidateAsExpected,
         idempotency_key: idempotencyKey,
       };
@@ -176,21 +205,16 @@ export function SaveResultToDatasetDrawer({
   });
 
   // Only "update" republishes an existing case, so only it needs a dirty gate; save/duplicate
-  // always create a case and are savable as they stand. Every field is compared the way it is
-  // PERSISTED — `input` and `expected` compare encoded values against their stored seed so
-  // structured values that EditableValueBlock pretty-prints on mount do not start dirty, while
-  // real value edits (and string whitespace edits) enable Save.
+  // always create a case and are savable as they stand.
   const hasChanges =
     action === "update_existing_case"
-      ? encodeEditedText(result.input, input) !== encodeEditedText(result.input, result.input) ||
+      ? inputEdited ||
         (useCandidateAsExpected
           ? result.candidateOutput === null
             ? result.expectedOutput !== null
             : result.expectedOutput === null ||
-              encodeEditedText(result.expectedOutput, result.candidateOutput) !==
-                encodeEditedText(result.expectedOutput, result.expectedOutput)
-          : encodeEditedText(result.expectedOutput, expected) !==
-            encodeEditedText(result.expectedOutput, result.expectedOutput ?? ""))
+              isEdited(result.expectedOutput, result.candidateOutput)
+          : expectedEdited)
       : true;
 
   const canSave =
@@ -200,7 +224,7 @@ export function SaveResultToDatasetDrawer({
 
   return (
     <Drawer open={open} onOpenChange={onOpenChange}>
-      <DrawerContent width="w-[560px]">
+      <DrawerContent width="w-[560px]" onCloseAutoFocus={onCloseAutoFocus}>
         <DrawerHeader>
           <DrawerTitle className="flex items-center gap-2">
             <Database className="h-4 w-4 text-muted-foreground" aria-hidden />
@@ -212,19 +236,19 @@ export function SaveResultToDatasetDrawer({
         <DrawerBody className="space-y-4">
           {/* Target dataset — fixed for update, chosen for save/duplicate. */}
           <div className="space-y-1.5">
-            <div className="text-[11px] font-medium text-muted-foreground">Dataset</div>
+            <div className="text-[12px] font-medium text-muted-foreground">Dataset</div>
             {meta.picksDataset ? (
               <Select
                 value={datasets.some((d) => d.id === targetDatasetId) ? targetDatasetId : ""}
                 onValueChange={setTargetDatasetId}
               >
-                <SelectTrigger className="h-8 text-[12px]">
+                <SelectTrigger className="h-8 text-[13px]">
                   <SelectValue placeholder="Choose a dataset" />
                 </SelectTrigger>
                 <SelectContent>
                   {datasets.length ? (
                     datasets.map((d) => (
-                      <SelectItem key={d.id} value={d.id} className="text-[12px]">
+                      <SelectItem key={d.id} value={d.id}>
                         {d.name}
                       </SelectItem>
                     ))
@@ -240,7 +264,7 @@ export function SaveResultToDatasetDrawer({
                 </SelectContent>
               </Select>
             ) : (
-              <div className="rounded-md border border-input bg-muted/40 px-2.5 py-1.5 text-[12px]">
+              <div className="rounded-md border border-input bg-muted px-2.5 py-1.5 text-[12px]">
                 <span className="font-medium">{sourceDatasetName}</span>
                 <span className="text-muted-foreground">
                   {" "}
@@ -269,7 +293,7 @@ export function SaveResultToDatasetDrawer({
                 <span className="text-[12px] font-medium">
                   Use this candidate output as the expected answer
                 </span>
-                <span className="mt-0.5 block text-[11px] text-muted-foreground">
+                <span className="mt-0.5 block text-[12px] text-muted-foreground">
                   Off by default — a candidate&rsquo;s output never becomes the expected answer
                   unless you say so.
                 </span>
@@ -308,7 +332,7 @@ export function SaveResultToDatasetDrawer({
           {error && (
             <div
               role="alert"
-              className="rounded-md border border-destructive/50 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive"
+              className="rounded-md border border-destructive/50 bg-destructive/10 px-2.5 py-1.5 text-[12px] text-destructive"
             >
               {error}
             </div>

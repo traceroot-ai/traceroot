@@ -25,6 +25,7 @@ export function renderVerificationEmail(url: string): { text: string; html: stri
     "The link expires in 24 hours. If you didn't sign up, you can ignore this email.",
   ].join("\n\n");
   const html = renderEmailCard({
+    header: { line1: "VERIFY EMAIL", line2: "LINK EXPIRES IN 24 HOURS" },
     title: "Verify your email",
     bodyHtml: `
       <tr>

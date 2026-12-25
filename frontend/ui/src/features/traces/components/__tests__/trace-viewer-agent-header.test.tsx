@@ -4,7 +4,7 @@ import { render, cleanup } from "@testing-library/react";
 
 const trace = {
   trace_id: "f".repeat(32),
-  name: "rca: Failure Detector",
+  name: "rca: Failure detector",
   source: "agent",
   trace_start_time: "2026-01-01T00:00:00Z",
   metadata: JSON.stringify({
@@ -16,7 +16,7 @@ const trace = {
     {
       span_id: "s1",
       parent_span_id: null,
-      name: "rca: Failure Detector",
+      name: "rca: Failure detector",
       span_kind: "AGENT",
       status: "OK",
       span_start_time: "2026-01-01T00:00:00Z",
@@ -35,7 +35,7 @@ vi.mock("@/features/detectors/hooks/use-findings", () => ({
   useRca: () => ({ data: { rca: null } }),
 }));
 const layoutMocks = vi.hoisted(() => ({ registerAiHost: vi.fn(() => () => {}) }));
-vi.mock("@/components/layout/app-layout", () => ({
+vi.mock("@/components/layout/layout-context", () => ({
   useLayout: () => ({
     // Deliberately true: the state a real host page is in while the sheet is open.
     aiPanelOpen: true,
@@ -102,4 +102,44 @@ it("embedded: never claims the AI slot, never mounts a nested assistant, hides t
   expect(layoutMocks.registerAiHost).not.toHaveBeenCalled();
   expect(queryByTestId("ai-panel")).toBeNull();
   expect(queryByTitle("AI Assistant")).toBeNull();
+});
+
+// Recorded before the viewer took its optional diff and host-framing props. With none of
+// them set, an agent trace's panel, header first, must stay byte for byte as committed,
+// both as the overlay and embedded in the assistant's sheet. Never re-generate these
+// snapshots (`-u`): a diff here means one of those props leaked into the plain path.
+it("matches the committed snapshot of an agent trace", async () => {
+  cleanup();
+  const { container, findAllByText } = render(
+    <TraceViewerPanel
+      projectId="p1"
+      traceId={"f".repeat(32)}
+      onClose={() => {}}
+      onNavigate={() => {}}
+      canNavigateUp={false}
+      canNavigateDown
+      source="agent"
+    />,
+  );
+  await findAllByText("Trace");
+  expect(container.innerHTML).toMatchSnapshot();
+});
+
+it("matches the committed snapshot of an agent trace embedded in the assistant's sheet", async () => {
+  cleanup();
+  const { container, findAllByText } = render(
+    <TraceViewerPanel
+      projectId="p1"
+      traceId={"f".repeat(32)}
+      onClose={() => {}}
+      onNavigate={() => {}}
+      canNavigateUp={false}
+      canNavigateDown={false}
+      source="agent"
+      embedded
+      initialSpanId="s1"
+    />,
+  );
+  await findAllByText("Trace");
+  expect(container.innerHTML).toMatchSnapshot();
 });
