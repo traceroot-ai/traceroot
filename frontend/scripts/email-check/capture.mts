@@ -82,7 +82,13 @@ Object.assign(globalThis, {
       findMany: async () => (openSignals ? [{ id: "p1" }] : []),
     },
     signal: { groupBy: async () => [{ projectId: "p1", _count: { _all: openSignals } }] },
-    workspace: { findFirst: async () => ({ id: "w1" }) },
+    workspace: {
+      findFirst: async () => ({
+        id: "w1",
+        slackIntegration: null,
+        _count: { githubInstallations: 0 },
+      }),
+    },
   },
 });
 const transport = mailer.createTransport({
@@ -215,7 +221,9 @@ async function capture(
       ? "welcome"
       : openSignals
         ? "connect_slack_github"
-        : id;
+        : id.startsWith("first_loop-")
+          ? "first_loop"
+          : id;
     assert.deepEqual(body.tags, [
       { name: "category", value: "product" },
       { name: "template", value: campaign },
@@ -333,6 +341,15 @@ const followUps = {
 for (const campaign of Object.keys(followUps) as (keyof typeof followUps)[]) {
   const [label, url] = followUps[campaign];
   await capture(campaign, () => sendFollowUp(user, campaign, { fetchImpl }), label, url);
+}
+if (!baseline) {
+  const url = app + "/projects/p1/loops/new?from=next-steps";
+  await capture(
+    "first_loop",
+    () => sendFollowUp(user, "first_loop", { fetchImpl, loop: { kind: "new", url } }),
+    "Set up your first loop",
+    url,
+  );
 }
 const resetUrl = app + "/reset/demo";
 await capture(
@@ -484,6 +501,20 @@ if (!baseline) {
   outgoing.length = 0;
 }
 if (process.argv.includes("--variants")) {
+  if (!baseline) {
+    const loops = app + "/projects/p1/loops";
+    for (const [kind, url, label] of [
+      ["single", loops + "/l1", "Open your loop"],
+      ["list", loops, "Choose a loop"],
+    ] as const) {
+      await capture(
+        `first_loop-${kind}`,
+        () => sendFollowUp(user, "first_loop", { fetchImpl, loop: { kind, url } }),
+        label,
+        url,
+      );
+    }
+  }
   pending = [
     {
       ...signalRow(1, false),
