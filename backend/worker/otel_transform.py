@@ -99,6 +99,31 @@ def _scope_skips_text_token_estimation(scope_name: str | None) -> bool:
     return scope_name in _SKIP_TEXT_TOKEN_ESTIMATION_SCOPES
 
 
+def _is_pending_openai_response(scope_name: str | None, span_name: str, output: Any) -> bool:
+    """A queued creation and its status checks describe the same generation.
+
+    OpenInference traces creation in both SDKs and retrievals in Python.
+    Keep the spans and any reported usage, skipping estimates from status JSON.
+    """
+    if (scope_name, span_name) not in (
+        ("openinference.instrumentation.openai", "Response"),
+        ("@arizeai/openinference-instrumentation-openai", "OpenAI Responses"),
+    ):
+        return False
+    if isinstance(output, str):
+        if '"background"' not in output:
+            return False
+        from worker.attachment_extraction import parse_span_json
+
+        output = parse_span_json(output)
+    return (
+        isinstance(output, dict)
+        and output.get("object") == "response"
+        and output.get("background") is True
+        and output.get("status") in ("queued", "in_progress")
+    )
+
+
 # GenAI semconv operation names whose spans AGGREGATE the usage of their model-call
 # descendants: an agent invocation, and one step within it. Emitters restate the
 # children's totals on these spans, so adopting them prices the same tokens twice.
@@ -1240,6 +1265,9 @@ def transform_otel_to_clickhouse(
                         and not errored_without_response
                         and not _scope_skips_text_token_estimation(scope_name)
                         and span_name not in _TOKEN_COUNTING_SPAN_NAMES
+                        and not _is_pending_openai_response(
+                            scope_name, span_name, span_attrs.get("output.value")
+                        )
                     ):
                         # Fall back to text-based estimation — only for LLM (completion)
                         # spans. Embedding parents can restate a provider child's input,
