@@ -2,13 +2,14 @@
 
 import pytest
 from fastapi import HTTPException
-from fastapi.routing import APIRoute
+from fastapi.routing import RouteContext
 from starlette.requests import Request
 
 from rest.main import app
 from rest.openapi_public import _TOOL_CURATION
 from rest.routers.public.deps import AuthResult
 from rest.routers.public.key_scope import READ_ONLY_SCOPE_DETAIL, enforce_key_scope
+from tests.rest.routes import api_routes
 
 PUBLIC_PREFIX = "/api/v1/public"
 
@@ -122,15 +123,11 @@ def _dependency_names(dependant, out: set[str]) -> set[str]:
     return out
 
 
-def _public_routes() -> list[APIRoute]:
-    return [
-        route
-        for route in app.routes
-        if isinstance(route, APIRoute) and route.path.startswith(PUBLIC_PREFIX)
-    ]
+def _public_routes() -> list[RouteContext]:
+    return list(api_routes(app, PUBLIC_PREFIX))
 
 
-def _route_scope(route: APIRoute, method: str, names: set[str], credential: str) -> str:
+def _route_scope(route: RouteContext, method: str, names: set[str], credential: str) -> str:
     if names & _ADMIN_SCOPE_DEPENDENCIES:
         return "admin"
     if credential == "user":
@@ -143,6 +140,7 @@ def _route_scope(route: APIRoute, method: str, names: set[str], credential: str)
 def _actual_route_scopes() -> tuple[tuple[str, str, str, str], ...]:
     rows: set[tuple[str, str, str, str]] = set()
     for route in _public_routes():
+        assert route.path is not None and route.methods
         names = _dependency_names(route.dependant, set())
         credentials = sorted(_CREDENTIALS[name] for name in names & _CREDENTIALS.keys())
         assert len(credentials) == 1, (
@@ -216,8 +214,8 @@ def _key(scope: str) -> AuthResult:
     )
 
 
-def _routed_request(route: APIRoute, method: str) -> Request:
-    return Request({"type": "http", "method": method, "route": route, "headers": []})
+def _routed_request(route: RouteContext, method: str) -> Request:
+    return Request({"type": "http", "method": method, "route": route.original_route, "headers": []})
 
 
 def _key_reachable_operations():
