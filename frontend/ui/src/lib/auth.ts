@@ -48,7 +48,7 @@ const emailPolicy = signupEmailPolicyHook(isCloud());
 const requireEmailVerification = isVerificationMailConfigured();
 if (!requireEmailVerification) {
   console.warn(
-    "[auth] email verification is off: set RESEND_API_KEY and TRACEROOT_UPDATES_EMAIL_FROM (or TRACEROOT_SMTP_MAIL_FROM) to require it",
+    "[auth] email verification is off: set RESEND_API_KEY and TRACEROOT_SMTP_MAIL_FROM (or TRACEROOT_UPDATES_EMAIL_FROM) to require it",
   );
 }
 

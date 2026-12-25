@@ -54,6 +54,7 @@ PR4 adds a third-party dependency and is optional.
 | --- | --- |
 | Domain policy | Keep the Cloud-only email policy from PR 1. Verification depends on the mail configuration. |
 | Verification mail | Schedule delivery after sign-up commits and send after the response. This keeps slow mail requests out of the transaction and avoids sending links for rolled-back accounts. Sign-in requests a fresh link if needed. |
+| Verification sender | Use the password reset sender from `TRACEROOT_SMTP_MAIL_FROM` for the initial link and resends. Fall back to `TRACEROOT_UPDATES_EMAIL_FROM` if it is the only sender. Omit the product Reply-To so account mail does not direct replies to the product team. |
 | Existing accounts | Preserve the verification state of accounts that only use third-party providers. AgentID does not verify email ownership, and workspace invitations depend on that distinction. |
 | Signup events | Keep demo membership, analytics and the signed webhook at account creation so the webhook retains campaign attribution. Only resume deferred contact creation, welcome scheduling and Slack notifications for recent password accounts. An AgentID-only user can verify a mailbox without signing up by email. |
 | Return path | Both the original link and a resend preserve the validated destination for invitations, CLI device login and assistant authorization. |

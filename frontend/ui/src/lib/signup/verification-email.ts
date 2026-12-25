@@ -1,8 +1,5 @@
-// The email-verification link better-auth asks for at sign-up (and again on a
-// sign-in attempt by an unverified account). Sent as transactional mail through
-// the shared Resend client, so it needs only the API key and sender. Unlike
-// product mail it carries no topic or unsubscribe; the configured reply-to,
-// when set, still applies so a confused recipient's reply reaches a person.
+// Sign-up and unverified sign-in use the same transactional sender as password
+// resets. Resend delivers the link without a product reply-to or unsubscribe.
 import { escapeHtml, renderEmailCard } from "@traceroot/core";
 import { resendConfig, sendEmail, type ResendOptions } from "@traceroot/core/email";
 
@@ -12,7 +9,7 @@ import { resendConfig, sendEmail, type ResendOptions } from "@traceroot/core/ema
  * rather than locking every new account out.
  */
 export function isVerificationMailConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
-  const { apiKey, from } = resendConfig(env);
+  const { apiKey, from } = resendConfig(env, "transactional");
   return Boolean(apiKey && from);
 }
 

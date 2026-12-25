@@ -201,10 +201,10 @@ async function capture(
   if (post) {
     fs.writeFileSync(path.join(raw, id + ".json"), post.payload);
     const body = JSON.parse(post.payload);
-    assert.equal(body.from, from);
-    assert.equal(body.reply_to, from);
     assert.deepEqual(body.to, [to]);
     if (id === "verify-email") {
+      assert.equal(body.from, `traceroot <${from}>`);
+      assert.equal(body.reply_to, undefined);
       assert.equal(body.topic_id, undefined);
       assert.equal(body.headers?.["List-Unsubscribe"], undefined);
       assert.equal(body.headers?.["List-Unsubscribe-Post"], undefined);
@@ -213,6 +213,8 @@ async function capture(
         { name: "template", value: id },
       ]);
     } else {
+      assert.equal(body.from, from);
+      assert.equal(body.reply_to, from);
       assert.deepEqual(result, { status: "sent", id: "test" });
       const campaign = id.startsWith("welcome-")
         ? "welcome"

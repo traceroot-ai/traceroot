@@ -50,14 +50,29 @@ describe("sendVerificationEmail", () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
-  it("sends transactional mail, so no topic or unsubscribe is attached", async () => {
+  it("uses the password reset sender without product reply-to, topic or unsubscribe headers", async () => {
     const fetchImpl = vi.fn(async () => Response.json({ id: "email-1" }));
-    await sendVerificationEmail({ user, url }, { env, fetchImpl });
+    await sendVerificationEmail(
+      { user, url },
+      {
+        env: asEnv({
+          ...env,
+          TRACEROOT_SMTP_MAIL_FROM: " noreply@example.org ",
+          TRACEROOT_UPDATES_EMAIL_REPLY_TO: "product@example.org",
+        }),
+        fetchImpl,
+      },
+    );
     expect(fetchImpl).toHaveBeenCalledOnce();
     const body = JSON.parse(
       (fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].body as string,
     );
-    expect(body).toMatchObject({ to: [user.email], subject: VERIFICATION_SUBJECT });
+    expect(body).toMatchObject({
+      from: "traceroot <noreply@example.org>",
+      to: [user.email],
+      subject: VERIFICATION_SUBJECT,
+    });
+    expect(body.reply_to).toBeUndefined();
     expect(body.topic_id).toBeUndefined();
     expect(body.headers).toBeUndefined();
     expect(body.text).toContain(url);
