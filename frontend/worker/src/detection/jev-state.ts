@@ -1,7 +1,10 @@
 /**
  * Projects a trace's spans.jsonl (one ClickHouse `spans` row per line) into the
  * `state` sent to TypeSafe's System One (Jev), parsing JSON-string payloads so
- * Jev reads real structure instead of escaped text.
+ * Jev reads real structure instead of escaped text. Each span carries its
+ * number in start order (`id`) and its parent's (`parent_id`) in place of the
+ * 16-hex span ids, so nesting costs a few characters a span and survives every
+ * reduction step.
  *
  * Jev's limit is in tokens, so the state is held to a character budget by a
  * deterministic reduction: truncate inputs and status messages, drop metadata,
@@ -18,6 +21,20 @@ const JEV_STATE_BUDGET_CHARS = 60_000;
 
 const CAPS = [8_000, 4_000, 2_000, 1_000, 500, 200] as const;
 const TIGHTEST_CAP = CAPS[CAPS.length - 1];
+
+/**
+ * Metadata keys the SDKs and ingest set for traceroot's own bookkeeping: the
+ * span tree, the SDK's name and version, and usage left out of pricing. They
+ * say nothing about what the agent did, so no judge reads them.
+ */
+export const BOOKKEEPING_METADATA_KEYS: ReadonlySet<string> = new Set([
+  "traceroot.span.path",
+  "traceroot.span.ids_path",
+  "traceroot.span.starts_path",
+  "traceroot.sdk.name",
+  "traceroot.sdk.version",
+  "traceroot.ignored_usage",
+]);
 
 /** Columns kept from each spans row, in output order. Anything else (ids,
  * timestamps, cost, token counts, internal flags, future columns) is dropped. */
@@ -84,17 +101,43 @@ export function parseJsonString(text: string): JsonValue {
   }
 }
 
-function projectSpan(row: Record<string, unknown>, redact: boolean): SpanState {
-  const span: SpanState = {};
+/** Each span's number by span_id, from 1: its place in the rows, which arrive in start order. */
+export function spanNumbers(rows: Record<string, unknown>[]): Map<string, number> {
+  const numbers = new Map<string, number>();
+  rows.forEach((row, i) => {
+    if (typeof row.span_id === "string") numbers.set(row.span_id, i + 1);
+  });
+  return numbers;
+}
+
+/** Metadata without the bookkeeping keys; null when nothing else is left. */
+function withoutBookkeeping(metadata: JsonValue): JsonValue | null {
+  if (metadata === null || typeof metadata !== "object" || Array.isArray(metadata)) return metadata;
+  const kept = Object.entries(metadata).filter(([key]) => !BOOKKEEPING_METADATA_KEYS.has(key));
+  return kept.length > 0 ? Object.fromEntries(kept) : null;
+}
+
+function projectSpan(
+  row: Record<string, unknown>,
+  id: number,
+  parentId: number | undefined,
+  redact: boolean,
+): SpanState {
+  const span: SpanState = { id };
+  if (parentId !== undefined) span.parent_id = parentId;
   for (const column of KEPT_COLUMNS) {
     const value = row[column];
     if (value === null || value === undefined || value === "") continue;
-    const projected =
+    let projected =
       typeof value === "string"
         ? JSON_STRING_COLUMNS.has(column)
           ? parseJsonString(value)
           : value
         : (value as JsonValue);
+    if (column === "metadata") {
+      projected = withoutBookkeeping(projected);
+      if (projected === null) continue;
+    }
     // The shared capture policy: credential-shaped keys, string leaves that
     // are JSON documents, and the text patterns on every leaf.
     span[column] = redact ? (redactValue(projected) as JsonValue) : projected;
@@ -159,7 +202,7 @@ export function buildJevState(
 
   let traceId: string | null = null;
   let skippedLines = 0;
-  const spans: SpanState[] = [];
+  const rows: Record<string, unknown>[] = [];
   for (const line of spansJsonl.split("\n")) {
     if (!line.trim()) continue;
     let row: unknown;
@@ -175,7 +218,17 @@ export function buildJevState(
     }
     const record = row as Record<string, unknown>;
     if (traceId === null && typeof record.trace_id === "string") traceId = record.trace_id;
-    spans.push(projectSpan(record, redact));
+    rows.push(record);
+  }
+  const numbers = spanNumbers(rows);
+  const spans: SpanState[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const parentId =
+      typeof row.parent_span_id === "string" ? numbers.get(row.parent_span_id) : undefined;
+    spans.push(projectSpan(row, i + 1, parentId, redact));
+    // Emptied once projected, so a large trace is not held twice.
+    rows[i] = {};
   }
 
   const spanCount = spans.length;
