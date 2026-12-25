@@ -693,9 +693,11 @@ def _span(
     cost=None,
     failed=False,
     model="claude-sonnet-4",
+    tier=None,
 ):
     """One span as an instrumentor sends it. An LLM span always records its model and its
-    prompt, and ``output``, ``usage`` (input, output) and ``cost`` only when given."""
+    prompt, and ``output``, ``usage`` (input, output), ``cost`` and the service ``tier`` its
+    response reported only when given."""
     attributes = [make_attr("openinference.span.kind", kind)]
     if kind in ("EVALUATION", "TASK", "SCORER"):
         attributes = [make_attr("traceroot.span.type", kind.lower())]
@@ -713,6 +715,8 @@ def _span(
         ]
     if cost is not None:
         attributes.append(make_attr("llm.cost.total", cost))
+    if tier is not None:
+        attributes.append(make_attr("openai.response.service_tier", tier))
     return make_span(
         TRACE_HEX,
         f"{number:016x}",
@@ -902,6 +906,62 @@ class TestAnEstimateGivesWayToReportedUsage:
         result = _ingested_result(_span(3, 2, output="{}", failed=True), _span(4, 3, failed=True))
         assert (result["llm_calls"], _tokens(result)) == (1, (0, 0, 0))
         assert result["priced_llm_calls"] == 0
+
+
+TIER_MODEL = "gpt-5.4"
+# (input, output) per token on each tier, as the price file lists them.
+TIER_RATES = {None: (2.5e-6, 1.5e-5), "priority": (5e-6, 3e-5), "flex": (1.25e-6, 7.5e-6)}
+TIER_PRICES = {
+    TIER_MODEL: {
+        "input": 2.5e-6,
+        "output": 1.5e-5,
+        "inputPriority": 5e-6,
+        "outputPriority": 3e-5,
+        "inputFlex": 1.25e-6,
+        "outputFlex": 7.5e-6,
+    }
+}
+
+
+def _tier_span(number, parent, tier, **fields):
+    return _span(number, parent, model=TIER_MODEL, tier=tier, **fields)
+
+
+class TestAFastOrFlexEstimateGivesWayToo:
+    """Ingest prices a call on the service tier its response reported, an estimate's price
+    included. The columns the worker reads leave the tier out, so a Fast or Flex estimate
+    must still be told from a reported cost."""
+
+    @pytest.mark.parametrize("tier", ["priority", "flex"])
+    def test_a_streamed_call_takes_what_its_wrapper_reported(self, tier):
+        result = _ingested_result(
+            _tier_span(3, 2, tier, output=ANSWER, usage=(2054, 500)),
+            _tier_span(4, 3, tier),
+            prices=TIER_PRICES,
+        )
+        assert _tokens(result) == (2054, 500, 2554)
+        input_rate, output_rate = TIER_RATES[tier]
+        wrapper_cost = 2054 * input_rate + 500 * output_rate
+        assert (result["cost"], result["priced_llm_calls"]) == (pytest.approx(wrapper_cost), 1)
+
+    @pytest.mark.parametrize("tier", ["priority", "flex"])
+    def test_an_estimated_price_gives_way_to_a_cost_its_wrapper_reported(self, tier):
+        result = _ingested_result(
+            _tier_span(3, 2, tier, output=ANSWER, cost=0.5),
+            _tier_span(4, 3, tier, output=ANSWER),
+            prices=TIER_PRICES,
+        )
+        assert (result["cost"], result["priced_llm_calls"]) == (pytest.approx(0.5), 1)
+
+    @pytest.mark.parametrize("tier", [None, "priority", "flex"])
+    def test_a_call_with_no_wrapper_keeps_its_estimate_on_its_tier(self, tier):
+        result = _ingested_result(_tier_span(3, 2, tier, output=ANSWER), prices=TIER_PRICES)
+        input_rate, output_rate = TIER_RATES[tier]
+        assert result["priced_llm_calls"] == 1
+        assert result["cost"] == pytest.approx(
+            result["prompt_tokens"] * input_rate + result["completion_tokens"] * output_rate,
+            abs=1e-8,
+        )
 
 
 class TestDecisionSpansAreModelCalls:
