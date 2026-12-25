@@ -70,10 +70,10 @@ describe.skipIf(!databaseUrl)("saveTraceAsTestCase on PostgreSQL", () => {
     vi.stubGlobal("fetch", vi.fn(traceStore));
     barrier = { size: 1, waiting: [] };
     suffix = crypto.randomUUID();
-    userId = `stc-user-${suffix}`;
-    workspaceId = `stc-ws-${suffix}`;
-    projectId = `stc-proj-${suffix}`;
-    datasetId = `stc-ds-${suffix}`;
+    userId = `save-trace-user-${suffix}`;
+    workspaceId = `save-trace-ws-${suffix}`;
+    projectId = `save-trace-proj-${suffix}`;
+    datasetId = `save-trace-ds-${suffix}`;
     await state.db.user.create({
       data: { id: userId, email: `${suffix}@example.test`, name: "Member", emailVerified: true },
     });

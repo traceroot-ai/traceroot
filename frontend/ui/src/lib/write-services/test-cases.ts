@@ -172,7 +172,7 @@ export async function saveTraceAsTestCase(input: {
       createdBy: actorEmail,
       note: VERSION_NOTE[input.provenance.transport],
       testCase: {
-        // As given (D3): the span's input text, not reformatted.
+        // As given: the span's input text, not reformatted.
         input: io.input!,
         expected,
         metadata: metadata.data ?? null,
