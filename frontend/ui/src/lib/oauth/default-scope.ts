@@ -10,11 +10,15 @@ export const namesNoScope = (value: unknown): boolean =>
   value === undefined || value === null || (typeof value === "string" && value.trim() === "");
 
 // An authorization that names no scope is given read access. The provider would
-// give it every scope the assistant registered with, and every registration
-// holds mcp:write (provider-options.ts), so the consent page would offer "Allow
+// give it every scope the assistant registered with, and once registrations
+// hold mcp:write (provider-options.ts) the consent page would offer "Allow
 // changes" to an assistant that never asked for it; with an empty scope it would
-// grant nothing. An assistant asks for write access by naming mcp:write, as the
-// MCP server's challenge says to, and a scope the request names is left as it is.
+// grant nothing. This hook ships a release before registrations can hold
+// mcp:write, so a server still running the older release keeps the read-only
+// default while it serves registrations the newer one widened, during a rolling
+// deploy or after a rollback. An assistant asks for write access by naming
+// mcp:write, as the MCP server's challenge says to, and a scope the request
+// names is left as it is.
 //
 // The authorization request may arrive as a query (GET) or a form (POST); what
 // it names is signed into the query that sign-in, the project picker and consent

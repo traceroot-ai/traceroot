@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "@traceroot/core";
 import { OFFLINE_ACCESS_SCOPE } from "@traceroot/core/oauth-scopes";
 import { verifyInternalSecret } from "@/lib/auth-helpers";
+import { sharedConsentScopes } from "@/lib/oauth/consent-scopes";
 import { resolveUserProjectAccess } from "@/lib/user-project-access";
 
 const grantAccessSchema = z.object({
@@ -79,8 +80,5 @@ export async function POST(request: NextRequest) {
   if (!access) {
     return NextResponse.json({ hasAccess: false }, { status: 403 });
   }
-  const consentScopes = consents[0].scopes.filter((scope) =>
-    consents.every((consent) => consent.scopes.includes(scope)),
-  );
-  return NextResponse.json({ ...access, consentScopes });
+  return NextResponse.json({ ...access, consentScopes: sharedConsentScopes(consents) });
 }

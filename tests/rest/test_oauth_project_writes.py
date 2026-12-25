@@ -188,6 +188,12 @@ def _sent(route) -> dict:
 # ── accepted ────────────────────────────────────────────────────────────
 
 
+def test_the_read_only_refusal_starts_with_the_sentence_the_mcp_server_matches():
+    # frontend/mcp matches this first sentence (READ_ONLY_REFUSAL) to add how
+    # to allow changes; the rest of the detail may change freely.
+    assert OAUTH_READ_ONLY_DETAIL.startswith("This connection is read-only. ")
+
+
 @pytest.mark.parametrize("name,method,path,body,url,answer", OAUTH_WRITES, ids=WRITE_IDS)
 def test_a_write_grant_makes_the_write_as_mcp_with_the_tokens_client(
     signer, respx_mock, name, method, path, body, url, answer

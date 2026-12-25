@@ -29,9 +29,13 @@ _DATA_SCOPES = frozenset({OAUTH_READ_SCOPE, OAUTH_WRITE_SCOPE})
 
 # The only writes an OAuth token can make, pinned to the MCP server's write set:
 # project-scoped, confirm-class writes whose service checks the role and records
-# the assistant on the audit row. Every other write refuses OAuth.
+# the assistant on the audit row. Every other write refuses OAuth. Nothing reads
+# this at runtime: tests/rest/test_public_route_scopes.py asserts it is exactly
+# the set of routes that use ProjectWriteAuth.
 OAUTH_WRITE_OPERATIONS = frozenset({"set_signal_status", "create_detector", "create_widget"})
 
+# The MCP server recognises this refusal by its first sentence and adds how to
+# allow changes; rewording that sentence silently drops the guidance.
 OAUTH_READ_ONLY_DETAIL = (
     'This connection is read-only. Reconnect and turn on "Allow changes" to make changes.'
 )
