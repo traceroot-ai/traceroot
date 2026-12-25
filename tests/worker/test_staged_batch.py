@@ -157,6 +157,18 @@ class TestDownloadBytes:
 
 
 class TestFormatsAreEquivalent:
+    @pytest.mark.parametrize("suffix", [".json", ".pb", ".pb.gz"])
+    def test_standard_error_type_survives_staging_without_exception_event(self, suffix):
+        request = make_request()
+        child = request.resource_spans[0].scope_spans[0].spans[1]
+        child.ClearField("events")
+        child.attributes.append(_kv("error.type", string_value="timeout"))
+        s3 = staged_three_ways(request)
+
+        _, spans = transform_otel_to_clickhouse(load_staged_batch(s3, f"{KEY}{suffix}"), "proj-1")
+
+        assert [span["error_type"] for span in spans] == ["", "timeout"]
+
     def test_every_format_loads_to_the_same_dict(self):
         s3 = staged_three_ways(make_request())
         from_json = load_staged_batch(s3, f"{KEY}.json")
