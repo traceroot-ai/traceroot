@@ -12,7 +12,8 @@ import { jwt } from "better-auth/plugins";
 // and the assistants' registrations hold the scopes of the config they were
 // written under, and config changes never reach them (the provider seeds the
 // resource insert-only, and a dynamic registration keeps its scopes). The migration
-// 20261222000100_mcp_write_scope is what lets those assistants get write access.
+// 20261222000100_mcp_write_scope is what lets those assistants get write access;
+// 20261225000000_mcp_write_scope_backfill repeats it for rows written after it.
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const state = vi.hoisted(() => ({ db: null as unknown as PrismaClient }));
@@ -34,17 +35,17 @@ vi.mock("@/lib/posthog-server", () => ({ captureServerEvent: vi.fn() }));
 import { mcpOAuthPlugins } from "./plugins";
 import { mcpOAuthProviderOptions } from "./provider-options";
 
-const MIGRATION = fileURLToPath(
-  new URL(
-    "../../../../packages/core/prisma/migrations/20261222000100_mcp_write_scope/migration.sql",
-    import.meta.url,
-  ),
-);
+const migrationFile = (name: string) =>
+  fileURLToPath(
+    new URL(`../../../../packages/core/prisma/migrations/${name}/migration.sql`, import.meta.url),
+  );
+const MIGRATION = migrationFile("20261222000100_mcp_write_scope");
+const BACKFILL = migrationFile("20261225000000_mcp_write_scope_backfill");
 
-// The migration's statements, without its transaction wrapper: Prisma runs one
+// A migration's statements, without its transaction wrapper: Prisma runs one
 // statement per call. `only` keeps those that mention it.
-async function migrate(only?: string) {
-  const statements = readFileSync(MIGRATION, "utf8")
+async function migrate(only?: string, file = MIGRATION) {
+  const statements = readFileSync(file, "utf8")
     .split("\n")
     .filter((line) => !line.trimStart().startsWith("--"))
     .join("\n")
@@ -321,5 +322,26 @@ describe.skipIf(!databaseUrl)("mcp:write on a database seeded before it existed"
 
     expect(offered).toBe("mcp:read offline_access");
     expect(tokenScopes).toEqual(["mcp:read", "offline_access"]);
+  });
+
+  // A pod still on the release before write access serves after the migration
+  // while the rollout runs, and after a rollback: what it writes has read scopes
+  // only. The MCP server's challenge asks every assistant for mcp:write.
+  it("after the backfill, lets an assistant an earlier pod registered after it connect", async () => {
+    await migrate();
+    const clientId = await registerUnderOldConfig();
+    expect(await storedScopes(clientId)).toEqual({ client: OLD_SCOPES, resource: OLD_SCOPES });
+    const auth = authWith(mcpOAuthPlugins(resource));
+    const cookie = await signUp(auth);
+    expect(await connect(auth, cookie, clientId, WRITE_SCOPE)).toEqual({ error: "invalid_scope" });
+
+    await migrate(undefined, BACKFILL);
+
+    const widened = [...OLD_SCOPES, "mcp:write"];
+    expect(await storedScopes(clientId)).toEqual({ client: widened, resource: widened });
+    expect(await connect(auth, cookie, clientId, "mcp:read offline_access")).toMatchObject({
+      offered: WRITE_SCOPE,
+      tokenScopes: ["mcp:read", "offline_access"],
+    });
   });
 });

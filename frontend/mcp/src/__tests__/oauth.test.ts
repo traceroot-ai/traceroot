@@ -96,10 +96,11 @@ describe("challenge", () => {
     );
   });
 
-  it("says why a token was refused, without asking for scopes", () => {
+  it("says why a token was refused, and names the scopes to sign in again with", () => {
     expect(challenge(OAUTH, { code: "invalid_token", description: "expired" })).toBe(
       'Bearer error="invalid_token", error_description="expired", ' +
-        'resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp"',
+        'resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp", ' +
+        'scope="mcp:read mcp:write offline_access"',
     );
   });
 
