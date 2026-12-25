@@ -50,7 +50,7 @@ type SignUpClientProps = {
 // Flows waiting on a new account's first project: a CLI device login and an
 // assistant's authorization. Matched by exact path, not prefix, so an unrelated
 // route like /device-settings is never funnelled into them.
-const RESUMES_AFTER_ONBOARDING = new Set(["/device", CONTINUE_PATH]);
+const RESUMES_AFTER_ONBOARDING = new Set(["/device", "/redeem", CONTINUE_PATH]);
 
 // A workspace invitation returns to the recipient-checked accept route. A CLI
 // signup first needs a workspace and project before its waiting terminal resumes.
@@ -63,7 +63,7 @@ function postSignUpDestination(callbackUrl: string): string {
   }
   const [path, query = ""] = callbackUrl.split("?");
   if (RESUMES_AFTER_ONBOARDING.has(path)) {
-    return `/onboarding?callbackUrl=${encodeURIComponent(callbackUrl)}`;
+    return `/onboarding?callbackUrl=${encodeURIComponent(path === "/redeem" ? path : callbackUrl)}`;
   }
   // Back from "Not you? Sign out" on a sign-up step: /onboarding already carries
   // the terminal's hand-back, if there is one. Kept, or a terminal sign-up that
@@ -72,7 +72,7 @@ function postSignUpDestination(callbackUrl: string): string {
     const handBack = new URLSearchParams(query).get("callbackUrl");
     const [handBackPath] = (handBack ?? "").split("?");
     if (handBack && RESUMES_AFTER_ONBOARDING.has(handBackPath)) {
-      return `/onboarding?callbackUrl=${encodeURIComponent(handBack)}`;
+      return `/onboarding?callbackUrl=${encodeURIComponent(handBackPath === "/redeem" ? handBackPath : handBack)}`;
     }
   }
   return "/onboarding";

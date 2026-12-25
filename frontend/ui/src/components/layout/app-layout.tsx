@@ -27,9 +27,11 @@ const COMPACT_NAV_QUERY = "(max-width: 1099px)";
 
 export function AppLayout({
   children,
+  billingEnabled = false,
   loopsEnabled = false,
 }: {
   children: React.ReactNode;
+  billingEnabled?: boolean;
   loopsEnabled?: boolean;
 }) {
   // Three navigation stages follow the window: a permanent sidebar, an icon rail below
@@ -134,6 +136,7 @@ export function AppLayout({
         setHideAiButton,
         viewerOwnsAiSlot,
         registerAiHost,
+        billingEnabled,
         loopsEnabled,
       }}
     >

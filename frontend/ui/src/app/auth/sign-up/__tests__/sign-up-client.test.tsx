@@ -154,6 +154,20 @@ describe("SignUpPage", () => {
     );
   });
 
+  it.each(["/redeem", "/onboarding?callbackUrl=%2Fredeem", "/redeem?code=ignored"])(
+    "returns to bare redemption from %s",
+    async (callbackUrl) => {
+      setParams({ callbackUrl });
+      mocks.signUpEmail.mockResolvedValue({ error: null });
+      await renderPage();
+      fillForm();
+      fireEvent.click(screen.getByRole("button", { name: "Sign up" }));
+      await waitFor(() =>
+        expect(mocks.push).toHaveBeenCalledWith("/onboarding?callbackUrl=%2Fredeem"),
+      );
+    },
+  );
+
   it("routes a device-login signup through onboarding, carrying the device URL back", async () => {
     // Onboarding has to run before the device code is approved. Approving first
     // releases the waiting CLI, which immediately asks the account for a project

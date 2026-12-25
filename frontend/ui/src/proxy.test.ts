@@ -478,3 +478,12 @@ describe("proxy Content-Security-Policy", () => {
 function policyFor(): string {
   return proxy(request("/auth/sign-in")).headers.get("content-security-policy") ?? "";
 }
+
+it("sends only the bare redemption path through signup", () => {
+  const request = new NextRequest("https://example.org/redeem?code=ignored");
+  expect(proxy(request).headers.get("location")).toBe(
+    "https://example.org/auth/sign-up?callbackUrl=%2Fredeem",
+  );
+  request.cookies.set("better-auth.session_token", "stale");
+  expect(proxy(request).headers.get("location")).toBe("https://example.org/redeem");
+});
