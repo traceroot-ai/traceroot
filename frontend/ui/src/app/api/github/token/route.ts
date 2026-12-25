@@ -55,6 +55,23 @@ async function handleGET(request: NextRequest) {
     }
 
     const repo = request.nextUrl.searchParams.get("repo");
+    let parsedRepo: { owner: string; name: string } | null = null;
+    if (isInternal && repo !== null) {
+      const parts = repo.split("/");
+      const [owner, repoName] = parts;
+      if (
+        parts.length !== 2 ||
+        !owner ||
+        !repoName ||
+        repoName === "." ||
+        repoName === ".." ||
+        !REPO_NAME_RE.test(repoName)
+      ) {
+        return NextResponse.json({ error: "Invalid repo" }, { status: 400 });
+      }
+      parsedRepo = { owner: owner.toLowerCase(), name: repoName };
+    }
+
     const installations = await prisma.gitHubInstallation.findMany({
       where: { workspaceId },
     });
@@ -70,7 +87,7 @@ async function handleGET(request: NextRequest) {
     // so we hand back the first one.
     let chosen = installations[0];
     if (repo) {
-      const repoOwner = repo.split("/")[0]?.toLowerCase();
+      const repoOwner = parsedRepo?.owner ?? repo.split("/")[0]?.toLowerCase();
       const match = repoOwner
         ? installations.find((i) => i.accountLogin.toLowerCase() === repoOwner)
         : undefined;
@@ -89,12 +106,8 @@ async function handleGET(request: NextRequest) {
     let scope: InstallationTokenScope | undefined;
     if (isInternal) {
       scope = { permissions: { ...AGENT_PERMISSIONS } };
-      if (repo) {
-        const repoName = repo.split("/")[1];
-        if (!repoName || !REPO_NAME_RE.test(repoName)) {
-          return NextResponse.json({ error: "Invalid repo" }, { status: 400 });
-        }
-        scope.repositories = [repoName];
+      if (parsedRepo) {
+        scope.repositories = [parsedRepo.name];
       }
     }
 
