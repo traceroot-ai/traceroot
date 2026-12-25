@@ -17,8 +17,8 @@ class SpanKind(StrEnum):
 # The span kinds that mark a span as part of an offline-evaluation run, and the source
 # of truth for the trace-level `is_evaluation` flag written at ingest.
 #
-# This is the only trustworthy signal: it comes from the SDK's eval engine
-# (traceroot.span.type), never from user-supplied configuration. In particular it must
+# This is the only trustworthy signal: ingest stores these kinds only for spans the SDK's
+# eval engine stamped (traceroot.span.type plus a traceroot.eval.* attribute). It must
 # not be conflated with `environment`, which is the user's own deployment tag
 # (TRACEROOT_ENVIRONMENT: production, staging, ...). Deriving classification from
 # `environment` both misses every eval run in a project that sets the tag and
