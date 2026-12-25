@@ -738,3 +738,18 @@ def test_a_base64_image_block_adds_no_estimated_tokens():
 def test_an_image_data_url_adds_no_estimated_tokens():
     with_image = _estimated_input_tokens([_openai_image(data_url(PNG, "image/png"))])
     assert with_image == _estimated_input_tokens([_openai_image("")])
+
+
+def test_a_genai_blob_image_adds_no_estimated_tokens():
+    def estimated(data: str) -> int:
+        blob = {"type": "blob", "modality": "image", "mime_type": "image/png", "content": data}
+        parts = [{"type": "text", "content": PROMPT}, blob]
+        attrs = [
+            make_attr("gen_ai.operation.name", "chat"),
+            make_attr("gen_ai.request.model", MODEL),
+            make_attr("gen_ai.input.messages", json.dumps([{"role": "user", "parts": parts}])),
+            make_attr("gen_ai.output.messages", OUTPUT_TEXT),
+        ]
+        return _transform([_span_with(attrs)])[0]["input_tokens"]
+
+    assert estimated(b64(PNG)) == estimated("")
