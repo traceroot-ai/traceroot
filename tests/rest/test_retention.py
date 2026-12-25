@@ -105,3 +105,17 @@ class TestClampRetentionWindow:
         result_sa, _ = clamp_retention_window("free", old)
         expected = _now_naive() - timedelta(days=15, hours=1)
         assert abs((result_sa - expected).total_seconds()) < 2
+
+
+def test_trace_expiration_matches_plan_cutoff() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from rest.retention import get_trace_retention_expiration
+
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    assert get_trace_retention_expiration("free", start) == datetime(2026, 1, 16, 1)
+    assert get_trace_retention_expiration("unknown", start) == datetime(2026, 1, 16, 1)
+    assert get_trace_retention_expiration("enterprise", start) is None
+    assert get_trace_retention_expiration("starter", start) == start.replace(
+        tzinfo=None
+    ) + timedelta(days=30, hours=1)

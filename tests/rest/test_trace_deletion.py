@@ -618,6 +618,21 @@ class TestDeletePostgres:
 
         assert self._postgres_at(conn) == datetime(2099, 1, 1)
 
+    def test_revokes_snapshots_for_the_project_and_all_affected_traces(self, monkeypatch):
+        conn = self._conn()
+        r = _request()
+        monkeypatch.setattr(trace_deletion, "_rca_traces", lambda *_args: ({"agent-trace"}, []))
+        assert trace_deletion._delete_postgres(conn, r, NOW)
+        calls = _pg_cursor(conn).execute.call_args_list
+        lock = next(
+            i for i, c in enumerate(calls) if c.args[0].startswith("SELECT id FROM projects")
+        )
+        purge = next(
+            i for i, c in enumerate(calls) if c.args[0].startswith("DELETE FROM trace_snapshots")
+        )
+        assert lock < purge
+        assert calls[purge].args[1] == ("p1", ["agent-trace", "t1", "t2", "t3"])
+
     def test_deletes_the_labels_and_hits_of_the_rca_traces_it_adds(self, monkeypatch):
         conn = self._conn()
         r = _request()

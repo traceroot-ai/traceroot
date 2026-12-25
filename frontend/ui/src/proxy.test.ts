@@ -478,3 +478,11 @@ describe("proxy Content-Security-Policy", () => {
 function policyFor(): string {
   return proxy(request("/auth/sign-in")).headers.get("content-security-policy") ?? "";
 }
+
+it("serves valid share pages without a session and prevents caching and referrers", () => {
+  const response = proxy(request("/share/trace/" + "a".repeat(43)));
+  expect(response.headers.get("location")).toBeNull();
+  expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+  expect(response.headers.get("cache-control")).toContain("no-store");
+  expect(proxy(request("/share/trace/invalid")).headers.get("location")).toContain("/auth/sign-in");
+});
