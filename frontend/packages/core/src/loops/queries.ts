@@ -241,7 +241,11 @@ export async function getLoopRun(
  * left out. Gating on this instead of the hourly `loopBlocked` keeps the cap
  * between billing passes.
  */
-export async function countFreeLoopRunsUsed(db: Db, workspaceId: string): Promise<number> {
+export async function countFreeLoopRunsUsed(
+  db: Db,
+  workspaceId: string,
+  pendingSessionId: string | null = null,
+): Promise<number> {
   const replied = await db.aIMessage.groupBy({
     by: ["sessionId"],
     where: {
@@ -264,6 +268,8 @@ export async function countFreeLoopRunsUsed(db: Db, workspaceId: string): Promis
   const notYetReplied = running.filter(
     (run) => run.sessionId === null || !repliedSessions.has(run.sessionId),
   );
+  // Admission for a pending retry only needs room for a session that has not counted yet.
+  if (pendingSessionId !== null) repliedSessions.delete(pendingSessionId);
   return repliedSessions.size + notYetReplied.length;
 }
 
@@ -285,6 +291,7 @@ export async function countProjectLoopRunsSince(
   db: Db,
   projectId: string,
   since: Date,
+  pendingSessionId: string | null = null,
 ): Promise<number> {
   // create_time holds UTC without a zone: since_utc is `since` read as UTC too.
   const [row] = await db.$queryRaw<{ runs: bigint }[]>`
@@ -292,6 +299,7 @@ export async function countProjectLoopRunsSince(
     SELECT
       (SELECT count(*) FROM ai_sessions s
         WHERE s.project_id = ${projectId}
+          AND s.id IS DISTINCT FROM ${pendingSessionId}
           AND s.metered
           AND EXISTS (SELECT 1 FROM ai_messages m
             WHERE m.session_id = s.id AND m.kind = 'loop' AND m.create_time >= bound.since_utc))

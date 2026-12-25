@@ -382,6 +382,43 @@ describe.skipIf(!url)("processLoopRun on Postgres", () => {
       expect(fetchMock).not.toHaveBeenCalled();
     });
 
+    describe.each(["daily", "free"])("retry at the %s cap", (cap) => {
+      it.each([true, false])(
+        "counts the retry correctly when its session already counted: %s",
+        async (alreadyCounted) => {
+          vi.stubEnv("ENABLE_BILLING", "true");
+          const ids = await setup({ plan: cap === "free" ? "free" : "starter" });
+          const chargedToOthers =
+            (cap === "free" ? 30 : LOOP_LIMITS.runsPerProjectPerDay) - Number(alreadyCounted);
+          if (cap === "free") {
+            await useRuns(ids, chargedToOthers);
+          } else {
+            for (let i = 0; i < chargedToOthers; i++) await loopTurn(ids);
+          }
+          const run = await addRun(ids);
+          const session = await prisma.aISession.create({
+            data: { projectId: ids.projectId, workspaceId: ids.workspaceId },
+          });
+          // A kickoff counts toward the daily cap. The Free plan needs a reply.
+          if (cap === "free" || alreadyCounted) await writeKickoff(session.id, ids.workspaceId);
+          if (cap === "free" && alreadyCounted) await writeReply(session.id, ids.workspaceId);
+          await prisma.loopRun.update({
+            where: { id: run.id },
+            data: { attempts: 2, sessionId: session.id },
+          });
+          await runJob(run.id);
+          expect(await runRow(run.id)).toMatchObject({
+            status: alreadyCounted ? "quiet" : "skipped_blocked",
+            sessionId: session.id,
+          });
+          expect(fetchMock).toHaveBeenCalledTimes(alreadyCounted ? 1 : 0);
+          const next = await addRun(ids);
+          await runJob(next.id);
+          expect((await runRow(next.id)).status).toBe("skipped_blocked");
+        },
+      );
+    });
+
     it("starts a Free workspace's last plan run", async () => {
       vi.stubEnv("ENABLE_BILLING", "true");
       const ids = await setup({ plan: "free" });
