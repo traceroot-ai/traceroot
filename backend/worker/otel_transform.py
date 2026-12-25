@@ -508,6 +508,65 @@ def parse_manual_usage(raw: Any, *, expected_keys: frozenset[str] = frozenset())
     return usage
 
 
+def parse_message_cache_write_1h(
+    raw: Any, cache_write_tokens: int, *, trace_id: str | None, span_id: str | None
+) -> int | None:
+    """Read the 1-hour part of a cache write from a recorded Anthropic message.
+
+    OpenInference's Anthropic instrumentations (Python and JS) report one cache-write
+    count, because their conventions have no name for the TTL split. They also record the
+    whole response message as the span's output, and its ``usage`` has the split.
+
+    The split must add up to the span's cache write. On a stream it comes from the first
+    event, and a later event can replace the total but not the split.
+
+    Args:
+        raw (Any): The raw ``output.value`` attribute. Untrusted wire input.
+        cache_write_tokens (int): The cache write the span reports.
+        trace_id (str | None): The span's trace, named in the warning.
+        span_id (str | None): The span, named in the warning.
+
+    Returns:
+        int | None: The 1-hour part, or None when the output has no split that adds up.
+    """
+    if not isinstance(raw, str) or '"ephemeral_1h_input_tokens"' not in raw:
+        return None
+    try:
+        message = json.loads(raw)
+    # RecursionError: deeply-nested JSON, as in parse_manual_usage.
+    except (ValueError, RecursionError):
+        logger.warning(
+            "The output of span %s in trace %s has a 1-hour cache write but is not valid JSON; "
+            "its %d written tokens are priced at the default rate",
+            span_id,
+            trace_id,
+            cache_write_tokens,
+        )
+        return None
+    usage = message.get("usage") if isinstance(message, dict) else None
+    split = usage.get("cache_creation") if isinstance(usage, dict) else None
+    if not isinstance(split, dict):
+        return None
+    five_minute = split.get("ephemeral_5m_input_tokens")
+    one_hour = split.get("ephemeral_1h_input_tokens")
+    if one_hour == 0:
+        return None
+    if (
+        _usable_token_value(five_minute)
+        and _usable_token_value(one_hour)
+        and int(five_minute) + int(one_hour) == cache_write_tokens
+    ):
+        return int(one_hour)
+    logger.warning(
+        "The 5-minute and 1-hour cache writes in the output of span %s in trace %s do not "
+        "add up to its %d written tokens; all of them are priced at the default rate",
+        span_id,
+        trace_id,
+        cache_write_tokens,
+    )
+    return None
+
+
 def parse_input_is_net(
     attrs: dict[str, Any], *, trace_id: str | None, span_id: str | None
 ) -> bool | None:
@@ -1130,6 +1189,21 @@ def transform_otel_to_clickhouse(
                             "ai.usage.reasoningTokens",
                         ],
                     )
+
+                    # OpenInference's Anthropic spans have the 1-hour part only in the
+                    # response message they record as the output.
+                    cache_write_tokens = int_or_zero(api_cache_write_tokens)
+                    if (
+                        not aggregate_wrapper
+                        and api_cache_write_1h_tokens is None
+                        and cache_write_tokens
+                    ):
+                        api_cache_write_1h_tokens = parse_message_cache_write_1h(
+                            span_attrs.get("output.value"),
+                            cache_write_tokens,
+                            trace_id=trace_id,
+                            span_id=span_id,
+                        )
 
                     # The sender's declaration of whether the input count excludes
                     # cache. It applies to whichever input count is used below.
