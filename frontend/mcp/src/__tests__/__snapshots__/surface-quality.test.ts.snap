@@ -271,6 +271,30 @@ exports[`every exposed tool > is a snapshot of the surface, so a change to it is
       "destructiveHint": false,
       "openWorldHint": false,
       "readOnlyHint": true,
+      "title": "Get signal",
+    },
+    "description": "Fetch one signal by id, including when it was resolved and the traces it hit most recently. recent_hits lists up to 20 hits, latest trace start first, each with its trace_id, finding_id and trace_start_time; only traces that started inside the plan's retention window are listed, so each trace_id can be fetched with get_trace. A merged signal names the signal its findings moved to in merged_into_id. source names what raised the signal: a detector, a Loop or a deleted Loop. A detector's hit names its finding, read with get_finding; a Loop's findings are not detector findings, so its hits have a null finding_id and open with get_trace. Resolve the signal id by listing signals — never guess an id. A Loop's signal carries the Loop's own detector_id, which get_detector and list_findings don't read.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "signal_id": {
+          "description": "Id of the signal, as returned by list_signals.",
+          "type": "string",
+        },
+      },
+      "required": [
+        "signal_id",
+      ],
+      "type": "object",
+    },
+    "name": "get_signal",
+    "title": "Get signal",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
       "title": "Get sql schema",
     },
     "description": "List the tables and columns available to run_sql, with their types. Read this before writing a query: it is the whole surface a query may reference.",
@@ -739,6 +763,51 @@ exports[`every exposed tool > is a snapshot of the surface, so a change to it is
     },
     "name": "list_sessions",
     "title": "List sessions",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "List signals",
+    },
+    "description": "List the project's signals, newest first: the recurring problems that detector and Loop findings are grouped into, with status (open, resolved, dismissed), source (a detector, a Loop or a deleted Loop), hit count, reopen count and the state of the current root cause analysis. Filter by status or detector_id. Merged signals are left out. Returns 50 results by default; increment page to fetch subsequent pages until all needed signals are found. A Loop's signal carries the Loop's own detector_id, which get_detector and list_findings don't read.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "detector_id": {
+          "description": "Id of the detector whose signals to list, as returned by list_detectors.",
+          "type": "string",
+        },
+        "limit": {
+          "default": 50,
+          "description": "Items per page",
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "page": {
+          "default": 0,
+          "description": "0-based page index",
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer",
+        },
+        "status": {
+          "description": "Only signals with this status",
+          "enum": [
+            "open",
+            "resolved",
+            "dismissed",
+          ],
+          "type": "string",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "name": "list_signals",
+    "title": "List signals",
   },
   {
     "annotations": {

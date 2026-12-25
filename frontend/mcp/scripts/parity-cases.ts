@@ -1,6 +1,6 @@
 /**
- * The parity mapping: for each of the 26 exposed tools, the MCP arguments, and
- * the baseline it is compared with. 22 tools are compared with a `traceroot-cli`
+ * The parity mapping: for each of the 28 exposed tools, the MCP arguments, and
+ * the baseline it is compared with. 24 tools are compared with a `traceroot-cli`
  * command (`traceroot ... --json`); 4 have no CLI command and are compared with
  * a plain HTTP request to the public API, written here without `dispatch()` so
  * the registry engine is never compared with itself.
@@ -21,6 +21,7 @@ export interface Seeds extends Window {
   sessionId?: string;
   findingId?: string;
   findingTraceId?: string;
+  signalId?: string;
   detectorId?: string;
   alertId?: string;
   dashboardId?: string;
@@ -140,6 +141,20 @@ export const CASES: ParityCase[] = [
     seed: "findingTraceId",
     args: (id) => ({ trace_id: id }),
     baseline: { cli: (id) => ["findings", "get", "--trace", id] },
+  },
+  {
+    label: "list_signals",
+    tool: "list_signals",
+    args: () => ({ limit: 5 }),
+    baseline: { cli: () => ["signals", "list", "--limit", "5"] },
+    normaliseBaseline: ["cli-list-envelope"],
+  },
+  {
+    label: "get_signal",
+    tool: "get_signal",
+    seed: "signalId",
+    args: (id) => ({ signal_id: id }),
+    baseline: { cli: (id) => ["signals", "get", id] },
   },
   {
     label: "list_detectors",
