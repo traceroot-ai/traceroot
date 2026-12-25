@@ -25,6 +25,7 @@ PROJECT_30 = "proj_ttl_30"
 PROJECT_90 = "proj_ttl_90"
 PROJECT_NONE = "proj_ttl_none"
 PROJECT_EDGE = "proj_ttl_edge"
+PROJECT_FUTURE = "proj_ttl_future"
 AGES = (10, 45, 120)
 PROJECTION = "spans_no_io_by_start_time"
 
@@ -131,7 +132,9 @@ def test_a_dry_run_counts_the_expired_rows_per_project(swept):
         assert counted[table] == {PROJECT_30: 2, PROJECT_90: 1}
 
 
-@pytest.mark.parametrize(("table", "column"), list(TTL_TABLES.items()))
+@pytest.mark.parametrize(
+    ("table", "column"), [(t, columns[0]) for t, columns in TTL_TABLES.items()]
+)
 def test_each_project_keeps_only_the_rows_inside_its_ttl(gateway, swept, table, column):
     def left(project):
         return _ages_left(gateway.admin, table, column, project, swept.now)
@@ -194,6 +197,27 @@ def test_the_cutoff_holds_to_the_hour_on_a_host_that_is_not_on_utc(gateway, monk
         parameters={"project": PROJECT_EDGE},
     ).result_rows
     assert [row[0] for row in left] == [f"{PROJECT_EDGE}-newer"]
+
+
+def test_a_future_dated_row_still_expires_on_its_ingest_time(gateway):
+    admin = gateway.admin
+    now = datetime.now(UTC).replace(microsecond=0)
+    start = now + timedelta(days=400)
+    for age in (31, 1):
+        trace_id = f"{PROJECT_FUTURE}-stored-{age}d"
+        stored = {"ch_create_time": now - timedelta(days=age)}
+        _insert(admin, "traces", [_trace(PROJECT_FUTURE, trace_id, start) | stored])
+        _insert(admin, "spans", [_span(PROJECT_FUTURE, f"{trace_id}-s", trace_id, start) | stored])
+
+    sweep(ClickHouseClient(admin), [(PROJECT_FUTURE, 30)], now)
+    _wait_for_mutations(admin)
+
+    for table in ("traces", "spans"):
+        left = admin.query(
+            f"SELECT trace_id FROM {table} WHERE project_id = {{project:String}}",
+            parameters={"project": PROJECT_FUTURE},
+        ).result_rows
+        assert [row[0] for row in left] == [f"{PROJECT_FUTURE}-stored-1d"]
 
 
 def test_every_project_keyed_table_is_swept_or_listed_as_unswept(gateway):

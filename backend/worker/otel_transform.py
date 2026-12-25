@@ -686,10 +686,16 @@ def get_span_kind(attrs: dict[str, Any], otel_kind: int | str | None) -> str:
     # classification: cost attribution walks the scorer subtree to keep judge cost out
     # of the candidate's cost.
     explicit_type = str_attr(attrs.get("traceroot.span.type")).upper()
-    if (
-        explicit_type
-        in (SpanKind.LLM, SpanKind.SPAN, SpanKind.AGENT, SpanKind.TOOL, SpanKind.DECISION)
-        or explicit_type in EVALUATION_SPAN_KINDS
+    # @observe(type="task") sends the same kind; only the eval engine adds traceroot.eval.*.
+    if explicit_type in (
+        SpanKind.LLM,
+        SpanKind.SPAN,
+        SpanKind.AGENT,
+        SpanKind.TOOL,
+        SpanKind.DECISION,
+    ) or (
+        explicit_type in EVALUATION_SPAN_KINDS
+        and any(isinstance(key, str) and key.startswith("traceroot.eval.") for key in attrs)
     ):
         return explicit_type
 
@@ -890,8 +896,8 @@ def transform_otel_to_clickhouse(
                 # that sets TRACEROOT_ENVIRONMENT — the common case in CI or an
                 # SDK-initialised app, since those spans already carry the attribute.
                 #
-                # The classification is derived from the span kind alone, which the
-                # SDK's eval engine sets and the user cannot influence.
+                # The classification is derived from the span kind alone: get_span_kind
+                # returns an eval kind only for spans the SDK's eval engine stamped.
                 environment = span_attrs.get("traceroot.environment")
                 is_evaluation = span_kind in EVALUATION_SPAN_KINDS
                 if is_evaluation:

@@ -1,4 +1,6 @@
 export const AGENTID_PROVIDER_ID = "agentid" as const;
+/** Better Auth's provider ID for email and password accounts. */
+export const PASSWORD_PROVIDER_ID = "credential" as const;
 
 export type SocialProvider = "github" | "google" | typeof AGENTID_PROVIDER_ID;
 

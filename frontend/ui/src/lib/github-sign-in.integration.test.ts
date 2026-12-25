@@ -175,6 +175,7 @@ describe("GitHub sign-in, configured", () => {
     expect(hooks.onUserCreated).toHaveBeenCalledWith(
       expect.objectContaining({ email: "kai@acme.test", name: "Kai Lee" }),
       expect.objectContaining({ path: "/callback/:id", provider: "github" }),
+      { awaitingVerification: false },
     );
     expect(hooks.captureServerEvent).toHaveBeenCalledWith(
       expect.any(String),

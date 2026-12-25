@@ -94,6 +94,7 @@ function SignUpContent({
       : "/auth/sign-in";
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [pendingEmail, setPendingEmail] = useState<string | null>(null);
   const hydrated = useHydrated();
 
   const {
@@ -110,13 +111,16 @@ function SignUpContent({
     setError(null);
 
     try {
-      const { error } = await authClient.signUp.email({
+      const { data: result, error } = await authClient.signUp.email({
         name: data.name,
         email: data.email,
         password: data.password,
+        callbackURL: destination,
       });
       if (error) {
         setError(error.message || "Failed to create account");
+      } else if (!result?.token) {
+        setPendingEmail(data.email);
       } else {
         router.push(destination);
         router.refresh();
@@ -129,6 +133,28 @@ function SignUpContent({
   }
 
   const social = useSocialSignIn(socialProviders, destination, setError);
+
+  if (pendingEmail) {
+    return (
+      <AuthLayout>
+        <AuthHeader
+          title="Check your inbox"
+          subtitle="If you receive a verification email, open the link to finish signing up."
+        />
+        <p className="mt-2 text-sm font-medium [overflow-wrap:anywhere]">{pendingEmail}</p>
+        <p className="mt-5 text-[13px] text-muted-foreground">
+          Already have an account or need a new link?{" "}
+          <Link
+            href={`/auth/sign-in?callbackUrl=${encodeURIComponent(destination)}`}
+            className="font-medium text-brand hover:underline"
+          >
+            Sign in
+          </Link>
+          .
+        </p>
+      </AuthLayout>
+    );
+  }
 
   const field = "h-10 pl-[13px] text-[14px]";
 

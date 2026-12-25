@@ -1,8 +1,5 @@
 import { APIError, createAuthMiddleware } from "better-auth/api";
-import { AGENTID_PROVIDER_ID } from "@/lib/social-providers";
-
-/** better-auth's own provider id for the email-and-password sign-in. */
-const PASSWORD_PROVIDER_ID = "credential";
+import { AGENTID_PROVIDER_ID, PASSWORD_PROVIDER_ID } from "@/lib/social-providers";
 
 interface LinkedAccount {
   id: string;
