@@ -194,6 +194,11 @@ describe("SignUpPage", () => {
       setParams({ callbackUrl });
       mocks.signUpEmail.mockResolvedValue({ data: { token: "session-token" }, error: null });
       await renderPage();
+      if (callbackUrl.startsWith("/redeem")) {
+        expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe(
+          "/auth/sign-in?callbackUrl=%2Fredeem",
+        );
+      }
       fillForm();
       fireEvent.click(screen.getByRole("button", { name: "Sign up" }));
       await waitFor(() =>

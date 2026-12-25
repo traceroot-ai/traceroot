@@ -479,11 +479,30 @@ function policyFor(): string {
   return proxy(request("/auth/sign-in")).headers.get("content-security-policy") ?? "";
 }
 
-it("sends only the bare redemption path through signup", () => {
-  const request = new NextRequest("https://example.org/redeem?code=ignored");
-  expect(proxy(request).headers.get("location")).toBe(
-    "https://example.org/auth/sign-up?callbackUrl=%2Fredeem",
-  );
-  request.cookies.set("better-auth.session_token", "stale");
-  expect(proxy(request).headers.get("location")).toBe("https://example.org/redeem");
+it("sends only the bare redemption path through signup while preserving campaign attribution", () => {
+  vi.stubEnv("NEXT_PUBLIC_POSTHOG_KEY", "phc_test");
+  vi.stubEnv("NEXT_PUBLIC_POSTHOG_HOST", "https://analytics.example.com");
+  try {
+    const untagged = new NextRequest("https://example.org/redeem?code=ignored");
+    expect(proxy(untagged).headers.get("location")).toBe(
+      "https://example.org/auth/sign-up?callbackUrl=%2Fredeem",
+    );
+
+    const tagged = new NextRequest(
+      "https://example.org/redeem?utm_source=hirey&utm_campaign=partner&code=ignored",
+    );
+    const signedOut = proxy(tagged);
+    expect(signedOut.headers.get("location")).toBe(
+      "https://example.org/auth/sign-up?callbackUrl=%2Fredeem&utm_source=hirey&utm_campaign=partner",
+    );
+    expect(readAttributionCookie(signedOut.headers.get("set-cookie"))?.utm).toEqual({
+      utm_source: "hirey",
+      utm_campaign: "partner",
+    });
+
+    tagged.cookies.set("better-auth.session_token", "stale");
+    expect(proxy(tagged).headers.get("location")).toBe("https://example.org/redeem");
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
