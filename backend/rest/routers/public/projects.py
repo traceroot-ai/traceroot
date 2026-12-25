@@ -28,6 +28,7 @@ never the raw credential — matching :mod:`rest.routers.public.account_read`.
 
 import json
 import logging
+import math
 import re
 from typing import Any
 
@@ -89,6 +90,45 @@ async def _read_capped_body(request: Request) -> bytes:
             )
         chunks.append(chunk)
     return b"".join(chunks)
+
+
+def _is_json_safe(value: Any) -> bool:
+    """Reject a value ``json.loads`` accepts but a standards-compliant encoder can't.
+
+    ``json.loads`` is lenient in two ways a caller can exploit: it accepts the
+    non-standard ``NaN``/``Infinity``/``-Infinity`` literals as floats, and it
+    accepts a lone (unpaired) UTF-16 surrogate in a ``\\uXXXX`` escape as a Python
+    str -- in a dict KEY exactly as in a value, since every JSON object key is a
+    string. httpx's JSON encoder is not lenient: it dumps with ``allow_nan=False``
+    (a ``ValueError`` for a non-finite float) and then encodes the result as UTF-8
+    (a ``UnicodeEncodeError`` for a lone surrogate, which has no UTF-8 encoding,
+    key or value alike). Both exceptions are raised building the outgoing
+    request, before anything in :func:`_call_internal` can catch them, so they
+    would otherwise surface as an uncaught 500 instead of the 400 any other
+    unreadable body gets.
+
+    Walked with an explicit stack, not recursion: a request body under the 64
+    KiB cap in :func:`_read_capped_body` can still nest a few thousand lists
+    deep, which overflows Python's default recursion limit -- the same
+    uncaught-500 failure this function exists to turn into a 400.
+    """
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, float):
+            if not math.isfinite(item):
+                return False
+        elif isinstance(item, str):
+            try:
+                item.encode("utf-8")
+            except UnicodeEncodeError:
+                return False
+        elif isinstance(item, dict):
+            stack.extend(item.keys())
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+    return True
 
 
 def _path_segment(value: str) -> str:
@@ -246,6 +286,10 @@ async def create_project_api_key(
     if not isinstance(body, dict):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Request body must be a JSON object"
+        )
+    if not _is_json_safe(body):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Request body must be JSON"
         )
 
     payload: dict[str, Any] = {
