@@ -44,6 +44,8 @@ export function ResultUsageSummary({
 }) {
   const pending = usage.state === "pending";
   const hasJudge = usage.scorer.spanCount > 0;
+  // A total that left one half's unknown tokens out would read as the whole.
+  const totalKnown = usage.task.tokensKnown && usage.scorer.tokensKnown;
 
   return (
     <div className="w-full rounded-[2px] border border-border bg-background px-2.5 py-2 text-[12px]">
@@ -71,7 +73,14 @@ export function ResultUsageSummary({
           ) : hasJudge ? (
             <>
               <Row label="Judge model" value={modelText(usage, "scorer", pendingText)} mono />
-              <Row label="Judge tokens" value={usage.scorer.totalTokens.toLocaleString("en-US")} />
+              <Row
+                label="Judge tokens"
+                value={
+                  usage.scorer.tokensKnown
+                    ? usage.scorer.totalTokens.toLocaleString("en-US")
+                    : unknownText
+                }
+              />
               <Row
                 label="Judge cost"
                 value={bucketCost(usage, "scorer", formatCost, unknownText, pendingText)}
@@ -91,9 +100,9 @@ export function ResultUsageSummary({
         <div className="mt-2 border-t border-border pt-1.5 text-muted-foreground">
           Total including evaluation:{" "}
           <span className="font-medium text-foreground">
-            {usage.combined.totalTokens.toLocaleString("en-US")}
-          </span>{" "}
-          tokens
+            {totalKnown ? usage.combined.totalTokens.toLocaleString("en-US") : unknownText}
+          </span>
+          {totalKnown && " tokens"}
         </div>
       )}
     </div>
@@ -125,8 +134,10 @@ function tokenText(
   pendingText: React.ReactNode,
 ): React.ReactNode {
   if (u.state === "pending") return pendingText;
-  if (u.state === "unknown") return unknownText;
   const b = u[bucket];
+  // No span on this side reported a token count: unknown, even when one reported a cost or
+  // the other side reported usage.
+  if (!b.tokensKnown) return unknownText;
   return `${b.totalTokens.toLocaleString("en-US")} total · ${b.inputTokens.toLocaleString(
     "en-US",
   )} in · ${b.outputTokens.toLocaleString("en-US")} out`;
