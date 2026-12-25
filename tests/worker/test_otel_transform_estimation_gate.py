@@ -25,6 +25,8 @@ offline `len(text) // 4`, so the tests never depend on tiktoken downloads or pri
 import json
 from unittest.mock import patch
 
+import pytest
+
 from tests.fixtures.images import b64, data_url, make_png
 from tests.fixtures.otel_payloads import make_attr, make_otel_payload, make_span
 from worker.otel_transform import transform_otel_to_clickhouse
@@ -121,6 +123,24 @@ def test_decision_span_with_model_gets_no_estimated_tokens():
         [_span_with(_model_and_text([make_attr("openinference.span.kind", "DECISION")]))]
     )
     _assert_no_fabricated_tokens(spans[0])
+
+
+@pytest.mark.parametrize("kind", ["RETRIEVER", "RERANKER", "GUARDRAIL", "EVALUATOR", "PROMPT"])
+def test_declared_non_llm_span_with_model_gets_no_estimated_tokens(kind):
+    """A guardrail that names the model it checks with is still not a model call."""
+    spans = _transform([_span_with(_model_and_text([make_attr("openinference.span.kind", kind)]))])
+    _assert_no_fabricated_tokens(spans[0])
+    assert spans[0]["span_kind"] == "SPAN"
+    assert spans[0]["model_name"] == MODEL
+
+
+def test_create_agent_span_gets_no_estimated_tokens():
+    """Creating an agent names its model (GenAI semconv) but runs no inference."""
+    spans = _transform(
+        [_span_with(_model_and_text([make_attr("gen_ai.operation.name", "create_agent")]))]
+    )
+    _assert_no_fabricated_tokens(spans[0])
+    assert spans[0]["span_kind"] == "SPAN"
 
 
 def test_explicit_traceroot_agent_type_gets_no_estimated_tokens():

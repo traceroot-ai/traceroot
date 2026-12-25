@@ -146,6 +146,9 @@ def _span_aggregates_child_usage(
         and isinstance(scope_name, str)
         and scope_name.lower() == "gen_ai"
         and span_kind != SpanKind.LLM
+        # A guardrail or retriever is a step of its own, not a wrapper: its usage is its own.
+        and str_attr(attrs.get("openinference.span.kind")).upper()
+        not in _NON_LLM_OPENINFERENCE_KINDS
     )
 
 
@@ -668,6 +671,16 @@ def _is_embedding_span(attrs: dict[str, Any]) -> bool:
     )
 
 
+# Kinds and operations a sender declares for work that is not a model call. Such a span
+# can still name a model (a guardrail's judge, a created agent's model), so they are
+# matched before the model fallback in get_span_kind, which would make it an LLM span
+# with token counts and cost estimated from its text.
+_NON_LLM_OPENINFERENCE_KINDS = frozenset(
+    {"RETRIEVER", "RERANKER", "GUARDRAIL", "EVALUATOR", "PROMPT"}
+)
+_NON_LLM_GENAI_OPERATIONS = frozenset({"create_agent", "retrieval"})
+
+
 def get_span_kind(attrs: dict[str, Any], otel_kind: int | str | None) -> str:
     """Determine the span kind from span attributes.
 
@@ -710,7 +723,7 @@ def get_span_kind(attrs: dict[str, Any], otel_kind: int | str | None) -> str:
         return SpanKind.TOOL
     elif openinference_type == SpanKind.DECISION:
         return SpanKind.DECISION
-    elif openinference_type == "CHAIN":
+    elif openinference_type == "CHAIN" or openinference_type in _NON_LLM_OPENINFERENCE_KINDS:
         return SpanKind.SPAN
 
     # OTel MCP semantic conventions: tools/call spans (client or server) represent tool executions.
@@ -724,6 +737,8 @@ def get_span_kind(attrs: dict[str, Any], otel_kind: int | str | None) -> str:
     operation_name = str_attr(attrs.get("gen_ai.operation.name")).lower()
     if operation_name in ("chat", "text_completion", "embeddings"):
         return SpanKind.LLM
+    if operation_name in _NON_LLM_GENAI_OPERATIONS:
+        return SpanKind.SPAN
     if operation_name == "execute_tool":
         return SpanKind.TOOL
     # Agent-invocation roots carry gen_ai.request.model too; decide AGENT here
