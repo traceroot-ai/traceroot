@@ -13,9 +13,10 @@ For the ``input``, ``output`` and ``metadata`` of every span and trace row:
      goes on past the matched run, as line-wrapped base64 does after a raw or
      JSON-escaped line break and URL-safe base64 does at ``-`` or ``_``: the run
      would be only part of the image;
-   - bare base64 in two known JSON shapes, found by parsing the text as JSON:
-     ``{"type": "base64", "media_type": "image/...", "data": ...}`` and
-     ``{"mime_type" | "mimeType": "image/...", "data": ...}``. A ``data`` value that
+   - bare base64 in three known JSON shapes, found by parsing the text as JSON:
+     ``{"type": "base64", "media_type": "image/...", "data": ...}``,
+     ``{"mime_type" | "mimeType": "image/...", "data": ...}`` and the OpenTelemetry
+     GenAI ``{"type": "blob", "mime_type": "image/...", "content": ...}``. A value that
      is not strict base64, or is too short to hold any image header, is not an
      image, and the shape is left as it is. A JSON string value (never an object
      key) in the same field that is exactly a found base64 holds the same bytes and
@@ -200,9 +201,10 @@ class _Extractor:
         """Return ``text`` with every image replaced, or ``text`` itself when it has none."""
         text = _DATA_URL_RE.sub(self._replace_data_url, text)
         # Parsing is the expensive step, so only text that could hold a known shape
-        # is parsed: it needs a "data" key, one of the type keys and an image type.
+        # is parsed: it needs a "data" key or a "blob" type, one of the type keys and an
+        # image type.
         if (
-            '"data"' in text
+            ('"data"' in text or '"blob"' in text)
             and any(key in text for key in _JSON_SHAPE_KEYS)
             and _IMAGE_TYPE_RE.search(text) is not None
         ):
@@ -333,8 +335,8 @@ def without_inline_images(text: str) -> str:
 
 
 def _known_shape_image(node: dict) -> str | None:
-    """The base64 ``data`` when ``node`` is one of the known image shapes, else None."""
-    data = node.get("data")
+    """The base64 data when ``node`` is one of the known image shapes, else None."""
+    data = node.get("content" if node.get("type") == "blob" else "data")
     # A value that cannot hold an image is not one, so neither it nor an equal
     # string elsewhere in the field is replaced by a placeholder.
     if not isinstance(data, str) or not _could_be_image(data):

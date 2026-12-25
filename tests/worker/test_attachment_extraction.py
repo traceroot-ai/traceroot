@@ -408,6 +408,18 @@ class TestKnownJsonShapes:
             "contents": [{"parts": [{wrapper: {type_key: mime, "data": ref_for(image, mime)}}]}]
         }
 
+    def test_genai_blob_part(self):
+        image = make_png()
+        part = {"type": "blob", "modality": "image", "mime_type": "image/png"}
+        messages = [{"role": "user", "parts": [{**part, "content": b64(image)}]}]
+        row = span(input=json.dumps(messages))
+
+        extract_attachments(FakeS3(), PROJECT, [], [row])
+
+        assert json.loads(row["input"]) == [
+            {"role": "user", "parts": [{**part, "content": ref_for(image, "image/png")}]}
+        ]
+
     def test_same_data_twice_is_stored_once(self):
         image = make_png()
         part = {"mime_type": "image/png", "data": b64(image)}
@@ -436,6 +448,9 @@ class TestKnownJsonShapes:
             {"mime_type": "image/png", "data": ""},
             {"mime_type": "image/png", "data": 12345},
             {"mime_type": "text/plain", "data": b64(make_png())},
+            {"type": "blob", "mime_type": "audio/wav", "content": b64(make_png())},
+            # content is only the image of a blob part.
+            {"type": "text", "mime_type": "image/png", "content": b64(make_png())},
         ],
     )
     def test_other_objects_are_left_alone(self, node):
