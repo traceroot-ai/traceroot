@@ -21,7 +21,8 @@ const instructions = (scope: string) =>
   ].join("\n");
 
 /** How the user lets a connection make changes again, after a write is refused as read-only. */
-const HOW_TO_ALLOW_CHANGES = 'reconnect, signing in with "Allow changes" turned on';
+const HOW_TO_ALLOW_CHANGES =
+  'reconnect, signing in with "Allow changes" turned on (a viewer first needs the member role from a workspace admin)';
 
 /**
  * For a connection that cannot make changes: an API key, or a sign-in without
