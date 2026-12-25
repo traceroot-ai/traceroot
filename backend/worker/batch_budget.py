@@ -15,6 +15,8 @@ entity references. Fields the schema doesn't know are skipped, as decoding keeps
 them only as raw bytes.
 """
 
+import re
+
 from google.protobuf.descriptor import Descriptor, FieldDescriptor
 from google.protobuf.message import DecodeError
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
@@ -35,6 +37,15 @@ _KINDS = {
 }
 _COUNTED = ("spans", "events", "links", "attributes", "other")
 _SPANS = _COUNTED.index("spans")
+
+
+# An embedding vector as OpenInference records it: the attribute's key, then its value,
+# up to the tag that opens the array of numbers inside it.
+_EMBEDDING_VECTOR = re.compile(
+    rb"embedding\.embeddings\.\d+\.embedding\.vector\x12[\x80-\xff]{0,4}[\x00-\x7f]\x2a"
+)
+# The tag of a length-delimited field numbered 15, which ``AnyValue`` doesn't have.
+_UNKNOWN_FIELD_TAG = 15 << 3 | 2
 
 
 class BudgetExceededError(ValueError):
@@ -162,3 +173,17 @@ def check_batch_budget(body: bytes, max_spans: int, max_objects: int) -> dict[st
 
     walk(0, len(body), _TABLES[_ROOT], 0)
     return {**dict(zip(_COUNTED, counts, strict=True)), "total": total}
+
+
+def without_embedding_vectors(body: bytes) -> bytes:
+    """Return ``body`` with its embedding vectors turned into attributes without a value.
+
+    Decoding builds an object for every number of a vector, so a few hundred vectors
+    fill the object budget. Each array is retagged as a field the schema doesn't know,
+    which decoding keeps only as raw bytes. No length changes, so the rest of the batch
+    needs no re-encoding.
+    """
+    retagged = bytearray(body)
+    for vector in _EMBEDDING_VECTOR.finditer(body):
+        retagged[vector.end() - 1] = _UNKNOWN_FIELD_TAG
+    return bytes(retagged)

@@ -13,6 +13,7 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,
 )
 from opentelemetry.proto.common.v1.common_pb2 import AnyValue, KeyValue
+from opentelemetry.proto.trace.v1.trace_pb2 import Span
 
 from shared.config import IngestSettings
 from worker import batch_budget
@@ -297,6 +298,10 @@ _FLOODS = {
     "spans": ("1200", 2),  # ScopeSpans.spans: Span{}, inside one scope and resource group
     "attributes": ("4a00", 3),  # Span.attributes: KeyValue{}, inside one span
 }
+# As many embedding vectors as fit, all empty: the batch is checked again without them.
+_EMPTY_VECTOR = KeyValue(key="embedding.embeddings.0.embedding.vector")
+_EMPTY_VECTOR.value.array_value.SetInParent()
+_FLOODS["vectors"] = (Span(attributes=[_EMPTY_VECTOR]).SerializeToString().hex(), 3)
 _DECODE_BOUND = 256 * 1024 * 1024
 
 
