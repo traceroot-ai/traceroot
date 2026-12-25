@@ -367,6 +367,10 @@ describe("PATCH model-providers/[providerId] - credential destination binding", 
       makeParams(),
     );
     expect(resInvalidConfig.status).toBe(400);
+    expect(await resInvalidConfig.json()).toEqual({
+      error:
+        "Invalid AWS region format. Use an AWS region such as us-east-1, us-gov-west-1, or a FIPS region (fips-us-east-1 or us-east-1-fips).",
+    });
 
     const resFips = await PATCH(makeRequest({ awsRegion: "us-east-1-fips" }), makeParams());
     expect(resFips.status).toBe(200);
