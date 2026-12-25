@@ -73,7 +73,7 @@ Run your code and confirm the trace arrives:
 |---|---|---|
 | Span | Each query engine, chunking step (such as `SentenceSplitter`), retrieval and reranking step | Input and output; retrieval spans list the retrieved documents with content, ID and score |
 | LLM | Each LLM call | Model name (`llm.model_name`), input and output messages, invocation parameters, token counts (`llm.token_count.prompt`, `llm.token_count.completion`), and cache read and write counts when reported |
-| LLM (embedding) | Each embedding batch | Embedding model name, input texts and output vectors |
+| LLM (embedding) | Each embedding batch | Embedding model name, input texts and output vectors. An upload whose vectors take it over the ingest limits is stored without them; at the default limits, that takes about 300 vectors of 1,536 numbers |
 | Agent | Each LlamaIndex agent run | Input and output |
 | Tool | Each tool call | Tool name (`tool.name`), description, arguments and result |
 

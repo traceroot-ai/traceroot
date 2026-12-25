@@ -107,6 +107,32 @@ def make_request() -> ExportTraceServiceRequest:
     return req
 
 
+def with_embeddings(texts: int, dimensions: int) -> ExportTraceServiceRequest:
+    """make_request() in one batch with an embeddings call, recorded the way OpenInference does."""
+    req = make_request()
+    call = req.resource_spans[0].scope_spans[0].spans.add()
+    call.trace_id = bytes.fromhex("4bf92f3577b34da6a3ce929d0e0e4736")
+    call.span_id = bytes.fromhex("0102030405060708")
+    call.name = "CreateEmbeddings"
+    call.start_time_unix_nano = 1_761_739_200_000_000_000
+    call.end_time_unix_nano = 1_761_739_200_200_000_000
+    call.attributes.extend(
+        [
+            _kv("openinference.span.kind", string_value="EMBEDDING"),
+            _kv("embedding.model_name", string_value="text-embedding-3-small"),
+            _kv("input.value", string_value="chunk 0"),
+        ]
+    )
+    for i in range(texts):
+        prefix = f"embedding.embeddings.{i}.embedding"
+        call.attributes.append(_kv(f"{prefix}.text", string_value=f"chunk {i}"))
+        vector = call.attributes.add()
+        vector.key = f"{prefix}.vector"
+        vector.value.array_value.values.extend([AnyValue(double_value=0.25)] * dimensions)
+    call.attributes.append(_kv("llm.token_count.prompt", int_value=7))
+    return req
+
+
 class FakeS3:
     """Stores objects the way the API stages them and serves them back."""
 
@@ -275,6 +301,80 @@ class TestBudgets:
         s3 = FakeS3({f"{KEY}.pb": make_request().SerializeToString()})
 
         assert load_staged_batch(s3, f"{KEY}.pb") == MessageToDict(make_request())
+
+
+class TestEmbeddingVectorsOverTheBudget:
+    """A few hundred vectors fill the object budget, and nothing reads them, so a batch over it is
+    kept without them rather than lost with every other trace in it."""
+
+    # A vector's length takes one byte with 9 numbers and three with 1,536.
+    @pytest.mark.parametrize("dimensions", [9, 1536])
+    @pytest.mark.parametrize("suffix", [".pb", ".pb.gz"])
+    def test_only_the_vectors_are_left_out(self, monkeypatch, caplog, suffix, dimensions):
+        monkeypatch.setattr(settings.ingest, "max_objects", 100)
+        request = with_embeddings(texts=12, dimensions=dimensions)
+        body = request.SerializeToString()
+        s3 = FakeS3({f"{KEY}{suffix}": gzip.compress(body) if suffix == ".pb.gz" else body})
+
+        with caplog.at_level(logging.WARNING, logger="worker.staged_batch"):
+            loaded = load_staged_batch(s3, f"{KEY}{suffix}")
+
+        for attribute in request.resource_spans[0].scope_spans[0].spans[2].attributes:
+            if attribute.key.endswith(".vector"):
+                attribute.value.Clear()
+        assert loaded == MessageToDict(request)
+        assert "embedding vectors" in caplog.text
+        assert "more than 100 objects" in caplog.text
+
+    def test_what_only_looks_like_a_vector_is_left_alone(self, monkeypatch):
+        monkeypatch.setattr(settings.ingest, "max_objects", 100)
+        request = with_embeddings(texts=1, dimensions=1536)
+        attributes = request.resource_spans[0].scope_spans[0].spans[2].attributes
+        vector = next(a for a in attributes if a.key.endswith(".vector"))
+        start = "embedding.embeddings.0.embedding.vector\x12\x01*"  # valid text, too
+        attributes.extend(
+            [
+                _kv("a copy", bytes_value=vector.SerializeToString()),
+                _kv("a string", string_value=start),
+                _kv(start, string_value="a longer key"),
+            ]
+        )
+        s3 = FakeS3({f"{KEY}.pb": request.SerializeToString()})
+
+        vector.value.Clear()
+        assert load_staged_batch(s3, f"{KEY}.pb") == MessageToDict(request)
+
+    def test_vectors_stay_in_a_batch_within_the_budget(self):
+        request = with_embeddings(texts=12, dimensions=1536)
+        s3 = FakeS3({f"{KEY}.pb": request.SerializeToString()})
+
+        assert load_staged_batch(s3, f"{KEY}.pb") == MessageToDict(request)
+
+    def test_a_batch_over_the_budget_without_them_is_still_refused(self, monkeypatch):
+        monkeypatch.setattr(settings.ingest, "max_objects", 30)
+        s3 = FakeS3({f"{KEY}.pb": with_embeddings(12, 1536).SerializeToString()})
+
+        with pytest.raises(UndecodableBatchError, match="more than 30 objects") as raised:
+            load_staged_batch(s3, f"{KEY}.pb")
+        assert isinstance(raised.value.__cause__, BudgetExceededError)
+
+    def test_every_span_of_the_batch_is_inserted(self, monkeypatch):
+        monkeypatch.setattr(settings.ingest, "max_objects", 100)
+        s3 = FakeS3({f"{KEY}.pb": with_embeddings(12, 1536).SerializeToString()})
+        ch = MagicMock()
+        monkeypatch.setattr("rest.services.s3.get_s3_service", lambda: s3)
+        monkeypatch.setattr("db.clickhouse.client.get_clickhouse_client", lambda: ch)
+        monkeypatch.setattr("worker.detector_tasks.enqueue_detector_runs", MagicMock())
+        monkeypatch.setattr("worker.ingest_tasks._publish_live_spans", MagicMock())
+
+        process_s3_traces(s3_key=f"{KEY}.pb", project_id="proj-1")
+
+        spans = {span["name"]: span for span in ch.insert_spans_batch.call_args[0][0]}
+        assert set(spans) == {"plan trip", "search flights", "CreateEmbeddings"}
+        assert spans["CreateEmbeddings"]["input_tokens"] == 7
+        metadata = json.loads(spans["CreateEmbeddings"]["metadata"])
+        assert metadata["embedding.embeddings.11.embedding.text"] == "chunk 11"
+        assert "embedding.embeddings.11.embedding.vector" not in metadata
 
 
 class TestIngestTaskReadsEveryFormat:

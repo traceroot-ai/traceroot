@@ -15,6 +15,9 @@ entity references. Fields the schema doesn't know are skipped, as decoding keeps
 them only as raw bytes.
 """
 
+import re
+from collections.abc import Callable
+
 from google.protobuf.descriptor import Descriptor, FieldDescriptor
 from google.protobuf.message import DecodeError
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
@@ -26,15 +29,26 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
 # from 0 at the request, so it never refuses a batch protobuf would decode.
 MAX_DEPTH = 100
 
+_KEY_VALUE = "opentelemetry.proto.common.v1.KeyValue"
 _KINDS = {
     "opentelemetry.proto.trace.v1.Span": "spans",
     "opentelemetry.proto.trace.v1.Span.Event": "events",
     "opentelemetry.proto.trace.v1.Span.Link": "links",
-    "opentelemetry.proto.common.v1.KeyValue": "attributes",
+    _KEY_VALUE: "attributes",
     "opentelemetry.proto.common.v1.AnyValue": "attributes",
 }
 _COUNTED = ("spans", "events", "links", "attributes", "other")
 _SPANS = _COUNTED.index("spans")
+
+
+# How an attribute that holds an embedding vector starts, as OpenInference records it: the
+# key's length and the key, then the value, up to the tag that opens its array of numbers.
+_EMBEDDING_VECTOR = re.compile(
+    rb"\x0a([\x00-\x7f])(embedding\.embeddings\.\d+\.embedding\.vector)"
+    rb"\x12[\x80-\xff]{0,4}[\x00-\x7f]\x2a"
+)
+# The tag of a length-delimited field numbered 15, which ``AnyValue`` doesn't have.
+_UNKNOWN_FIELD_TAG = 15 << 3 | 2
 
 
 class BudgetExceededError(ValueError):
@@ -102,13 +116,20 @@ def _varint(buf: bytes, pos: int, end: int) -> tuple[int, int]:
             raise DecodeError("Varint is too long")
 
 
-def check_batch_budget(body: bytes, max_spans: int, max_objects: int) -> dict[str, int]:
+def check_batch_budget(
+    body: bytes | bytearray,
+    max_spans: int,
+    max_objects: int,
+    on_attribute: Callable[[int, int], None] | None = None,
+) -> dict[str, int]:
     """Count what decoding ``body`` would build, refusing it past either budget.
 
     Args:
-        body (bytes): An encoded ``ExportTraceServiceRequest``, already unzipped.
+        body (bytes | bytearray): An encoded ``ExportTraceServiceRequest``, already unzipped.
         max_spans (int): The most spans the batch may hold.
         max_objects (int): The most repeated entries of any kind it may hold.
+        on_attribute (Callable[[int, int], None] | None): Called with the start and end of
+            each attribute, at any level, before what it holds is counted.
 
     Returns:
         dict[str, int]: Entries counted by kind, and their ``total``.
@@ -147,6 +168,8 @@ def check_batch_budget(body: bytes, max_spans: int, max_objects: int) -> dict[st
                         if kind == _SPANS and counts[_SPANS] > max_spans:
                             raise over("spans", max_spans, "INGEST_MAX_SPANS")
                     if child is not None:
+                        if on_attribute is not None and child == _KEY_VALUE:
+                            on_attribute(pos, stop)
                         walk(pos, stop, _TABLES[child], depth + 1)
                 pos = stop
             elif wire_type == 0:
@@ -162,3 +185,23 @@ def check_batch_budget(body: bytes, max_spans: int, max_objects: int) -> dict[st
 
     walk(0, len(body), _TABLES[_ROOT], 0)
     return {**dict(zip(_COUNTED, counts, strict=True)), "total": total}
+
+
+def without_embedding_vectors(body: bytes, max_spans: int, max_objects: int) -> bytes:
+    """Return ``body`` with its embedding vectors turned into attributes without a value.
+
+    Decoding builds an object for every number of a vector, so a few hundred vectors
+    fill the object budget. Each array is retagged as a field the schema doesn't know,
+    which decoding keeps only as raw bytes. No length changes, so the rest of the batch
+    needs no re-encoding. The same walk checks what is left against both budgets, and
+    raises as ``check_batch_budget`` does.
+    """
+    retagged = bytearray(body)
+
+    def drop_vector(start: int, end: int) -> None:
+        vector = _EMBEDDING_VECTOR.match(retagged, start, end)
+        if vector and vector[1][0] == len(vector[2]):
+            retagged[vector.end() - 1] = _UNKNOWN_FIELD_TAG
+
+    check_batch_budget(retagged, max_spans, max_objects, drop_vector)
+    return bytes(retagged)
