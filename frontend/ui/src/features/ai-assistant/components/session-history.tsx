@@ -14,19 +14,23 @@ interface SessionHistoryProps {
   readOnly?: boolean;
 }
 
-function getTimeGroup(dateStr: string): string {
-  const now = new Date();
-  const date = new Date(dateStr);
-  const diffMs = now.getTime() - date.getTime();
-  const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+const DAY_MS = 24 * 60 * 60 * 1000;
 
-  if (diffDays === 0) return "Today";
+function startOfDay(date: Date): number {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+}
+
+function getTimeGroup(dateStr: string): string {
+  const sinceMs = startOfDay(new Date()) - startOfDay(new Date(dateStr));
+  // Rounded because a day is 23 or 25 hours long when the clocks change.
+  const diffDays = Math.round(sinceMs / DAY_MS);
+
+  if (diffDays <= 0) return "Today";
   if (diffDays === 1) return "Yesterday";
   if (diffDays < 7) return `${diffDays}d ago`;
   const weeks = Math.floor(diffDays / 7);
   if (weeks < 5) return `${weeks}w ago`;
-  const months = Math.floor(diffDays / 30);
-  if (months < 12) return `${months}mo ago`;
+  if (diffDays < 365) return `${Math.min(11, Math.floor(diffDays / 30))}mo ago`;
   return `${Math.floor(diffDays / 365)}y ago`;
 }
 
