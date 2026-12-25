@@ -3,7 +3,7 @@
 // the shared Resend client, so it needs only the API key and sender. Unlike
 // product mail it carries no topic or unsubscribe; the configured reply-to,
 // when set, still applies so a confused recipient's reply reaches a person.
-import { renderEmailCard } from "@traceroot/core";
+import { escapeHtml, renderEmailCard } from "@traceroot/core";
 import { resendConfig, sendEmail, type ResendOptions } from "@traceroot/core/email";
 
 /**
@@ -17,6 +17,7 @@ export function isVerificationMailConfigured(env: NodeJS.ProcessEnv = process.en
 }
 
 export const VERIFICATION_SUBJECT = "Verify your email for TraceRoot";
+const VERIFICATION_HEADER = { line1: "VERIFY EMAIL", line2: "LINK EXPIRES IN 24 HOURS" };
 
 export function renderVerificationEmail(url: string): { text: string; html: string } {
   const text = [
@@ -25,7 +26,7 @@ export function renderVerificationEmail(url: string): { text: string; html: stri
     "The link expires in 24 hours. If you didn't sign up, you can ignore this email.",
   ].join("\n\n");
   const html = renderEmailCard({
-    header: { line1: "VERIFY EMAIL", line2: "LINK EXPIRES IN 24 HOURS" },
+    header: VERIFICATION_HEADER,
     title: "Verify your email",
     bodyHtml: `
       <tr>
@@ -36,7 +37,7 @@ export function renderVerificationEmail(url: string): { text: string; html: stri
         </td>
       </tr>`,
     buttonLabel: "Verify email",
-    buttonUrl: url,
+    buttonUrl: escapeHtml(url),
     footerText: "The link expires in 24 hours. If you didn't sign up, you can ignore this email.",
   });
   return { text, html };
@@ -56,6 +57,7 @@ export async function sendVerificationEmail(
       {
         to: user.email,
         subject: VERIFICATION_SUBJECT,
+        header: VERIFICATION_HEADER,
         ...renderVerificationEmail(url),
         kind: "transactional",
         tags: { category: "transactional", template: "verify-email" },

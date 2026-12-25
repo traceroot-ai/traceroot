@@ -25,10 +25,18 @@ describe("isVerificationMailConfigured", () => {
 });
 
 describe("renderVerificationEmail", () => {
-  it("puts the link in both bodies", () => {
+  it("escapes the query separator once in HTML and keeps the plain-text URL intact", () => {
     const { text, html } = renderVerificationEmail(url);
     expect(text).toContain(url);
-    expect(html).toContain(`href="${url}"`);
+    expect(html).toContain(`href="${url.replace("&", "&amp;")}"`);
+  });
+
+  it("encodes quotes and angle brackets in the button URL", () => {
+    const link = `${url}&label="Sam's <device>"`;
+    const { text, html } = renderVerificationEmail(link);
+    expect(text).toContain(link);
+    expect(html).toContain("&amp;label=&quot;Sam&#39;s &lt;device&gt;&quot;");
+    expect(html).not.toContain(link);
   });
 });
 
