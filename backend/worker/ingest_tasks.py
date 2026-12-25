@@ -578,6 +578,12 @@ def _update_eval_result_costs(project_id: str, trace_ids: set[str], ch_client) -
     is 0 would freeze that over-report permanently, so the write is unconditional and
     ``NULLIF`` preserves the "a cost-less trace leaves ``cost`` NULL" intent instead.
 
+    Ingest re-derives only for a batch that holds an eval-kind span, so a late batch of
+    LLM spans alone (processed after the batch with the TASK, on another worker or after
+    a retry) does not correct it here. Each write records how many spans it was taken
+    over in ``derived_span_count``, and ``backfill_eval_result_costs`` re-derives a
+    result whose trace has gained spans since.
+
     LIMITATION — this is driven entirely off ingest, so it self-heals only for late
     SPANS, not for a late RESULT ROW. The two writers are independent: spans arrive
     SDK -> BatchSpanProcessor -> S3 -> Celery, while the ``evaluation_results`` row is
@@ -626,6 +632,12 @@ def _update_eval_result_costs(project_id: str, trace_ids: set[str], ch_client) -
                     parameters={"pid": project_id, "ids": eval_trace_ids},
                 ).result_rows
 
+                # How many spans each trace's metrics were taken over, so the backfill
+                # can tell when spans landed after this read (``_traces_with_new_spans``).
+                span_ids: dict[str, set[str]] = defaultdict(set)
+                for row in rows:
+                    span_ids[row[0]].add(row[1])
+
                 for trace_id, m in _eval_metrics_by_trace(rows).items():
                     task, scorer = m.task, m.scorer
                     int4 = partial(_int4_or_none, project_id=project_id, trace_id=trace_id)
@@ -641,7 +653,8 @@ def _update_eval_result_costs(project_id: str, trace_ids: set[str], ch_client) -
                         " total_tokens = NULLIF(%s, 0), llm_calls = NULLIF(%s, 0),"
                         " llm_duration_ms = NULLIF(%s, 0), priced_llm_calls = %s,"
                         " scorer_cost = %s, scorer_llm_calls = %s,"
-                        " scorer_priced_llm_calls = %s, update_time = now()"
+                        " scorer_priced_llm_calls = %s, derived_span_count = %s,"
+                        " update_time = now()"
                         " WHERE project_id = %s AND trace_id = %s",
                         (
                             task.cost,
@@ -654,6 +667,7 @@ def _update_eval_result_costs(project_id: str, trace_ids: set[str], ch_client) -
                             scorer.cost if scorer.priced_llm_calls or scorer.cost else None,
                             scorer.llm_calls,
                             scorer.priced_llm_calls,
+                            len(span_ids[trace_id]),
                             project_id,
                             trace_id,
                         ),
@@ -703,6 +717,74 @@ def _update_eval_result_costs(project_id: str, trace_ids: set[str], ch_client) -
         pg_pool.putconn(conn, close=broken)
 
 
+#: How long after a derivation the backfill still looks for spans it missed. A late batch
+#: is one processed after its sibling, by a second worker or after a retry (the backoff
+#: totals under a minute), so it lands within minutes of the derivation.
+_RECHECK_WINDOW = "1 hour"
+
+#: The most pages of ``batch_size`` derived results one backfill run rechecks.
+_RECHECK_MAX_PAGES = 20
+
+
+def _recently_derived(cur, batch_size: int) -> dict[str, dict[str, int]]:
+    """Each trace derived within ``_RECHECK_WINDOW``, by project, with the fewest spans
+    any of its results was derived over.
+
+    Paged newest first on ``(cost_derived_at, id)``, so a run sees every result in the
+    window rather than only the newest ``batch_size``, up to ``_RECHECK_MAX_PAGES``
+    pages. A result from before ``derived_span_count`` reads 0, so it is derived once
+    more if its trace has spans. Backed by ``ix_eval_result_recheck``.
+    """
+    seen: dict[str, dict[str, int]] = defaultdict(dict)
+    after: tuple | None = None
+    for _ in range(_RECHECK_MAX_PAGES):
+        keyset = " AND (cost_derived_at, id) < (%s, %s)" if after else ""
+        cur.execute(
+            "SELECT id, project_id, trace_id, derived_span_count, cost_derived_at"
+            " FROM evaluation_results"
+            f" WHERE cost_derived_at > now() - interval '{_RECHECK_WINDOW}'"
+            f" AND trace_id IS NOT NULL{keyset}"
+            " ORDER BY cost_derived_at DESC, id DESC"
+            " LIMIT %s",
+            (*(after or ()), batch_size),
+        )
+        page = cur.fetchall()
+        for _id, project_id, trace_id, count, _derived_at in page:
+            traces = seen[project_id]
+            traces[trace_id] = min(traces.get(trace_id, count or 0), count or 0)
+        if len(page) < batch_size:
+            break
+        after = (page[-1][4], page[-1][0])
+    else:
+        logger.warning(
+            "eval cost backfill: more than %d results derived within %s; rechecked the newest",
+            _RECHECK_MAX_PAGES * batch_size,
+            _RECHECK_WINDOW,
+        )
+    return seen
+
+
+def _traces_with_new_spans(
+    ch_client, project_id: str, seen: dict[str, int], batch_size: int
+) -> set[str]:
+    """The traces that now hold more spans than their last derivation read.
+
+    ``seen`` maps a trace to ``derived_span_count``. Distinct span ids, so a span stored
+    twice by a retried batch counts once, as in the derivation's FINAL read.
+    """
+    stale: set[str] = set()
+    ids = list(seen)
+    for start in range(0, len(ids), batch_size):
+        rows = ch_client.query(
+            "SELECT trace_id, uniqExact(span_id) FROM spans"
+            " WHERE project_id = {pid:String} AND trace_id IN {ids:Array(String)}"
+            " GROUP BY trace_id",
+            parameters={"pid": project_id, "ids": ids[start : start + batch_size]},
+        ).result_rows
+        stale.update(trace_id for trace_id, count in rows if count > seen[trace_id])
+    return stale
+
+
 @app.task(name="worker.ingest_tasks.backfill_eval_result_costs")
 def backfill_eval_result_costs(batch_size: int = 500) -> dict:
     """Reconcile eval-result costs that ingest could not fill.
@@ -723,6 +805,10 @@ def backfill_eval_result_costs(batch_size: int = 500) -> dict:
     older worker runs, each pass shrinks that set by up to ``batch_size`` rows until it is
     empty. Results from before the columns keep the cost they have.
 
+    It also re-derives a result derived within ``_RECHECK_WINDOW`` whose trace now holds
+    more spans than that derivation read: a batch of LLM spans processed after the batch
+    with the TASK span carries no eval-kind span, so ingest does not re-derive for it.
+
     Requires a Celery *beat* process to be scheduled (see ``celery_app.beat_schedule``).
     """
     from collections import defaultdict
@@ -736,6 +822,7 @@ def backfill_eval_result_costs(batch_size: int = 500) -> dict:
         logger.warning("eval cost backfill: no Postgres connection", exc_info=True)
         return {"projects": 0, "traces": 0}
     rows: list = []
+    recheck: dict[str, dict[str, int]] = {}
     broken = False
     try:
         with conn.cursor() as cur:
@@ -776,6 +863,7 @@ def backfill_eval_result_costs(batch_size: int = 500) -> dict:
                 (batch_size,),
             )
             rows.extend(cur.fetchall())
+            recheck = _recently_derived(cur, batch_size)
         conn.commit()
     except Exception:
         broken = True
@@ -785,16 +873,29 @@ def backfill_eval_result_costs(batch_size: int = 500) -> dict:
             logger.warning("eval cost backfill: rollback failed", exc_info=True)
         logger.warning("eval cost backfill query failed", exc_info=True)
         rows = []
+        recheck = {}
     finally:
         pg_pool.putconn(conn, close=broken)
 
     by_project: dict[str, set[str]] = defaultdict(set)
     for project_id, trace_id in rows:
         by_project[project_id].add(trace_id)
-    if not by_project:
+    if not by_project and not recheck:
         return {"projects": 0, "traces": 0}
 
     ch_client = get_clickhouse_client()
+    for project_id, seen in recheck.items():
+        try:
+            by_project[project_id] |= _traces_with_new_spans(
+                ch_client, project_id, seen, batch_size
+            )
+        except Exception:
+            logger.warning(
+                "eval cost backfill: span recheck failed for project %s", project_id, exc_info=True
+            )
+    by_project = {p: ids for p, ids in by_project.items() if ids}
+    if not by_project:
+        return {"projects": 0, "traces": 0}
     traces = 0
     for project_id, trace_ids in by_project.items():
         _update_eval_result_costs(project_id, trace_ids, ch_client)

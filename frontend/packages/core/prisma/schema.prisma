@@ -1454,6 +1454,11 @@ model EvaluationResult {
   // backfill leaves alone. Its partial index (`ix_eval_result_scorer_metrics_backfill`)
   // lives in the migration.
   scorerMetricsDerivedAt DateTime? @map("scorer_metrics_derived_at") @db.Timestamp(6)
+  // How many distinct spans the last derivation read. The backfill re-derives a recently
+  // derived result whose trace now holds more: a late batch of LLM spans alone carries no
+  // eval-kind span, so ingest doesn't. Its index, `ix_eval_result_recheck`, is partial and
+  // built CONCURRENTLY, so it lives in the migration as raw SQL.
+  derivedSpanCount     Int?      @map("derived_span_count")
   createTime           DateTime  @default(now()) @map("create_time") @db.Timestamp(6)
   updateTime           DateTime  @updatedAt @map("update_time") @db.Timestamp(6)
 
