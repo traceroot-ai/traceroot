@@ -39,7 +39,7 @@ def mock_ch(monkeypatch):
 def mock_detector_enqueue(monkeypatch):
     """Mock the detector enqueue so tests never touch Postgres/Redis/BullMQ."""
     mock = MagicMock()
-    monkeypatch.setattr("worker.detector_tasks.enqueue_detector_runs", mock)
+    monkeypatch.setattr("worker.ingest_tasks.schedule_detector_enqueue", mock)
     return mock
 
 

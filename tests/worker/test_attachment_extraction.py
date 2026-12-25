@@ -1689,7 +1689,7 @@ class TestProcessS3Traces:
             settings, "attachments", AttachmentSettings(enabled=True, project_ids="")
         )
         monkeypatch.setattr("db.clickhouse.client.get_clickhouse_client", lambda: ch)
-        monkeypatch.setattr("worker.detector_tasks.enqueue_detector_runs", enqueue)
+        monkeypatch.setattr("worker.ingest_tasks.schedule_detector_enqueue", enqueue)
         monkeypatch.setattr(
             "worker.ingest_tasks._publish_live_spans",
             lambda spans, project_id: published.append(copy.deepcopy(spans)),
