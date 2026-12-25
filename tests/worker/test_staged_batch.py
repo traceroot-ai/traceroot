@@ -120,7 +120,7 @@ def with_embeddings(texts: int, dimensions: int) -> ExportTraceServiceRequest:
         [
             _kv("openinference.span.kind", string_value="EMBEDDING"),
             _kv("embedding.model_name", string_value="text-embedding-3-small"),
-            _kv("input.value", string_value="not embedding.embeddings.0.embedding.vector"),
+            _kv("input.value", string_value="chunk 0"),
         ]
     )
     for i in range(texts):
@@ -325,6 +325,24 @@ class TestEmbeddingVectorsOverTheBudget:
         assert loaded == MessageToDict(request)
         assert "embedding vectors" in caplog.text
         assert "more than 100 objects" in caplog.text
+
+    def test_what_only_looks_like_a_vector_is_left_alone(self, monkeypatch):
+        monkeypatch.setattr(settings.ingest, "max_objects", 100)
+        request = with_embeddings(texts=1, dimensions=1536)
+        attributes = request.resource_spans[0].scope_spans[0].spans[2].attributes
+        vector = next(a for a in attributes if a.key.endswith(".vector"))
+        start = "embedding.embeddings.0.embedding.vector\x12\x01*"  # valid text, too
+        attributes.extend(
+            [
+                _kv("a copy", bytes_value=vector.SerializeToString()),
+                _kv("a string", string_value=start),
+                _kv(start, string_value="a longer key"),
+            ]
+        )
+        s3 = FakeS3({f"{KEY}.pb": request.SerializeToString()})
+
+        vector.value.Clear()
+        assert load_staged_batch(s3, f"{KEY}.pb") == MessageToDict(request)
 
     def test_vectors_stay_in_a_batch_within_the_budget(self):
         request = with_embeddings(texts=12, dimensions=1536)

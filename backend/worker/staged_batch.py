@@ -52,8 +52,7 @@ def _decode_body(body: bytes, gzipped: bool) -> dict[str, Any]:
         try:
             check_batch_budget(body, max_spans, max_objects)
         except BudgetExceededError as e:
-            body = without_embedding_vectors(body)
-            check_batch_budget(body, max_spans, max_objects)
+            body = without_embedding_vectors(body, max_spans, max_objects)
             logger.warning("Left the embedding vectors out of a batch with %s", e)
         return decode_otlp_protobuf(body)
     except (BudgetExceededError, DecodeError, GzipTooLargeError, zlib.error, EOFError) as e:
