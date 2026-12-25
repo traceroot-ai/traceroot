@@ -153,6 +153,7 @@ vi.mock("@/lib/auth-helpers", () => ({
 }));
 
 const { GET: LIST, POST } = await import("./route");
+const { alertSummarySelect } = await import("./serialize");
 const { GET, PATCH, DELETE } = await import("./[alertId]/route");
 const { PATCH: PAUSE } = await import("./[alertId]/pause/route");
 
@@ -808,6 +809,20 @@ describe("GET /api/projects/[projectId]/alerts", () => {
 
     expect(alertFindMany.mock.calls[1][0].take).toBe(200);
     expect(alertFindMany.mock.calls[1][0].skip).toBe(0);
+  });
+
+  it("matches literal punctuation in the page and filtered count", async () => {
+    await list("?search_query=QA_32%25");
+    const where = { projectId: "proj-1", name: { contains: "QA\\_32\\%", mode: "insensitive" } };
+    expect(alertFindMany).toHaveBeenCalledWith({
+      where,
+      select: alertSummarySelect,
+      orderBy: [{ createTime: "asc" }, { id: "asc" }],
+      skip: 0,
+      take: 50,
+    });
+    expect(alertCount).toHaveBeenNthCalledWith(1, { where });
+    expect(alertCount).toHaveBeenNthCalledWith(2, { where: { projectId: "proj-1" } });
   });
 
   it("searches within the project only", async () => {

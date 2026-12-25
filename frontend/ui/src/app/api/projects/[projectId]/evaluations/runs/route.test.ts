@@ -444,6 +444,22 @@ function run(overrides: Partial<Record<string, unknown>> = {}) {
   };
 }
 
+it("matches search punctuation literally in candidate versions and evaluation names", async () => {
+  prismaMock.evaluationRun.findMany.mockResolvedValueOnce([]);
+  prismaMock.evaluationRun.count.mockResolvedValueOnce(0);
+  const query = new URLSearchParams({ search_query: " C:\\QA_32% ", status: "completed" });
+  await GET(nextUrl(query.toString()) as never, params);
+
+  const filter = { contains: "C:\\\\QA\\_32\\%", mode: "insensitive" };
+  const where = {
+    projectId: "p1",
+    status: "completed",
+    OR: [{ candidateVersion: filter }, { evaluation: { name: filter } }],
+  };
+  expect(prismaMock.evaluationRun.findMany.mock.calls[0][0].where).toEqual(where);
+  expect(prismaMock.evaluationRun.count).toHaveBeenCalledWith({ where });
+});
+
 it("whitelists sort — an unrecognized value falls back to startedAt desc, never reaching orderBy raw", async () => {
   prismaMock.evaluationRun.findMany.mockResolvedValueOnce([run()]);
   prismaMock.evaluationRun.count.mockResolvedValue(1);

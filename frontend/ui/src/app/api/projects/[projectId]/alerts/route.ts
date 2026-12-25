@@ -1,6 +1,7 @@
 import { withImpersonationPolicy } from "@/lib/support/route-guard";
 import { NextRequest } from "next/server";
 import { prisma, Role } from "@traceroot/core";
+import { literalSearchFilter } from "@traceroot/core/literal-search";
 import { errorResponse, successResponse } from "@/lib/auth-helpers";
 import { DEMO_VIEWER_FORBIDDEN, isDemoViewer } from "@/lib/demo-workspace";
 import { parseJsonObject, requireProjectAuth } from "@/lib/route-helpers";
@@ -33,9 +34,7 @@ async function handleGET(req: NextRequest, { params }: RouteParams) {
   const page = isNaN(rawPage) ? 0 : Math.min(Math.max(rawPage, 0), MAX_PAGE);
   const searchQuery = searchParams.get("search_query")?.trim() || null;
 
-  const where = searchQuery
-    ? { projectId, name: { contains: searchQuery, mode: "insensitive" as const } }
-    : { projectId };
+  const where = searchQuery ? { projectId, name: literalSearchFilter(searchQuery) } : { projectId };
 
   const [rows, total] = await prisma.$transaction([
     prisma.alert.findMany({

@@ -183,6 +183,23 @@ describe("POST /api/internal/project-alerts", () => {
     expect(alertCountMock).toHaveBeenCalledTimes(1);
   });
 
+  it("matches literal punctuation in the public alert list and count", async () => {
+    alertFindManyMock.mockResolvedValue([]);
+    alertCountMock.mockResolvedValue(0);
+    await POST(makeRequest({ projectId: "proj-1", searchQuery: "QA_32%" }));
+
+    const where = { projectId: "proj-1", name: { contains: "QA\\_32\\%", mode: "insensitive" } };
+    expect(alertFindManyMock).toHaveBeenCalledWith({
+      where,
+      select: alertSummarySelect,
+      orderBy: [{ createTime: "asc" }, { id: "asc" }],
+      skip: 0,
+      take: 50,
+    });
+    expect(alertCountMock).toHaveBeenNthCalledWith(1, { where });
+    expect(alertCountMock).toHaveBeenNthCalledWith(2, { where: { projectId: "proj-1" } });
+  });
+
   it("pages, clamps the limit, and counts the whole project when searching", async () => {
     alertFindManyMock.mockResolvedValue([summaryRow]);
     alertCountMock.mockResolvedValueOnce(1).mockResolvedValueOnce(7);
