@@ -3,7 +3,13 @@ import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import { app } from "../index.js";
 import { pendingDecisions, SESSION_DELETED_SKIP_REASON } from "../pending-decisions.js";
 import { deleteSession, getSession } from "../session.js";
-import { getOrCreateAgent, removeAgent, runAgent, type AgentEventHandler } from "../agent.js";
+import {
+  getOrCreateAgent,
+  ProviderUnavailableError,
+  removeAgent,
+  runAgent,
+  type AgentEventHandler,
+} from "../agent.js";
 import { createExecutor } from "../executors/index.js";
 import { clearSessionDeleted, isSessionDeleted } from "../executors/deleted-session-fence.js";
 import { waitForRunToSettle } from "../run-stream.js";
@@ -37,6 +43,7 @@ vi.mock("../agent.js", () => ({
   abortSessionRun: vi.fn(),
   markAgentIdle: vi.fn(),
   invalidateProviderCache: vi.fn(),
+  ProviderUnavailableError: class ProviderUnavailableError extends Error {},
 }));
 vi.mock("../executors/index.js", () => ({
   createExecutor: vi.fn(() => ({
@@ -517,7 +524,13 @@ describe("messages route concurrency", () => {
 });
 
 describe("messages route start failure", () => {
-  it("says why a message could not start, and frees the session", async () => {
+  const post = () =>
+    app.request("/api/v1/projects/p1/sessions/refused-1/messages", {
+      method: "POST",
+      headers: { ...AUTH, "content-type": "application/json", "x-user-id": "u1" },
+      body: JSON.stringify({ message: "hello" }),
+    });
+  const ownSession = () =>
     mockedGetSession.mockResolvedValue({
       id: "refused-1",
       userId: "u1",
@@ -525,21 +538,37 @@ describe("messages route start failure", () => {
       workspaceId: "w1",
       title: "t",
     } as never);
+
+  it("says a missing or disabled provider refused the message, and frees the session", async () => {
+    ownSession();
     const reason = 'BYOK provider "my-openai" not found or disabled. Check workspace settings.';
-    vi.mocked(getOrCreateAgent).mockRejectedValueOnce(new Error(`${reason}\n    at stack frame`));
-    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
-    const post = () =>
-      app.request("/api/v1/projects/p1/sessions/refused-1/messages", {
-        method: "POST",
-        headers: { ...AUTH, "content-type": "application/json", "x-user-id": "u1" },
-        body: JSON.stringify({ message: "hello" }),
-      });
+    vi.mocked(getOrCreateAgent).mockRejectedValueOnce(new ProviderUnavailableError(reason));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     const refused = await post();
     expect(refused.status).toBe(500);
     expect(await refused.json()).toEqual({ error: reason });
-    expect(errorLog).toHaveBeenCalled();
-    errorLog.mockRestore();
+    warn.mockRestore();
+
+    mockedRunAgent.mockImplementation(async (_agent, _msg, handler: AgentEventHandler) => {
+      handler.onDone();
+    });
+    const next = await post();
+    expect(next.status).toBe(200);
+    await next.text();
+  });
+
+  it("keeps any other failure's text out of the response, and frees the session", async () => {
+    ownSession();
+    vi.mocked(getOrCreateAgent).mockRejectedValueOnce(
+      new Error("internal detail apiToken: made-up"),
+    );
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const failed = await post();
+    expect(failed.status).toBe(500);
+    expect(await failed.text()).not.toContain("internal detail");
+    error.mockRestore();
 
     mockedRunAgent.mockImplementation(async (_agent, _msg, handler: AgentEventHandler) => {
       handler.onDone();
