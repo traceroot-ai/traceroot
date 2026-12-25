@@ -893,13 +893,12 @@ def process_s3_traces(self, s3_key: str, project_id: str, received_at: str | Non
                 ]
                 if trace_records_missing_root:
                     ids = [t["trace_id"] for t in trace_records_missing_root]
-                    # project_id is the sort-key prefix, and trace_id carries no skip
-                    # index — so without this predicate the probe cannot prune and
-                    # becomes a FINAL scan of every project in the table to answer a
-                    # question about one. Still O(project), not O(batch): nothing
-                    # bounds trace_start_time here.
+                    # The ReplacingMergeTree can have multiple versions of a row,
+                    # but all versions share project_id and trace_id. DISTINCT
+                    # answers existence without resolving the latest version.
+                    # Keep the project predicate so the sort key can prune tenants.
                     result = ch_client.query(
-                        "SELECT DISTINCT trace_id FROM traces FINAL"
+                        "SELECT DISTINCT trace_id FROM traces"
                         " WHERE project_id = {project_id:String}"
                         " AND trace_id IN {ids:Array(String)}",
                         parameters={"ids": ids, "project_id": project_id},
