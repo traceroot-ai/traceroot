@@ -144,6 +144,24 @@ def test_create_project_translates_trace_ttl_days():
 
 
 @respx.mock
+@pytest.mark.parametrize("ttl", ["30", True])
+def test_create_project_rejects_a_coerced_trace_ttl_days(ttl):
+    """``"30"`` and ``true`` are not numbers: forwarding them coerced would store
+    30 days or 1 day for a body the write service's schema would have refused."""
+    _mock_account_auth()
+    write = _mock_project_write()
+
+    resp = _client().post(
+        "/api/v1/public/projects",
+        json={"workspace_id": "ws-1", "name": "P1", "trace_ttl_days": ttl},
+        headers=USER_HEADER,
+    )
+
+    assert resp.status_code == 422
+    assert write.call_count == 0
+
+
+@respx.mock
 def test_create_project_omits_absent_trace_ttl_days():
     """An unset optional is left out of the internal body entirely (the internal
     zod distinguishes absent from null in places; absent is always safe)."""
