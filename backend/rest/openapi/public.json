@@ -5369,6 +5369,17 @@
               }
             ],
             "title": "Task Error Count"
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunUsage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The run's cost and LLM calls. Null when the server can't report them yet, for example while an update is rolling out."
           }
         },
         "required": [
@@ -5659,6 +5670,114 @@
           "observed_count"
         ],
         "title": "RunMetricItem",
+        "type": "object"
+      },
+      "RunUsage": {
+        "description": "Totals over the run's results whose traces TraceRoot has processed. The scorers'\ncost is never part of ``metrics`` (cost), which stays the task-only mean.",
+        "properties": {
+          "combined": {
+            "$ref": "#/components/schemas/RunUsageBucket",
+            "description": "The task plus the scorers."
+          },
+          "currency": {
+            "const": "USD",
+            "description": "Currency of every cost.",
+            "title": "Currency",
+            "type": "string"
+          },
+          "results_pending": {
+            "description": "Results with a trace TraceRoot has not processed yet.",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Results Pending",
+            "type": "integer"
+          },
+          "results_processed": {
+            "description": "Results whose trace TraceRoot has processed and found spans for.",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Results Processed",
+            "type": "integer"
+          },
+          "results_without_trace": {
+            "description": "Results the totals leave out: no trace linked, no spans in the trace, or from before these totals were kept.",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Results Without Trace",
+            "type": "integer"
+          },
+          "scorers": {
+            "$ref": "#/components/schemas/RunUsageBucket",
+            "description": "The scorers."
+          },
+          "task": {
+            "$ref": "#/components/schemas/RunUsageBucket",
+            "description": "The task under test."
+          }
+        },
+        "required": [
+          "currency",
+          "results_processed",
+          "results_pending",
+          "results_without_trace",
+          "task",
+          "scorers",
+          "combined"
+        ],
+        "title": "RunUsage",
+        "type": "object"
+      },
+      "RunUsageBucket": {
+        "description": "What one part of a run cost: the task, the scorers, or both.",
+        "properties": {
+          "cost": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Cost in USD: the priced LLM calls, plus what other spans, such as a paid tool call, reported. Null when none of them had a cost: a missing price is never reported as $0.",
+            "title": "Cost"
+          },
+          "llm_calls": {
+            "description": "LLM calls made, priced or not. Embedding and decision calls count as LLM calls.",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Llm Calls",
+            "type": "integer"
+          },
+          "priced_llm_calls": {
+            "description": "LLM calls that carried a price.",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Priced Llm Calls",
+            "type": "integer"
+          },
+          "state": {
+            "description": "How far the totals can be trusted, as of the spans received so far: spans that arrive later can still change them. First match wins. `processing`: some result's trace is still being processed. `unavailable`: no result was processed, as in a run from before these totals were kept. `no_calls`: no LLM call was received; a paid tool can still give a `cost`. `unpriced`: calls were received and none was priced. `partial`: some calls are unpriced or some results aren't in the totals. `complete`: every call received so far was priced and every result is in the totals.",
+            "enum": [
+              "processing",
+              "unavailable",
+              "no_calls",
+              "unpriced",
+              "partial",
+              "complete"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cost",
+          "llm_calls",
+          "priced_llm_calls",
+          "state"
+        ],
+        "title": "RunUsageBucket",
         "type": "object"
       },
       "ScoreInput": {
@@ -12808,7 +12927,7 @@
           "Offline Eval"
         ],
         "x-tool": {
-          "description": "Read one evaluation run's summary: its status, result counts, per-scorer scores, and per-case means of duration, cost, prompt/completion/total tokens, LLM calls and time spent in model calls (summed over a case's calls, so it can exceed the case's duration). The LLM metrics cover the task under test, not its scorers, and count embedding and decision calls as LLM calls. Each is averaged over the cases that have it rather than counted as 0, so a case that made no model call is left out. A model call that reported no token counts takes them from the nearest model-call span around it when that span reported them and wraps no other call, and otherwise usually carries an estimate ingest made from its text. A case is left out of a token metric when its calls' counts for it are missing or add up to 0, so llm_calls and the token metrics can have different observed_count values. scored_count, task_error_count and scorer_error_count are null until the run completes. A case is errored or not_scored; passed and failed are older statuses, so passed_count and failed_count are usually 0. Each score and metric carries observed_count, the number of results it was taken over. A numeric score's value is its mean and a boolean score's is its pass rate. A categorical or mixed-type score, or one no result reported, has a null value: it has no mean, and is not a score of 0.",
+          "description": "Read one evaluation run's summary: its status, result counts, per-scorer scores, and per-case means of duration, cost, prompt/completion/total tokens, LLM calls and time spent in model calls (summed over a case's calls, so it can exceed the case's duration). The LLM metrics cover the task under test, not its scorers, and count embedding and decision calls as LLM calls. Each is averaged over the cases that have it rather than counted as 0, so a case that made no model call is left out. A model call that reported no token counts takes them from the nearest model-call span around it when that span reported them and wraps no other call, and otherwise usually carries an estimate ingest made from its text. A case is left out of a token metric when its calls' counts for it are missing or add up to 0, so llm_calls and the token metrics can have different observed_count values. scored_count, task_error_count and scorer_error_count are null until the run completes. A case is errored or not_scored; passed and failed are older statuses, so passed_count and failed_count are usually 0. Each score and metric carries observed_count, the number of results it was taken over. A numeric score's value is its mean and a boolean score's is its pass rate. A categorical or mixed-type score, or one no result reported, has a null value: it has no mean, and is not a score of 0. `usage` totals the run's cost and LLM calls for the task and for the scorers, as of the spans received so far. The cost includes what paid tools reported, and is null when nothing had a price. Each has a state: `processing` means traces are still being processed, and `unavailable` means the run has no totals, as when it predates them.",
           "enabled": true,
           "name": "get_evaluation_run"
         }
