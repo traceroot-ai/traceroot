@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   useSetAlertStatus: vi.fn(),
   deleteFailure: null as Error | null,
   statusFailure: null as Error | null,
+  clampToTotal: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -40,6 +41,7 @@ vi.mock("@/lib/hooks/use-list-page-state", async () => {
         updateKeyword: vi.fn(),
         updateLimit: vi.fn(),
         goToPage: setPage,
+        clampToTotal: mocks.clampToTotal,
       };
     },
   };
@@ -174,6 +176,7 @@ afterEach(() => {
   mocks.capacity = undefined;
   mocks.useAlertList.mockReset();
   mocks.useAlertList.mockReturnValue(populatedList);
+  mocks.clampToTotal.mockClear();
   resetMutationMocks();
 });
 
@@ -441,5 +444,42 @@ describe("AlertsPage", () => {
       expect.objectContaining({ page: 1 }),
     );
     expect(screen.getByRole("button", { name: "Next page" })).toHaveProperty("disabled", true);
+  });
+
+  it("clamps the page against the settled total, so a delete that empties the last page goes back", () => {
+    // Page 2 after its only alert was deleted: no rows, 50 alerts left on page 1.
+    mocks.useAlertList.mockReturnValue({
+      data: { data: [], meta: { page: 1, limit: 50, total: 50 } },
+      isLoading: false,
+      isFetching: false,
+      isPlaceholderData: false,
+      error: null,
+    });
+    render(<AlertsPage />);
+    expect(mocks.clampToTotal).toHaveBeenCalledWith(50);
+  });
+
+  it("does not clamp against this page's cached total while it refetches", () => {
+    // Cached before an alert was added: the refetch may make this page valid again.
+    mocks.useAlertList.mockReturnValue({
+      data: { data: [], meta: { page: 1, limit: 50, total: 50 } },
+      isLoading: false,
+      isFetching: true,
+      isPlaceholderData: false,
+      error: null,
+    });
+    render(<AlertsPage />);
+    expect(mocks.clampToTotal).not.toHaveBeenCalled();
+  });
+
+  it("does not clamp against a placeholder total from the previous query", () => {
+    mocks.useAlertList.mockReturnValue({
+      data: { data: [alertRow], meta: { page: 0, limit: 50, total: 1 } },
+      isLoading: false,
+      isPlaceholderData: true,
+      error: null,
+    });
+    render(<AlertsPage />);
+    expect(mocks.clampToTotal).not.toHaveBeenCalled();
   });
 });
