@@ -1,10 +1,12 @@
 /**
- * Calls each of the 24 exposed tools over MCP and compares the result with a
+ * Calls each of the 24 exposed reads over MCP and compares the result with a
  * baseline: the pinned `traceroot-cli --json` for 20 tools, a plain HTTP request
  * to the public API for the 4 the CLI does not cover. Exits non-zero on any
  * difference outside the allow-list in parity-cases.ts. Only the result text is
  * compared (structuredContent carries the same object), and the baseline is
- * passed through the surface's credential redaction first.
+ * passed through the surface's credential redaction first. The 3 writes run
+ * only when a run asks for them (`writes`); this command never does, so a live
+ * run changes nothing.
  *
  *   pnpm --filter @traceroot/mcp parity --url http://localhost:8200/mcp --key tr-… \
  *     [--host http://localhost:8000] [--only get_trace] [--run-id <evaluation run id>]
@@ -19,7 +21,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
-import { EXPOSED_TOOLS } from "../src/exposure.js";
+import { EXPOSED_TOOLS, EXPOSED_WRITE_TOOLS } from "../src/exposure.js";
 import { redactCredentials } from "../src/redaction.js";
 import {
   CASES,
@@ -28,6 +30,7 @@ import {
   NORMALISE,
   type ParityCase,
   type Seeds,
+  WRITE_CASES,
 } from "./parity-cases.js";
 
 const run = promisify(execFile);
@@ -43,6 +46,13 @@ export interface ParityOptions {
   runId?: string;
   /** Run only this tool's cases. */
   only?: string;
+  /** Also make the writes. They change data: only against the mock or a throwaway project. */
+  writes?: boolean;
+}
+
+/** The cases a run makes: the reads, and the writes only when it asks for them. */
+export function casesFor(writes = false): ParityCase[] {
+  return writes ? [...CASES, ...WRITE_CASES] : CASES;
 }
 
 export type Verdict = {
@@ -138,12 +148,15 @@ function firstDifference(a: string, b: string): string {
   return `line ${i + 1}: mcp ${JSON.stringify(x[i])} vs baseline ${JSON.stringify(y[i])}`;
 }
 
+/** A finding list as far as its signals go. */
+type FindingRows = { data?: { signals?: { signal_id?: string }[] }[] };
+
 const first = (value: unknown, list: string, id: string): string | undefined => {
   const rows = (value as Record<string, Record<string, string>[] | undefined> | undefined)?.[list];
   return rows?.[0]?.[id];
 };
 
-async function seeds(src: Sources, runId: string | undefined): Promise<Seeds> {
+async function seeds(src: Sources, runId: string | undefined, writes: boolean): Promise<Seeds> {
   const end = new Date();
   end.setSeconds(0, 0);
   const s: Seeds = {
@@ -167,7 +180,16 @@ async function seeds(src: Sources, runId: string | undefined): Promise<Seeds> {
     alertId: first(await read("list_alerts", { limit: 1 }), "data", "id"),
     dashboardId: first(await read("list_dashboards"), "data", "id"),
     datasetId: first(await read("list_datasets", { limit: 1 }), "datasets", "dataset_id"),
+    signalId: (findings as FindingRows | undefined)?.data?.[0]?.signals?.[0]?.signal_id,
   });
+  if (writes) {
+    // Straight from the backend, not from the MCP server whose filling-in is under test.
+    const check = await src.http({ method: "GET", path: "/whoami/check" }).catch((error) => {
+      console.error(`seed whoami/check failed: ${oneLine(error)}`);
+      return undefined;
+    });
+    s.projectId = (check as { project_id?: string } | undefined)?.project_id;
+  }
   if (s.dashboardId)
     s.widgetId = first(
       await read("get_dashboard", { dashboard_id: s.dashboardId }),
@@ -224,8 +246,9 @@ async function check(src: Sources, c: ParityCase, s: Seeds): Promise<Verdict> {
 
 /** Every case's verdict against one MCP endpoint (only `only`'s cases, when given). */
 export async function runParity(options: ParityOptions): Promise<Verdict[]> {
-  const { url, key, only } = options;
-  const known = [...new Set(CASES.map((c) => c.tool))];
+  const { url, key, only, writes = false } = options;
+  const cases = casesFor(writes);
+  const known = [...new Set(cases.map((c) => c.tool))];
   if (only && !known.includes(only)) {
     throw new Error(`--only ${only} matches no tool; known tools: ${known.join(", ")}`);
   }
@@ -237,9 +260,9 @@ export async function runParity(options: ParityOptions): Promise<Verdict[]> {
   );
   try {
     const src = sources(client, options);
-    const seed = await seeds(src, options.runId);
+    const seed = await seeds(src, options.runId, writes);
     const verdicts: Verdict[] = [];
-    for (const c of CASES.filter((c) => !only || c.tool === only)) {
+    for (const c of cases.filter((c) => !only || c.tool === only)) {
       verdicts.push(await check(src, c, seed));
     }
     return verdicts;
@@ -249,7 +272,10 @@ export async function runParity(options: ParityOptions): Promise<Verdict[]> {
 }
 
 /** Print the verdict table and summary; true when the run passes. */
-export function report(verdicts: Verdict[], only?: string): boolean {
+export function report(
+  verdicts: Verdict[],
+  { only, writes = false }: Pick<ParityOptions, "only" | "writes"> = {},
+): boolean {
   const width = Math.max(...verdicts.map((v) => v.label.length));
   for (const v of verdicts)
     console.log(
@@ -265,7 +291,8 @@ export function report(verdicts: Verdict[], only?: string): boolean {
     `\n${passed.size} of ${tools.size} tools PASS (${verdicts.filter((v) => v.baseline === "cli" && v.status === "PASS").length} cli rows, ${verdicts.filter((v) => v.baseline === "http" && v.status === "PASS").length} http rows)`,
   );
   // A full run must give every exposed tool a verdict, and only exposed tools.
-  const gaps = only ? [] : coverageGaps(EXPOSED_TOOLS, tools);
+  const exposed = writes ? [...EXPOSED_TOOLS, ...EXPOSED_WRITE_TOOLS] : EXPOSED_TOOLS;
+  const gaps = only ? [] : coverageGaps(exposed, tools);
   for (const gap of gaps) console.log(`FAIL  ${gap}`);
   return passed.size === tools.size && gaps.length === 0;
 }
@@ -289,7 +316,7 @@ async function main() {
     );
   }
   const verdicts = await runParity({ url, key, host, only, runId: values["run-id"] });
-  process.exit(report(verdicts, only) ? 0 : 1);
+  process.exit(report(verdicts, { only }) ? 0 : 1);
 }
 
 // `vite-node --script` puts this file in argv[1]; importing it runs nothing.

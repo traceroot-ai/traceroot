@@ -1,15 +1,28 @@
 import { McpServer, fromJsonSchema } from "@modelcontextprotocol/server";
-import { ApiClient } from "@traceroot-ai/tools";
-import { SURFACE_HIDDEN_PARAMS, exposedEntries, type ExposedTool } from "./exposure.js";
+import { ApiClient, type ToolAnnotations } from "@traceroot-ai/tools";
+import type { WriteGrant } from "./credential-check.js";
+import {
+  SURFACE_HIDDEN_PARAMS,
+  exposedEntries,
+  exposedWriteEntries,
+  type ExposedTool,
+  type ExposedWriteTool,
+} from "./exposure.js";
 import { FeedbackDesk, feedbackTool } from "./feedback.js";
-import { SERVER_INSTRUCTIONS } from "./instructions.js";
-import { PARAM_DESCRIPTIONS } from "./param-docs.js";
+import {
+  READ_ONLY_REFUSAL,
+  REFUSED_WRITE_GUIDANCE,
+  SERVER_INSTRUCTIONS,
+  WRITE_SERVER_INSTRUCTIONS,
+} from "./instructions.js";
+import { PARAM_DESCRIPTIONS, WRITE_PARAM_DESCRIPTIONS } from "./param-docs.js";
 import type { CallRecorder, ToolCallRecord } from "./telemetry.js";
 import {
   DEFAULT_MAX_RESULT_CHARS,
   toMcpTool,
   type McpCallReport,
   type McpTool,
+  type McpToolResult,
   type ToMcpToolOptions,
 } from "./tool.js";
 import { LIST_TRACES_DEFAULT_LIMIT, dropFields, withholdTraceContent } from "./trace-content.js";
@@ -111,7 +124,7 @@ const TOOL_OPTIONS: Readonly<Partial<Record<ExposedTool, ToolShaping>>> = {
 // Looked up by entry name; the typed map above is what catches a misspelt tool.
 const optionsByName: Readonly<Partial<Record<string, ToolShaping>>> = TOOL_OPTIONS;
 
-/** The exposed tools, built once: what a connected assistant is offered. */
+/** The exposed reads, built once: what every connected assistant is offered. */
 export const TOOLS: readonly McpTool[] = exposedEntries().map((entry) =>
   toMcpTool(entry, {
     hiddenParams: SURFACE_HIDDEN_PARAMS,
@@ -121,15 +134,70 @@ export const TOOLS: readonly McpTool[] = exposedEntries().map((entry) =>
 );
 
 /**
+ * The hints a client reads before calling a write, over the registry's. A
+ * status change replaces the state a person left the signal in, so it is
+ * marked destructive; the creates only add.
+ */
+const WRITE_ANNOTATIONS: Readonly<Record<ExposedWriteTool, Omit<ToolAnnotations, "title">>> = {
+  set_signal_status: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+  create_detector: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  create_widget: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+};
+
+/**
+ * The exposed writes, built once (building them checks each one's policy, so a
+ * wrong one stops the server at startup) and listed only to a connection that
+ * can write. Their project_id stays hidden: each call gets the credential's.
+ */
+export const WRITE_TOOLS: readonly McpTool[] = exposedWriteEntries().map((entry) => {
+  const name = entry.name as ExposedWriteTool;
+  const tool = toMcpTool(entry, {
+    hiddenParams: SURFACE_HIDDEN_PARAMS,
+    paramDescriptions: { ...PARAM_DESCRIPTIONS, ...WRITE_PARAM_DESCRIPTIONS[name] },
+  });
+  return { ...tool, annotations: { ...tool.annotations, ...WRITE_ANNOTATIONS[name] } };
+});
+
+/**
+ * A write the backend refused because the connection is read-only (it lost
+ * "Allow changes" after listing the tools): the backend's detail stays, and
+ * the guidance after it tells the model to ask the user rather than retry.
+ */
+function withReconnectGuidance(result: McpToolResult): McpToolResult {
+  const text = result.content[0]?.text ?? "";
+  if (result.report.httpStatus !== 403 || !text.includes(READ_ONLY_REFUSAL)) return result;
+  const guided = `${text} ${REFUSED_WRITE_GUIDANCE}`;
+  return {
+    ...result,
+    content: [{ type: "text", text: guided }],
+    report: { ...result.report, resultChars: guided.length },
+  };
+}
+
+/**
+ * The answer to a write called on a sign-in that cannot make changes. Its tool
+ * list is from when it could: the credential check's verdict is reused for a
+ * while (credential-check.ts), and after that a request's server has no writes.
+ */
+export const READ_ONLY_WRITE_RESULT = `${READ_ONLY_REFUSAL} ${REFUSED_WRITE_GUIDANCE}`;
+
+/**
  * Build the server for one request. The caller's credential is forwarded
  * unchanged as the backend's bearer; the backend validates it and scopes the
  * call to the key's project, so nothing here holds or checks a credential.
  * `userAgent` is for telemetry when the client names itself nowhere else.
+ * `write`, from the credential check, adds the writes, each sent to its
+ * project; the backend checks the grant again on every write. Without it,
+ * `refuseWrite` names the write this request calls on a sign-in: the server
+ * gets that one tool, answering READ_ONLY_WRITE_RESULT, so the model is told
+ * how to allow changes rather than that the tool doesn't exist.
  */
 export function createServer(
   authorization: string,
   config: ServerConfig,
   userAgent?: string,
+  write?: WriteGrant,
+  refuseWrite?: ExposedWriteTool,
 ): McpServer {
   const client = new ApiClient({
     baseUrl: config.backendUrl,
@@ -139,7 +207,7 @@ export function createServer(
   });
   const server = new McpServer(
     { name: "traceroot", version: "0.0.1" },
-    { instructions: SERVER_INSTRUCTIONS },
+    { instructions: write ? WRITE_SERVER_INSTRUCTIONS : SERVER_INSTRUCTIONS },
   );
 
   const maxResultChars = config.maxResultChars ?? DEFAULT_MAX_RESULT_CHARS;
@@ -163,7 +231,11 @@ export function createServer(
     // A stateless request often has no handshake: then the User-Agent names the client.
     client: server.server.getClientVersion() ?? { name: userAgent?.slice(0, 200) },
   }));
-  for (const tool of [...TOOLS, feedback]) {
+  const writes: readonly McpTool[] = write ? WRITE_TOOLS : [];
+  // A write's project is the credential's, over anything the call says.
+  const projectArgs = write ? { project_id: write.projectId } : undefined;
+  for (const tool of [...TOOLS, ...writes, feedback]) {
+    const fixedArgs = writes.includes(tool) ? projectArgs : undefined;
     const validator = sdkValidator(tool.checkArguments, {
       invalid: (message) =>
         record(tool.name, Date.now(), {
@@ -187,16 +259,40 @@ export function createServer(
       },
       async (args, ctx) => {
         const started = Date.now();
-        const { content, structuredContent, isError, report } = await tool.execute(args, {
+        const result = await tool.execute(args, {
           client,
           signal: ctx.mcpReq.signal,
           maxResultChars,
+          fixedArgs,
         });
+        const { content, structuredContent, isError, report } = fixedArgs
+          ? withReconnectGuidance(result)
+          : result;
         record(tool.name, started, { ...report, unwrappedArguments: unwrapped.has(args) });
         // Rebuilt as a literal: the SDK's result type carries an index
         // signature that the adapter's structural interface does not, and the
         // report stays on this side.
         return { content, isError, ...(structuredContent ? { structuredContent } : {}) };
+      },
+    );
+  }
+  const refused = write ? undefined : WRITE_TOOLS.find((tool) => tool.name === refuseWrite);
+  if (refused) {
+    // No input schema: the call is refused whatever its arguments, and nothing is sent.
+    server.registerTool(
+      refused.name,
+      { title: refused.title, description: refused.description, annotations: refused.annotations },
+      async () => {
+        record(refused.name, Date.now(), {
+          isError: true,
+          errorKind: "read_only",
+          resultChars: READ_ONLY_WRITE_RESULT.length,
+          truncated: false,
+          redactions: 0,
+          unwrappedArguments: false,
+        });
+        const content = [{ type: "text" as const, text: READ_ONLY_WRITE_RESULT }];
+        return { content, isError: true };
       },
     );
   }

@@ -34,7 +34,9 @@ export type McpErrorKind =
   | "timeout"
   | "aborted"
   | "network"
-  | "internal";
+  | "internal"
+  /** A write called on a connection that cannot make changes; nothing was sent. */
+  | "read_only";
 
 /** What a call did, without its arguments or result content. */
 export interface McpCallReport {
@@ -69,6 +71,11 @@ export interface CallContext {
   signal?: AbortSignal;
   /** Longest result text returned. Defaults to DEFAULT_MAX_RESULT_CHARS. */
   maxResultChars?: number;
+  /**
+   * Args sent over anything the caller passed, hidden params included: the
+   * project a write goes to, taken from the verified credential.
+   */
+  fixedArgs?: Readonly<Record<string, unknown>>;
 }
 
 export interface ToMcpToolOptions {
@@ -170,9 +177,12 @@ export function toMcpTool(entry: RegistryEntry, options: ToMcpToolOptions = {}):
     inputSchema,
     annotations,
     checkArguments: argumentChecker(entry.name, inputSchema, hidden),
-    execute: async (args, { client, signal, maxResultChars = DEFAULT_MAX_RESULT_CHARS }) => {
+    execute: async (
+      args,
+      { client, signal, maxResultChars = DEFAULT_MAX_RESULT_CHARS, fixedArgs },
+    ) => {
       try {
-        const sent = callArgs(args, hidden, () => defaults);
+        const sent = callArgs(args, hidden, () => defaults, fixedArgs);
         const result = await dispatch(entry, sent, client, { signal });
         const { value, redactions } = redact(transformResult(result, sent));
         const hint = narrowingHint(inputSchema, maxResultChars);

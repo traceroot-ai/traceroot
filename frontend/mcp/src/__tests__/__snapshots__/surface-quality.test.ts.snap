@@ -1440,3 +1440,634 @@ widget-spec-parity test guards the two against structural drift.",
   },
 ]
 `;
+
+exports[`every exposed tool > is a snapshot of the writes too, which only a connection that can write lists 1`] = `
+[
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Set signal status",
+    },
+    "description": "Resolve or reopen a signal. Resolving needs a reason (fixed_elsewhere, fixed_by_pr, already_fixed_before, other); 'other' also needs a note. A resolved signal opens again by itself when its detector finds the problem in a trace that started after the resolve. Dismissing is not possible here: a dismissed signal never reopens, so a person dismisses in the web app. Send expected_status to refuse the change when the status changed since you read it (a conflict). Setting the current status changes nothing.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "expected_status": {
+          "description": "The status the caller last read. When the signal's current status differs, nothing is written and the answer is a 409.",
+          "enum": [
+            "open",
+            "resolved",
+            "dismissed",
+          ],
+          "type": "string",
+        },
+        "note": {
+          "description": "A free-text note; required when reason is "other"",
+          "maxLength": 4000,
+          "type": "string",
+        },
+        "reason": {
+          "description": "Why the signal is resolved; required when status is "resolved"",
+          "enum": [
+            "fixed_elsewhere",
+            "fixed_by_pr",
+            "already_fixed_before",
+            "other",
+          ],
+          "type": "string",
+        },
+        "signal_id": {
+          "description": "Id of the signal, as listed in the signals of list_findings and get_finding.",
+          "type": "string",
+        },
+        "status": {
+          "description": ""resolved" resolves the signal (give a reason); "open" reopens it.",
+          "enum": [
+            "resolved",
+            "open",
+          ],
+          "type": "string",
+        },
+      },
+      "required": [
+        "signal_id",
+        "status",
+      ],
+      "type": "object",
+    },
+    "name": "set_signal_status",
+    "title": "Set signal status",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Create detector",
+    },
+    "description": "Create a detector (name, template, prompt, optional sampling/RCA settings) in a project — idempotent on the detector name within the project. The standard detector types (failure, hallucination, logic, task, safety) have canonical default instructions: pass the matching template id and OMIT prompt to use them. Only supply prompt when the user provides genuinely custom instructions — a supplied prompt is stored verbatim and overrides the template default.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "detection_model": {
+          "description": "Id of the model that runs the detector; leave it out for the default. An id the workspace cannot use is refused with the ones it can.",
+          "type": "string",
+        },
+        "detection_provider": {
+          "description": "The workspace's model provider; required when detection_source is "byok".",
+          "type": "string",
+        },
+        "detection_source": {
+          "description": ""system" (TraceRoot's models, the default) or "byok" (a provider the workspace configured, named in detection_provider).",
+          "type": "string",
+        },
+        "enable_rca": {
+          "description": "Whether each finding also gets a root-cause analysis; on when left out.",
+          "type": "boolean",
+        },
+        "enabled": {
+          "description": "Whether the detector runs; when left out, it runs unless sample_rate is 0.",
+          "type": "boolean",
+        },
+        "name": {
+          "description": "The detector's name, unique in the project: a name already taken returns that detector unchanged.",
+          "type": "string",
+        },
+        "output_schema": {
+          "description": "Fields each finding reports, as [{name, type}] with type string, number or boolean. Left out, a standard template's own fields apply when prompt is left out too.",
+          "items": {},
+          "type": "array",
+        },
+        "prompt": {
+          "description": "Detector instructions. Omit to adopt the canonical instructions of a standard template; required for any other template.",
+          "type": "string",
+        },
+        "sample_rate": {
+          "description": "Percent of completed traces the detector evaluates, from 0 to 100; 25 when left out.",
+          "type": "integer",
+        },
+        "template": {
+          "description": "failure, hallucination, logic, task or safety: that standard detector, whose instructions apply when prompt is left out. Any other value, such as blank, needs a prompt.",
+          "type": "string",
+        },
+        "trigger_conditions": {
+          "description": "Conditions gating WHICH completed traces the detector evaluates; omit or pass [] to evaluate every completed trace. Each condition is {field, op, value} (metadata also takes key): model_name/environment take =, !=; cost/total_tokens/duration_ms/errors take >, >=, <, <=, =; metadata takes =, contains. A condition is a deterministic pre-filter, not the flag decision - the prompt still judges every trace that passes.",
+          "items": {},
+          "type": "array",
+        },
+      },
+      "required": [
+        "name",
+        "template",
+      ],
+      "type": "object",
+    },
+    "name": "create_detector",
+    "title": "Create detector",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Create widget",
+    },
+    "description": "Add a widget (title, type, spec) to an existing dashboard. Type "query" charts a metric (spec: view/filters/metric/breakdown/display); type "trace_feed" lists recent traces (spec: predicate filters + limit). Strict create: every call adds a new widget. The spec schema enumerates the only available views, metrics, filter operators, and display types — nothing outside it exists. If the user asks for a visualization or option that is not in the schema (for example a display type the enum lacks), say so explicitly and propose the closest available match instead of silently substituting. Pick the view first — spans and traces expose different fields, and the enums in this schema are the complete field vocabulary for each view. If the user asks for a dimension or metric that exists on neither view, say so and propose the closest available one (for example "traces by model" is built on the spans view via model_name).",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "dashboard_id": {
+          "description": "Id of the dashboard, as returned by list_dashboards.",
+          "type": "string",
+        },
+        "display_config": {
+          "additionalProperties": true,
+          "description": "Optional display settings, a JSON object stored with the widget; usually left out.",
+          "type": "object",
+        },
+        "spec": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "description": "Chart spec over the "spans" view; the enums below are the complete field vocabulary for this view.",
+              "properties": {
+                "breakdown": {
+                  "enum": [
+                    "name",
+                    "span_kind",
+                    "error_type",
+                    "model_name",
+                    "environment",
+                    null,
+                  ],
+                  "type": [
+                    "string",
+                    "null",
+                  ],
+                },
+                "display": {
+                  "additionalProperties": false,
+                  "description": "Controls how the query result is rendered on the dashboard.",
+                  "properties": {
+                    "type": {
+                      "enum": [
+                        "line",
+                        "area",
+                        "bar",
+                        "pie",
+                        "number",
+                        "table",
+                        "histogram",
+                      ],
+                      "type": "string",
+                    },
+                  },
+                  "required": [
+                    "type",
+                  ],
+                  "type": "object",
+                },
+                "filters": {
+                  "items": {
+                    "additionalProperties": false,
+                    "description": "A single filter predicate applied to a widget query.",
+                    "properties": {
+                      "field": {
+                        "enum": [
+                          "name",
+                          "span_kind",
+                          "status",
+                          "error_type",
+                          "model_name",
+                          "environment",
+                          "is_root",
+                          "duration_ms",
+                          "cost",
+                          "input_tokens",
+                          "output_tokens",
+                          "cache_read_tokens",
+                          "cache_write_tokens",
+                          "total_tokens",
+                          "metadata",
+                        ],
+                        "type": "string",
+                      },
+                      "key": {
+                        "type": "string",
+                      },
+                      "op": {
+                        "enum": [
+                          "=",
+                          "contains",
+                          "in",
+                          ">",
+                          ">=",
+                          "<",
+                          "<=",
+                        ],
+                        "type": "string",
+                      },
+                      "value": {
+                        "anyOf": [
+                          {
+                            "minLength": 1,
+                            "type": "string",
+                          },
+                          {
+                            "type": "number",
+                          },
+                          {
+                            "items": {
+                              "minLength": 1,
+                              "type": "string",
+                            },
+                            "maxItems": 100,
+                            "minItems": 1,
+                            "type": "array",
+                          },
+                        ],
+                        "type": [
+                          "string",
+                          "number",
+                          "array",
+                        ],
+                      },
+                    },
+                    "required": [
+                      "field",
+                      "op",
+                      "value",
+                    ],
+                    "type": "object",
+                  },
+                  "type": "array",
+                },
+                "metric": {
+                  "additionalProperties": false,
+                  "description": "The measure and aggregation function that define the widget's y-axis.",
+                  "properties": {
+                    "agg": {
+                      "enum": [
+                        "count",
+                        "sum",
+                        "avg",
+                        "min",
+                        "max",
+                        "p50",
+                        "p75",
+                        "p90",
+                        "p95",
+                        "p99",
+                        "uniq",
+                      ],
+                      "type": "string",
+                    },
+                    "measure": {
+                      "enum": [
+                        "duration_ms",
+                        "cost",
+                        "input_tokens",
+                        "output_tokens",
+                        "cache_read_tokens",
+                        "cache_write_tokens",
+                        "total_tokens",
+                        "tokens_per_second",
+                        "trace_id",
+                        "count",
+                      ],
+                      "type": "string",
+                    },
+                  },
+                  "required": [
+                    "measure",
+                    "agg",
+                  ],
+                  "type": "object",
+                },
+                "view": {
+                  "const": "spans",
+                  "type": "string",
+                },
+              },
+              "required": [
+                "view",
+                "metric",
+                "display",
+              ],
+              "type": "object",
+            },
+            {
+              "additionalProperties": false,
+              "description": "Chart spec over the "traces" view; the enums below are the complete field vocabulary for this view.",
+              "properties": {
+                "breakdown": {
+                  "enum": [
+                    "name",
+                    "user_id",
+                    "session_id",
+                    "environment",
+                    null,
+                  ],
+                  "type": [
+                    "string",
+                    "null",
+                  ],
+                },
+                "display": {
+                  "additionalProperties": false,
+                  "description": "Controls how the query result is rendered on the dashboard.",
+                  "properties": {
+                    "type": {
+                      "enum": [
+                        "line",
+                        "area",
+                        "bar",
+                        "pie",
+                        "number",
+                        "table",
+                        "histogram",
+                      ],
+                      "type": "string",
+                    },
+                  },
+                  "required": [
+                    "type",
+                  ],
+                  "type": "object",
+                },
+                "filters": {
+                  "items": {
+                    "additionalProperties": false,
+                    "description": "A single filter predicate applied to a widget query.",
+                    "properties": {
+                      "field": {
+                        "enum": [
+                          "name",
+                          "user_id",
+                          "session_id",
+                          "environment",
+                          "duration_ms",
+                          "cost",
+                          "input_tokens",
+                          "output_tokens",
+                          "cache_read_tokens",
+                          "cache_write_tokens",
+                          "total_tokens",
+                          "error_count",
+                        ],
+                        "type": "string",
+                      },
+                      "key": {
+                        "type": "string",
+                      },
+                      "op": {
+                        "enum": [
+                          "=",
+                          "contains",
+                          "in",
+                          ">",
+                          ">=",
+                          "<",
+                          "<=",
+                        ],
+                        "type": "string",
+                      },
+                      "value": {
+                        "anyOf": [
+                          {
+                            "minLength": 1,
+                            "type": "string",
+                          },
+                          {
+                            "type": "number",
+                          },
+                          {
+                            "items": {
+                              "minLength": 1,
+                              "type": "string",
+                            },
+                            "maxItems": 100,
+                            "minItems": 1,
+                            "type": "array",
+                          },
+                        ],
+                        "type": [
+                          "string",
+                          "number",
+                          "array",
+                        ],
+                      },
+                    },
+                    "required": [
+                      "field",
+                      "op",
+                      "value",
+                    ],
+                    "type": "object",
+                  },
+                  "type": "array",
+                },
+                "metric": {
+                  "additionalProperties": false,
+                  "description": "The measure and aggregation function that define the widget's y-axis.",
+                  "properties": {
+                    "agg": {
+                      "enum": [
+                        "count",
+                        "sum",
+                        "avg",
+                        "min",
+                        "max",
+                        "p50",
+                        "p75",
+                        "p90",
+                        "p95",
+                        "p99",
+                        "uniq",
+                      ],
+                      "type": "string",
+                    },
+                    "measure": {
+                      "enum": [
+                        "duration_ms",
+                        "cost",
+                        "input_tokens",
+                        "output_tokens",
+                        "cache_read_tokens",
+                        "cache_write_tokens",
+                        "total_tokens",
+                        "count",
+                        "error_count",
+                      ],
+                      "type": "string",
+                    },
+                  },
+                  "required": [
+                    "measure",
+                    "agg",
+                  ],
+                  "type": "object",
+                },
+                "view": {
+                  "const": "traces",
+                  "type": "string",
+                },
+              },
+              "required": [
+                "view",
+                "metric",
+                "display",
+              ],
+              "type": "object",
+            },
+            {
+              "additionalProperties": false,
+              "description": "Spec for a \`\`trace_feed\`\` widget: a filtered live list of recent traces.
+
+Mirrors the trace-list predicate wire format (canonical shape: what
+\`\`isValidPredicate\`\` in frontend/ui/src/features/filters/predicate.ts
+accepts and the dashboard seed produces). \`\`limit\`\` carries the trace-list
+page-size bound; it defaults to 10 rows in the renderer when omitted.",
+              "properties": {
+                "filters": {
+                  "items": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "description": "Membership predicate: the field's value is one of the listed strings.",
+                        "properties": {
+                          "field": {
+                            "type": "string",
+                          },
+                          "key": {
+                            "maxLength": 256,
+                            "minLength": 1,
+                            "type": "string",
+                          },
+                          "op": {
+                            "const": "in",
+                            "type": "string",
+                          },
+                          "value": {
+                            "items": {
+                              "maxLength": 1024,
+                              "type": "string",
+                            },
+                            "minItems": 1,
+                            "type": "array",
+                          },
+                        },
+                        "required": [
+                          "field",
+                          "op",
+                          "value",
+                        ],
+                        "type": "object",
+                      },
+                      {
+                        "additionalProperties": false,
+                        "description": "Numeric comparison predicate (equality or ordering) on a finite number.",
+                        "properties": {
+                          "field": {
+                            "type": "string",
+                          },
+                          "key": {
+                            "maxLength": 256,
+                            "minLength": 1,
+                            "type": "string",
+                          },
+                          "op": {
+                            "enum": [
+                              "eq",
+                              "gt",
+                              "gte",
+                              "lt",
+                              "lte",
+                            ],
+                            "type": "string",
+                          },
+                          "value": {
+                            "type": "number",
+                          },
+                        },
+                        "required": [
+                          "field",
+                          "op",
+                          "value",
+                        ],
+                        "type": "object",
+                      },
+                      {
+                        "additionalProperties": false,
+                        "description": "Text predicate: exact match or substring containment.",
+                        "properties": {
+                          "field": {
+                            "type": "string",
+                          },
+                          "key": {
+                            "maxLength": 256,
+                            "minLength": 1,
+                            "type": "string",
+                          },
+                          "op": {
+                            "enum": [
+                              "eq",
+                              "contains",
+                            ],
+                            "type": "string",
+                          },
+                          "value": {
+                            "maxLength": 1024,
+                            "minLength": 1,
+                            "type": "string",
+                          },
+                        },
+                        "required": [
+                          "field",
+                          "op",
+                          "value",
+                        ],
+                        "type": "object",
+                      },
+                    ],
+                    "type": "object",
+                  },
+                  "maxItems": 20,
+                  "type": "array",
+                },
+                "limit": {
+                  "maximum": 200,
+                  "minimum": 1,
+                  "type": "integer",
+                },
+              },
+              "type": "object",
+            },
+          ],
+          "description": "The widget's content. For type "query": a chart spec (view/filters/metric/breakdown/display). For type "trace_feed": a trace-list feed spec (predicate filters + row limit).",
+          "type": "object",
+        },
+        "title": {
+          "description": "The widget's title on the dashboard.",
+          "type": "string",
+        },
+        "type": {
+          "description": ""query" charts a metric; "trace_feed" lists recent traces. spec must be of the same kind.",
+          "type": "string",
+        },
+      },
+      "required": [
+        "dashboard_id",
+        "title",
+        "type",
+        "spec",
+      ],
+      "type": "object",
+    },
+    "name": "create_widget",
+    "title": "Create widget",
+  },
+]
+`;

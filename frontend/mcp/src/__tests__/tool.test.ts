@@ -97,6 +97,28 @@ describe("toMcpTool", () => {
     expect(requestedUrl(fetchImpl).searchParams.has("project_id")).toBe(false);
   });
 
+  it("sends the call's fixed args over the caller's, hidden params included", async () => {
+    const fetchImpl = fakeFetch(200, {});
+    const createThing: RegistryEntry = {
+      ...listTraces,
+      name: "create_thing",
+      method: "post",
+      path: "/api/v1/public/things",
+      inputSchema: {
+        ...listTraces.inputSchema,
+        properties: { ...listTraces.inputSchema.properties, name: { type: "string" } },
+      },
+      bodyParams: ["project_id", "name"],
+    };
+    const tool = toMcpTool(createThing, { hiddenParams: ["project_id"] });
+    await tool.execute(
+      { name: "x", project_id: "from-the-model" },
+      { client: clientWith(fetchImpl), fixedArgs: { project_id: "granted" } },
+    );
+    const [, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(init.body))).toEqual({ project_id: "granted", name: "x" });
+  });
+
   it("sends a param's schema default when the caller leaves it out", async () => {
     const fetchImpl = fakeFetch(200, {});
     const tool = toMcpTool(listTraces, { paramOverrides: { limit: { default: 10 } } });
