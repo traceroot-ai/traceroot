@@ -78,6 +78,24 @@ class TestRegisterRunCaps:
         with pytest.raises(ValidationError):
             RegisterRunRequest(**_run(metadata={"blob": "b" * EVAL_METADATA_MAX}))
 
+    # `{"blob":"…"}` is 11 characters of JSON around the value. Zod measures
+    # `JSON.stringify(v).length`: non-ASCII is kept as-is and counted in UTF-16 code
+    # units, so `é` is 1 and an astral-plane emoji is 2 (a surrogate pair).
+    @pytest.mark.parametrize(
+        ("char", "units"),
+        [("é", 1), ("🚀", 2)],
+        ids=["accent", "emoji"],
+    )
+    def test_non_ascii_metadata_is_measured_like_json_stringify(self, char, units):
+        fits = (EVAL_METADATA_MAX - 11) // units
+        RegisterRunRequest(**_run(metadata={"blob": char * fits}))
+        with pytest.raises(ValidationError):
+            RegisterRunRequest(**_run(metadata={"blob": char * (fits + 1)}))
+
+    def test_lone_surrogate_metadata_is_measured_not_rejected(self):
+        """`"\\ud800"` is a valid JSON string that Zod accepts; measuring it must not raise."""
+        RegisterRunRequest(**_run(metadata={"blob": "\ud800"}))
+
 
 class TestScorerRefForwardCompatibility:
     @pytest.mark.parametrize("field", ["scorer_type", "output_type", "language"])
