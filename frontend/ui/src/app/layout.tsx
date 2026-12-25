@@ -23,7 +23,7 @@ export const metadata: Metadata = {
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  // Set per request by proxy.ts for the page's Content-Security-Policy. Reading it
+  // Set per request by middleware.ts for the page's Content-Security-Policy. Reading it
   // also renders every page per request, which the policy needs: a prerendered
   // page has no nonce.
   const nonce = (await headers()).get("x-nonce") ?? undefined;
