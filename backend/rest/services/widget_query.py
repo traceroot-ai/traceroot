@@ -287,6 +287,8 @@ def compile_widget_query(
                 raise WidgetSpecError(
                     "filters", f"Value for '{flt.field}' must be numeric"
                 ) from None
+            if not math.isfinite(param_value):
+                raise WidgetSpecError("filters", f"Value for '{flt.field}' must be finite")
         conditions.append(_OP_SQL[flt.op].format(expr=f.expr, p=pname, t=ch_type))
         params[pname] = param_value
     where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
