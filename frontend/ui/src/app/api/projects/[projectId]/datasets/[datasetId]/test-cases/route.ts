@@ -7,14 +7,8 @@ import {
   errorResponse,
   successResponse,
 } from "@/lib/auth-helpers";
-import {
-  publishDatasetVersion,
-  canonicalJson,
-  DatasetNotFound,
-  VersionConflict,
-} from "@/lib/eval/versions";
-import { nextCaseId, resolveDatasetKey, LoneSurrogateError } from "@/lib/eval/case-id";
-import { encodeJsonValue } from "@/lib/eval/json-value";
+import { appendTestCase, InvalidTestCaseInput } from "@/lib/eval/append-test-case";
+import { DatasetNotFound, VersionConflict } from "@/lib/eval/versions";
 
 type RouteParams = { params: Promise<{ projectId: string; datasetId: string }> };
 
@@ -41,90 +35,47 @@ async function handlePOST(req: NextRequest, { params }: RouteParams) {
 
   const dataset = await prisma.dataset.findFirst({
     where: { id: datasetId, projectId },
-    select: { id: true, currentVersionId: true, key: true, name: true },
+    select: { id: true, key: true, name: true },
   });
   if (!dataset) return errorResponse("Dataset not found", 404);
 
-  // The pre-image the case id is hashed from — the dataset's stable key (see resolveDatasetKey).
-  const datasetKey = resolveDatasetKey(dataset);
-
-  // Explicit duplicate handling: same source span already in the current version.
-  if (dataset.currentVersionId && c.source_trace_id && c.source_span_id) {
-    const dup = await prisma.testCase.findFirst({
-      where: {
-        datasetVersionId: dataset.currentVersionId,
-        sourceTraceId: c.source_trace_id,
-        sourceSpanId: c.source_span_id,
-      },
-      select: { testCaseId: true },
-    });
-    if (dup) {
-      return successResponse({
-        duplicate: true,
-        testCaseId: dup.testCaseId,
-        versionId: dataset.currentVersionId,
-      });
-    }
-  }
-
-  // Stored JSON-ENCODED, the one on-disk encoding for these columns (the public
-  // publish path and the pull path agree on it). Written raw, a case authored here
-  // as the text "123" would come back from the public API as the number 123 — a type
-  // change inside a snapshot a run scores against.
-  const encodedInput = encodeJsonValue(c.input);
-  // The canonical-JSON of the case's input is what the id is hashed from. `c.input` is
-  // already the native value (a genuine string), so canonicalize it directly instead of
-  // round-tripping through encode/decode. A lone UTF-16 surrogate can't be canonicalized;
-  // reject it as a 400 here rather than letting it throw an uncaught 500 (this runs before
-  // the publish try below).
-  let canonicalInput: string;
   try {
-    canonicalInput = canonicalJson(c.input);
-  } catch (e) {
-    if (e instanceof LoneSurrogateError) {
-      return errorResponse("Input contains invalid Unicode", 400);
-    }
-    throw e;
-  }
-  try {
-    const result = await publishDatasetVersion({
-      datasetId,
+    // The helper derives the content-addressed case id, stores the values
+    // JSON-encoded, and answers an existing case from the same source span
+    // instead of silently duplicating it (checked inside the publish).
+    const result = await appendTestCase({
       projectId,
+      dataset,
       createdBy: authResult.user.email ?? null,
       note: "Added a test case from a trace",
-      transform: (current) => {
-        // CONTENT-addressed id (parity with the SDK's `stableCaseId`): the same input
-        // authored in the UI and pushed from the SDK under the same dataset key converge
-        // on one `tc_` id, so re-publishing matches (upsert on id) instead of duplicating.
-        // `occurrence` disambiguates duplicate inputs — the first slot whose id is still
-        // free, mirroring the SDK so a gap left by a delete never re-mints a live id.
-        const { testCaseId } = nextCaseId(current, datasetKey, canonicalInput);
-        return {
-          focusTestCaseId: testCaseId,
-          cases: [
-            ...current,
-            {
-              testCaseId,
-              input: encodedInput,
-              expected:
-                c.expected === null || c.expected === undefined
-                  ? null
-                  : encodeJsonValue(c.expected),
-              metadata: (c.metadata ?? null) as Record<string, unknown> | null,
-              review: c.review,
-              captureReason: c.capture_reason,
-              sourceTraceId: c.source_trace_id ?? null,
-              sourceSpanId: c.source_span_id ?? null,
-              sourceSpanName: c.source_span_name ?? null,
-              sourceSpanKind: c.source_span_kind ?? null,
-              addedBy: authResult.user.email ?? null,
-            },
-          ],
-        };
+      testCase: {
+        input: c.input,
+        expected: c.expected ?? null,
+        metadata: (c.metadata ?? null) as Record<string, unknown> | null,
+        review: c.review,
+        captureReason: c.capture_reason,
+        addedBy: authResult.user.email ?? null,
+        source: {
+          traceId: c.source_trace_id ?? null,
+          spanId: c.source_span_id ?? null,
+          spanName: c.source_span_name ?? null,
+          spanKind: c.source_span_kind ?? null,
+        },
       },
     });
-    return successResponse({ duplicate: false, ...result }, 201);
+    if (!result.created) {
+      return successResponse({
+        duplicate: true,
+        testCaseId: result.testCase.testCaseId,
+        versionId: result.versionId,
+      });
+    }
+    return successResponse({ duplicate: false, ...result.published }, 201);
   } catch (err) {
+    // A lone UTF-16 surrogate can't be canonicalized into a case id.
+    if (err instanceof InvalidTestCaseInput) {
+      return errorResponse("Input contains invalid Unicode", 400);
+    }
     if (err instanceof DatasetNotFound) return errorResponse("Dataset not found", 404);
     // Another publish kept winning the pointer swap; ask the caller to retry
     // rather than surfacing the conflict as a 500.
