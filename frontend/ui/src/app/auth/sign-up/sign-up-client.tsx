@@ -146,7 +146,7 @@ function SignUpContent({
           Already have an account or need a new link?{" "}
           <Link
             href={`/auth/sign-in?callbackUrl=${encodeURIComponent(destination)}`}
-            className="font-medium text-primary hover:underline"
+            className="font-medium text-brand hover:underline"
           >
             Sign in
           </Link>
