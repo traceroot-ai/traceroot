@@ -137,8 +137,25 @@ describe("TraceFeedWidget", () => {
     // the WHOLE row navigates — clicking any cell opens the trace detail
     fireEvent.click(screen.getByText("$0.5000"));
     expect(push).toHaveBeenCalledWith("/projects/p1/traces?traceId=err-trace");
-    fireEvent.click(screen.getByText("clean-run"));
+    fireEvent.click(screen.getByText("clean-run").closest("tr")!);
     expect(push).toHaveBeenCalledWith("/projects/p1/traces?traceId=ok-trace");
+  });
+
+  it("exposes trace names as focusable links without hijacking modified clicks", async () => {
+    vi.mocked(getTraces).mockResolvedValue({
+      data: [makeTrace()],
+      meta: { page: 0, limit: 10, total: 1 },
+    });
+    renderWidget();
+
+    const link = await screen.findByRole("link", { name: "checkout-flow" });
+    expect(link.getAttribute("href")).toBe("/projects/p1/traces?traceId=t1");
+    link.focus();
+    expect(document.activeElement).toBe(link);
+
+    fireEvent.click(link, { ctrlKey: true });
+    fireEvent.click(link, { metaKey: true });
+    expect(push).not.toHaveBeenCalled();
   });
 
   it("passes spec.limit and the range bounds to getTraces", async () => {
