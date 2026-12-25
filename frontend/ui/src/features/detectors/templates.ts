@@ -1,11 +1,15 @@
 import type { CreateDetectorInput } from "@/features/detectors/hooks/use-detectors";
+import type { DetectorType, RuleConfig } from "@traceroot/core/rule-detector";
 
 export interface DetectorTemplate {
   id: string;
   label: string;
   description: string;
+  /** "rule" templates check spans with ruleConfig and have no prompt; default "llm". */
+  type?: DetectorType;
   prompt: string;
   outputSchema: Array<{ name: string; type: string }>;
+  ruleConfig?: RuleConfig;
   defaultConditions: Array<{ field: string; op: string; value: unknown }>;
 }
 
@@ -95,6 +99,26 @@ Report identified=true only for clear, concrete safety violations.`,
     defaultConditions: [],
   },
   {
+    id: "missing_data",
+    label: "Missing data",
+    description: "Model or tool calls with empty input or output (rule-based, no model call)",
+    type: "rule",
+    prompt: "",
+    outputSchema: [],
+    // Model and tool calls only: container spans (agents, workflows, plain
+    // spans) often have no input or output of their own, and flagging them
+    // would bury the real gaps.
+    ruleConfig: {
+      match: "any",
+      spanKinds: ["LLM", "TOOL"],
+      conditions: [
+        { field: "input", op: "is_empty" },
+        { field: "output", op: "is_empty" },
+      ],
+    },
+    defaultConditions: [],
+  },
+  {
     id: "blank",
     label: "Blank",
     description: "Write your own detector from scratch",
@@ -116,7 +140,7 @@ export const DEFAULT_DETECTOR_SAMPLE_RATE = 25;
 
 // Default create payload for a template, used by the new-detector form.
 export function buildTemplateDetectorInput(template: DetectorTemplate): CreateDetectorInput {
-  return {
+  const base = {
     name: `${template.label} detector`,
     template: template.id,
     prompt: template.prompt,
@@ -125,6 +149,15 @@ export function buildTemplateDetectorInput(template: DetectorTemplate): CreateDe
     sampleRate: DEFAULT_DETECTOR_SAMPLE_RATE,
     // Automatic, the default for every way of creating a detector.
     enableRca: true,
-    detectionSource: "system",
   };
+  // A rule detector makes no model call, so it carries no detection model.
+  if (template.type === "rule") {
+    return { ...base, type: "rule", ruleConfig: template.ruleConfig };
+  }
+  return { ...base, detectionSource: "system" };
+}
+
+/** The detector type a template creates. */
+export function templateType(template: DetectorTemplate | undefined): DetectorType {
+  return template?.type ?? "llm";
 }

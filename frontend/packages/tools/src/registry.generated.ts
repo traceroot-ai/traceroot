@@ -170,7 +170,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
   {
     name: "create_detector",
     description:
-      "Create a detector (name, template, prompt, optional sampling/RCA settings) in a project — idempotent on the detector name within the project. The standard detector types (failure, hallucination, logic, task, safety) have canonical default instructions: pass the matching template id and OMIT prompt to use them. Only supply prompt when the user provides genuinely custom instructions — a supplied prompt is stored verbatim and overrides the template default.",
+      "Create a detector (name, template, prompt, optional sampling/RCA settings) in a project — idempotent on the detector name within the project. The standard detector types (failure, hallucination, logic, task, safety) have canonical default instructions: pass the matching template id and OMIT prompt to use them. Only supply prompt when the user provides genuinely custom instructions — a supplied prompt is stored verbatim and overrides the template default. For a deterministic check on span fields with no model call (empty input/output, token or cost bounds, a required metadata key), create a rule detector: template missing_data flags model and tool calls with empty input or output as is; for a custom rule pass template blank, type rule and rule_config.",
     method: "post",
     path: "/api/v1/public/detectors",
     inputSchema: {
@@ -206,6 +206,12 @@ export const REGISTRY: readonly RegistryEntry[] = [
           description:
             "Detector instructions. Omit to adopt the canonical instructions of a standard template; required for any other template.",
         },
+        rule_config: {
+          additionalProperties: true,
+          type: "object",
+          description:
+            'A rule detector\'s rule: {conditions: [{field, op, value?}], match?: "any"|"all", spanKinds?: [str]}. The trace is flagged when a span matches; no model is called. Fields are span columns (name, span_kind, status, status_message, error_type, model_name, input, output, metadata, input_tokens, output_tokens, total_tokens, cost) or a dot path below input/output/metadata. Ops: is_empty, not_empty, exists, is_missing, equals, not_equals, contains, not_contains, in, not_in, greater_than, less_than.',
+        },
         sample_rate: {
           type: "integer",
         },
@@ -217,6 +223,12 @@ export const REGISTRY: readonly RegistryEntry[] = [
           type: "array",
           description:
             "Conditions gating WHICH completed traces the detector evaluates; omit or pass [] to evaluate every completed trace. Each condition is {field, op, value} (metadata also takes key): model_name/environment take =, !=; cost/total_tokens/duration_ms/errors take >, >=, <, <=, =; metadata takes =, contains. A condition is a deterministic pre-filter, not the flag decision - the prompt still judges every trace that passes.",
+        },
+        type: {
+          enum: ["llm", "rule"],
+          type: "string",
+          description:
+            "How a trace is judged: llm (the detection model reads it with the prompt) or rule (rule_config checks its spans, with no model call). Defaults to the template's type; missing_data is a rule template. Fixed at creation.",
         },
       },
       required: ["project_id", "name", "template"],
@@ -232,9 +244,11 @@ export const REGISTRY: readonly RegistryEntry[] = [
       "output_schema",
       "project_id",
       "prompt",
+      "rule_config",
       "sample_rate",
       "template",
       "trigger_conditions",
+      "type",
     ],
     policy: {
       approvalClass: "confirm",
@@ -2970,6 +2984,11 @@ export const REGISTRY: readonly RegistryEntry[] = [
             "Detector instructions, stored verbatim. There is no reset to a template's default on update: send the canonical text to restore it.",
           type: "string",
         },
+        rule_config: {
+          additionalProperties: true,
+          description: "Replaces a rule detector's whole rule; refused for an llm detector",
+          type: "object",
+        },
         sample_rate: {
           type: "integer",
         },
@@ -2993,6 +3012,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
       "output_schema",
       "project_id",
       "prompt",
+      "rule_config",
       "sample_rate",
       "trigger_conditions",
     ],

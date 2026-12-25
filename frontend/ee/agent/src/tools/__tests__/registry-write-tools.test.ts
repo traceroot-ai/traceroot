@@ -90,11 +90,33 @@ describe("createRegistryWriteTools", () => {
         "name",
         "prompt",
         "output_schema",
+        "rule_config",
         "sample_rate",
         "template",
         "trigger_conditions",
+        "type",
       ].sort(),
     );
+  });
+
+  it("create_detector sends a rule detector's type and rule as type and ruleConfig", async () => {
+    const { client, request } = stubClient({
+      created: true,
+      detector: { id: "d2", name: "Empty output", projectId: "p1", enabled: true, sampleRate: 100 },
+    });
+    const tool = makeTools(client).find((t) => t.name === "create_detector")!;
+    const rule = { conditions: [{ field: "output", op: "is_empty" }] };
+    await tool.execute("id", {
+      label: "x",
+      name: "Empty output",
+      template: "blank",
+      type: "rule",
+      rule_config: rule,
+    });
+    expect(request).toHaveBeenCalledWith("post", "/api/internal/write/detectors", {
+      body: expect.objectContaining({ template: "blank", type: "rule", ruleConfig: rule }),
+      signal: undefined,
+    });
   });
 
   it("create_detector POSTs the exact camelCase body with actor and provenance injected", async () => {
@@ -948,6 +970,7 @@ describe("update tools", () => {
         "name",
         "output_schema",
         "prompt",
+        "rule_config",
         "sample_rate",
         "trigger_conditions",
       ].sort(),

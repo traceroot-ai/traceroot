@@ -413,6 +413,86 @@ describe("updateDetector", () => {
   });
 });
 
+describe("updateDetector — rule detectors", () => {
+  const RULE = { conditions: [{ field: "output", op: "is_empty" }] };
+  const storedRule = {
+    ...storedDetector,
+    template: "missing_data",
+    type: "rule",
+    prompt: "",
+    outputSchema: [],
+    ruleConfig: RULE,
+    detectionModel: null,
+    detectionProvider: null,
+    detectionSource: null,
+  };
+
+  it("replaces a rule detector's rule and names the change in public form", async () => {
+    mockAccess();
+    tx.detector.findFirst.mockResolvedValue(storedRule);
+    const next = {
+      match: "all",
+      conditions: [{ field: "total_tokens", op: "greater_than", value: 10 }],
+    };
+    const r = await runUpdate({ ruleConfig: next });
+    expect(r).toMatchObject({ ok: true, changed: ["rule_config"] });
+    expect(tx.detector.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { ruleConfig: next } }),
+    );
+  });
+
+  it("answers the stored rule as a no-op", async () => {
+    mockAccess();
+    tx.detector.findFirst.mockResolvedValue(storedRule);
+    expect(await runUpdate({ ruleConfig: RULE })).toMatchObject({ ok: true, changed: [] });
+    expect(tx.detector.update).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ ruleConfig: { conditions: [] } }, "ruleConfig.conditions must be a non-empty array"],
+    [{ ruleConfig: null }, "ruleConfig must be an object"],
+    [{ detectionModel: "claude-sonnet-5" }, "detectionModel does not apply to a rule detector"],
+    [
+      { outputSchema: [{ name: "x", type: "string" }] },
+      "outputSchema does not apply to a rule detector",
+    ],
+  ])("refuses %j on a rule detector with 400", async (patch, message) => {
+    mockAccess();
+    tx.detector.findFirst.mockResolvedValue(storedRule);
+    expect(await runUpdate(patch)).toEqual({ ok: false, status: 400, error: message });
+    expect(tx.detector.update).not.toHaveBeenCalled();
+  });
+
+  it("still lets a rule detector be renamed, paused or cleared of model fields", async () => {
+    mockAccess();
+    tx.detector.findFirst.mockResolvedValue(storedRule);
+    const r = await runUpdate({ name: "Empty I/O", enabled: false, detectionModel: null });
+    expect(r).toMatchObject({ ok: true, changed: ["name", "enabled"] });
+  });
+
+  it("refuses a rule on an llm detector", async () => {
+    mockAccess();
+    expect(await runUpdate({ ruleConfig: RULE })).toEqual({
+      ok: false,
+      status: 400,
+      error: "ruleConfig applies only to a rule detector",
+    });
+  });
+
+  it("accepts ruleConfig: null on an llm detector, so a read-then-PATCH round trip works", async () => {
+    mockAccess();
+    const r = await runUpdate({ ruleConfig: null, name: "Renamed" });
+    expect(r).toMatchObject({ ok: true });
+  });
+
+  it("ignores a type in the patch: the type is fixed at creation", async () => {
+    mockAccess();
+    const r = await runUpdate({ type: "rule", name: "Renamed" });
+    expect(r).toMatchObject({ ok: true, changed: ["name"] });
+    expect(tx.detector.update.mock.calls[0][0].data).not.toHaveProperty("type");
+  });
+});
+
 describe("deleteDetector", () => {
   it("refuses a missing reason before reading anything", async () => {
     expect(await runDelete({ reason: "" })).toEqual({

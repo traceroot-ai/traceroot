@@ -128,13 +128,17 @@ export function formatDetectorList(data: unknown): string {
 
   const lines = detectors.map((d: any) => {
     const state = d.enabled ? "enabled" : "disabled";
-    return `- ${d.detector_id} | ${d.name || "(unnamed)"} | template: ${d.template || "none"} | ${state} | created ${d.created_at || "unknown"}`;
+    const kind = d.type === "rule" ? " | rule detector" : "";
+    return `- ${d.detector_id} | ${d.name || "(unnamed)"} | template: ${d.template || "none"}${kind} | ${state} | created ${d.created_at || "unknown"}`;
   });
 
   const totalInfo = meta.total ? ` (${meta.total} total, showing ${detectors.length})` : "";
 
   return `Found ${detectors.length} detectors${totalInfo}:\n${lines.join("\n")}`;
 }
+
+/** The longest rule JSON shown to the model in one detector detail. */
+const MAX_RULE_CHARS = 20_000;
 
 /** Render one detector's full configuration for the model. */
 export function formatDetectorDetail(data: unknown): string {
@@ -145,11 +149,14 @@ export function formatDetectorDetail(data: unknown): string {
   const model = d.detection_model || "default";
   const detection = d.detection_provider ? `${model} via ${d.detection_provider}` : model;
   const source = d.detection_source || "unknown";
+  const isRule = d.type === "rule";
 
   const header = [
     `Detector: ${d.detector_id} | ${d.name || "(unnamed)"}`,
     `Template: ${d.template || "none"} | ${state} | sample rate: ${sample} | RCA: ${rca}`,
-    `Detection: ${detection} (${source}) | created ${d.created_at || "unknown"} | updated ${d.updated_at || "unknown"}`,
+    isRule
+      ? `Detection: rule over span fields, no model | created ${d.created_at || "unknown"} | updated ${d.updated_at || "unknown"}`
+      : `Detection: ${detection} (${source}) | created ${d.created_at || "unknown"} | updated ${d.updated_at || "unknown"}`,
   ];
 
   const prompt = d.prompt ? truncate(d.prompt, 1000) : "(none)";
@@ -160,6 +167,27 @@ export function formatDetectorDetail(data: unknown): string {
     d.trigger_conditions != null
       ? truncate(JSON.stringify(d.trigger_conditions), 400)
       : "(none — runs on every sampled trace)";
+
+  if (isRule) {
+    // update_detector replaces the whole rule, so the agent needs all of it to
+    // edit one condition. A valid rule can still be ~1 MB (20 conditions of
+    // 50 long list values), so a cap stays; when it bites the model is told the
+    // rule is partial, so it never writes the cut copy back as the whole rule.
+    const json = d.rule_config != null ? JSON.stringify(d.rule_config) : null;
+    const lines = [
+      ...header,
+      "",
+      `Rule: ${json === null ? "(none)" : truncate(json, MAX_RULE_CHARS)}`,
+    ];
+    if (json !== null && json.length > MAX_RULE_CHARS) {
+      lines.push(
+        `(Rule truncated: it is ${json.length} characters and only the first ${MAX_RULE_CHARS} are shown. ` +
+          "Do not update this rule from this copy; ask the user to edit it in the detector page.)",
+      );
+    }
+    lines.push(`Trigger conditions: ${trigger}`);
+    return lines.join("\n");
+  }
 
   return [
     ...header,

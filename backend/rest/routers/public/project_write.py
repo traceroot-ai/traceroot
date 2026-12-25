@@ -172,6 +172,8 @@ async def create_detector(
         "detectionProvider": payload.detection_provider,
         "enableRca": payload.enable_rca,
         "enabled": payload.enabled,
+        "type": payload.type,
+        "ruleConfig": payload.rule_config,
     }
     body.update({key: value for key, value in optionals.items() if value is not None})
     data = await _send_internal_write("POST", "/api/internal/write/detectors", body)

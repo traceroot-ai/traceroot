@@ -241,3 +241,51 @@ describe("NewDetectorPage — creation error handling", () => {
     expect(nameInput.parentElement?.contains(errorEl)).toBe(false);
   });
 });
+
+describe("NewDetectorPage — rule detectors", () => {
+  it("shows the rule instead of a model and a prompt, and submits it without model fields", async () => {
+    render(<NewDetectorPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Missing data" }));
+
+    expect(screen.queryByPlaceholderText("Describe what to detect...")).toBeNull();
+    expect(screen.queryByText("Used to evaluate each trace for this detector.")).toBeNull();
+    const rule = screen.getByLabelText("Rule") as HTMLTextAreaElement;
+    expect(JSON.parse(rule.value)).toEqual(getTemplate("missing_data")!.ruleConfig);
+
+    fireEvent.click(createButton());
+    await waitFor(() => expect(mocks.mutateAsync).toHaveBeenCalledTimes(1));
+    const input = mocks.mutateAsync.mock.calls[0][0];
+    expect(input).toMatchObject({
+      name: "Missing data detector",
+      template: "missing_data",
+      type: "rule",
+      prompt: "",
+      ruleConfig: getTemplate("missing_data")!.ruleConfig,
+      enableRca: true,
+    });
+    expect(input).not.toHaveProperty("detectionModel");
+    expect(input).not.toHaveProperty("detectionSource");
+  });
+
+  it("blocks Create and says why while the rule is invalid", () => {
+    render(<NewDetectorPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Missing data" }));
+    fireEvent.change(screen.getByLabelText("Rule"), { target: { value: '{"conditions": []}' } });
+    expect(createButton().disabled).toBe(true);
+    expect(screen.getByRole("alert").textContent).toBe(
+      "ruleConfig.conditions must be a non-empty array",
+    );
+  });
+
+  it("lets Blank start a custom rule detector", async () => {
+    render(<NewDetectorPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Blank" }));
+    fireEvent.change(screen.getByPlaceholderText("e.g. error detector"), {
+      target: { value: "Rule" },
+    });
+    fireEvent.click(screen.getByRole("radio", { name: "Rule checks the spans" }));
+    fireEvent.click(createButton());
+    await waitFor(() => expect(mocks.mutateAsync).toHaveBeenCalledTimes(1));
+    expect(mocks.mutateAsync.mock.calls[0][0]).toMatchObject({ template: "blank", type: "rule" });
+  });
+});

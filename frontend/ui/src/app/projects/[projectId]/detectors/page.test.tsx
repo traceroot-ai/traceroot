@@ -187,6 +187,35 @@ describe("DetectorsPage", () => {
     expect(pinnedRow?.textContent).toContain("gpt-5.4");
   });
 
+  it("shows Rule instead of a model for a rule detector", () => {
+    mocks.useDetectorList.mockReturnValue({
+      ...defaultDetectorList,
+      data: {
+        data: [
+          {
+            id: "det-rule",
+            name: "Missing Output",
+            template: "missing_data",
+            type: "rule",
+            detectionModel: null,
+            detectionProvider: null,
+            detectionSource: null,
+            sampleRate: 100,
+            createTime: "2026-06-20T00:00:00.000Z",
+            updateTime: "2026-06-20T00:00:00.000Z",
+          },
+        ],
+        meta: { total: 1 },
+      },
+    });
+    render(<DetectorsPage />);
+
+    const ruleRow = screen.getByText("Missing Output").closest("tr");
+    expect(ruleRow).not.toBeNull();
+    expect(ruleRow?.textContent).toContain("Rule");
+    expect(ruleRow?.textContent).not.toContain(DETECTOR_SYSTEM_DEFAULT_MODEL_ID);
+  });
+
   it("prefers a BYOK detector's pinned model over its provider name", () => {
     render(<DetectorsPage />);
 

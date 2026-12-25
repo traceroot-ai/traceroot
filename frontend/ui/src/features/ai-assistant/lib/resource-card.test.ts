@@ -312,6 +312,73 @@ describe("resourceCardModel", () => {
     });
   });
 
+  it("shows the missing_data template's rule as the body of a rule detector", () => {
+    const detector = step({
+      toolName: "create_detector",
+      args: { name: "Missing data", template: "missing_data", sample_rate: 100 },
+      details: created("detector", "d1"),
+    });
+    expect(resourceCardModel(detector)?.body).toEqual({
+      kind: "detector",
+      chips: ["rule, no model", "sample 100%"],
+      prompt: {
+        kind: "custom",
+        text:
+          "Flags a span on LLM, TOOL spans when any of these hold (no model call):\n" +
+          "- input is empty\n" +
+          "- output is empty",
+      },
+    });
+  });
+
+  it("shows a custom rule from rule_config", () => {
+    const detector = step({
+      toolName: "create_detector",
+      args: {
+        name: "Costly",
+        template: "blank",
+        type: "rule",
+        rule_config: {
+          match: "all",
+          conditions: [{ field: "cost", op: "greater_than", value: 1 }],
+        },
+      },
+      details: created("detector", "d1"),
+    });
+    expect(resourceCardModel(detector)?.body).toMatchObject({
+      prompt: {
+        kind: "custom",
+        text: "Flags a span when all of these hold (no model call):\n- cost > 1",
+      },
+    });
+  });
+
+  it("shows the new rule on an update that sends rule_config alone", () => {
+    const detector = step({
+      toolName: "update_detector",
+      args: {
+        detector_id: "d1",
+        rule_config: { conditions: [{ field: "input", op: "is_empty" }] },
+      },
+      details: created("detector", "d1"),
+    });
+    const body = resourceCardModel(detector)?.body as { prompt: unknown } | undefined;
+    expect(body?.prompt).toEqual({
+      kind: "custom",
+      text: "Flags a span when any of these hold (no model call):\n- input is empty",
+    });
+  });
+
+  it("claims no rule for a rule payload the write would refuse", () => {
+    const detector = step({
+      toolName: "create_detector",
+      args: { name: "Mixed", template: "missing_data", detection_model: "gpt-4o-mini" },
+      details: created("detector", "d1"),
+    });
+    const body = resourceCardModel(detector)?.body as { chips: string[] } | undefined;
+    expect(body?.chips).not.toContain("rule, no model");
+  });
+
   it("chips the detection model and never the enabled flag", () => {
     const detector = step({
       toolName: "create_detector",

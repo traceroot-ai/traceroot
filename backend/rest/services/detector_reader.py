@@ -136,7 +136,7 @@ class DetectorReaderService:
         total = count_rows[0][0] if count_rows else 0
 
         rows = self._pg_rows(
-            f"SELECT id, name, template, enabled, create_time FROM detectors "
+            f"SELECT id, name, template, enabled, create_time, type FROM detectors "
             f"WHERE {where} ORDER BY create_time DESC LIMIT %s",
             (*params, limit),
         )
@@ -147,6 +147,7 @@ class DetectorReaderService:
                 template=row[2],
                 enabled=row[3],
                 created_at=row[4],
+                type=row[5],
             )
             for row in rows
         ]
@@ -170,7 +171,8 @@ class DetectorReaderService:
         rows = self._pg_rows(
             "SELECT d.id, d.name, d.template, d.enabled, d.create_time, d.prompt, "
             "d.output_schema, d.sample_rate, d.enable_rca, d.detection_model, "
-            "d.detection_provider, d.detection_source, d.update_time, t.conditions "
+            "d.detection_provider, d.detection_source, d.update_time, t.conditions, "
+            "d.type, d.rule_config "
             "FROM detectors d "
             "LEFT JOIN detector_triggers t ON t.detector_id = d.id "
             "WHERE d.project_id = %s AND d.id = %s AND d.owner = 'user'",
@@ -194,6 +196,8 @@ class DetectorReaderService:
             detection_source=row[11],
             updated_at=row[12],
             trigger_conditions=row[13],
+            type=row[14],
+            rule_config=row[15],
         )
 
     # ------------------------------------------------------------------ #

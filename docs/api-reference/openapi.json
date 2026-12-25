@@ -1019,6 +1019,19 @@
             "description": "Detector instructions. Omit to adopt the canonical instructions of a standard template; required for any other template.",
             "title": "Prompt"
           },
+          "rule_config": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A rule detector's rule: {conditions: [{field, op, value?}], match?: \"any\"|\"all\", spanKinds?: [str]}. The trace is flagged when a span matches; no model is called. Fields are span columns (name, span_kind, status, status_message, error_type, model_name, input, output, metadata, input_tokens, output_tokens, total_tokens, cost) or a dot path below input/output/metadata. Ops: is_empty, not_empty, exists, is_missing, equals, not_equals, contains, not_contains, in, not_in, greater_than, less_than.",
+            "title": "Rule Config"
+          },
           "sample_rate": {
             "anyOf": [
               {
@@ -1046,6 +1059,22 @@
             ],
             "description": "Conditions gating WHICH completed traces the detector evaluates; omit or pass [] to evaluate every completed trace. Each condition is {field, op, value} (metadata also takes key): model_name/environment take =, !=; cost/total_tokens/duration_ms/errors take >, >=, <, <=, =; metadata takes =, contains. A condition is a deterministic pre-filter, not the flag decision - the prompt still judges every trace that passes.",
             "title": "Trigger Conditions"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "llm",
+                  "rule"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How a trace is judged: llm (the detection model reads it with the prompt) or rule (rule_config checks its spans, with no model call). Defaults to the template's type; missing_data is a rule template. Fixed at creation.",
+            "title": "Type"
           }
         },
         "required": [
@@ -2492,6 +2521,15 @@
             "title": "Prompt",
             "type": "string"
           },
+          "rule_config": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Config"
+          },
           "sample_rate": {
             "title": "Sample Rate",
             "type": "integer"
@@ -2508,6 +2546,11 @@
               }
             ],
             "title": "Trigger Conditions"
+          },
+          "type": {
+            "default": "llm",
+            "title": "Type",
+            "type": "string"
           },
           "updated_at": {
             "format": "date-time",
@@ -2556,6 +2599,11 @@
           },
           "template": {
             "title": "Template",
+            "type": "string"
+          },
+          "type": {
+            "default": "llm",
+            "title": "Type",
             "type": "string"
           }
         },
@@ -7827,6 +7875,12 @@
             "title": "Prompt",
             "type": "string"
           },
+          "rule_config": {
+            "additionalProperties": true,
+            "description": "Replaces a rule detector's whole rule; refused for an llm detector",
+            "title": "Rule Config",
+            "type": "object"
+          },
           "sample_rate": {
             "title": "Sample Rate",
             "type": "integer"
@@ -11823,7 +11877,7 @@
           }
         },
         "x-tool": {
-          "description": "Create a detector (name, template, prompt, optional sampling/RCA settings) in a project \u2014 idempotent on the detector name within the project. The standard detector types (failure, hallucination, logic, task, safety) have canonical default instructions: pass the matching template id and OMIT prompt to use them. Only supply prompt when the user provides genuinely custom instructions \u2014 a supplied prompt is stored verbatim and overrides the template default.",
+          "description": "Create a detector (name, template, prompt, optional sampling/RCA settings) in a project \u2014 idempotent on the detector name within the project. The standard detector types (failure, hallucination, logic, task, safety) have canonical default instructions: pass the matching template id and OMIT prompt to use them. Only supply prompt when the user provides genuinely custom instructions \u2014 a supplied prompt is stored verbatim and overrides the template default. For a deterministic check on span fields with no model call (empty input/output, token or cost bounds, a required metadata key), create a rule detector: template missing_data flags model and tool calls with empty input or output as is; for a custom rule pass template blank, type rule and rule_config.",
           "enabled": true,
           "name": "create_detector",
           "policy": {
