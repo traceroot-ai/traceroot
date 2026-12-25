@@ -62,6 +62,7 @@ from sqlglot.dialects.dialect import Dialect
 from sqlglot.optimizer.scope import build_scope
 from sqlglot.tokens import Token, TokenType
 
+from rest.services.sql.dialect import GatewayClickHouse
 from rest.services.sql.errors import SqlValidationError
 from rest.services.sql.schema import PUBLIC_TABLES
 
@@ -381,7 +382,7 @@ def validate(sql: str) -> exp.Query:
 
     # 2. Parse as ClickHouse dialect; any parse error is a validation failure.
     try:
-        statements = [s for s in sqlglot.parse(sql, read="clickhouse") if s is not None]
+        statements = [s for s in sqlglot.parse(sql, read=GatewayClickHouse) if s is not None]
     except Exception as exc:
         # Never interpolate the sqlglot exception: it embeds the offending SQL
         # fragment (which can carry a project_id or other tenant data). Keep the

@@ -140,7 +140,7 @@ These are curated views over traceroot's internal tables. They deliberately excl
 
 ## SQL contract
 
-The gateway accepts one `SELECT` or `UNION`. CTEs, subqueries, joins, grouping, ordering, and the `row_number`, `rank`, and `dense_rank` window functions are supported. Functions are allowlisted; the list includes common aggregation, date-bucketing, string, conversion, conditional, and metadata-map functions. A ClickHouse function outside the allowlist is rejected even if ClickHouse normally supports it.
+The gateway accepts one `SELECT` or `UNION`. CTEs, subqueries, joins, grouping, ordering, `LIMIT n BY columns`, and the `row_number`, `rank`, and `dense_rank` window functions are supported. Functions are allowlisted; the list includes common aggregation, date-bucketing, string, conversion, conditional, and metadata-map functions. A ClickHouse function outside the allowlist is rejected even if ClickHouse normally supports it.
 
 The gateway rejects:
 
@@ -148,6 +148,7 @@ The gateway rejects:
 - tables other than `spans` and `traces`, including table functions;
 - database-qualified names and the internal view names;
 - `FINAL`, `SETTINGS`, and `FORMAT` clauses;
+- a clause written twice in one `SELECT`, such as two `WHERE` clauses, except `LIMIT n BY columns` followed by a plain `LIMIT`;
 - any reference or alias named `project_id`;
 - a CTE named `spans` or `traces`;
 - a `WHERE` that filters on `span_start_time` or `trace_start_time` in any other form than a direct comparison with a constant (`>=`, `>`, `<`, `<=`, `=`, or `BETWEEN`), joined to the rest of the clause by `AND`; and
