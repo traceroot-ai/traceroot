@@ -14,6 +14,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictInt,
     StringConstraints,
     WithJsonSchema,
     model_validator,
@@ -50,8 +51,12 @@ class WidgetFilter(_StrictModel):
     # a bare minLength next to ["string", "number"] is applied to numbers by
     # the agent's argument validator, which then rejects every numeric filter
     # with no usable error.
+    # StrictInt ahead of float: a JSON integer keeps every digit, where a float
+    # rounds anything past 2**53 (user and session ids are often that large).
+    # Strict so a bool still takes the float arm, as it did before.
     value: Annotated[
         Annotated[str, StringConstraints(min_length=1)]
+        | StrictInt
         | Annotated[float, Field(allow_inf_nan=False)]
         | Annotated[
             list[Annotated[str, StringConstraints(min_length=1)]],
