@@ -432,7 +432,22 @@ def compile_widget_query(
         row_limit = min(row_limit, max_rows)
     limit = f"LIMIT {row_limit}"
 
-    sql = f"SELECT {', '.join(select_cols)} FROM {base} {where} {group_by} {order_by} {limit}"
+    # ClickHouse resolves a bare identifier in WHERE to a SELECT alias of the
+    # same name before the source column. The breakdown column is aliased to
+    # the field (`AS name`), so a filter on that field is evaluated against the
+    # top-N fold: groups past MAX_GROUPS become 'other', 'other' fails the
+    # filter, and the remainder bucket disappears. Apply the predicate inside
+    # a subselect, where the outer alias is not in scope. GROUP BY still names
+    # the alias — that is what folds the long tail into one row — so this does
+    # not set prefer_column_name_to_alias. No breakdown, or no filter, leaves
+    # the predicate on the outer FROM exactly as before. The top-N subquery
+    # above keeps its own copy of the predicate: it has no breakdown alias,
+    # and it must rank the filtered rows.
+    if spec.breakdown is not None and where:
+        filtered = f"(SELECT * FROM {base} {where})"
+        sql = f"SELECT {', '.join(select_cols)} FROM {filtered} {group_by} {order_by} {limit}"
+    else:
+        sql = f"SELECT {', '.join(select_cols)} FROM {base} {where} {group_by} {order_by} {limit}"
     return sql, params
 
 
