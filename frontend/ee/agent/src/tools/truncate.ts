@@ -118,6 +118,15 @@ export function truncateHead(content: string, options: TruncationOptions = {}): 
 }
 
 /**
+ * Split into lines for tail truncation. A final newline ends the last line rather
+ * than starting an empty one; counted as a line, that empty string is all that is
+ * left when the line before it is over the byte limit.
+ */
+export function splitTailLines(content: string): string[] {
+  return content.replace(/\n$/, "").split("\n");
+}
+
+/**
  * Truncate from tail (keep last N lines/bytes).
  * For bash output — you want to see errors/results at the end.
  */
@@ -126,10 +135,12 @@ export function truncateTail(content: string, options: TruncationOptions = {}): 
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
 
   const totalBytes = Buffer.byteLength(content, "utf-8");
-  const lines = content.split("\n");
+  const lines = splitTailLines(content);
   const totalLines = lines.length;
+  // The final newline counts toward neither limit.
+  const bytesToFit = content.endsWith("\n") ? totalBytes - 1 : totalBytes;
 
-  if (totalLines <= maxLines && totalBytes <= maxBytes) {
+  if (totalLines <= maxLines && bytesToFit <= maxBytes) {
     return {
       content,
       truncated: false,

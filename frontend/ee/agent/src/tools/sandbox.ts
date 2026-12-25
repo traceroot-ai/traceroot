@@ -5,6 +5,7 @@ import {
   DEFAULT_MAX_BYTES,
   DEFAULT_MAX_LINES,
   formatSize,
+  splitTailLines,
   truncateHead,
   truncateTail,
   type TruncationResult,
@@ -74,9 +75,8 @@ export function createBashTool(executor: Executor): AgentTool<any> {
         const endLine = truncation.totalLines;
 
         if (truncation.lastLinePartial) {
-          const lastLineSize = formatSize(
-            Buffer.byteLength(output.split("\n").pop() || "", "utf-8"),
-          );
+          const lastLine = splitTailLines(output).pop() || "";
+          const lastLineSize = formatSize(Buffer.byteLength(lastLine, "utf-8"));
           outputText += `\n\n[Showing last ${formatSize(truncation.outputBytes)} of line ${endLine} (line is ${lastLineSize}).]`;
         } else if (truncation.truncatedBy === "lines") {
           outputText += `\n\n[Showing lines ${startLine}-${endLine} of ${truncation.totalLines}.]`;
