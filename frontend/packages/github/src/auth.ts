@@ -8,6 +8,29 @@ function normalizeInstallationId(installationId: string): string {
   return normalized;
 }
 
+/** GitHub refused a request: its HTTP status and, when it sent one, its message. */
+export class GitHubApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly githubMessage: string | null,
+    body: string,
+  ) {
+    super(`GitHub API error: ${status} ${body}`);
+    this.name = "GitHubApiError";
+  }
+}
+
+async function refusal(res: Response): Promise<GitHubApiError> {
+  const body = await res.text();
+  let message: unknown = null;
+  try {
+    message = (JSON.parse(body) as { message?: unknown } | null)?.message;
+  } catch {
+    // Not JSON: the status and body still say what happened.
+  }
+  return new GitHubApiError(res.status, typeof message === "string" ? message : null, body);
+}
+
 export interface InstallationTokenScope {
   /** Repository names (without owner) the token may access. Omit for every repository of the installation. */
   repositories?: string[];
@@ -38,10 +61,7 @@ export async function getInstallationToken(
     },
   );
 
-  if (!res.ok) {
-    const body = await res.text();
-    throw new Error(`GitHub API error: ${res.status} ${body}`);
-  }
+  if (!res.ok) throw await refusal(res);
   return res.json();
 }
 
@@ -67,9 +87,6 @@ export async function getInstallation(
     },
   });
 
-  if (!res.ok) {
-    const body = await res.text();
-    throw new Error(`GitHub API error: ${res.status} ${body}`);
-  }
+  if (!res.ok) throw await refusal(res);
   return res.json();
 }

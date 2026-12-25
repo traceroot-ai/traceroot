@@ -42,7 +42,9 @@ describe("installation tokens from the web app", () => {
     );
     expect(await tokens(repository)).toEqual({ token: "ghs_x", installationId: 1 });
     expect(calls).toHaveLength(1);
-    expect(calls[0].url).toBe("http://web.test:3000/api/github/token?repo=acme%2Fsupport-agent");
+    expect(calls[0].url).toBe(
+      "http://web.test:3000/api/github/token?repo=acme%2Fsupport-agent&access=repair",
+    );
     expect(calls[0].headers.get("x-workspace-id")).toBe("ws_1");
     expect(calls[0].headers.get("x-internal-secret")).toBe("reader-test-secret-0123456789abcdef");
   });
@@ -86,6 +88,22 @@ describe("installation tokens from the web app", () => {
       Response.json({ error: "No GitHub App installation found" }, { status: 404 }),
     );
     expect(error.reason).toBe("installation_missing");
+  });
+
+  it("says the repository is not visible when the installation does not cover it", async () => {
+    const error = await refusal(() =>
+      Response.json({ error: "no access", reason: "repository_not_accessible" }, { status: 404 }),
+    );
+    expect(error.reason).toBe("repository_missing");
+    expect(error.message).toContain("acme/support-agent");
+  });
+
+  it("blocks on the workflow read when the installation has not accepted Actions: read", async () => {
+    const error = await refusal(() =>
+      Response.json({ error: "no", reason: "permissions_not_granted" }, { status: 403 }),
+    );
+    expect(error.reason).toBe("workflow_id_unavailable");
+    expect(error.message).toContain("Actions: read");
   });
 
   it("is unavailable when the web app fails or cannot be reached", async () => {

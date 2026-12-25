@@ -1,5 +1,7 @@
 import { Daytona } from "@daytonaio/sdk";
 import type { Sandbox } from "@daytonaio/sdk";
+import { Daytona as DaytonaClients, type DaytonaV0Client } from "@daytona/sdk";
+import type { SandboxV0 } from "@daytona/sdk/v0";
 import type { ByteTransfer, Executor, ExecResult, ExecOptions } from "./interface.js";
 import {
   REPAIR_ATTEMPT_LABEL,
@@ -335,36 +337,45 @@ export interface RepairSandboxRef {
   id: string;
   attemptId: string | null;
   kind: string | null;
-  sandbox: Sandbox;
+  sandbox: SandboxV0;
+}
+
+let listingClient: DaytonaV0Client | null = null;
+
+/**
+ * The client repair sandboxes are listed and deleted with: the v0 client of
+ * the newer SDK, one per process. The pinned client's `list()` calls
+ * `GET /sandbox/paginated`, which Daytona no longer serves; this one pages
+ * `GET /sandbox` by cursor.
+ */
+export function repairListingClient(): DaytonaV0Client {
+  listingClient ??= new DaytonaClients({
+    apiKey: process.env.DAYTONA_API_KEY?.trim() || undefined,
+    otelEnabled: false,
+  }).v0;
+  return listingClient;
 }
 
 /**
  * This deployment's repair sandboxes in the organisation, found by the repair
- * and deployment labels (all pages) and re-checked, so another deployment's
+ * and deployment labels (every page) and re-checked, so another deployment's
  * sandboxes in a shared organisation are never listed.
  */
 export async function listRepairSandboxes(
-  daytona: Daytona,
+  daytona: DaytonaV0Client,
   deploymentId: string,
 ): Promise<RepairSandboxRef[]> {
   const found: RepairSandboxRef[] = [];
-  for (let page = 1; ; page += 1) {
-    const result = await daytona.list(
-      { [REPAIR_LABEL]: "1", [REPAIR_DEPLOYMENT_LABEL]: deploymentId },
-      page,
-      100,
-    );
-    for (const sandbox of result.items) {
-      const labels = sandbox.labels ?? {};
-      if (labels[REPAIR_LABEL] !== "1" || labels[REPAIR_DEPLOYMENT_LABEL] !== deploymentId)
-        continue;
-      found.push({
-        id: sandbox.id,
-        attemptId: labels[REPAIR_ATTEMPT_LABEL] ?? null,
-        kind: labels[REPAIR_KIND_LABEL] ?? null,
-        sandbox,
-      });
-    }
-    if (page >= (result.totalPages ?? 1) || result.items.length === 0) return found;
+  const filter = { [REPAIR_LABEL]: "1", [REPAIR_DEPLOYMENT_LABEL]: deploymentId };
+  for await (const sandbox of daytona.list({ labels: filter, limit: 100 })) {
+    const labels = sandbox.labels ?? {};
+    if (labels[REPAIR_LABEL] !== "1" || labels[REPAIR_DEPLOYMENT_LABEL] !== deploymentId) continue;
+    found.push({
+      id: sandbox.id,
+      attemptId: labels[REPAIR_ATTEMPT_LABEL] ?? null,
+      kind: labels[REPAIR_KIND_LABEL] ?? null,
+      sandbox,
+    });
   }
+  return found;
 }
