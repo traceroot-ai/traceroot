@@ -5,7 +5,7 @@ Pure logic — get_model_price is patched, so no DB/ClickHouse is needed.
 
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -469,6 +469,102 @@ class TestGetTraceSkeleton:
             "project_id": "proj",
             "trace_id": "abc123",
             "trace_start_time": datetime(2024, 1, 1, 20, 0),
+        }
+
+    @pytest.mark.parametrize(
+        "ch_update_time",
+        [
+            datetime(1970, 1, 1),
+            datetime(1970, 1, 1, tzinfo=UTC),
+        ],
+    )
+    def test_spans_query_is_unbounded_for_placeholder_trace(self, ch_update_time):
+        """Placeholder traces (ch_update_time = 1970-01-01) must not prune spans.
+
+        A rootless first batch sets trace_start_time from the earliest span in
+        that batch; later batches can still deliver outer/sibling spans starting
+        more than TRACE_SPAN_LOOKBACK_HOURS earlier before the root arrives.
+        """
+        captured = {}
+
+        def side_effect(query, parameters=None):
+            if "FROM traces" in query and "FROM spans" not in query:
+                return _rows(
+                    [
+                        (
+                            "abc123",  # trace_id
+                            "proj",  # project_id
+                            "trace-name",  # name
+                            datetime(2024, 1, 1, 13, 30),  # trace_start_time
+                            None,  # user_id
+                            None,  # session_id
+                            None,  # git_ref
+                            None,  # git_repo
+                            None,  # input
+                            None,  # output
+                            None,  # metadata
+                            ch_update_time,  # ch_update_time (placeholder)
+                        )
+                    ]
+                )
+
+            captured["spans_query"] = query
+            captured["spans_parameters"] = parameters
+            return _rows([])
+
+        service, _ = _make_service(side_effect)
+        result = service.get_trace("proj", "abc123")
+
+        assert result["spans"] == []
+        assert "span_start_time >=" not in captured["spans_query"]
+        assert captured["spans_parameters"] == {
+            "project_id": "proj",
+            "trace_id": "abc123",
+        }
+
+    def test_spans_query_is_bounded_once_real_trace_row_arrives(self):
+        captured = {}
+
+        def side_effect(query, parameters=None):
+            if "FROM traces" in query and "FROM spans" not in query:
+                return _rows(
+                    [
+                        (
+                            "abc123",  # trace_id
+                            "proj",  # project_id
+                            "trace-name",  # name
+                            datetime(2024, 1, 1, 12, 0),  # trace_start_time
+                            None,  # user_id
+                            None,  # session_id
+                            None,  # git_ref
+                            None,  # git_repo
+                            None,  # input
+                            None,  # output
+                            None,  # metadata
+                            datetime(2024, 1, 1, 13, 31, tzinfo=UTC),
+                        )
+                    ]
+                )
+
+            captured["spans_query"] = query
+            captured["spans_parameters"] = parameters
+            return _rows([])
+
+        service, _ = _make_service(side_effect)
+        result = service.get_trace("proj", "abc123")
+
+        assert result["spans"] == []
+        from rest.services.trace_reader import TRACE_SPAN_LOOKBACK_HOURS
+
+        lower_bound_sql = (
+            "span_start_time >= {trace_start_time:DateTime64(3)} "
+            f"- INTERVAL {TRACE_SPAN_LOOKBACK_HOURS} HOUR"
+        )
+        assert lower_bound_sql in captured["spans_query"]
+        assert captured["spans_parameters"] == {
+            "project_id": "proj",
+            "trace_id": "abc123",
+            "trace_start_time": datetime(2024, 1, 1, 12, 0),
         }
 
 
