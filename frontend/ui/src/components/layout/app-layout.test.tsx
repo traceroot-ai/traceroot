@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, render, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { useEffect, useLayoutEffect } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 
 // AppLayout renders the navbar button itself; everything heavy around it is
 // irrelevant to the visibility logic under test.
@@ -287,5 +287,64 @@ describe("AppLayout openAiSession", () => {
       </AppLayout>,
     );
     expect(screen.getByTestId("rail").textContent).toBe("closed");
+  });
+});
+
+describe("AppLayout focus on a page change", () => {
+  // A page that puts focus in its own search box when it opens.
+  function FocusesOnArrival() {
+    const ref = useRef<HTMLInputElement>(null);
+    useEffect(() => ref.current?.focus(), []);
+    return <input ref={ref} aria-label="Search runs" />;
+  }
+
+  it("starts focus at the new page's content when the control that opened it went with the old page", () => {
+    const { rerender } = renderAt("/projects/p1/evaluations");
+    rerender(
+      <AppLayout>
+        <button key="list">Compare</button>
+      </AppLayout>,
+    );
+    screen.getByRole("button", { name: "Compare" }).focus();
+    mocks.pathname = "/projects/p1/evaluations/compare";
+    rerender(
+      <AppLayout>
+        <button key="compare">Search cases</button>
+      </AppLayout>,
+    );
+    expect(document.activeElement).toBe(screen.getByRole("main"));
+  });
+
+  it("leaves focus where the new page put it", () => {
+    const { rerender } = renderAt("/projects/p1/evaluations");
+    mocks.pathname = "/projects/p1/evaluations/compare";
+    rerender(
+      <AppLayout>
+        <FocusesOnArrival />
+      </AppLayout>,
+    );
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Search runs" }));
+  });
+
+  it("leaves focus on a control that is still there after the change", () => {
+    const { rerender } = renderAt("/projects/p1/evaluations");
+    rerender(
+      <AppLayout>
+        <button key="tab">Runs</button>
+      </AppLayout>,
+    );
+    screen.getByRole("button", { name: "Runs" }).focus();
+    mocks.pathname = "/projects/p1/evaluations/e1";
+    rerender(
+      <AppLayout>
+        <button key="tab">Runs</button>
+      </AppLayout>,
+    );
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Runs" }));
+  });
+
+  it("doesn't move focus when the first page loads", () => {
+    renderAt("/projects/p1/evaluations");
+    expect(document.activeElement).toBe(document.body);
   });
 });

@@ -49,6 +49,8 @@ export function AppLayout({
   const pathname = usePathname();
   // The path a session was opened on by openAiSession, until the next navigation reset.
   const sessionOpenedOn = useRef<string | null>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  const focusedPath = useRef(pathname);
 
   const openAiSession = useCallback(
     (sessionId: string) => {
@@ -71,6 +73,19 @@ export function AppLayout({
     setAiPanelOpen(false);
     setAiContext(null);
     setAiInitialSessionId(undefined);
+  }, [pathname]);
+
+  // A link or menu item that opened another page usually goes with the old page, and the
+  // browser then leaves focus on the body, so the next Tab starts from wherever it was.
+  // Start focus at the new page's content instead, unless the page put it somewhere itself
+  // or the control is still there; this parent effect runs after the page's own. Not on
+  // the first load, where the browser starts at the top.
+  useEffect(() => {
+    if (focusedPath.current === pathname) return;
+    focusedPath.current = pathname;
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    mainRef.current?.focus({ preventScroll: true });
   }, [pathname]);
 
   useEffect(() => {
@@ -224,7 +239,14 @@ export function AppLayout({
                   )}
                 </header>
 
-                <main className="min-h-0 flex-1 overflow-auto">{children}</main>
+                <main
+                  ref={mainRef}
+                  // Focusable only from code, for the effect above: never a Tab stop.
+                  tabIndex={-1}
+                  className="min-h-0 flex-1 overflow-auto outline-none"
+                >
+                  {children}
+                </main>
               </ResizablePanel>
 
               {showAppRailAi && (
