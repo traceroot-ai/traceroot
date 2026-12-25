@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useParams, useSearchParams, useRouter } from "next/navigation";
 import { useLayout } from "@/components/layout/layout-context";
 import type { TraceSource } from "@/lib/api/traces";
-import { ApiError } from "@/lib/api/errors";
+import { ApiError, PROJECT_NOT_FOUND } from "@/lib/api/errors";
 import { X, Inbox, AlertTriangle, Plus } from "lucide-react";
 import { DOMAIN_ICONS } from "@/components/icons/domain-icons";
 import { Switch } from "@/components/ui/switch";
@@ -53,6 +53,24 @@ const tabs = [
 
 /** How long "Your first trace arrived. Opening it…" shows before the trace opens. */
 const FIRST_TRACE_OPEN_DELAY_MS = 1500;
+
+/**
+ * The trace API refused the project: the person has no access to it (403), or the
+ * project doesn't exist (404 with the access check's PROJECT_NOT_FOUND; any other
+ * 404 stays a generic error). Unlike a server error, this doesn't clear on its own,
+ * so the page stops polling.
+ */
+function isProjectRefused(error: unknown): error is ApiError {
+  return (
+    error instanceof ApiError &&
+    (error.status === 403 || (error.status === 404 && error.detail === PROJECT_NOT_FOUND))
+  );
+}
+
+/** Whether a polled query's last fetch was refused (see isProjectRefused). */
+function queryRefused(query: unknown): boolean {
+  return isProjectRefused((query as { state?: { error?: unknown } } | undefined)?.state?.error);
+}
 
 export default function TracesPage() {
   const params = useParams();
@@ -129,14 +147,19 @@ export default function TracesPage() {
       ...queryOptions,
       user_id: userId || undefined,
     },
-    { refetchInterval: autoRefresh ? 5000 : false },
+    // Live refresh stops for a refused project, like the probe below.
+    { refetchInterval: (query: unknown) => (autoRefresh && !queryRefused(query) ? 5000 : false) },
   );
   const invalidFilter = error instanceof ApiError && error.status === 422;
   const traceListErrorMessage = invalidFilter
     ? typeof error.detail === "string"
       ? error.detail
       : "Try adjusting your filters or date range."
-    : "Make sure the API server is running and you have API keys configured.";
+    : isProjectRefused(error)
+      ? error.status === 403
+        ? "You don't have access to this project."
+        : "This project doesn't exist or has been deleted."
+      : "Make sure the API server is running and you have API keys configured.";
 
   // Every new page of rows, or a new filter/search/time range, starts at the top of
   // the list. A live-refresh refetch keeps the same query, so it leaves the scroll alone.
@@ -153,7 +176,9 @@ export default function TracesPage() {
   // don't incorrectly show the onboarding screen.
   // staleTime: Infinity because once a project has traces it always will.
   // refetchInterval polls every 3s while onboarding is shown so the page
-  // auto-transitions when the first trace arrives.
+  // auto-transitions when the first trace arrives. It stops when the project is
+  // refused: each poll of a probe that has no data yet puts it back to pending,
+  // which would swap the error for "Loading traces..." every few seconds.
   const {
     data: existsData,
     isPending: hasEverTracedPending,
@@ -162,7 +187,8 @@ export default function TracesPage() {
     refetchInterval: (query: unknown) => {
       const exists =
         (query as { state?: { data?: { exists?: boolean } } })?.state?.data?.exists ?? false;
-      return exists ? false : 3000;
+      if (exists || queryRefused(query)) return false;
+      return 3000;
     },
   });
   const hasEverTraced = existsData?.exists ?? false;
