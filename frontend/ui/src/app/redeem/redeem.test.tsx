@@ -48,6 +48,9 @@ it("excludes demo, disables members and requires a choice for multiple admins", 
   );
   await screen.findByText(/Ask a workspace admin/);
   expect(screen.queryByLabelText("Promo code")).toBeNull();
+  expect(
+    (screen.getByRole("option", { name: "Example · three" }) as HTMLOptionElement).disabled,
+  ).toBe(true);
   expect(screen.queryByText(/· demo/)).toBeNull();
   fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "two" } });
   screen.getByLabelText("Promo code");
@@ -70,4 +73,10 @@ it("resumes a zero-dollar checkout or releases it without another code", async (
   fireEvent.click(screen.getByText("Release checkout"));
   await waitFor(() => screen.getByLabelText("Promo code"));
   expect(post).toHaveBeenCalledTimes(3);
+  expect(post).toHaveBeenLastCalledWith(
+    "/api/billing/redeem",
+    expect.objectContaining({
+      body: JSON.stringify({ action: "release", workspaceId: "one", attempt: "id" }),
+    }),
+  );
 });
