@@ -3,6 +3,7 @@ import {
   coverageNotes,
   coverageSummary,
   hasPairedCases,
+  missingResultText,
   matchingSummary,
   noResultsText,
   partialNotesLine,
@@ -62,6 +63,25 @@ describe("partialRunNotes", () => {
   it("says a run has no results, whatever it declared", () => {
     expect(partialRunNotes([bundle("run-3", 12, 0, true)], tagOf)).toEqual(["#3 has no results."]);
     expect(partialRunNotes([bundle("run-3", 0, 0, false)], tagOf)).toEqual(["#3 has no results."]);
+  });
+});
+
+describe("missingResultText", () => {
+  const bundle = (caseCount: number, loaded: number) => ({
+    run: fixtureRun("run-1", 1, "v1", "2026-11-01T00:00:00Z", {
+      caseCount,
+      resultsTruncated: caseCount > loaded,
+    }),
+    results: Array.from({ length: loaded }, (_, i) =>
+      fixtureResult("run-1", `case-${i}`, `Ticket ${i}`, []),
+    ),
+  });
+
+  it("says a result may not be loaded only for a run the result limit cut off", () => {
+    expect(missingResultText(bundle(1240, 1000))).toBe("No result loaded for this run");
+    expect(missingResultText(bundle(1000, 1000))).toBe("No result in this run");
+    // Short for its own reasons, far under the limit.
+    expect(missingResultText(bundle(12, 11))).toBe("No result in this run");
   });
 });
 

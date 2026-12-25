@@ -16,6 +16,8 @@ export interface UsageSide {
   heading: string;
   dot: string;
   result: ResultRow | undefined;
+  /** What stands in for its result when it has none. */
+  missing: string;
   /** The result's trace, once it has loaded. */
   trace: TraceDetail | undefined;
   /** The result names a trace that is still loading. */
@@ -154,7 +156,7 @@ export function UsageDetails({ sides }: { sides: UsageSide[] }) {
                 pendingText={<Loading />}
               />
             ) : (
-              <p className="text-muted-foreground">No result in this run</p>
+              <p className="text-muted-foreground">{side.missing}</p>
             )}
           </div>
         ))}

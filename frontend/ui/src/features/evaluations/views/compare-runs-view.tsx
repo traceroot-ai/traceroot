@@ -7,8 +7,8 @@ import { EmptyState } from "@/features/offline-eval/components";
 import { ProjectBreadcrumb } from "@/features/projects/components";
 import { useEvaluationRunDetails } from "../hooks";
 import { COMPARISON_TABLE } from "../compare/cells";
-import { hasPairedCases, noResultsText } from "../compare/coverage";
-import { NoSharedInputs, RunsNotLoaded } from "../compare/empty-states";
+import { cutAtLimit, hasPairedCases, noResultsText, partialRunNotes } from "../compare/coverage";
+import { noMatchingInputs, NoSharedInputs, RunsNotLoaded } from "../compare/empty-states";
 import {
   clearLabel,
   clearSearchAndFilters,
@@ -152,6 +152,22 @@ export function CompareRunsView({
   const labelOf = React.useMemo(() => runLabeler(ordered, tagOf), [ordered, tagOf]);
   // Runs with no results; with fewer than two runs left, that is why nothing is compared.
   const emptyTags = ordered.filter((b) => b.results.length === 0).map((b) => tagOf(b.run.id));
+  const tooFewWithResults = emptyTags.length > 0 && ordered.length - emptyTags.length < 2;
+  // A run cut off at the result limit may share inputs past what loaded; with fewer than two
+  // runs holding results, none could pair anyway.
+  const cutNotes = tooFewWithResults ? [] : partialRunNotes(ordered.filter(cutAtLimit), tagOf);
+  // Why no case is in two runs. Of a cut run's inputs it says only what loaded.
+  const noPairsReason = () => {
+    if (tooFewWithResults) return noResultsText(emptyTags);
+    const cut = cutNotes.length > 0;
+    if (!crossDataset) {
+      return cut
+        ? "These runs have no loaded dataset rows in common."
+        : "These runs share no dataset rows — their dataset versions have no rows in common.";
+    }
+    const datasets = `These runs are on different datasets (${datasetNames.join(", ")})`;
+    return cut ? `${datasets}.` : `${datasets} and share no inputs in common.`;
+  };
   // Runs to add are suggested from before the newest one compared.
   const newest = newestRun(ordered);
   // Export covers the table, so it waits for one: why, while the branches below show
@@ -164,7 +180,7 @@ export function CompareRunsView({
         : failed.length > 0 || !baseline
           ? "No comparison to export"
           : !hasPairedCases(model)
-            ? "These runs have no matching inputs"
+            ? noMatchingInputs(cutNotes.length > 0)
             : null;
 
   return (
@@ -290,13 +306,8 @@ export function CompareRunsView({
         ) : !hasPairedCases(model) ? (
           <div className="p-3">
             <NoSharedInputs
-              detail={
-                emptyTags.length > 0 && ordered.length - emptyTags.length < 2
-                  ? noResultsText(emptyTags)
-                  : crossDataset
-                    ? `These runs are on different datasets (${datasetNames.join(", ")}) and share no inputs in common.`
-                    : "These runs share no dataset rows — their dataset versions have no rows in common."
-              }
+              detail={noPairsReason()}
+              cutNotes={cutNotes}
               canRemove={runIds.length > 2}
               onAddRuns={() => setRunsMenu("add")}
             />

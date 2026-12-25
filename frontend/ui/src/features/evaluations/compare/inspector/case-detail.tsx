@@ -8,6 +8,7 @@ import { normalizeForDiff } from "@/lib/eval/line-diff";
 import type { ResultRow } from "../../types";
 import { Dot } from "../cells";
 import { CELL_STATE_LABEL, taskErrorOf } from "../cell-state";
+import { cutAtLimit, missingResultText } from "../coverage";
 import {
   compareCase,
   expectedKeyOf,
@@ -62,6 +63,8 @@ interface Side {
   heading: string;
   dot: string;
   result: ResultRow | undefined;
+  /** What stands in for its result when it has none. */
+  missing: string;
   shown: Shown | null;
 }
 
@@ -134,7 +137,7 @@ function SharedValue({
 function outputSide(side: Side): DiffSide {
   const common = { label: side.label, tag: side.tag, dot: side.dot };
   const r = side.result;
-  if (!r) return { ...common, text: null, missing: "No result in this run" };
+  if (!r) return { ...common, text: null, missing: side.missing };
   const taskError = taskErrorOf(r);
   return {
     ...common,
@@ -183,6 +186,7 @@ export function CaseDetail({
   const baselineShown = React.useMemo(() => shownOf(baselineResult), [baselineResult]);
   const candidateShown = React.useMemo(() => shownOf(candidateResult), [candidateResult]);
 
+  const bundleOf = (runId: string) => model.runs.find((b) => b.run.id === runId)!;
   const side = (label: Side["label"], runId: string, result: ResultRow | undefined): Side => ({
     label,
     runId,
@@ -190,12 +194,20 @@ export function CaseDetail({
     heading: `${label} · ${tagOf(runId)}`,
     dot: dotFor(runId),
     result,
+    missing: missingResultText(bundleOf(runId)),
     shown: label === "Baseline" ? baselineShown : candidateShown,
   });
   const baseline = side("Baseline", baselineId, baselineResult);
   const candidate = side("Candidate", candidateId, candidateResult);
   if (!baseline.result && !candidate.result) {
-    return <p className="text-muted-foreground">Neither run has a result for this case.</p>;
+    const cut = [baseline, candidate].filter((s) => cutAtLimit(bundleOf(s.runId)));
+    // When only one run stopped at the result limit, name it: the other truly has none.
+    const other = cut[0] === baseline ? candidate : baseline;
+    const text =
+      cut.length === 1
+        ? `${cut[0].tag} has no result loaded for this case, and ${other.tag} has none.`
+        : `Neither run has a result${cut.length ? " loaded" : ""} for this case.`;
+    return <p className="text-muted-foreground">{text}</p>;
   }
 
   // The candidate is held to the expected output its own result recorded, even when that is
@@ -246,8 +258,8 @@ export function CaseDetail({
         ) : (
           <ScoresTable
             scorers={model.scorers}
-            baseline={baseline}
-            candidate={candidate}
+            baseline={{ ...baseline, notLoaded: cutAtLimit(bundleOf(baselineId)) }}
+            candidate={{ ...candidate, notLoaded: cutAtLimit(bundleOf(candidateId)) }}
             comparison={comparison}
           />
         )}

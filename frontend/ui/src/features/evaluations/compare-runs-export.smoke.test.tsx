@@ -332,4 +332,29 @@ describe("CompareRunsView — export", () => {
     expect(screen.getByText("These runs have no matching inputs")).toBeTruthy();
     expect(await offReason()).toBe("These runs have no matching inputs");
   });
+
+  it("is off when only the loaded results of a run cut at the limit share no case", async () => {
+    const [first, second] = PAIRED_FIXTURE;
+    const cut = Array.from({ length: 1000 }, (_, i) => ({
+      ...first.results[0],
+      testCaseId: `early-${i}`,
+    }));
+    const runs = [
+      { run: { ...first.run, caseCount: 1240, resultsTruncated: true }, results: cut },
+      second,
+    ];
+    hooks.useEvaluationRunDetails.mockImplementation((_p: string, ids: string[]) =>
+      ids.map((id) => ({
+        data: runs.find((b) => b.run.id === id) ?? {
+          ...second,
+          run: { ...second.run, id },
+          results: [],
+        },
+        isLoading: false,
+        isError: false,
+      })),
+    );
+    render(view());
+    expect(await offReason()).toBe("No matching inputs in the loaded results");
+  });
 });

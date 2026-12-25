@@ -5,6 +5,7 @@ import { TBody, Td } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import type { ResultRow } from "../types";
 import { CaseLine } from "./case-line";
+import { missingResultText } from "./coverage";
 import { GROUP_EDGE, INPUT_COLUMN, PINNED_FILL, RunStack, TextValue } from "./cells";
 import { isShown, type DisplayPrefs } from "./display";
 import {
@@ -152,6 +153,7 @@ export const CaseGroup = React.memo(function CaseGroup({
             key={runId}
             runId={runId}
             result={row.byRun.get(runId)}
+            missing={missingResultText(b)}
             isBaseline={b === baseline}
             baselineResult={row.byRun.get(baseline.run.id)}
             pairCase={pairs.get(runId)?.byCase.get(row.key)}

@@ -825,6 +825,84 @@ describe("CompareRunsView — when no case is left", () => {
   });
 });
 
+describe("CompareRunsView — no matching inputs among the results loaded", () => {
+  /** Run `n` on the dataset named, with case ids of its own, holding `loaded` of the `declared` cases; the run read
+   *  flags it as truncated whenever it holds fewer. */
+  const runOn = (id: string, n: number, dataset: string, declared: number, loaded: number) => ({
+    run: fixtureRun(id, n, id, `2026-11-0${n}T00:00:00Z`, {
+      datasetId: `ds-${dataset}`,
+      datasetName: dataset,
+      caseCount: declared,
+      resultsTruncated: declared > loaded,
+    }),
+    results: Array.from({ length: loaded }, (_, i) =>
+      fixtureResult(id, `${id}-${i}`, `${dataset} ${i}`, [fixtureScore(QUALITY, 1)]),
+    ),
+  });
+  /** Each line of the empty state, once `runs` are compared. */
+  const emptyLines = (runs: ReturnType<typeof runOn>[]) => {
+    hooks.useEvaluationRunDetails.mockImplementation((_p: string, ids: string[]) =>
+      ids.map((id) => ({
+        data: runs.find((x) => x.run.id === id),
+        isLoading: false,
+        isError: false,
+      })),
+    );
+    mount({}, { runIds: runs.map((b) => b.run.id) });
+    const empty = screen.getByText(/no matching inputs/i).parentElement!;
+    return Array.from(empty.querySelectorAll("p"), (p) => p.textContent);
+  };
+
+  it("says the comparison covers only the loaded results, naming each run cut at the limit", () => {
+    expect(
+      emptyLines([
+        runOn("a", 1, "tickets", 1240, 1000),
+        runOn("b", 2, "refunds", 1500, 1000),
+        runOn("c", 3, "billing", 300, 300),
+      ]),
+    ).toEqual([
+      "No matching inputs in the loaded results",
+      "These runs are on different datasets (tickets, refunds, billing).",
+      "The comparison covers only the loaded results.",
+      "#1 has 1,240 cases; this page loaded the first 1,000.",
+      "#2 has 1,500 cases; this page loaded the first 1,000.",
+      "Remove a run from the Runs menu above, or add one that shares their inputs.",
+    ]);
+  });
+
+  it("says as little of runs on one dataset, whose shared rows may not have loaded", () => {
+    expect(
+      emptyLines([runOn("a", 1, "tickets", 1240, 1000), runOn("b", 2, "tickets", 5, 5)]),
+    ).toEqual([
+      "No matching inputs in the loaded results",
+      "These runs have no loaded dataset rows in common.",
+      "The comparison covers only the loaded results.",
+      "#1 has 1,240 cases; this page loaded the first 1,000.",
+      "Add a run that shares inputs with one of these, then remove the other from the Runs menu above.",
+    ]);
+  });
+
+  it("names no run when none was cut, even one that reported fewer cases", () => {
+    // #2 declared 12 cases and reported 1, far under the limit.
+    expect(emptyLines([runOn("a", 1, "tickets", 1, 1), runOn("b", 2, "refunds", 12, 1)])).toEqual([
+      "These runs have no matching inputs",
+      "These runs are on different datasets (tickets, refunds) and share no inputs in common.",
+      "Add a run that shares inputs with one of these, then remove the other from the Runs menu above.",
+    ]);
+  });
+
+  it("says nothing of the limit when too few runs have results to pair", () => {
+    // Loading more of #1 can't pair it with #2, which has no results.
+    expect(
+      emptyLines([runOn("a", 1, "tickets", 1240, 1000), runOn("b", 2, "refunds", 12, 0)]),
+    ).toEqual([
+      "These runs have no matching inputs",
+      "#2 has no results.",
+      "Add a run that shares inputs with one of these, then remove the other from the Runs menu above.",
+    ]);
+  });
+});
+
 describe("CompareRunsView — the toolbar's controls", () => {
   it("can't filter or sort until the runs load", () => {
     hooks.useEvaluationRunDetails.mockImplementation((_p: string, ids: string[]) =>
@@ -861,5 +939,64 @@ describe("CompareRunsView — the toolbar's controls", () => {
       expect(control.className).toMatch(/\bh-8\b/);
       expect(control.className).not.toMatch(/\bh-7\b/);
     }
+  });
+});
+
+describe("CompareRunsView — a case past a run's result limit", () => {
+  // #1 holds the first 1,000 of its 1,240 cases; #2 ran one it holds and one it doesn't.
+  const bundle = (id: string, n: number, from: number, count: number, caseCount: number) => ({
+    run: fixtureRun(id, n, id, `2026-11-0${n}T00:00:00Z`, {
+      caseCount,
+      resultsTruncated: caseCount > count,
+    }),
+    results: Array.from({ length: count }, (_, i) =>
+      fixtureResult(id, `case-${from + i}`, `Ticket no. ${from + i}`, [fixtureScore(QUALITY, 1)]),
+    ),
+  });
+  const serve = (runs: ReturnType<typeof bundle>[]) =>
+    hooks.useEvaluationRunDetails.mockImplementation((_p: string, ids: string[]) =>
+      ids.map((id) => ({
+        data: runs.find((x) => x.run.id === id),
+        isLoading: false,
+        isError: false,
+      })),
+    );
+
+  it("says the run's result wasn't loaded, not that it has none", () => {
+    const runs = [bundle("a", 1, 0, 1000, 1240), bundle("b", 2, 999, 2, 2)];
+    serve(runs);
+    const only = (q: string) => {
+      const { container, unmount } = mount({ q }, { runIds: ["a", "b"] });
+      const text = container.querySelector("tbody tr[data-row]")!.closest("tbody")!.textContent;
+      unmount();
+      return text;
+    };
+    const past = only("Ticket no. 1000");
+    expect(past).toContain("No result loaded for this run");
+    expect(past).not.toContain("No result in this run");
+    // #2 wasn't cut, so a case it lacks is one it has no result for.
+    expect(only("Ticket no. 123")).toContain("No result in this run");
+  });
+
+  it("speaks of the loaded cases in what a cut pair's counts cover", async () => {
+    const runs = [bundle("a", 1, 0, 1000, 1240), bundle("b", 2, 999, 2, 2)];
+    serve(runs);
+    const hover = async (header: string) => {
+      const count = within(summaryCell("b", header)).getByText(/^n=/);
+      fireEvent.focus(count);
+      const tip = (await screen.findByRole("tooltip")).textContent;
+      fireEvent.blur(count);
+      return tip;
+    };
+    // Searched down to the one case both have, so the table doesn't draw a thousand.
+    const { unmount } = mount({ q: "Ticket no. 999" }, { runIds: ["a", "b"] });
+    expect(await hover(QUALITY)).toContain("Mean of the 1 loaded case both runs scored.");
+    expect(await hover("Latency")).toContain(
+      "Mean of the 1 loaded case where both runs reported a latency.",
+    );
+    unmount();
+    mount({ q: "Ticket no. 1000" }, { runIds: ["a", "b"] });
+    expect(await hover(QUALITY)).toContain("No loaded case was scored in both runs.");
+    expect(await hover("Latency")).toContain("No loaded case has a latency in both runs.");
   });
 });

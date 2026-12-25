@@ -22,6 +22,8 @@ export function describeExclusion(e: Exclusion, tagOf: (runId: string) => string
   switch (e.reason) {
     case "no_result":
       return `${cases} with no result in ${where}`;
+    case "not_loaded":
+      return `${cases} with no result loaded from ${where}`;
     case "task_error":
       return `${cases} with a task error in ${where}`;
     case "scorer_error":
@@ -167,15 +169,18 @@ const VALUE_KINDS: Record<ScorerValueType, string> = {
   categorical: "labels",
 };
 
-/** What a scorer's count covers, or why those cases have no mean. */
-function scoredCasesText({
-  pairedCount: n,
-  direction,
-  mixedValueTypes,
-  transitions,
-}: ScorerAggregate) {
-  if (n === 0) return "No case was scored in both runs.";
-  const scored = `the ${casesText(n)} both runs scored`;
+/** "7 cases", or "7 loaded cases" when the result limit cut one of the pair's runs off. */
+const pairedCasesText = (n: number, loaded: boolean) =>
+  loaded ? `${n} loaded ${n === 1 ? "case" : "cases"}` : casesText(n);
+
+/** What a scorer's count covers, or why those cases have no mean; of the loaded cases, when
+ *  the result limit left some out (`loaded`). */
+function scoredCasesText(
+  { pairedCount: n, direction, mixedValueTypes, transitions }: ScorerAggregate,
+  loaded: boolean,
+) {
+  if (n === 0) return `No ${loaded ? "loaded case" : "case"} was scored in both runs.`;
+  const scored = `the ${pairedCasesText(n, loaded)} both runs scored`;
   if (mixedValueTypes && direction !== "none") {
     const kinds = mixedValueTypes.map((type) => VALUE_KINDS[type]);
     const list = new Intl.ListFormat("en", { type: "conjunction" }).format(kinds);
@@ -195,6 +200,7 @@ export function ScorerSummary({
   tagOf,
   filters,
   onToggleFilter,
+  loaded = false,
 }: {
   pair: PairComparison | undefined;
   /** Scorer name → the pair's cases left out of its count. */
@@ -206,6 +212,8 @@ export function ScorerSummary({
   /** The table's filters, so a count shows when it is the one applied. */
   filters: readonly CaseFilter[];
   onToggleFilter: (filter: CaseFilter) => void;
+  /** The result limit cut one of the pair's runs off, so it speaks for loaded cases only. */
+  loaded?: boolean;
 }) {
   const agg = pair?.comparison.scorers.find((s) => s.name === column.name);
   if (!pair || !agg) return <span>—</span>;
@@ -214,7 +222,7 @@ export function ScorerSummary({
   const count = (
     <PairedCount
       n={n}
-      covers={scoredCasesText(agg)}
+      covers={scoredCasesText(agg, loaded)}
       notIncluded={exclusions?.get(column.name)?.map((e) => describeExclusion(e, tagOf))}
     />
   );
@@ -275,12 +283,15 @@ export function MeanSummary({
   measure,
   fmt,
   fmtDelta,
+  loaded = false,
 }: {
   mean: PairedMean | undefined;
   /** What the mean is of, for its explanation, e.g. "latency". */
   measure: string;
   fmt: (v: number) => string;
   fmtDelta: (delta: number) => string;
+  /** The result limit cut one of the pair's runs off, so it speaks for loaded cases only. */
+  loaded?: boolean;
 }) {
   if (!mean) return <span>—</span>;
   const n = mean.pairedCount;
@@ -289,8 +300,8 @@ export function MeanSummary({
       n={n}
       covers={
         n === 0
-          ? `No case has a ${measure} in both runs.`
-          : `Mean of the ${casesText(n)} where both runs reported a ${measure}.`
+          ? `No ${loaded ? "loaded case" : "case"} has a ${measure} in both runs.`
+          : `Mean of the ${pairedCasesText(n, loaded)} where both runs reported a ${measure}.`
       }
     />
   );

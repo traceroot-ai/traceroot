@@ -49,6 +49,9 @@ export const CELL_STATE_LABEL: Record<CellFailure, string> = {
   not_scored: "Not scored",
 };
 
+/** "No result" for a run the page's result limit cut off, which may still have one. */
+export const NOT_LOADED = "Not loaded";
+
 /** The task's error message when the task failed (empty when it failed without one), else
  *  null. An errored case that produced output, even an empty one, or that a scorer failed
  *  on, failed in the scorer: a task can return nothing without failing, and scorers only run
