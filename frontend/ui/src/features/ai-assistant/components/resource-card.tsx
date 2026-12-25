@@ -12,12 +12,13 @@ import { cn } from "@/lib/utils";
 import { AlertSeverityBadge } from "@/features/alerts/components/alert-severity-badge";
 import { DashboardPreview } from "./dashboard-preview";
 import { CHART_TILE_ASPECT } from "./preview-constants";
-import type {
-  ChangePreview,
-  DetectorPrompt,
-  ReceiptRow,
-  ResourceCardBody,
-  ResourceCardModel,
+import {
+  resourceTypeWords,
+  type ChangePreview,
+  type DetectorPrompt,
+  type ReceiptRow,
+  type ResourceCardBody,
+  type ResourceCardModel,
 } from "../lib/resource-card";
 
 // Loaded dynamically because the preview pulls in the dashboards renderers —
@@ -126,7 +127,7 @@ function DetectorPromptBlock({ prompt }: { prompt: DetectorPrompt }) {
   );
 }
 
-/** Label/value rows: a project receipt's body, or an alert read's facts. */
+/** Label/value rows: a project or test case receipt's body, or an alert read's facts. */
 function ReceiptRows({ rows }: { rows: ReceiptRow[] }) {
   return (
     <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-[12px]">
@@ -253,6 +254,14 @@ function definitionChips(body: ResourceCardBody): string[] {
     : [];
 }
 
+/** How the footer badges each outcome. */
+const OUTCOME_LABELS: Record<NonNullable<ResourceCardModel["outcome"]>, string> = {
+  updated: "Updated",
+  deleted: "Deleted",
+  saved: "Saved",
+  already_saved: "Already saved",
+};
+
 const iconActionClasses =
   "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/70 hover:bg-muted hover:text-foreground";
 
@@ -319,15 +328,20 @@ export function ResourceCard({
         )}
         {/* A fresh create needs no badge — the card itself is the receipt. A
             reused row is the one surprising outcome, so only that gets labeled;
-            an update or delete receipt says which it is. */}
-        {!model.created && (
+            an update or delete receipt says which it is. A test case's card
+            is titled by its dataset, so its receipt says Saved — or Already
+            saved, its own words for the reused answer. */}
+        {!model.created && model.outcome === undefined && (
           <Badge variant="default" className="shrink-0">
             Reused
           </Badge>
         )}
         {model.outcome !== undefined && (
-          <Badge variant="outline" className="shrink-0">
-            {model.outcome === "updated" ? "Updated" : "Deleted"}
+          <Badge
+            variant={model.outcome === "already_saved" ? "default" : "outline"}
+            className="shrink-0"
+          >
+            {OUTCOME_LABELS[model.outcome]}
           </Badge>
         )}
         {/* An alert's state, as the alerts page badges it. A create proposal
@@ -345,7 +359,7 @@ export function ResourceCard({
                   <TooltipTrigger asChild>
                     <Link
                       href={model.href}
-                      aria-label={`Open ${model.resourceType}`}
+                      aria-label={`Open ${resourceTypeWords(model.resourceType)}`}
                       className={iconActionClasses}
                     >
                       <ExternalLink className="h-3 w-3" />

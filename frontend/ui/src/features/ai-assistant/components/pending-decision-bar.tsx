@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { PendingDecision, PendingDecisionAction } from "../hooks/use-ai-chat";
-import type { PendingAction } from "../lib/resource-card";
+import { resourceTypeWords, type PendingAction } from "../lib/resource-card";
 
 /** How the bar words each action, in the question and on its button. */
 const ACTION_VERBS: Record<PendingAction, string> = {
@@ -51,12 +51,13 @@ export function PendingDecisionBar({
 
   const spinner = <Loader2 className="h-3 w-3 animate-spin" />;
   const verb = ACTION_VERBS[decision.action];
+  const noun = resourceTypeWords(decision.resourceType);
   const destructive = decision.approvalClass === "approval";
 
   return (
     <div className="mx-3 mb-1 rounded-md border border-border bg-card px-2.5 py-2 text-xs">
       <p className="truncate font-medium text-foreground">
-        {verb} {decision.resourceType}
+        {verb} {noun}
         {decision.title !== null && (
           <>
             {" "}
@@ -75,7 +76,7 @@ export function PendingDecisionBar({
           onClick={() => void decide("create")}
         >
           {inFlight === "create" && spinner}
-          {verb} {decision.resourceType}
+          {verb} {noun}
         </Button>
         <Button
           variant="ghost"

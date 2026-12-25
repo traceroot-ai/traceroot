@@ -2813,3 +2813,159 @@ describe("readCardModel: widget and dashboard reads", () => {
     expect(resourceModel(model).meta[1]).toBe("1 widget");
   });
 });
+
+describe("test case cards", () => {
+  // The agent's receipt for create_test_case_from_trace: a case has no name, so
+  // it carries its dataset (by the row id the page loads by) and the version.
+  const SAVE_ARGS = {
+    label: "keeping the refund failure",
+    dataset_id: "support-golden",
+    trace_id: "t1",
+    span_id: "s1",
+  };
+  const saveStep = (
+    extra: Record<string, unknown> = {},
+    args: Record<string, unknown> = SAVE_ARGS,
+  ): ToolCallStep =>
+    step({
+      toolName: "create_test_case_from_trace",
+      args,
+      details: created("test_case", "tc_9", {
+        projectId: "p1",
+        datasetId: "ds_row1",
+        testCase: {
+          datasetName: "Support",
+          versionNumber: 3,
+          review: "needs_review",
+          expectedSet: false,
+        },
+        ...extra,
+      }),
+    });
+  const parked = (args: Record<string, unknown>): ToolCallStep => ({
+    toolCallId: "tc1",
+    toolName: "create_test_case_from_trace",
+    args,
+    status: "running",
+    pending: { decisionId: "d1", approvalClass: "confirm" },
+  });
+
+  it("parks the save on a confirm card, so the composer offers its buttons", () => {
+    // Without a pending entry the composer has no proposal and draws no
+    // buttons: only a typed reply could answer the call.
+    expect(pendingProposal(parked(SAVE_ARGS))).toEqual({
+      resourceType: "test_case",
+      title: null,
+      action: "create",
+      approvalClass: "confirm",
+    });
+  });
+
+  it("shows the proposal's dataset, trace, span and expected answer", () => {
+    expect(
+      pendingCardModel(
+        parked({ ...SAVE_ARGS, expected: "Refund issued to the original card" }),
+        "p1",
+      ),
+    ).toEqual({
+      resourceType: "test_case",
+      resourceId: "tc1",
+      created: true,
+      title: "support-golden",
+      meta: ["Test case"],
+      href: null,
+      body: {
+        kind: "receipt",
+        rows: [
+          { label: "trace", value: "t1" },
+          { label: "span", value: "s1" },
+          { label: "expected", value: "Refund issued to the original card" },
+        ],
+      },
+    });
+  });
+
+  it("says a proposal without a span takes the root span and one without expected sets none", () => {
+    const model = pendingCardModel(parked({ dataset_id: "support-golden", trace_id: "t1" }), "p1");
+    expect(model?.body).toEqual({
+      kind: "receipt",
+      rows: [
+        { label: "trace", value: "t1" },
+        { label: "span", value: "root span" },
+        { label: "expected", value: "not set" },
+      ],
+    });
+  });
+
+  it("cuts a long proposed expected answer, and falls back to the type when no dataset is named", () => {
+    const model = pendingCardModel(parked({ trace_id: "t1", expected: "x".repeat(500) }), "p1");
+    expect(model?.title).toBe("Test case");
+    const rows = (model?.body as { rows: { label: string; value: string }[] }).rows;
+    expect(rows.find((row) => row.label === "expected")?.value).toBe(`${"x".repeat(200)}…`);
+  });
+
+  it("builds the receipt: saved, the dataset and its version, the review state and the dataset link", () => {
+    expect(resourceCardModel(saveStep())).toEqual({
+      resourceType: "test_case",
+      resourceId: "tc_9",
+      created: true,
+      outcome: "saved",
+      title: "Support",
+      // The review state in the dataset page's own words.
+      meta: ["Test case", "v3", "Needs review"],
+      href: "/projects/p1/datasets/ds_row1",
+      body: {
+        kind: "receipt",
+        rows: [
+          { label: "case", value: "tc_9" },
+          { label: "trace", value: "t1" },
+          { label: "span", value: "s1" },
+          { label: "expected", value: "not set" },
+        ],
+      },
+    });
+  });
+
+  it("says already saved when the span was saved before, with the version that holds it", () => {
+    const model = resourceCardModel(
+      saveStep({
+        created: false,
+        testCase: { datasetName: "Support", versionNumber: 5, review: "ready", expectedSet: true },
+      }),
+    );
+    expect(model).toMatchObject({
+      created: false,
+      outcome: "already_saved",
+      title: "Support",
+      meta: ["Test case", "v5", "Ready"],
+      href: "/projects/p1/datasets/ds_row1",
+    });
+    expect((model?.body as { rows: unknown[] }).rows).toContainEqual({
+      label: "expected",
+      value: "set",
+    });
+  });
+
+  it("links by the dataset row id only when it is a plain path segment under a known project", () => {
+    expect(resourceCardModel(saveStep({ datasetId: "../admin" }))?.href).toBeNull();
+    expect(resourceCardModel(saveStep({ datasetId: undefined }))?.href).toBeNull();
+    expect(resourceCardModel(saveStep({ projectId: undefined }))?.href).toBeNull();
+  });
+
+  it("draws a thinner receipt rather than a broken one when the case facts are unreadable", () => {
+    const model = resourceCardModel(
+      saveStep({ testCase: "nope" }, { dataset_id: "support-golden", trace_id: "t1" }),
+    );
+    expect(model).toMatchObject({
+      outcome: "saved",
+      title: "Test case",
+      meta: ["Test case"],
+      href: "/projects/p1/datasets/ds_row1",
+    });
+    expect((model?.body as { rows: unknown[] }).rows).toEqual([
+      { label: "case", value: "tc_9" },
+      { label: "trace", value: "t1" },
+      { label: "span", value: "root span" },
+    ]);
+  });
+});
