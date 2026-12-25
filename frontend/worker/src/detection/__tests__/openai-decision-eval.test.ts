@@ -24,6 +24,8 @@ import {
   runOpenAIDecisionDetection,
 } from "../openai-decision-eval.js";
 import type { DetectorConfig } from "../sandbox-eval.js";
+import { buildJevState } from "../jev-state.js";
+import { buildTraceTranscript } from "../trace-transcript.js";
 
 const DETECTOR: DetectorConfig = {
   id: "det-decisions",
@@ -373,5 +375,130 @@ describe("runOpenAIDecisionDetection", () => {
     expect((err as Error).message).toBe("OpenAI decisions returned 401");
     expect(decisionsCostFromError(err)).toBeNull();
     expect(mockCalculateCost).not.toHaveBeenCalled();
+  });
+});
+
+describe("runOpenAIDecisionDetection with a transcript", () => {
+  const FAKE_KEY = "sk-test-0000-not-a-real-key";
+  const SPANS_WITH_KEY =
+    JSON.stringify({
+      trace_id: "t-1",
+      span_id: "s1",
+      name: "chat",
+      span_kind: "LLM",
+      status: "OK",
+      input: JSON.stringify([{ role: "user", content: "Deploy it" }]),
+      output: JSON.stringify({
+        role: "assistant",
+        content: "",
+        tool_calls: [
+          {
+            id: "c1",
+            type: "function",
+            function: { name: "deploy", arguments: JSON.stringify({ api_key: FAKE_KEY }) },
+          },
+        ],
+      }),
+    }) + "\n";
+  const meta = () =>
+    mockTracedDecision.mock.calls.at(-1)![0] as unknown as {
+      input: { state_preview: unknown; state_stats: Record<string, number> };
+    };
+
+  beforeEach(() => {
+    mockCallDecisions.mockReset();
+    mockTracedDecision.mockClear();
+    mockCalculateCost.mockResolvedValue(0.000042);
+  });
+
+  it("sends the turns, and previews a redacted transcript of the same trace", async () => {
+    const transcript = buildTraceTranscript(SPANS_WITH_KEY);
+    mockScope.mockReturnValueOnce({ projectId: "proj-1" });
+    mockCallDecisions.mockResolvedValueOnce(result(0.2, FAILURE_PROBS));
+
+    await run({ spansJsonl: SPANS_WITH_KEY, transcript });
+
+    const data = sentOptions().input[0].content[0].data;
+    expect(data.trace.turns.map((t: { role: string }) => t.role)).toEqual(["user", "assistant"]);
+    // The request reads the real trace; only the recorded preview is redacted.
+    expect(JSON.stringify(data)).toContain(FAKE_KEY);
+    const preview = String(meta().input.state_preview);
+    expect(preview).toContain("turns");
+    expect(preview).toContain("deploy");
+    expect(preview).not.toContain(FAKE_KEY);
+    expect(meta().input.state_stats).toMatchObject({
+      transcript_input: 1,
+      json_collapsed_containers: 0,
+    });
+  });
+
+  it("previews the shared redacted transcript, never the unredacted one", async () => {
+    const transcript = buildTraceTranscript(SPANS_WITH_KEY);
+    const redacted = buildTraceTranscript(SPANS_WITH_KEY, { redact: true })!;
+    // A marker only the given redacted transcript carries, so the preview is shown to read it.
+    redacted.turns[0].text = "shared redacted copy";
+    const getRedactedTranscript = vi.fn(() => redacted);
+    mockScope.mockReturnValueOnce({ projectId: "proj-1" });
+    mockCallDecisions.mockResolvedValueOnce(result(0.2, FAILURE_PROBS));
+
+    await run({ spansJsonl: SPANS_WITH_KEY, transcript, getRedactedTranscript });
+
+    expect(getRedactedTranscript).toHaveBeenCalledTimes(1);
+    const preview = String(meta().input.state_preview);
+    expect(preview).toContain("shared redacted copy");
+    expect(preview).not.toContain(FAKE_KEY);
+    // The request still reads the unredacted transcript.
+    expect(JSON.stringify(sentOptions().input[0].content[0].data)).toContain(FAKE_KEY);
+  });
+
+  it("previews redacted spans when the shared redacted transcript is null", async () => {
+    mockScope.mockReturnValueOnce({ projectId: "proj-1" });
+    mockCallDecisions.mockResolvedValueOnce(result(0.2, FAILURE_PROBS));
+
+    await run({
+      spansJsonl: SPANS_WITH_KEY,
+      transcript: buildTraceTranscript(SPANS_WITH_KEY),
+      getRedactedTranscript: () => null,
+    });
+
+    const preview = String(meta().input.state_preview);
+    expect(preview).not.toContain("turns");
+    expect(preview).not.toContain(FAKE_KEY);
+  });
+
+  it("ignores a redacted transcript in buildJevState without redact", () => {
+    const transcript = buildTraceTranscript(SPANS_WITH_KEY);
+    const redacted = buildTraceTranscript(SPANS_WITH_KEY, { redact: true })!;
+    redacted.turns[0].text = "shared redacted copy";
+    const state = JSON.stringify(
+      buildJevState(SPANS_WITH_KEY, { transcript, redactedTranscript: redacted }).state,
+    );
+    expect(state).not.toContain("shared redacted copy");
+    expect(state).toContain(FAKE_KEY);
+  });
+
+  it("does not ask for the redacted transcript without a preview or a transcript", async () => {
+    const getRedactedTranscript = vi.fn(() => null);
+    mockCallDecisions.mockResolvedValueOnce(result(0.2, FAILURE_PROBS));
+    await run({
+      spansJsonl: SPANS_WITH_KEY,
+      transcript: buildTraceTranscript(SPANS_WITH_KEY),
+      getRedactedTranscript,
+    });
+
+    mockScope.mockReturnValueOnce({ projectId: "proj-1" });
+    mockCallDecisions.mockResolvedValueOnce(result(0.2, FAILURE_PROBS));
+    await run({ spansJsonl: SPANS_WITH_KEY, transcript: null, getRedactedTranscript });
+
+    expect(getRedactedTranscript).not.toHaveBeenCalled();
+  });
+
+  it("reads the spans when no transcript is given", async () => {
+    mockCallDecisions.mockResolvedValueOnce(result(0.2, FAILURE_PROBS));
+
+    await run({ transcript: null });
+
+    expect(sentOptions().input[0].content[0].data.trace.turns).toBeUndefined();
+    expect(meta().input.state_stats.transcript_input).toBe(0);
   });
 });

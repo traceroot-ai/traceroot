@@ -70,9 +70,16 @@ import {
   MAX_DETECTOR_EVAL_TIMEOUT_MS,
 } from "../sandbox-eval.js";
 import {
+  buildJudgeInput,
+  JUDGE_INPUT_FORMAT_NOTE,
+  JUDGE_TRANSCRIPT_FORMAT_NOTE,
+} from "../judge-input.js";
+import { buildTraceTranscript } from "../trace-transcript.js";
+import {
   DETECTOR_SYSTEM_DEFAULT_MODEL_ID,
   DETECTOR_SYSTEM_FALLBACK_MODEL_ID,
 } from "@traceroot/core/llm-providers";
+import type { TraceTranscript } from "../trace-transcript.js";
 
 const DETECTOR = {
   id: "det-1",
@@ -467,6 +474,7 @@ describe("runDetectionForTrace", () => {
         detector,
         providerConfig: typesafeConfig,
         timeoutMs: 12345,
+        transcript: null,
       });
       expect(mockResolvePiModel).not.toHaveBeenCalled();
       expect(mockComplete).not.toHaveBeenCalled();
@@ -569,6 +577,7 @@ describe("runDetectionForTrace", () => {
           detector: aliasDetector,
           providerConfig: openaiConfig,
           timeoutMs: 12345,
+          transcript: null,
         });
         expect(mockRunJevDetection).not.toHaveBeenCalled();
         expect(mockResolvePiModel).not.toHaveBeenCalled();
@@ -651,6 +660,83 @@ describe("runDetectionForTrace", () => {
 
       expect(mockRunOpenAIDecisionDetection).not.toHaveBeenCalled();
       expect(mockResolvePiModel).toHaveBeenCalledWith("gpt-6-luna", openaiConfig);
+    });
+  });
+
+  describe("decision judges and the trace transcript", () => {
+    const transcript = {
+      trace_id: "trace-abc",
+      turns: [{ role: "user", text: "hello", span: 1, kind: "message" as const }],
+      spans: [{ index: 1, name: "llm", kind: "LLM", status: "OK" }],
+      stats: {} as TraceTranscript["stats"],
+    };
+
+    it("passes the shared transcript to Jev and to the Decisions API", async () => {
+      const getTranscript = vi.fn(() => transcript);
+      const cases = [
+        {
+          config: { adapter: "typesafe", key: "ts-key", baseUrl: null, config: null },
+          model: "jev-1.13.0",
+          mock: mockRunJevDetection,
+        },
+        {
+          config: { adapter: "openai", key: "sk-key", baseUrl: null, config: null },
+          model: "gpt-6-luna-decisions",
+          mock: mockRunOpenAIDecisionDetection,
+        },
+      ];
+      for (const { config, model, mock } of cases) {
+        mockFetchProviderConfig.mockResolvedValueOnce(config);
+        mock.mockResolvedValueOnce({ identified: false, summary: "", data: {} });
+        await runDetectionForTrace({
+          traceId: "trace-abc",
+          spansJsonl: "{}",
+          getTranscript,
+          detector: {
+            ...DETECTOR,
+            detectionSource: "byok",
+            detectionProvider: "p",
+            detectionModel: model,
+          },
+          workspaceId: "ws-1",
+        });
+        expect(mock).toHaveBeenCalledWith(expect.objectContaining({ transcript }));
+      }
+      expect(getTranscript).toHaveBeenCalledTimes(2);
+      expect(mockComplete).not.toHaveBeenCalled();
+    });
+
+    it("hands the Decisions API the redacted transcript getter, uncalled", async () => {
+      const getRedactedTranscript = vi.fn(() => transcript);
+      mockFetchProviderConfig.mockResolvedValueOnce({
+        adapter: "openai",
+        key: "sk-key",
+        baseUrl: null,
+        config: null,
+      });
+      mockRunOpenAIDecisionDetection.mockResolvedValueOnce({
+        identified: false,
+        summary: "",
+        data: {},
+      });
+      await runDetectionForTrace({
+        traceId: "trace-abc",
+        spansJsonl: "{}",
+        getTranscript: () => transcript,
+        getRedactedTranscript,
+        detector: {
+          ...DETECTOR,
+          detectionSource: "byok",
+          detectionProvider: "p",
+          detectionModel: "gpt-6-luna-decisions",
+        },
+        workspaceId: "ws-1",
+      });
+      expect(mockRunOpenAIDecisionDetection).toHaveBeenCalledWith(
+        expect.objectContaining({ transcript, getRedactedTranscript }),
+      );
+      // Only the preview, when a self-trace records one, builds it.
+      expect(getRedactedTranscript).not.toHaveBeenCalled();
     });
   });
 
@@ -768,6 +854,100 @@ describe("runDetectionForTrace", () => {
     expect(at).toBeLessThan(close);
     // The detector's own prompt stays outside the data block.
     expect(user.indexOf(DETECTOR.prompt)).toBeLessThan(open);
+  });
+
+  describe("judge input mode", () => {
+    const jsonl = [
+      JSON.stringify({
+        span_id: "l1",
+        name: "chat",
+        span_kind: "LLM",
+        span_start_time: "2026-10-20T09:14:01",
+        input: JSON.stringify([{ role: "user", content: "Where is order A-1?" }]),
+        output: JSON.stringify({ role: "assistant", content: "It shipped." }),
+        metadata: "{}",
+      }),
+      JSON.stringify({
+        span_id: "l2",
+        name: "chat",
+        span_kind: "LLM",
+        span_start_time: "2026-10-20T09:14:02",
+        input: JSON.stringify([
+          { role: "user", content: "Where is order A-1?" },
+          { role: "assistant", content: "It shipped." },
+          { role: "user", content: "Thanks" },
+        ]),
+        output: JSON.stringify({ role: "assistant", content: "Welcome." }),
+        metadata: "{}",
+      }),
+    ].join("\n");
+
+    const judge = async (extra: Partial<Parameters<typeof runDetectionForTrace>[0]>) => {
+      mockComplete.mockResolvedValueOnce({
+        content: [
+          {
+            type: "toolCall",
+            name: "submit_result",
+            arguments: { identified: false, summary: "Clean", data: {} },
+          },
+        ],
+        usage: ZERO_USAGE,
+        stopReason: "toolUse",
+      });
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      await runDetectionForTrace({
+        traceId: "t",
+        spansJsonl: jsonl,
+        detector: { ...DETECTOR, detectionSource: "system" },
+        workspaceId: "ws-1",
+        ...extra,
+      });
+      const statsLine = log.mock.calls
+        .map((call) => String(call[0]))
+        .find((line) => line.includes("judge input for trace t"));
+      log.mockRestore();
+      const ctx = mockComplete.mock.calls.at(-1)![1] as {
+        systemPrompt: string;
+        messages: { content: string }[];
+      };
+      return { system: ctx.systemPrompt, user: ctx.messages[0].content, statsLine };
+    };
+
+    it("renders spans with the span format note when there is no transcript", async () => {
+      for (const extra of [{}, { getTranscript: () => null }]) {
+        const { system, user, statsLine } = await judge(extra);
+        expect(system).toContain(JUDGE_INPUT_FORMAT_NOTE);
+        expect(system).not.toContain(JUDGE_TRANSCRIPT_FORMAT_NOTE);
+        expect(user).toContain("[1] chat · LLM");
+        expect(user).not.toContain("CONVERSATION:");
+        expect(statsLine).toContain('"input_mode":"spans"');
+      }
+    });
+
+    it("renders the transcript with its format note when there is one", async () => {
+      const { system, user, statsLine } = await judge({
+        getTranscript: () => buildTraceTranscript(jsonl),
+      });
+      expect(system).toContain(JUDGE_TRANSCRIPT_FORMAT_NOTE);
+      expect(system).not.toContain(JUDGE_INPUT_FORMAT_NOTE);
+      expect(user).toContain("CONVERSATION:");
+      expect(user.split("Where is order A-1?")).toHaveLength(2);
+      expect(statsLine).toContain('"input_mode":"transcript"');
+    });
+
+    it("picks the note matching a shared judge input", async () => {
+      const transcriptInput = buildJudgeInput("t", jsonl, {
+        transcript: buildTraceTranscript(jsonl),
+      });
+      const shared = await judge({ getJudgeInput: () => transcriptInput });
+      expect(shared.system).toContain(JUDGE_TRANSCRIPT_FORMAT_NOTE);
+      expect(shared.user).toContain("CONVERSATION:");
+
+      const spansInput = buildJudgeInput("t", jsonl);
+      const spans = await judge({ getJudgeInput: () => spansInput });
+      expect(spans.system).toContain(JUDGE_INPUT_FORMAT_NOTE);
+      expect(spans.user).not.toContain("CONVERSATION:");
+    });
   });
 
   it("returns error when complete() throws", async () => {

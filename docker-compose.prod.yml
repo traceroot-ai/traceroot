@@ -594,6 +594,9 @@ services:
       # Per-attempt wall-clock timeout (ms) for the LLM-as-judge eval call so a
       # hung or unreachable provider can't pin a worker slot indefinitely.
       DETECTOR_EVAL_TIMEOUT_MS: ${DETECTOR_EVAL_TIMEOUT_MS:-60000}
+      # Judges read the trace as its conversation, each replayed message shown
+      # once, instead of one block per span. Off unless "true".
+      DETECTOR_TRANSCRIPT_INPUT_ENABLED: ${DETECTOR_TRANSCRIPT_INPUT_ENABLED:-false}
       # --- Alerts config ---
       # The threshold-alert scheduler shares this worker. On unless set;
       # "false"/"0"/"no"/"off" turn it off, as does a value it cannot read,

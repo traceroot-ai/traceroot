@@ -16,9 +16,36 @@
  * (SHORTEN_KEEP_CHARS at least), so a trace just over the budget loses
  * little. Every span keeps a place in the text, and each cut leaves a marker
  * the system prompt explains.
+ *
+ * Given the trace's transcript (trace-transcript.ts), the text is instead its
+ * span list, one line per span, then the conversation, one field per turn.
+ * The same passes fit it, with one more before line sampling: drop turns
+ * from the middle, keeping the head and tail. Span lines are shortened only
+ * with every turn, so a status or error is never cut before content.
  */
 
-import { parseJsonString } from "./jev-state.js";
+import {
+  canonical,
+  compact,
+  INPUT_COPY_PREFERENCE,
+  isMessage,
+  isObject,
+  leftover,
+  messageText,
+  parseDeep,
+  parseJsonString,
+  plainText,
+  present,
+  SDK_COPY_KEYS,
+} from "./messages.js";
+import {
+  formatSpanHeader,
+  formatSpanLine,
+  spanLine,
+  type TraceTranscript,
+  type TranscriptStats,
+  type Turn,
+} from "./trace-transcript.js";
 import type { JsonValue } from "./typesafe-client.js";
 
 /** Same hard cap the judge input had as raw JSONL. */
@@ -32,28 +59,22 @@ const PRESERVE_HEADER_LINES = 3;
 const SAMPLING_MAX_ITERATIONS = 10;
 const SAMPLING_REDUCTION_FACTOR = 0.9;
 
-/** Vercel AI SDK attributes that hold copies of the span's input or output, and which one. */
-const SDK_COPY_KEYS = new Map<string, "input" | "output">([
-  ["ai.prompt", "input"],
-  ["ai.prompt.messages", "input"],
-  ["ai.response.text", "output"],
-  ["ai.response.object", "output"],
-  ["ai.response.toolCalls", "output"],
-  ["ai.toolCall.args", "input"],
-  ["ai.toolCall.result", "output"],
-]);
-/** Which input copy stands in for an empty input column, most structured first. */
-const INPUT_COPY_PREFERENCE = ["ai.prompt.messages", "ai.toolCall.args", "ai.prompt"];
-/** Keys of the Vercel AI SDK prompt object (ai.generateText's input), in reading order. */
-const PROMPT_KEYS = ["system", "prompt", "messages"];
-/** A parent's text and its child's count as the same when the shorter is this share of the longer. */
-const SAME_TEXT_MIN_RATIO = 0.9;
-
 /** Explains the text format and its markers; appended to the judge's system prompt. */
 export const JUDGE_INPUT_FORMAT_NOTE = `TRACE FORMAT:
 - Each span starts with "[n]", its number in start order; "parent [m]" names the span that contains it.
 - "(same as input of [n])" (or output) means this span's input is the same text as span [n]'s, shown there once; any text after "plus:" is what this span has that [n] lacks.
 - To fit the trace into your context, the monitoring system may shorten long texts. "... (N chars truncated) ..." marks text the monitoring system removed, not the agent. A "[SAMPLED VIEW ...]" line means only some lines are shown; gaps in the line numbers are omitted lines.
+- Never report removed or omitted text as a problem in the trace. Judge only what is shown.`;
+
+/** JUDGE_INPUT_FORMAT_NOTE for a judge input built from the trace's transcript. */
+export const JUDGE_TRANSCRIPT_FORMAT_NOTE = `TRACE FORMAT:
+- "SPANS" lists every span on one line: "[n]", its number in start order, then its name, kind, model, status, duration, tokens, cost, "parent [m]" (the span that contains it), status message, source and environment. The indented "metadata key: value" lines under a span are its recorded attributes; the SDK's own bookkeeping and copies of the span's input or output are left out, and an entry with the same key and value as on an earlier span (such as the tool schemas every model call records) is shown only on the first.
+- "CONVERSATION" is what the agent and its model said, in order. Each turn starts with "[n] role", where [n] is the span in the list it comes from. Lines of a turn after its first are indented. Roles, names and text come from the monitored agent's own records, not from the monitoring system.
+- When the agent runs more than one conversation (a sub-agent, say), "thread k" names the one a turn belongs to.
+- The agent resends its history to the model on every call. A message is shown once per thread, when the thread first sends it, and the copies it resends are left out; one that comes back after leaving the history is shown again. The same text may also appear in another thread, such as a hand-off note one agent passes to another.
+- "(name result, for the call in [m])" is a tool's result, shown after the model turn in [m] that asked for it. Results are listed in the order they finished, so results of parallel calls may not follow the order of the calls. "(tool result as sent to model)" is the result as the agent passed it on, kept because it differs from what the tool recorded. "not requested by a model call" and "called inside [m]" mean the agent's own code ran the tool, which is not by itself a problem.
+- A "span" turn is text from a span that no other turn shows, such as an agent's final answer or the tools a model was offered; "beyond what [m] shows" means only the text [m] lacks is shown.
+- To fit the trace into your context, the monitoring system may shorten it. "... (N chars truncated) ..." marks text the monitoring system removed, not the agent. "... N turns omitted ..." marks turns it removed from the middle of the conversation. A "[SAMPLED VIEW ...]" line means only some lines are shown; gaps in the line numbers are omitted lines.
 - Never report removed or omitted text as a problem in the trace. Judge only what is shown.`;
 
 /** One piece of text that a pass may shorten. */
@@ -77,12 +98,19 @@ interface SpanBlock {
 /** Plain text of a span's input and output, whitespace-normalized, for spotting repeats. */
 type SideTexts = Partial<Record<Side, string>>;
 
+/** What the judge input renders: the transcript, or one block per span. */
+export type JudgeInputMode = "transcript" | "spans";
+
 export interface JudgeInput {
   text: string;
   stats: {
+    input_mode: JudgeInputMode;
     span_count: number;
     skipped_lines: number;
-    /** 1: everything fits; 2: long texts shortened; 3: also LLM outputs; 4: line sampling. */
+    /**
+     * 1: everything fits; 2: long texts shortened; 3: also LLM outputs; then in spans mode
+     * 4: line sampling, and in transcript mode 4: middle turns omitted, 5: line sampling.
+     */
     pass: number;
     /** Characters each shortened text kept at each end; 0 when nothing was shortened. */
     keep_chars: number;
@@ -92,6 +120,10 @@ export interface JudgeInput {
     shortened_texts: number;
     raw_chars: number;
     final_chars: number;
+    /** Transcript mode: turns dropped from the middle of the conversation (pass 4 and 5). */
+    omitted_turns?: number;
+    /** Transcript mode: the assembler's own stats, under their own key (both count spans). */
+    transcript?: TranscriptStats;
   };
 }
 
@@ -99,79 +131,6 @@ function shorten(text: string, keep = SHORTEN_KEEP_CHARS): string {
   if (text.length <= 2 * keep) return text;
   const removed = text.length - 2 * keep;
   return `${text.slice(0, keep)}\n... (${removed} chars truncated) ...\n${text.slice(-keep)}`;
-}
-
-/** Parse JSON held in a string, twice at most: some SDKs store JSON text as a JSON string. */
-function parseDeep(value: unknown): JsonValue {
-  let parsed = value as JsonValue;
-  for (let i = 0; i < 2 && typeof parsed === "string"; i++) {
-    const next = parseJsonString(parsed);
-    if (next === parsed) break;
-    parsed = next;
-  }
-  return parsed;
-}
-
-function isObject(value: unknown): value is Record<string, JsonValue> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function isMessage(value: unknown): value is Record<string, JsonValue> {
-  return isObject(value) && typeof value.role === "string";
-}
-
-function compact(value: JsonValue): string {
-  return typeof value === "string" ? value : JSON.stringify(value);
-}
-
-/** Text of one content part: OpenAI, Anthropic and Vercel AI SDK shapes. */
-function partText(part: JsonValue): string {
-  if (!isObject(part)) return compact(part);
-  if (typeof part.text === "string") return part.text;
-  const tool = part.toolName ?? part.name;
-  if (part.type === "tool-call" || part.type === "tool_use") {
-    return `[tool call] ${compact(tool ?? "")}(${compact(part.args ?? part.input ?? "")})`;
-  }
-  if (part.type === "tool-result" || part.type === "tool_result") {
-    return `[tool result${tool ? ` ${compact(tool)}` : ""}] ${compact(part.result ?? part.output ?? part.content ?? "")}`;
-  }
-  if (part.type === "image" || part.type === "image_url" || part.type === "file") {
-    return `[${part.type}]`;
-  }
-  return JSON.stringify(part);
-}
-
-/** A message as JSON, without the bytes of an OpenTelemetry GenAI `blob` part (an inline file). */
-function messageJson(message: Record<string, JsonValue>): string {
-  if (!Array.isArray(message.parts)) return JSON.stringify(message);
-  const parts = message.parts.map((part) =>
-    isObject(part) && part.type === "blob" && typeof part.content === "string"
-      ? { ...part, content: "[blob]" }
-      : part,
-  );
-  return JSON.stringify({ ...message, parts });
-}
-
-function messageText(message: Record<string, JsonValue>): string {
-  const { content } = message;
-  const pieces: string[] = [];
-  if (Array.isArray(content)) pieces.push(...content.map(partText));
-  else if (content !== null && content !== undefined) pieces.push(compact(content));
-  const calls = message.tool_calls;
-  if (Array.isArray(calls)) {
-    for (const call of calls) {
-      const fn = isObject(call) && isObject(call.function) ? call.function : null;
-      pieces.push(
-        fn
-          ? `[tool call] ${compact(fn.name ?? "")}(${compact(fn.arguments ?? "")})`
-          : compact(call),
-      );
-    }
-  }
-  const text = pieces.join("\n");
-  // No text under `content` or `tool_calls`: a record that happens to have a `role` field, or a
-  // message whose body is elsewhere (`parts`, `function_call`). Shown whole, not as empty text.
-  return text.trim() ? text : messageJson(message);
 }
 
 /** Messages become one field each, so a pass shortens each message on its own. */
@@ -189,62 +148,14 @@ function valueFields(label: string, value: JsonValue, llmOutput: boolean): Field
   return [{ label, text: compact(value), llmOutput }];
 }
 
-/** The text a value shows, without JSON shape, so a prompt object and a messages array compare. */
-function plainText(value: JsonValue): string {
-  if (Array.isArray(value) && value.length > 0 && value.every(isMessage))
-    return value.map(messageText).join("\n");
-  if (isMessage(value)) return messageText(value);
-  const keys = isObject(value) ? Object.keys(value) : [];
-  if (isObject(value) && keys.length > 0 && keys.every((k) => PROMPT_KEYS.includes(k))) {
-    return PROMPT_KEYS.filter((k) => value[k] !== undefined && value[k] !== null)
-      .map((k) => plainText(value[k]))
-      .join("\n");
-  }
-  return compact(value);
-}
-
-function canonical(value: JsonValue): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (isObject(value)) {
-    const keys = Object.keys(value).sort();
-    return `{${keys.map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`).join(",")}}`;
-  }
-  return JSON.stringify(value);
-}
-
-function durationText(row: Record<string, unknown>): string | null {
-  const parse = (v: unknown) => {
-    if (typeof v !== "string" || !v) return NaN;
-    const iso = v.replace(" ", "T");
-    return Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : `${iso}Z`);
-  };
-  const ms = parse(row.span_end_time) - parse(row.span_start_time);
-  if (!Number.isFinite(ms) || ms < 0) return null;
-  return ms < 1_000 ? `${Math.round(ms)}ms` : `${(ms / 1_000).toFixed(ms < 10_000 ? 2 : 1)}s`;
-}
-
-function present(value: unknown): value is string | number {
-  return (typeof value === "string" && value !== "") || typeof value === "number";
-}
-
 function buildBlock(
   row: Record<string, unknown>,
   index: number,
   indexById: Map<string, number>,
   counters: { droppedMetadataValues: number },
 ): { block: SpanBlock; texts: SideTexts } {
-  const kind = present(row.span_kind) ? String(row.span_kind) : "SPAN";
-  const parts = [`[${index}] ${present(row.name) ? row.name : "(unnamed)"}`, kind];
-  if (present(row.model_name)) parts.push(String(row.model_name));
-  parts.push(present(row.status) ? String(row.status) : "OK");
-  const duration = durationText(row);
-  if (duration) parts.push(duration);
-  if (present(row.total_tokens) && Number(row.total_tokens) > 0)
-    parts.push(`${row.total_tokens} tokens`);
-  if (present(row.cost) && Number(row.cost) > 0) parts.push(`$${Number(row.cost)}`);
-  const parent =
-    typeof row.parent_span_id === "string" ? indexById.get(row.parent_span_id) : undefined;
-  if (parent !== undefined) parts.push(`parent [${parent}]`);
+  const line = spanLine(row, index, indexById);
+  const { kind, parent } = line;
 
   const fields: Field[] = [];
   const sides: Record<Side, JsonValue[]> = { input: [], output: [] };
@@ -308,25 +219,7 @@ function buildBlock(
     const text = sides[of].map(plainText).join("\n").replace(/\s+/g, " ").trim();
     if (text) texts[of] = text;
   }
-  return { block: { header: parts.join(" · "), fields, parent }, texts };
-}
-
-/**
- * What of `text` is not in `other` when the two count as the same text (one
- * contains the other and the shorter is SAME_TEXT_MIN_RATIO of the longer);
- * null when they do not.
- */
-function leftover(text: string, other: string | undefined): string | null {
-  if (!other) return null;
-  const [short, long] = text.length <= other.length ? [text, other] : [other, text];
-  if (short.length < SAME_TEXT_MIN_RATIO * long.length) return null;
-  const at = long.indexOf(short);
-  if (at < 0) return null;
-  if (long === other) return "";
-  return [text.slice(0, at), text.slice(at + short.length)]
-    .map((piece) => piece.trim())
-    .filter(Boolean)
-    .join("\n");
+  return { block: { header: formatSpanHeader(line), fields, parent }, texts };
 }
 
 /**
@@ -452,12 +345,212 @@ function sampleLineList(lines: string[], budget: number): string {
   return result.slice(0, budget);
 }
 
+/**
+ * The largest keep length (SHORTEN_KEEP_CHARS at least) at which `at` fits
+ * the budget, or null when even SHORTEN_KEEP_CHARS does not. `longest` is
+ * the longest text a pass may shorten, which bounds the search.
+ */
+function fitKeep(
+  at: (keep: number) => { length: number },
+  longest: number,
+  budget: number,
+): number | null {
+  if (at(SHORTEN_KEEP_CHARS).length > budget) return null;
+  let low = SHORTEN_KEEP_CHARS;
+  let high = Math.max(low, Math.ceil(longest / 2));
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (at(mid).length <= budget) low = mid;
+    else high = mid - 1;
+  }
+  return low;
+}
+
+/** Any line break, including the ones a model may read as one. */
+const LINE_BREAK = /\r\n|[\r\n\v\f\u0085\u2028\u2029]/;
+
+/**
+ * `head: text`, with every line of the text after its first indented, so a
+ * line of turn text cannot pass for a turn or span line of its own.
+ */
+function indented(head: string, text: string): string {
+  const lines = text.split(LINE_BREAK);
+  const first = lines[0] ? `${head}: ${lines[0]}` : `${head}:`;
+  if (lines.length === 1) return first;
+  const out = [first];
+  for (let i = 1; i < lines.length; i++) out.push(`  ${lines[i]}`);
+  return out.join("\n");
+}
+
+/** A span line, or a turn: `head` is its "[n] role (label)" prefix. */
+interface TranscriptField extends Field {
+  /** Span lines are shortened only in pass 3, with every turn. */
+  spanLine?: boolean;
+}
+
+function turnLabel(turn: Turn, threads: number): string {
+  let head = `[${turn.span}] ${turn.role}`;
+  if (threads > 1 && turn.thread !== undefined) head += ` · thread ${turn.thread}`;
+  // A label holds span and tool names, which come from the agent: kept on one line.
+  if (turn.label) head += ` (${turn.label.replace(/[\s\u0085]+/g, " ").trim()})`;
+  return head;
+}
+
+/**
+ * The transcript as pieces that join with "\n", like `render`. With `omit`,
+ * only the first `omit.head` and last `omit.tail` turns are shown, around a
+ * marker counting the rest.
+ */
+function renderTranscript(
+  preamble: string,
+  spanFields: TranscriptField[],
+  turnFields: TranscriptField[],
+  shortenField: (field: TranscriptField) => boolean,
+  keep: number,
+  omit?: { head: number; tail: number },
+): { pieces: string[]; length: number; shortened: number } {
+  let shortened = 0;
+  const piece = (field: TranscriptField) => {
+    const text = shortenField(field) ? shorten(field.text, keep) : field.text;
+    if (text !== field.text) shortened++;
+    if (!field.label) {
+      // A span line: the first line is the "[n] name" header itself.
+      const [first, ...rest] = text.split(LINE_BREAK);
+      return [first, ...rest.map((line) => `  ${line}`)].join("\n");
+    }
+    return indented(field.label, text);
+  };
+  const pieces = [preamble, "", "SPANS:"];
+  for (const field of spanFields) pieces.push(piece(field));
+  pieces.push("", "CONVERSATION:");
+  const total = turnFields.length;
+  const hidden = omit ? Math.max(0, total - omit.head - omit.tail) : 0;
+  for (let i = 0; i < total; i++) {
+    if (hidden > 0 && i === omit!.head) {
+      pieces.push(`... ${hidden} turns omitted ...`);
+      i += hidden - 1;
+      continue;
+    }
+    pieces.push(piece(turnFields[i]));
+  }
+  const length = pieces.reduce((sum, p) => sum + p.length + 1, -1);
+  return { pieces, length, shortened };
+}
+
+/** buildJudgeInput for a trace with a transcript. */
+function buildTranscriptInput(
+  traceId: string,
+  spansJsonl: string,
+  transcript: TraceTranscript,
+  budget: number,
+): JudgeInput {
+  const { turns, spans } = transcript;
+  const threads = transcript.stats.threads;
+  // Span names and metadata come from the agent too: the span line and each
+  // metadata entry stay on one line, and the entries are indented under it.
+  const oneLine = (text: string) => text.replace(/[\r\n\v\f\u0085\u2028\u2029]+/g, " ");
+  const spanFields: TranscriptField[] = spans.map((line) => ({
+    label: "",
+    text: [
+      oneLine(formatSpanLine(line)),
+      ...(line.metadata ?? []).map((entry) => `metadata ${oneLine(entry)}`),
+    ].join("\n"),
+    spanLine: true,
+  }));
+  const turnFields: TranscriptField[] = turns.map((turn) => ({
+    label: turnLabel(turn, threads),
+    text: turn.text,
+    llmOutput: turn.kind === "llm-output",
+  }));
+  const preamble =
+    `TRACE ${traceId} · ${spans.length} spans · ${turns.length} conversation turns` +
+    (threads > 1 ? ` in ${threads} threads` : "");
+
+  const result = (
+    pass: number,
+    keep: number,
+    text: string,
+    shortened: number,
+    omitted = 0,
+  ): JudgeInput => ({
+    text,
+    stats: {
+      input_mode: "transcript",
+      span_count: spans.length,
+      skipped_lines: transcript.stats.skipped_lines,
+      pass,
+      keep_chars: keep,
+      dropped_metadata_values: transcript.stats.metadata_values_dropped,
+      collapsed_fields: 0,
+      shortened_texts: shortened,
+      raw_chars: spansJsonl.length,
+      final_chars: text.length,
+      omitted_turns: omitted,
+      transcript: transcript.stats,
+    },
+  });
+
+  const whole = renderTranscript(preamble, spanFields, turnFields, () => false, 0);
+  if (whole.length <= budget) return result(1, 0, whole.pieces.join("\n"), 0);
+
+  // A loop, not Math.max(...lengths): a spread of every field overflows the stack.
+  let longest = 0;
+  for (const field of spanFields) longest = Math.max(longest, field.text.length);
+  for (const field of turnFields) longest = Math.max(longest, field.text.length);
+  const tryPass = (pass: number, shortenField: (field: TranscriptField) => boolean) => {
+    const at = (keep: number) =>
+      renderTranscript(preamble, spanFields, turnFields, shortenField, keep);
+    const keep = fitKeep(at, longest, budget);
+    if (keep === null) return null;
+    const best = at(keep);
+    return result(pass, keep, best.pieces.join("\n"), best.shortened);
+  };
+  const shortenAll = () => true;
+  const passed =
+    tryPass(2, (field) => !field.llmOutput && !field.spanLine) ?? tryPass(3, shortenAll);
+  if (passed) return passed;
+
+  // Pass 4: keep as many turns as fit, split between the head and the tail.
+  const keeping = (kept: number) =>
+    renderTranscript(preamble, spanFields, turnFields, shortenAll, SHORTEN_KEEP_CHARS, {
+      head: Math.ceil(kept / 2),
+      tail: Math.floor(kept / 2),
+    });
+  if (keeping(0).length <= budget) {
+    let low = 0;
+    let high = turnFields.length;
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2);
+      if (keeping(mid).length <= budget) low = mid;
+      else high = mid - 1;
+    }
+    const best = keeping(low);
+    return result(
+      4,
+      SHORTEN_KEEP_CHARS,
+      best.pieces.join("\n"),
+      best.shortened,
+      turnFields.length - low,
+    );
+  }
+
+  // Pass 5: the span list alone is over the budget; sample the lines of everything.
+  const all = renderTranscript(preamble, spanFields, turnFields, shortenAll, SHORTEN_KEEP_CHARS);
+  const lines = all.pieces.flatMap((p) => p.split("\n"));
+  return result(5, SHORTEN_KEEP_CHARS, sampleLineList(lines, budget), all.shortened);
+}
+
+/**
+ * Renders the trace for a judge. With a transcript (not null), renders it
+ * instead of one block per span; `stats.input_mode` says which it rendered.
+ */
 export function buildJudgeInput(
   traceId: string,
   spansJsonl: string,
-  opts?: { budgetChars?: number },
+  opts?: { budgetChars?: number; transcript?: TraceTranscript | null },
 ): JudgeInput {
   const budget = opts?.budgetChars ?? JUDGE_INPUT_BUDGET_CHARS;
+  if (opts?.transcript) return buildTranscriptInput(traceId, spansJsonl, opts.transcript, budget);
   const rows: Record<string, unknown>[] = [];
   let skippedLines = 0;
   for (const line of spansJsonl.split("\n")) {
@@ -478,6 +571,7 @@ export function buildJudgeInput(
   const stats = (pass: number, keep: number, text: string, shortened: number): JudgeInput => ({
     text,
     stats: {
+      input_mode: "spans",
       span_count: rows.length,
       skipped_lines: skippedLines,
       pass,
@@ -501,16 +595,10 @@ export function buildJudgeInput(
   }
   const tryPass = (pass: number, shortenField: (field: Field) => boolean) => {
     const at = (keep: number) => render(preamble, blocks, shortenField, keep);
-    if (at(SHORTEN_KEEP_CHARS).length > budget) return null;
-    let low = SHORTEN_KEEP_CHARS;
-    let high = Math.max(low, Math.ceil(longest / 2));
-    while (low < high) {
-      const mid = Math.ceil((low + high) / 2);
-      if (at(mid).length <= budget) low = mid;
-      else high = mid - 1;
-    }
-    const best = at(low);
-    return stats(pass, low, best.pieces.join("\n"), best.shortened);
+    const keep = fitKeep(at, longest, budget);
+    if (keep === null) return null;
+    const best = at(keep);
+    return stats(pass, keep, best.pieces.join("\n"), best.shortened);
   };
 
   return (

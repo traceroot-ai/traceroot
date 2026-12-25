@@ -8,6 +8,8 @@ import {
 } from "../queues/detector-run-queue.js";
 import { runDetectionForTrace, SAFETY_TRUNCATE_CHARS } from "../detection/sandbox-eval.js";
 import { buildJudgeInput, type JudgeInput } from "../detection/judge-input.js";
+import { buildTraceTranscript, type TraceTranscript } from "../detection/trace-transcript.js";
+import { isDetectorTranscriptEnabled } from "../detection/transcript-config.js";
 import { writeDetectorRun, writeDetectorFinding } from "../detection/clickhouse-writer.js";
 import { hash32, hashToUuid } from "../detection/ids.js";
 import { downloadSpansJsonl } from "../detection/spans-download.js";
@@ -169,9 +171,20 @@ async function runSingleDetector(params: {
   projectId: string;
   spansJsonl: string;
   getJudgeInput: () => JudgeInput;
+  getTranscript?: () => TraceTranscript | null;
+  getRedactedTranscript?: () => TraceTranscript | null;
   workspaceId: string;
 }): Promise<SingleDetectorOutcome> {
-  const { detector, traceId, projectId, spansJsonl, getJudgeInput, workspaceId } = params;
+  const {
+    detector,
+    traceId,
+    projectId,
+    spansJsonl,
+    getJudgeInput,
+    getTranscript,
+    getRedactedTranscript,
+    workspaceId,
+  } = params;
   const runId = deterministicRunId(projectId, traceId, detector.id);
 
   // The eval runs inside the self-trace: the detector-run root span is live
@@ -198,6 +211,8 @@ async function runSingleDetector(params: {
         traceId,
         spansJsonl,
         getJudgeInput,
+        getTranscript,
+        getRedactedTranscript,
         detector: {
           id: detector.id,
           name: detector.name,
@@ -373,10 +388,47 @@ async function evaluateTrace(
     return;
   }
 
-  // Built on first use and shared by this trace's detectors.
+  // Built on first use and shared by this trace's detectors. The switch is
+  // read here only. A build that throws falls back to spans mode; the flag
+  // caches a null, which ??= would rebuild.
+  let transcript: TraceTranscript | null = null;
+  let transcriptBuilt = false;
+  const getTranscript = () => {
+    if (transcriptBuilt) return transcript;
+    transcriptBuilt = true;
+    if (!isDetectorTranscriptEnabled()) return null;
+    try {
+      transcript = buildTraceTranscript(spansJsonl);
+    } catch (err) {
+      console.error(`[Detector] Failed to build the transcript for trace ${traceId}:`, err);
+    }
+    return transcript;
+  };
+  // Same, built with redaction, for decision detectors' recorded previews,
+  // which must never read the unredacted transcript.
+  let redactedTranscript: TraceTranscript | null = null;
+  let redactedTranscriptBuilt = false;
+  const getRedactedTranscript = () => {
+    if (redactedTranscriptBuilt) return redactedTranscript;
+    redactedTranscriptBuilt = true;
+    if (!isDetectorTranscriptEnabled()) return null;
+    try {
+      redactedTranscript = buildTraceTranscript(spansJsonl, { redact: true });
+    } catch (err) {
+      console.error(
+        `[Detector] Failed to build the redacted transcript for trace ${traceId}:`,
+        err,
+      );
+    }
+    return redactedTranscript;
+  };
+  // Same, for the judge input: the transcript when there is one, else the spans.
   let judgeInput: JudgeInput | undefined;
   const getJudgeInput = () =>
-    (judgeInput ??= buildJudgeInput(traceId, spansJsonl, { budgetChars: SAFETY_TRUNCATE_CHARS }));
+    (judgeInput ??= buildJudgeInput(traceId, spansJsonl, {
+      budgetChars: SAFETY_TRUNCATE_CHARS,
+      transcript: getTranscript(),
+    }));
 
   // Run all detectors in parallel; collect triggered results
   const settled = await Promise.allSettled(
@@ -398,6 +450,8 @@ async function evaluateTrace(
         projectId,
         spansJsonl,
         getJudgeInput,
+        getTranscript,
+        getRedactedTranscript,
         workspaceId,
       });
     }),

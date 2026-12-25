@@ -29,6 +29,7 @@ import {
 import { boundedJson } from "./traced-complete.js";
 import { currentSelfTraceScope } from "./self-trace-emitter.js";
 import { tracedDecision } from "./traced-system-one.js";
+import type { TraceTranscript } from "./trace-transcript.js";
 
 /** The API model a detector's decision alias calls, or null if it names none. */
 export function openAIDecisionModel(detectionModel: string | null | undefined): string | null {
@@ -81,8 +82,15 @@ export async function runOpenAIDecisionDetection(params: {
   providerConfig: ProviderModelConfig;
   /** Total budget for the Decisions call, retries included. */
   timeoutMs: number;
+  /** The trace's transcript, read instead of its spans; null or absent means spans mode. */
+  transcript?: TraceTranscript | null;
+  /**
+   * Returns the same transcript built with redaction, shared by the trace's
+   * detectors, for the recorded preview; built here when absent.
+   */
+  getRedactedTranscript?: () => TraceTranscript | null;
 }): Promise<EvalResult> {
-  const { spansJsonl, detector, providerConfig, timeoutMs } = params;
+  const { spansJsonl, detector, providerConfig, timeoutMs, transcript } = params;
   const model = openAIDecisionModel(detector.detectionModel);
   if (!model) {
     throw new Error(`Model "${detector.detectionModel}" is not an OpenAI decision model`);
@@ -90,7 +98,7 @@ export async function runOpenAIDecisionDetection(params: {
   const baseUrl = providerConfig.baseUrl || ADAPTER_DEFAULT_BASE_URL[LLMAdapter.OPENAI];
 
   const questions = compileDecisionsQuestions({ template: detector.template ?? null });
-  const jevState = buildJevState(spansJsonl);
+  const jevState = buildJevState(spansJsonl, { transcript });
   const fitted = fitDecisionsState(jevState.state);
   const input = compileDecisionsInput({ prompt: detector.prompt, state: fitted.state });
   // The recorded preview is its own projection, redacted with the shared
@@ -100,11 +108,16 @@ export async function runOpenAIDecisionDetection(params: {
   // Jev's does. Redaction can lengthen a value, so a trace right at the budget
   // may not fit twice; the preview is then left out rather than failing the run.
   // Only built when a self-trace will record it: the span is the only reader,
-  // and redacting the full trace is not free.
+  // and redacting the full trace is not free. In transcript mode the preview
+  // reads the redacted transcript (the shared one, or one buildJevState
+  // assembles from the spans), so it is the same mode as the request but
+  // never the shared, unredacted text.
   let preview: unknown = null;
   if (currentSelfTraceScope()) {
     try {
-      preview = buildJevState(spansJsonl, { redact: true }).state;
+      const redactedTranscript =
+        transcript && params.getRedactedTranscript ? params.getRedactedTranscript() : undefined;
+      preview = buildJevState(spansJsonl, { redact: true, transcript, redactedTranscript }).state;
     } catch {
       /* no preview */
     }
@@ -117,6 +130,8 @@ export async function runOpenAIDecisionDetection(params: {
       input: {
         questions,
         state_preview: boundedJson(preview),
+        // Both modes record transcript_input (0 for spans), so spans-mode
+        // stats carry one key more than before the transcript.
         state_stats: { ...jevState.stats, json_collapsed_containers: fitted.collapsedContainers },
       },
       attributes: {

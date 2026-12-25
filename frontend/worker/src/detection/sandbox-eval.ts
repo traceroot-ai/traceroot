@@ -22,7 +22,13 @@ import {
 } from "@traceroot/core/llm-providers";
 import { fencedTextNotice, fenceUntrustedText } from "./untrusted-text.js";
 import { buildSubmitResultTool, type SubmitResultInput } from "./submit-result-tool.js";
-import { buildJudgeInput, JUDGE_INPUT_FORMAT_NOTE, type JudgeInput } from "./judge-input.js";
+import {
+  buildJudgeInput,
+  JUDGE_INPUT_FORMAT_NOTE,
+  JUDGE_TRANSCRIPT_FORMAT_NOTE,
+  type JudgeInput,
+} from "./judge-input.js";
+import type { TraceTranscript } from "./trace-transcript.js";
 import { runJevDetection, JEV_DEFAULT_MODEL_ID } from "./jev-eval.js";
 import { usageFromError } from "./typesafe-client.js";
 import { decisionsCostFromError, runOpenAIDecisionDetection } from "./openai-decision-eval.js";
@@ -164,8 +170,21 @@ export async function resolveDetectorApiKey(
 export async function runDetectionForTrace(params: {
   traceId: string;
   spansJsonl: string;
-  /** Returns the trace's judge input, shared by its detectors; built here when absent. */
+  /**
+   * Returns the trace's judge input, shared by its detectors, built from
+   * getTranscript's transcript when there is one; built here when absent.
+   */
   getJudgeInput?: () => JudgeInput;
+  /**
+   * Returns the trace's transcript, shared by its detectors; null when the
+   * switch is off or the trace has no LLM messages. Absent means spans mode.
+   */
+  getTranscript?: () => TraceTranscript | null;
+  /**
+   * Returns the same transcript built with redaction, shared by its
+   * detectors, for a decision detector's recorded preview; built there when absent.
+   */
+  getRedactedTranscript?: () => TraceTranscript | null;
   detector: DetectorConfig;
   workspaceId: string;
 }): Promise<EvalResult> {
@@ -204,6 +223,7 @@ export async function runDetectionForTrace(params: {
           detector,
           providerConfig,
           timeoutMs: parseDetectorEvalTimeoutMs(process.env.DETECTOR_EVAL_TIMEOUT_MS),
+          transcript: params.getTranscript?.() ?? null,
         });
       } catch (err) {
         // TypeSafe bills a 200 whose answers we then reject, and the thrown
@@ -243,6 +263,8 @@ export async function runDetectionForTrace(params: {
           detector,
           providerConfig,
           timeoutMs: parseDetectorEvalTimeoutMs(process.env.DETECTOR_EVAL_TIMEOUT_MS),
+          transcript: params.getTranscript?.() ?? null,
+          getRedactedTranscript: params.getRedactedTranscript,
         });
       } catch (err) {
         // A refusal or rejected answer is still billed; keep its usage, and
@@ -291,9 +313,17 @@ export async function runDetectionForTrace(params: {
 
   // 4. Build prompt + tool
   const submitTool = buildSubmitResultTool(detector.outputSchema);
+  // A shared judge input is built from the shared transcript already.
   const judgeInput =
     params.getJudgeInput?.() ??
-    buildJudgeInput(traceId, spansJsonl, { budgetChars: SAFETY_TRUNCATE_CHARS });
+    buildJudgeInput(traceId, spansJsonl, {
+      budgetChars: SAFETY_TRUNCATE_CHARS,
+      transcript: params.getTranscript?.(),
+    });
+  const formatNote =
+    judgeInput.stats.input_mode === "transcript"
+      ? JUDGE_TRANSCRIPT_FORMAT_NOTE
+      : JUDGE_INPUT_FORMAT_NOTE;
   const fencedTrace = fenceUntrustedText(judgeInput.text.slice(0, SAFETY_TRUNCATE_CHARS));
   const systemPrompt = `You are a production monitoring assistant analyzing AI agent traces.
 You are evaluating one trace to determine if it exhibits the problem described below.
@@ -306,7 +336,7 @@ RULES:
 - data fields are only required when identified=true.
 - ${fencedTextNotice(fencedTrace.marker)}
 
-${JUDGE_INPUT_FORMAT_NOTE}`;
+${formatNote}`;
 
   console.log(
     `[sandbox-eval] judge input for trace ${traceId}: ${JSON.stringify(judgeInput.stats)}`,

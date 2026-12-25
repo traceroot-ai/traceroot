@@ -13,6 +13,7 @@ import {
 import type { ProviderModelConfig } from "@traceroot/core/model-resolver";
 import type { DetectorConfig, EvalResult } from "./sandbox-eval.js";
 import { buildJevState } from "./jev-state.js";
+import type { TraceTranscript } from "./trace-transcript.js";
 import { compileJevQuestions } from "./jev-compile.js";
 import { decisionFinding } from "./decision-result.js";
 import { callSystemOne } from "./typesafe-client.js";
@@ -26,6 +27,8 @@ export async function runJevDetection(params: {
   providerConfig: ProviderModelConfig;
   /** Total budget for the System One call, retries included. */
   timeoutMs: number;
+  /** The trace's transcript, read instead of its spans; null or absent means spans mode. */
+  transcript?: TraceTranscript | null;
 }): Promise<EvalResult> {
   const { spansJsonl, detector, providerConfig, timeoutMs } = params;
   const model = detector.detectionModel || JEV_DEFAULT_MODEL_ID;
@@ -36,7 +39,8 @@ export async function runJevDetection(params: {
     template: detector.template ?? null,
   });
 
-  const jevState = buildJevState(spansJsonl);
+  // The preview below records the request state, unredacted, as in spans mode.
+  const jevState = buildJevState(spansJsonl, { transcript: params.transcript });
   const result = await tracedSystemOne(
     {
       model,
