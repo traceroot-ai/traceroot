@@ -22,7 +22,6 @@ and the public surface, so the two never drift.
 
 import logging
 from typing import Annotated, Any
-from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
@@ -36,6 +35,7 @@ from rest.rate_limit import (
     resolve_limit,
 )
 from rest.routers.public.deps import AccountStampedAuth, AuthResult
+from rest.routers.public.gateway import path_segment
 from rest.schemas.eval import ErrorResponse
 from rest.schemas.public_write import (
     CreateProjectRequest,
@@ -225,9 +225,9 @@ async def _send_internal_write(method: str, path: str, payload: dict) -> dict:
 def _resource_path(resource: str, resource_id: str, suffix: str = "") -> str:
     """Build an internal write route path for one resource by id.
 
-    The id is percent-encoded (including ``/``) before it is spliced into the
-    path, so a reserved character in a public path parameter cannot rewrite
-    the internal request's path or query.
+    The id is validated by ``path_segment``, not percent-encoded, so an id that
+    could rewrite the internal request's path or query is refused before any
+    request is sent.
 
     Args:
         resource (str): The plural resource segment, e.g. ``"detectors"``.
@@ -236,8 +236,11 @@ def _resource_path(resource: str, resource_id: str, suffix: str = "") -> str:
 
     Returns:
         str: ``"/api/internal/write/{resource}/{id}{suffix}"``.
+
+    Raises:
+        HTTPException: 404 if ``resource_id`` is not one opaque path segment.
     """
-    return f"/api/internal/write/{resource}/{quote(resource_id, safe='')}{suffix}"
+    return f"/api/internal/write/{resource}/{path_segment(resource_id)}{suffix}"
 
 
 def _camel(name: str) -> str:
