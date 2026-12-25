@@ -62,7 +62,6 @@ for (const r of catalogue) {
   });
 }
 
-const ZEROS = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 const CALL = { input: 10_000, output: 2_000, cacheRead: 5_000, cacheWrite: 1_000 };
 type Counts = typeof CALL;
 
@@ -73,17 +72,21 @@ const byok = (adapter: string): ProviderModelConfig => ({
   config: null,
 });
 
-/** One call as an agent or detector run records it: pi-ai's streamed total, kept when positive, else the price file. */
+/**
+ * One call as an agent or detector run records it: pi-ai's streamed total, times the
+ * served tier's factor on an OpenAI call, recorded through priceReportedCall.
+ */
 async function priceCall(
   model: Model<Api>,
   counts: Counts,
+  tierFactor = 1,
 ): Promise<{ streamed: number; recorded: number }> {
   const usage = {
     ...counts,
     totalTokens: 0,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
   };
-  const streamed = calculateCost(model, usage).total;
+  const streamed = calculateCost(model, usage).total * tierFactor;
   return { streamed, recorded: await priceReportedCall(model.id, { ...counts, cost: streamed }) };
 }
 
@@ -129,7 +132,7 @@ describe("BYOK run cost", () => {
         const { streamed, recorded } = await priceCall(resolvePiModel(id, byok(adapter)), CALL);
         const priceFile = await priceReportedCall(id, { ...CALL, cost: 0 });
         expect(recorded, `${adapter}/${id}`).toBeCloseTo(priceFile, 12);
-        // A long-context row streams 0 and is priced per call from the price file.
+        // A long-context row streams its short card and is priced per call from the price file.
         if (!row(id).longContext) {
           expect(streamed, `${adapter}/${id}`).toBeCloseTo(priceFile, 12);
         }
@@ -159,9 +162,30 @@ describe("BYOK run cost", () => {
     );
   });
 
+  // us.openai.gpt-5.4 matches gpt-5.4's row, whose regional premium is 1.1: $2.75 per
+  // 1M input on Standard, $5.50 on Fast and $1.375 on Flex. pi-ai multiplies the
+  // streamed card by the served tier's factor, and the stored cost is the regional
+  // price on that tier.
+  it.each([
+    ["Standard", 1, 0.275],
+    ["Fast", 2, 0.55],
+    ["Flex", 0.5, 0.1375],
+  ])("stores a regional OpenAI id on %s at the regional price", async (_tier, factor, stored) => {
+    const model = resolvePiModel("us.openai.gpt-5.4", byok("openai"));
+    const counts = { input: 100_000, output: 0, cacheRead: 0, cacheWrite: 0 };
+    expect((await priceCall(model, counts, factor)).recorded).toBeCloseTo(stored, 12);
+  });
+
   it("prices a long BYOK prompt on the catalogue's long card", async () => {
     const model = resolvePiModel("gpt-5.6-sol", byok("openai"));
-    expect(model.cost).toEqual(ZEROS);
+    // The short Standard card streams; the call itself is priced from the price file.
+    const short = row("gpt-5.6-sol").prices;
+    expect(model.cost).toEqual({
+      input: short.input! * 1_000_000,
+      output: short.output! * 1_000_000,
+      cacheRead: short.cacheRead! * 1_000_000,
+      cacheWrite: short.cacheWrite! * 1_000_000,
+    });
     const long = row("gpt-5.6-sol").longContext!.prices;
     const counts = { input: 300_000, output: 1_000, cacheRead: 0, cacheWrite: 0 };
     expect((await priceCall(model, counts)).recorded).toBeCloseTo(

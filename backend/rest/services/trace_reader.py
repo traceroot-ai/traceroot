@@ -10,13 +10,19 @@ from db.clickhouse.query_settings import READ_QUERY_SETTINGS
 from rest.services.filters.translate import Predicate, build_conditions
 from rest.sql_utils import escape_ilike, to_utc_naive
 from shared.enums import EVALUATION_SPAN_KINDS
+from shared.secret_redaction import METADATA_WITHHELD_KEY
 from shared.span_attributes import (
     SPAN_IDS_PATH,
     SPAN_PATH,
     SPAN_TREE_ATTRIBUTES,
 )
 from worker.tokens.buckets import TokenBuckets, reconcile_cache_write_1h
-from worker.tokens.pricing import cost_breakdown_from_buckets, get_model_price
+from worker.tokens.pricing import (
+    SERVICE_TIER_METADATA_KEY,
+    cost_breakdown_from_buckets,
+    get_model_price,
+    normalize_service_tier,
+)
 
 # Lookback for the trace-detail spans query lower bound:
 # span_start_time >= trace_start_time - this value.
@@ -250,20 +256,56 @@ def default_lookback_start(normalized_end: datetime | None) -> datetime:
     return upper - timedelta(hours=DEFAULT_SPAN_SCAN_LOOKBACK_HOURS)
 
 
+# The tier the spans query reports when a span's stored metadata cannot show its tier:
+# metadata that is not a JSON object (free text, a list, a number), which ingest
+# stores as sent, or the object ingest stores in place of metadata whose redaction
+# failed. Missing metadata, or any other object without a tier, means Standard: ingest
+# records a Fast or Flex tier in it.
+TIER_NOT_RECORDABLE = "unknown"
+
+
+def _breakdown_that_adds_up(
+    prices: dict | None, buckets: TokenBuckets, cost: float, tier: str | None
+) -> dict[str, float] | None:
+    """The breakdown on ``tier`` that sums to ``cost``: the long card first, then the
+    short card, which spans summing several calls are stored on. None if neither."""
+    for long_context in (True, False):
+        details = (
+            cost_breakdown_from_buckets(
+                prices, buckets, long_context=long_context, service_tier=tier
+            )
+            or {}
+        )
+        # `cost` is Decimal64(9), so storage rounding stays far below this, while a
+        # caller-reported cost or a since-changed list price differs by much more.
+        if math.isclose(sum(details.values()), cost, abs_tol=1e-8):
+            return details
+    return None
+
+
+def _same_split(a: dict[str, float], b: dict[str, float]) -> bool:
+    return a.keys() == b.keys() and all(math.isclose(a[k], b[k], abs_tol=1e-9) for k in a)
+
+
 def span_cost_details(
     model_name: str | None,
     input_tokens: int | None,
     output_tokens: int | None,
     usage_details: dict[str, int],
     cost: float | None,
+    service_tier: str | None = None,
 ) -> dict[str, float]:
     """Per-category dollar breakdown for a stored span.
 
     Rebuilds the disjoint token buckets from the stored GROSS input_tokens and the
     cache counts in usage_details, then prices each bucket with the model's current
-    rates. Display-only: returned only when the values sum to the span's stored
-    `cost`, so a caller-reported cost or a since-changed rate yields {}. Returns {}
-    when the model has no known prices or the span has no cost.
+    rates, on the service tier ingest recorded in the span's metadata, or Standard
+    when none was recorded. When the metadata could not hold a tier
+    (``TIER_NOT_RECORDABLE``), Standard, Fast and Flex are each tried, and the
+    breakdown is shown only if every one that adds up splits the cost the same way.
+    Display-only: returned only when the values sum to the span's stored `cost`, so a
+    caller-reported cost or a since-changed rate yields {}. Returns {} when the model
+    has no known prices or the span has no cost.
     """
     if not model_name or cost is None:
         return {}
@@ -284,16 +326,20 @@ def span_cost_details(
         cache_write_1h=cache_write_1h,
     )
     prices = get_model_price(model_name)
-    details = cost_breakdown_from_buckets(prices, buckets) or {}
-    # A span that sums several calls is stored on the short card. Try that when the
-    # long card does not add up to the stored cost.
-    if not math.isclose(sum(details.values()), cost, abs_tol=1e-8):
-        details = cost_breakdown_from_buckets(prices, buckets, long_context=False) or {}
-    # `cost` is Decimal64(9), so storage rounding stays far below this, while a
-    # caller-reported cost or a since-changed list price differs by much more.
-    if not math.isclose(sum(details.values()), cost, abs_tol=1e-8):
-        return {}
-    return details
+    if service_tier != TIER_NOT_RECORDABLE:
+        # The recorded tier, or Standard (None) when none was recorded.
+        tier = normalize_service_tier(service_tier)
+        return _breakdown_that_adds_up(prices, buckets, cost, tier) or {}
+    found = [
+        details
+        for tier in (None, "priority", "flex")
+        if (details := _breakdown_that_adds_up(prices, buckets, cost, tier))
+    ]
+    # Two cards that add up to the same cost can still split it differently; then the
+    # span's real split is unknown, so none is shown.
+    if found and all(_same_split(found[0], details) for details in found[1:]):
+        return found[0]
+    return {}
 
 
 def _extract_span_path_attr(attribute: str) -> str:
@@ -1082,6 +1128,9 @@ class TraceReaderService:
         # The subquery must project every path column the outer SELECT reads —
         # referencing them by alias means a missing projection fails loudly
         # instead of silently returning the wrong shape.
+        # The service tier ingest priced the span at is read from the same blob, so
+        # cost_details uses the rates the stored cost used. It is '' for Standard, and
+        # TIER_NOT_RECORDABLE when the stored metadata cannot show the tier.
         spans_query = f"""
             SELECT
                 span_id, trace_id, parent_span_id, name, span_kind,
@@ -1096,7 +1145,8 @@ class TraceReaderService:
                         '{SPAN_PATH}', tree_name_path
                     ))
                 ) AS metadata,
-                git_source_file, git_source_line, git_source_function, error_type
+                git_source_file, git_source_line, git_source_function, error_type,
+                priced_service_tier
             FROM (
                 SELECT
                     span_id, trace_id, parent_span_id, name, span_kind,
@@ -1105,7 +1155,14 @@ class TraceReaderService:
                     usage_details,
                     {_extract_span_path_attr(SPAN_IDS_PATH)} AS tree_ids_path,
                     {_extract_span_path_attr(SPAN_PATH)} AS tree_name_path,
-                    git_source_file, git_source_line, git_source_function, error_type
+                    git_source_file, git_source_line, git_source_function, error_type,
+                    if(
+                        metadata IS NULL
+                            OR (JSONType(ifNull(metadata, '')) = 'Object'
+                                AND NOT JSONHas(ifNull(metadata, ''), '{METADATA_WITHHELD_KEY}')),
+                        JSONExtractString(ifNull(metadata, ''), '{SERVICE_TIER_METADATA_KEY}'),
+                        '{TIER_NOT_RECORDABLE}'
+                    ) AS priced_service_tier
                 FROM spans
                 WHERE {spans_where_clause}
                 ORDER BY ch_update_time DESC
@@ -1142,7 +1199,7 @@ class TraceReaderService:
                     "total_tokens": int(row[13]) if row[13] is not None else None,
                     "usage_details": usage_details,
                     "cost_details": span_cost_details(
-                        row[9], input_tokens, output_tokens, usage_details, cost
+                        row[9], input_tokens, output_tokens, usage_details, cost, row[20]
                     ),
                     # Already reduced to the span-path subset by the query.
                     "metadata": row[15],

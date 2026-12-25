@@ -1,6 +1,13 @@
 import { prisma } from "../lib/prisma.ts";
 import standardModels from "../standard-model-prices.json" with { type: "json" };
 
+// OpenAI Fast (reported as "priority") and Flex rates: the Standard key with the tier
+// as a suffix, e.g. inputPriority or cacheReadFlex. Each is synced as its own usage
+// type, like the Standard keys; the Python worker picks them by the call's tier.
+type ServiceTierRates = Partial<
+  Record<`${"input" | "output" | "cacheRead" | "cacheWrite"}${"Priority" | "Flex"}`, number | null>
+>;
+
 interface StandardModelEntry {
   id: string;
   modelName: string;
@@ -17,7 +24,7 @@ interface StandardModelEntry {
       cacheRead?: number | null;
       cacheWrite?: number | null;
       cacheWrite1h?: number | null;
-    };
+    } & ServiceTierRates;
   };
   prices: {
     input: number;
@@ -26,7 +33,7 @@ interface StandardModelEntry {
     cacheWrite: number | null;
     // Optional 1-hour cache-write rate; synced generically via Object.entries.
     cacheWrite1h?: number | null;
-  };
+  } & ServiceTierRates;
 }
 
 /**

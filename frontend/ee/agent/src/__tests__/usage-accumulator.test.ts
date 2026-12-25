@@ -89,7 +89,7 @@ describe("UsageAccumulator", () => {
   });
 
   it("asks the catalogue for a 300K-token gpt-5.6-sol call when the stream reported 0", async () => {
-    // Long-context models zero pi-ai's flat rates, so usage.cost.total is 0.
+    // A call the stream reports no cost for is priced from the catalogue.
     // The long card itself is covered in model-pricing.test.ts.
     mocks.calculateCost.mockResolvedValueOnce(2.4);
     const acc = new UsageAccumulator();
