@@ -32,6 +32,7 @@ Select a signal to open its panel:
 - **Summary**: what the signal covers.
 - **Root Cause Analysis**: the latest analysis, or a **Run root cause analysis** button. When an analysis is shown, **Open in agent** opens it in the traceroot Agent for follow-up questions.
 - **Count over time**: of the traces the detector checked, how many this signal affected (**Affected**) and how many it did not (**Unaffected**), over the date range.
+- **Versions**: the signal's findings per code version, over its whole life, for up to 20 versions, the most recently hit version first, so you can see which deploy brought the problem in and whether the latest one still has it. Select a version to open its traces on the Tracing page. The block appears once your traces send a [git ref](/tracing/git-context).
 - **Affected traces**: up to 10 recent traces from the date range. **View all** opens them on the Tracing page, filtered to the signal.
 
 In notification emails and Slack messages, a signal's name links straight to its panel.
@@ -46,7 +47,7 @@ A signal is **Open**, **Resolved** or **Dismissed**. Change it with the **Status
 
 A signal keeps collecting new findings in every state. [Notifications](/detectors/introduction#notifications) announce only new and reopened signals. A state changes as follows:
 
-- A resolved signal reopens by itself when a finding arrives from a trace that started after you resolved it. The next notification lists it as **Reopened**.
+- A resolved signal reopens by itself when a finding arrives from a trace that started after you resolved it. The next notification lists the signal as **Reopened**. When the trace behind that finding sent a [git ref](/tracing/git-context), the **Status** block and the notification name that version, and later findings from other versions don't change it.
 - A dismissed signal stays dismissed.
 - Setting a signal back to **Open** by hand sends no notification and starts no analysis.
 
@@ -55,7 +56,7 @@ A signal keeps collecting new findings in every state. [Notifications](/detector
 Scripts can read signals and change their status through the public API:
 
 - `GET /api/v1/public/signals` lists the project's signals, newest first. Filter by `status` or `detector_id`. Merged signals are left out.
-- `GET /api/v1/public/signals/{signal_id}` returns one signal, with up to 20 of the traces it hit most recently in `recent_hits`, latest trace start first. Each hit has its `trace_id`, `finding_id` and `trace_start_time`, and only traces inside your plan's retention window are listed. On a detector's signal, read the hit's finding with `GET /api/v1/public/detectors/findings/{finding_id}`. On a loop's signal, `finding_id` is null: a loop's findings are not detector findings, so open the hit's trace with `GET /api/v1/public/traces/{trace_id}`. A merged signal names the signal it moved to in `merged_into_id`.
+- `GET /api/v1/public/signals/{signal_id}` returns one signal, with up to 20 of the traces it hit most recently in `recent_hits`, latest trace start first. Each hit has its `trace_id`, `finding_id`, `trace_start_time` and `git_ref`, and only traces inside your plan's retention window are listed. On a detector's signal, read the hit's finding with `GET /api/v1/public/detectors/findings/{finding_id}`. On a loop's signal, `finding_id` is null: a loop's findings are not detector findings, so open the hit's trace with `GET /api/v1/public/traces/{trace_id}`. A merged signal names the signal it moved to in `merged_into_id`. `versions` counts the signal's findings per `git_ref`, for up to 20 versions, and `last_reopen` gives the time and `git_ref` of the most recent automatic reopen.
 - `PATCH /api/v1/public/signals/{signal_id}/status` resolves or reopens a signal. Resolving needs a `reason` (`fixed_elsewhere`, `fixed_by_pr`, `already_fixed_before` or `other`), and `other` also needs a `note`. Send `expected_status` to refuse the change when someone changed the status after you read it.
 
 In the [traceroot CLI](/cli/get-started), `traceroot signals list` lists the project's signals, and `traceroot signals get <signal-id>` shows one signal with the traces it hit most recently.

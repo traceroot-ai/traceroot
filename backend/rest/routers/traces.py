@@ -267,8 +267,8 @@ async def get_filter_values(
 ):
     """Distinct values for an open-ended categorical filter field.
 
-    Only fields the registry marks as distinct-query (model_name, environment) are
-    listable; static-enum and numeric fields are rejected.
+    Only fields the registry marks as distinct-query are listable; static-enum
+    and numeric fields are rejected.
     The field is resolved through the registry before it reaches SQL, so it can never
     be a raw client-supplied column name.
 
@@ -301,7 +301,9 @@ async def get_filter_values(
         )
 
     service = get_trace_discovery_service()
-    values = service.get_distinct_span_values(
+    trace_level = column.level == filter_columns.FilterLevel.TRACE
+    read = service.get_distinct_trace_values if trace_level else service.get_distinct_span_values
+    values = read(
         project_id=project_id, column=column.name, start_after=start_after, end_before=end_before
     )
     return {"field": field, "values": values}

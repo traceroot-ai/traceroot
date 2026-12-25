@@ -28,6 +28,7 @@ function fakeDb(
     score?: number | null;
     criteriaVersion?: number | null;
     traceStartTime?: Date | null;
+    gitRef?: string | null;
   }[] = [],
   rcas: { signalId: string; createTime: Date; failed?: boolean }[] = [],
 ) {
@@ -52,6 +53,7 @@ function fakeDb(
         return {
           score: h.score ?? null,
           traceStartTime: h.traceStartTime === undefined ? t("08:00:00") : h.traceStartTime,
+          gitRef: h.gitRef ?? null,
           criteriaVersion: h.criteriaVersion ?? null,
           assignedAt: ASSIGNED_AT,
           signal: { id: s.id, reopenSeq: s.reopenSeq },
@@ -62,11 +64,15 @@ function fakeDb(
         data,
       }: {
         where: { runId: string };
-        data: { traceStartTime: Date };
+        data: { traceStartTime?: Date; gitRef?: string };
       }) => {
-        log.push("hit-time");
+        log.push(
+          Object.keys(data)
+            .map((k) => (k === "gitRef" ? "hit-ref" : "hit-time"))
+            .join("+"),
+        );
         const h = hits.find((x) => x.runId === where.runId)!;
-        h.traceStartTime = data.traceStartTime;
+        Object.assign(h, data);
         return h;
       },
       create: async ({ data }: { data: Record<string, unknown> }) => {
@@ -138,6 +144,20 @@ function fakeDb(
         log.push("event");
         events.push(data);
       },
+      updateMany: async ({
+        where,
+        data,
+      }: {
+        where: { signalId: string; runId: string; gitRef: null };
+        data: { gitRef: string };
+      }) => {
+        log.push("event-ref");
+        const mine = events.filter(
+          (e) => e.signalId === where.signalId && e.runId === where.runId && e.gitRef === null,
+        );
+        for (const e of mine) Object.assign(e, data);
+        return { count: mine.length };
+      },
     },
   };
   const db = { $transaction: async (fn: (t: typeof tx) => unknown) => fn(tx) };
@@ -168,6 +188,7 @@ const hit = (over: Partial<WaitingHit> = {}): WaitingHit => ({
   findingId: "f1",
   seenAt: t("10:00:00"),
   traceStartTime: t("09:59:00"),
+  gitRef: null,
   summary: "s",
   data: {},
   groupKey: null,
@@ -297,6 +318,74 @@ describe("applyAssignment", () => {
     expect(r.outcome).toBe("attached");
     expect(f.events).toEqual([]);
     expect(rows[0].status).toBe("resolved");
+  });
+
+  describe("code versions", () => {
+    const resolved = { status: "resolved", resolvedAt: t("09:30:00") };
+
+    it("records the trace's git ref on the hit", async () => {
+      const f = fakeDb([signal({})]);
+      await applyAssignment(f.db, hit({ gitRef: "a1b2c3d" }), attach(), NO_RCA);
+      expect(f.hitRows[0]).toMatchObject({ gitRef: "a1b2c3d" });
+    });
+
+    it("names the version of the hit that reopened the signal", async () => {
+      const f = fakeDb([signal({ ...resolved, reopenSeq: 1 })]);
+      const regressed = hit({ traceStartTime: t("09:45:00"), gitRef: "f9e8d7c" });
+      const r = await applyAssignment(f.db, regressed, attach(), NO_RCA);
+      expect(r).toMatchObject({ outcome: "reopened", reopenSeq: 2 });
+      expect(f.events).toEqual([expect.objectContaining({ reason: "new_hit", gitRef: "f9e8d7c" })]);
+    });
+
+    it("reopens by today's rule whatever the version, even one that hit before the resolve", async () => {
+      const rows = [signal({})];
+      const f = fakeDb(rows);
+      // The build hits while the signal is open...
+      const before = hit({ runId: "run-before", traceStartTime: t("09:10:00"), gitRef: "a1b2c3d" });
+      expect((await applyAssignment(f.db, before, attach(), NO_RCA)).outcome).toBe("attached");
+      // ...a person resolves it, and a later trace from the same build reopens it.
+      Object.assign(rows[0], resolved);
+      const after = hit({ runId: "run-after", traceStartTime: t("09:45:00"), gitRef: "a1b2c3d" });
+      expect((await applyAssignment(f.db, after, attach(), NO_RCA)).outcome).toBe("reopened");
+      expect(f.events).toEqual([
+        expect.objectContaining({ reason: "new_hit", gitRef: "a1b2c3d", runId: "run-after" }),
+      ]);
+    });
+
+    it("records no version for a reopen from a trace without one", async () => {
+      const f = fakeDb([signal(resolved)]);
+      await applyAssignment(f.db, hit({ traceStartTime: t("09:45:00") }), attach(), NO_RCA);
+      expect(f.events[0]).toMatchObject({ reason: "new_hit", gitRef: null });
+    });
+
+    it("fills a missing git ref on retry, once", async () => {
+      const stored = [{ runId: "run1", signalId: "sigA", gitRef: null as string | null }];
+      const f = fakeDb([signal({})], stored);
+      await applyAssignment(f.db, hit({ gitRef: "a1b2c3d" }), attach(), NO_RCA);
+      expect(stored[0].gitRef).toBe("a1b2c3d");
+      expect(f.log).toEqual(["lock:p/d", "hit?", "hit-ref", "event-ref"]);
+      await applyAssignment(f.db, hit({ gitRef: "a1b2c3d" }), attach(), NO_RCA);
+      expect(f.log.filter((x) => x === "hit-ref")).toHaveLength(1);
+    });
+
+    it("names the version on a reopen the hit caused before its trace row was visible", async () => {
+      const stored: { runId: string; signalId: string; gitRef: string | null }[] = [];
+      const f = fakeDb([signal(resolved)], stored);
+      // First attempt: no trace row yet, so no start and no ref; it reopens by detection time.
+      const r = await applyAssignment(
+        f.db,
+        hit({ seenAt: t("09:45:00"), traceStartTime: null }),
+        attach(),
+        NO_RCA,
+      );
+      expect(r.outcome).toBe("reopened");
+      expect(f.events).toEqual([expect.objectContaining({ runId: "run1", gitRef: null })]);
+      stored.push({ runId: "run1", signalId: "sigA", gitRef: null });
+      // The retry brings the trace row: the hit and the reopen it caused name the version.
+      await applyAssignment(f.db, hit({ gitRef: "f9e8d7c" }), attach(), NO_RCA);
+      expect(stored[0].gitRef).toBe("f9e8d7c");
+      expect(f.events).toEqual([expect.objectContaining({ runId: "run1", gitRef: "f9e8d7c" })]);
+    });
   });
 
   it("counts hits on a dismissed signal silently", async () => {

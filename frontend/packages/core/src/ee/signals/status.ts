@@ -147,6 +147,8 @@ export function hitReopensSignal(
 export async function reopenSignalForHit(
   tx: Pick<Prisma.TransactionClient, "signal" | "signalStatusEvent">,
   signalId: string,
+  /** The hit that reopened it: its run, and its code version (traces.git_ref; null when it has none). */
+  hit: { runId: string; gitRef: string | null } | null = null,
 ): Promise<number> {
   const updated = await tx.signal.update({
     where: { id: signalId },
@@ -161,6 +163,8 @@ export async function reopenSignalForHit(
       toStatus: "open",
       reason: SYSTEM_REOPEN_REASON,
       note: null,
+      gitRef: hit?.gitRef ?? null,
+      runId: hit?.runId ?? null,
     },
   });
   return updated.reopenSeq;

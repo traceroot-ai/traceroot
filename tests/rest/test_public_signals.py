@@ -181,6 +181,8 @@ def test_get_signal_returns_resolved_at_and_merged_into_id():
         "resolved_at": "2026-10-14T08:00:00Z",
         "merged_into_id": None,
         "recent_hits": [],
+        "versions": [],
+        "last_reopen": None,
     }
     assert _sent(read) == {"projectId": "proj-A", "signalId": "sig-1"}
 
@@ -214,6 +216,7 @@ def test_get_signal_returns_recent_hits_in_the_services_order():
         "trace_id": "trace-00",
         "finding_id": "finding-00",
         "trace_start_time": "2026-10-14T07:59:00Z",
+        "git_ref": None,
     }
     assert [h["trace_id"] for h in recent] == [f"trace-{i:02d}" for i in range(20)]
     # The retention bound is the service's own: no window or cutoff is sent.
@@ -240,6 +243,67 @@ def test_get_signal_reads_a_service_without_recent_hits_as_none():
 
     assert resp.status_code == 200
     assert resp.json()["recent_hits"] == []
+
+
+@respx.mock
+def test_get_signal_returns_versions_the_last_reopen_and_each_hits_git_ref():
+    hit = {
+        "traceId": "t",
+        "findingId": "f",
+        "traceStartTime": "2026-10-14T13:03:00.000Z",
+        "gitRef": "c58b0e4",
+    }
+    versions = [
+        {
+            "gitRef": "c58b0e4",
+            "hits": 2,
+            "firstSeenAt": "2026-10-14T13:04:00.000Z",
+            "lastSeenAt": "2026-10-14T13:06:00.000Z",
+        },
+        {"gitRef": None, "hits": 1, "firstSeenAt": None, "lastSeenAt": None},
+    ]
+    reopen = {"gitRef": "c58b0e4", "reopenedAt": "2026-10-14T13:04:00.000Z"}
+
+    resp, _ = _get_signal(
+        {**DETAIL_UPSTREAM, "recentHits": [hit], "versions": versions, "lastReopen": reopen}
+    )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["recent_hits"][0]["git_ref"] == "c58b0e4"
+    assert body["last_reopen"] == {"reopened_at": "2026-10-14T13:04:00Z", "git_ref": "c58b0e4"}
+    assert body["versions"] == [
+        {
+            "git_ref": "c58b0e4",
+            "hits": 2,
+            "first_seen_at": "2026-10-14T13:04:00Z",
+            "last_seen_at": "2026-10-14T13:06:00Z",
+        },
+        {"git_ref": None, "hits": 1, "first_seen_at": None, "last_seen_at": None},
+    ]
+
+
+@respx.mock
+def test_get_signal_returns_a_reopen_from_a_trace_without_a_git_ref():
+    reopen = {"gitRef": None, "reopenedAt": "2026-10-14T13:04:00.000Z"}
+    resp, _ = _get_signal({**DETAIL_UPSTREAM, "lastReopen": reopen})
+    assert resp.status_code == 200
+    assert resp.json()["last_reopen"] == {"reopened_at": "2026-10-14T13:04:00Z", "git_ref": None}
+
+
+@respx.mock
+def test_get_signal_fails_closed_on_malformed_versions_or_reopen():
+    bad = [
+        {"versions": "v1"},
+        {"versions": [{"gitRef": "x"}]},
+        {"versions": ["x"]},
+        {"lastReopen": "c58b0e4"},
+        {"lastReopen": {"gitRef": "c58b0e4"}},
+    ]
+    for extra in bad:
+        resp, _ = _get_signal({**DETAIL_UPSTREAM, **extra})
+        assert resp.status_code == 503, extra
+        assert resp.json() == {"detail": "Signal service error"}
 
 
 @respx.mock
@@ -351,6 +415,7 @@ def test_get_signal_keeps_a_detector_hits_finding_id():
             "trace_id": "trace-loop",
             "finding_id": "f-det",
             "trace_start_time": "2026-10-14T07:59:00Z",
+            "git_ref": None,
         }
     ]
 
@@ -363,7 +428,12 @@ def test_get_signal_leaves_a_loop_hits_finding_id_null():
 
     assert resp.status_code == 200
     assert resp.json()["recent_hits"] == [
-        {"trace_id": "trace-loop", "finding_id": None, "trace_start_time": "2026-10-14T07:59:00Z"}
+        {
+            "trace_id": "trace-loop",
+            "finding_id": None,
+            "trace_start_time": "2026-10-14T07:59:00Z",
+            "git_ref": None,
+        }
     ]
 
 
@@ -381,7 +451,12 @@ def test_get_signal_leaves_a_deleted_loop_hits_finding_id_null():
     assert resp.status_code == 200
     assert resp.json()["source"] == {"kind": "deleted_loop"}
     assert resp.json()["recent_hits"] == [
-        {"trace_id": "trace-loop", "finding_id": None, "trace_start_time": "2026-10-14T07:59:00Z"}
+        {
+            "trace_id": "trace-loop",
+            "finding_id": None,
+            "trace_start_time": "2026-10-14T07:59:00Z",
+            "git_ref": None,
+        }
     ]
 
 
