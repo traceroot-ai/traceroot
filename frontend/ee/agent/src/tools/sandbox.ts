@@ -146,7 +146,9 @@ export function createReadTool(executor: Executor): AgentTool<any> {
       // Preserve provider log-retention metadata even without caller cancellation.
       const readSignal = signal ?? new AbortController().signal;
       // Get total line count first
-      const countResult = await executor.exec(`wc -l < ${shellEscape(path)}`, {
+      // awk counts records, so a final line without a trailing newline still counts
+      // and a trailing newline does not add an extra line (wc -l counts newlines only).
+      const countResult = await executor.exec(`awk 'END { print NR }' < ${shellEscape(path)}`, {
         signal: readSignal,
       });
       if (countResult.code !== 0) {
@@ -155,8 +157,9 @@ export function createReadTool(executor: Executor): AgentTool<any> {
       if (countResult.truncatedHead) {
         throw new Error("The sandbox dropped part of the file's line count. Retry the read.");
       }
-      const totalFileLines = parseInt(countResult.stdout.trim(), 10) + 1; // wc -l counts newlines, not lines
-      if (!Number.isSafeInteger(totalFileLines) || totalFileLines < 1) {
+      // An empty file has no records; keep it readable as a single empty line.
+      const totalFileLines = Math.max(1, parseInt(countResult.stdout.trim(), 10));
+      if (!Number.isSafeInteger(totalFileLines)) {
         throw new Error(`Invalid line count for file: ${path}`);
       }
 
