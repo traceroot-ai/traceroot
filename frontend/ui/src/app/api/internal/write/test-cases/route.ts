@@ -23,7 +23,9 @@ const bodySchema = z.object({
 // POST /api/internal/write/test-cases — trusted-caller save of a trace span as a
 // test case, for the public API and the in-app agent. Answers 200 whether the
 // case is new or was already saved (`created`): the public proxy treats any
-// other success status as an outage.
+// other success status as an outage. The body is
+// `{ created, testCase, dataset: { id, name }, datasetVersionId, versionNumber }`;
+// `dataset.id` is the row id the dataset page is addressed by.
 export async function POST(request: NextRequest) {
   const parsed = await parseInternalWrite(request, bodySchema);
   if (!parsed.ok) return parsed.response;

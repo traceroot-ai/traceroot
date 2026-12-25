@@ -187,6 +187,7 @@ describe("saveTraceAsTestCase: a new case", () => {
         sourceSpanKind: "AGENT",
         inputPreview: "Where is my refund?",
       },
+      dataset: { id: "ds_row", name: "Support" },
       datasetVersionId: fakePrisma.dataset.rows[0].currentVersionId,
       versionNumber: 2,
     });
@@ -241,6 +242,18 @@ describe("saveTraceAsTestCase: a new case", () => {
   it("addresses the dataset by its row ID as well, and answers its public ID", async () => {
     const result = await save({ datasetId: "ds_row" });
     expect(result.ok && result.data.testCase.datasetId).toBe("ds_client");
+  });
+
+  it("answers the dataset's row ID and name beside the public ID, for its page link", async () => {
+    const created = await save({ datasetId: "ds_client" });
+    const again = await save({ datasetId: "ds_row" });
+
+    for (const result of [created, again]) {
+      expect(result.ok && result.data.dataset).toEqual({ id: "ds_row", name: "Support" });
+      expect(result.ok && result.data.testCase.datasetId).toBe("ds_client");
+    }
+    expect(created.ok && created.created).toBe(true);
+    expect(again.ok && again.created).toBe(false);
   });
 
   it("answers the row ID as the dataset ID when the dataset has no client ID", async () => {
@@ -567,6 +580,7 @@ describe("saveTraceAsTestCase: saving the same source again", () => {
           sourceSpanKind: "AGENT",
           inputPreview: "edited input",
         },
+        dataset: { id: "ds_row", name: "Support" },
         datasetVersionId: "dv1",
         versionNumber: 1,
       },

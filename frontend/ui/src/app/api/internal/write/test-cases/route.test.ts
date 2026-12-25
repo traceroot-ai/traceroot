@@ -47,6 +47,7 @@ const saved = {
     sourceSpanKind: "AGENT",
     inputPreview: "Where is my refund?",
   },
+  dataset: { id: "ds_row", name: "Support" },
   datasetVersionId: "dv2",
   versionNumber: 2,
 };
@@ -132,7 +133,13 @@ describe("POST /api/internal/write/test-cases", () => {
       provenance: { transport: "agent", agentSessionId: "as1" },
     });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ created: true, ...saved });
+    expect(await res.json()).toEqual({
+      created: true,
+      testCase: saved.testCase,
+      dataset: { id: "ds_row", name: "Support" },
+      datasetVersionId: "dv2",
+      versionNumber: 2,
+    });
   });
 
   it("accepts null for the optional fields", async () => {
@@ -156,7 +163,13 @@ describe("POST /api/internal/write/test-cases", () => {
     const res = await POST(makeRequest(validBody));
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ created: false, ...saved });
+    expect(await res.json()).toEqual({
+      created: false,
+      testCase: saved.testCase,
+      dataset: { id: "ds_row", name: "Support" },
+      datasetVersionId: "dv2",
+      versionNumber: 2,
+    });
   });
 
   it.each([

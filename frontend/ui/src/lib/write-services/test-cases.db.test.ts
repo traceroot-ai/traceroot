@@ -134,6 +134,9 @@ describe.skipIf(!databaseUrl)("saveTraceAsTestCase on PostgreSQL", () => {
     expect(new Set(ok.map((r) => r.data.testCase.testCaseId)).size).toBe(1);
     expect(new Set(ok.map((r) => r.data.datasetVersionId)).size).toBe(1);
     expect(ok[0].data.versionNumber).toBe(2);
+    for (const r of ok) {
+      expect(r.data.dataset).toEqual({ id: datasetId, name: `support-${suffix}` });
+    }
 
     const versions = await state.db.datasetVersion.findMany({ where: { datasetId } });
     expect(versions.map((v) => v.versionNumber).sort()).toEqual([1, 2]);

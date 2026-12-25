@@ -81,6 +81,11 @@ export interface SavedTestCase {
     /** The first 200 characters of the case input. */
     inputPreview: string;
   };
+  /**
+   * The dataset row: the web app's dataset page is addressed by this `id`, which
+   * differs from `testCase.datasetId` when the SDK named the dataset.
+   */
+  dataset: { id: string; name: string };
   /** On `created: false`, the dataset's current version, which holds the existing case. */
   datasetVersionId: string;
   versionNumber: number;
@@ -126,6 +131,7 @@ export async function saveTraceAsTestCase(input: {
   const dataset = await resolvePublicDataset(prisma, input.projectId, input.datasetId);
   if (!dataset) return refuse(404, DATASET_NOT_FOUND);
   const publicDatasetId = dataset.clientDatasetId ?? dataset.id;
+  const datasetRow = { id: dataset.id, name: dataset.name };
 
   // URL parsers normalize standalone dot segments even after percent-encoding,
   // so such an id would read a different path. It cannot name a trace or span.
@@ -217,6 +223,7 @@ export async function saveTraceAsTestCase(input: {
       created: false,
       data: {
         testCase: summarize(existing, publicDatasetId),
+        dataset: datasetRow,
         datasetVersionId: result.versionId,
         versionNumber: version?.versionNumber ?? 0,
       },
@@ -225,6 +232,7 @@ export async function saveTraceAsTestCase(input: {
 
   const data: SavedTestCase = {
     testCase: summarize(result.testCase, publicDatasetId),
+    dataset: datasetRow,
     datasetVersionId: result.published.versionId,
     versionNumber: result.published.versionNumber,
   };
