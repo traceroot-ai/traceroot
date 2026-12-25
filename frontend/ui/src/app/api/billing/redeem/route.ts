@@ -28,10 +28,15 @@ async function handlePOST(req: NextRequest) {
   const session = await getRequestSession();
   if (!session?.user.id) return reply({ error: "Please sign in again." }, 401);
   const userId = session.user.id;
-  const base = process.env.BETTER_AUTH_URL ?? "http://localhost:3000";
+  const base = process.env.BETTER_AUTH_URL?.trim() || "http://localhost:3000";
+  let expectedOrigin: string;
+  try {
+    expectedOrigin = new URL(base).origin;
+  } catch {
+    return reply({ error: "Invalid request." }, 403);
+  }
   if (
-    !base ||
-    req.headers.get("origin") !== new URL(base).origin ||
+    req.headers.get("origin") !== expectedOrigin ||
     req.nextUrl.search ||
     req.headers.get("content-type")?.split(";")[0] !== "application/json"
   )

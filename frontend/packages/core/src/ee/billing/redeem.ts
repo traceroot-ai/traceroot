@@ -234,7 +234,12 @@ async function createSession(actor: Actor, row: PromoCode, quote: Quote) {
   const expires_at = checkoutExpiry(Math.floor(+started / 1000), Math.ceil(+row.expiresAt / 1000));
   if (expires_at <= Date.now() / 1000) throw busy();
   const metadata = { workspaceId, promoCodeId: row.id, attemptId };
-  const base = process.env.BETTER_AUTH_URL ?? "http://localhost:3000";
+  const base = process.env.BETTER_AUTH_URL?.trim() || "http://localhost:3000";
+  const successUrl = new URL(
+    `/workspaces/${encodeURIComponent(workspaceId)}/settings/billing?success=true&offer=true`,
+    base,
+  ).toString();
+  const cancelUrl = new URL("/redeem", base).toString();
   const session = await stripe.checkout.sessions.create(
     {
       customer,
@@ -248,9 +253,8 @@ async function createSession(actor: Actor, row: PromoCode, quote: Quote) {
       discounts: [{ coupon: row.stripeCouponId }],
       metadata,
       subscription_data: { metadata },
-      success_url:
-        base + "/workspaces/" + workspaceId + "/settings/billing?success=true&offer=true",
-      cancel_url: base + "/redeem",
+      success_url: successUrl,
+      cancel_url: cancelUrl,
     },
     { idempotencyKey: "offer-" + attemptId },
   );
