@@ -1761,3 +1761,320 @@ class TestTraceIds:
         rendered, _ = scope_and_render(sql, PID)
         assert _trace_ids(rendered) == {"spans": [written]}
         assert _where(rendered).this.expression.this == written
+
+
+class TestLeftSourceBareTimeColumn:
+    """Issue #3958: refuse bare time filters shadowed by a left derived table or CTE."""
+
+    @pytest.mark.parametrize(
+        "label,sql",
+        [
+            (
+                "derived table explicit column",
+                "SELECT p.name FROM (SELECT parent_span_id, span_start_time FROM spans) AS c"
+                " JOIN spans AS p ON p.span_id = c.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
+                "derived table alias",
+                "SELECT p.name FROM"
+                " (SELECT parent_span_id, span_end_time AS span_start_time FROM spans) AS c"
+                " JOIN spans AS p ON p.span_id = c.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
+                "derived table star",
+                "SELECT p.name FROM (SELECT * FROM spans) AS c"
+                " JOIN spans AS p ON p.span_id = c.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
+                "derived table qualified star",
+                "SELECT p.name FROM (SELECT s.* FROM spans AS s) AS c"
+                " JOIN spans AS p ON p.span_id = c.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
+                "derived table column alias list",
+                "SELECT p.name FROM"
+                " (SELECT parent_span_id, span_end_time FROM spans)"
+                " AS c(parent_span_id, span_start_time)"
+                " JOIN spans AS p ON p.span_id = c.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
+                "derived table partial column alias list",
+                "SELECT p.name FROM"
+                " (SELECT parent_span_id, span_start_time FROM spans)"
+                " AS c(parent_span_id)"
+                " JOIN spans AS p ON p.span_id = c.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
+                "comma-separated from sources",
+                "SELECT p.name FROM (SELECT parent_span_id FROM spans) AS a,"
+                " (SELECT parent_span_id, span_start_time FROM spans) AS c,"
+                " spans AS p"
+                " WHERE p.span_id = c.parent_span_id AND span_start_time >= '2026-09-01'",
+            ),
+            (
+                "derived table first union arm",
+                "SELECT p.name FROM"
+                " (SELECT parent_span_id, span_start_time FROM spans"
+                " UNION ALL SELECT parent_span_id, span_end_time FROM spans) AS c"
+                " JOIN spans AS p ON p.span_id = c.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
+                "derived table star union",
+                "SELECT p.name FROM"
+                " (SELECT * FROM spans UNION ALL SELECT * FROM spans) AS c"
+                " JOIN spans AS p ON p.span_id = c.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
+                "parenthesized union arms with star",
+                "SELECT p.name FROM"
+                " ((SELECT * FROM spans) UNION ALL (SELECT * FROM traces)) AS c"
+                " JOIN spans AS p ON p.span_id = c.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
+                "intersect leftmost arm",
+                "SELECT p.name FROM"
+                " (SELECT parent_span_id, span_start_time FROM spans"
+                " INTERSECT SELECT parent_span_id, span_end_time FROM spans) AS c"
+                " JOIN spans AS p ON p.span_id = c.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
+                "except set operation leftmost arm",
+                "SELECT p.name FROM"
+                " (SELECT parent_span_id, span_start_time FROM spans"
+                " EXCEPT SELECT parent_span_id, span_end_time FROM spans) AS c"
+                " JOIN spans AS p ON p.span_id = c.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
+                "mixed case cte definition and reference",
+                "WITH MyCte AS (SELECT parent_span_id, span_start_time FROM spans)"
+                " SELECT p.name FROM MYCTE JOIN spans AS p ON p.span_id = MYCTE.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
+                "bracketed join",
+                "SELECT p.name FROM"
+                " ((SELECT parent_span_id, span_start_time FROM spans) AS c"
+                " JOIN spans AS p ON p.span_id = c.parent_span_id)"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
+                "cte explicit column",
+                "WITH c AS (SELECT parent_span_id, span_start_time FROM spans)"
+                " SELECT p.name FROM c JOIN spans AS p ON p.span_id = c.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
+                "cte column alias list",
+                "WITH c(parent_span_id, span_start_time) AS"
+                " (SELECT parent_span_id, span_end_time FROM spans)"
+                " SELECT p.name FROM c JOIN spans AS p ON p.span_id = c.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
+                "derived table wrapping cte",
+                "WITH inner_c AS (SELECT parent_span_id, span_start_time FROM spans)"
+                " SELECT p.name FROM (SELECT * FROM inner_c) AS c"
+                " JOIN spans AS p ON p.span_id = c.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
+                "repeated cte reference after star except",
+                "WITH base AS (SELECT parent_span_id, span_start_time FROM spans)"
+                " SELECT p.name FROM"
+                " (SELECT a.* EXCEPT (span_start_time), b.* FROM base AS a"
+                " JOIN base AS b ON a.parent_span_id = b.parent_span_id) AS c"
+                " JOIN spans AS p ON p.span_id = c.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
+                "uppercase wildcard qualifier with except followed by second source",
+                "SELECT p.name FROM"
+                " (SELECT A.* EXCEPT (span_start_time), B.*"
+                " FROM (SELECT parent_span_id, span_start_time FROM spans) AS A"
+                " JOIN (SELECT parent_span_id, span_start_time FROM spans) AS B"
+                " ON A.parent_span_id = B.parent_span_id) AS c"
+                " JOIN spans AS p ON p.span_id = c.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+        ],
+    )
+    def test_bare_time_filter_shadowed_by_left_source_is_refused(
+        self, label: str, sql: str
+    ) -> None:
+        with pytest.raises(SqlValidationError) as exc:
+            scope_and_render(sql, PID)
+        message = str(exc.value)
+        assert "span_start_time" in message, label
+        assert "p.span_start_time" in message, label
+        for leak in ("public_v1", "scope_project_id", PID):
+            assert leak not in message, label
+
+    @pytest.mark.parametrize(
+        "label,sql",
+        [
+            (
+                "star except time column",
+                "SELECT p.name FROM (SELECT * EXCEPT (span_start_time) FROM spans) AS c"
+                " JOIN spans AS p ON p.span_id = c.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
+                "qualified star except time column",
+                "SELECT p.name FROM (SELECT s.* EXCEPT (span_start_time) FROM spans AS s) AS c"
+                " JOIN spans AS p ON p.span_id = c.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
+                "uppercase qualified star except time column",
+                "SELECT p.name FROM (SELECT S.* EXCEPT (span_start_time) FROM spans AS S) AS c"
+                " JOIN spans AS p ON p.span_id = c.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
+                "renamed away with alias",
+                "SELECT p.name FROM"
+                " (SELECT parent_span_id, span_start_time AS ts FROM spans) AS c"
+                " JOIN spans AS p ON p.span_id = c.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
+                "renamed away with column alias list",
+                "SELECT p.name FROM"
+                " (SELECT parent_span_id, span_start_time FROM spans) AS c(parent_span_id, ts)"
+                " JOIN spans AS p ON p.span_id = c.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
+                "second union arm only",
+                "SELECT p.name FROM"
+                " (SELECT parent_span_id, span_end_time FROM spans"
+                " UNION ALL SELECT parent_span_id, span_start_time FROM spans) AS c"
+                " JOIN spans AS p ON p.span_id = c.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
+                "star union with traces first",
+                "SELECT p.name FROM"
+                " (SELECT * FROM traces UNION ALL SELECT * FROM traces) AS c"
+                " JOIN spans AS p ON p.span_id = c.trace_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
+                "case mismatch on left column",
+                "SELECT p.name FROM"
+                " (SELECT parent_span_id, span_start_time AS SPAN_START_TIME FROM spans) AS c"
+                " JOIN spans AS p ON p.span_id = c.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
+                "derived table on the right",
+                "SELECT p.name FROM spans AS p"
+                " JOIN (SELECT parent_span_id, span_start_time FROM spans) AS c"
+                " ON p.span_id = c.parent_span_id"
+                " WHERE span_start_time >= '2026-09-01'",
+            ),
+            (
+                "qualified to right public table",
+                "SELECT p.name FROM (SELECT parent_span_id, span_start_time FROM spans) AS c"
+                " JOIN spans AS p ON p.span_id = c.parent_span_id"
+                " WHERE p.span_start_time >= '2026-09-01'",
+            ),
+        ],
+    )
+    def test_unambiguous_cases_still_hoist_bound_on_public_table(
+        self, label: str, sql: str
+    ) -> None:
+        rendered, _ = scope_and_render(sql, PID)
+        p_calls = [args for _, alias, args in _view_calls(rendered) if alias == "p"]
+        assert len(p_calls) == 1, label
+        assert "'2026-09-01'" in p_calls[0]["start_time"].sql(dialect="clickhouse"), label
+
+    def test_qualified_to_left_source_is_allowed_and_leaves_right_open(self) -> None:
+        rendered, _ = scope_and_render(
+            "SELECT p.name FROM (SELECT parent_span_id, span_start_time FROM spans) AS c"
+            " JOIN spans AS p ON p.span_id = c.parent_span_id"
+            " WHERE c.span_start_time >= '2026-09-01'",
+            PID,
+        )
+        p_calls = [args for _, alias, args in _view_calls(rendered) if alias == "p"]
+        assert len(p_calls) == 1
+        assert "'1900-01-01 00:00:00.000'" in p_calls[0]["start_time"].sql(dialect="clickhouse")
+
+    def test_bare_time_filter_inside_nested_subquery_does_not_refuse_outer_query(self) -> None:
+        rendered, _ = scope_and_render(
+            "SELECT p.name FROM (SELECT parent_span_id, span_start_time FROM spans) AS c"
+            " JOIN spans AS p ON p.span_id = c.parent_span_id"
+            " WHERE p.span_id IN (SELECT span_id FROM spans WHERE span_start_time >= '2026-09-01')",
+            PID,
+        )
+        p_calls = [args for _, alias, args in _view_calls(rendered) if alias == "p"]
+        assert len(p_calls) == 1
+        assert "'1900-01-01 00:00:00.000'" in p_calls[0]["start_time"].sql(dialect="clickhouse")
+
+    def test_columns_expression_helper_is_treated_conservatively(self) -> None:
+        # COLUMNS() is currently blocked by Layer 1, so check the helper directly.
+        import sqlglot
+        from sqlglot.optimizer.scope import build_scope
+
+        tree = sqlglot.parse_one(
+            "SELECT p.name FROM (SELECT COLUMNS('span_.*') FROM spans) AS c"
+            " JOIN spans AS p ON p.span_id = c.parent_span_id"
+            " WHERE span_start_time >= '2026-09-01'",
+            read="clickhouse",
+        )
+        root = build_scope(tree)
+        assert root is not None
+        target = root.sources["p"]
+        assert isinstance(target, exp.Table)
+        assert rewriter_mod._has_left_shadowing_source(root, target, "span_start_time") is True
+
+    def test_chained_self_joined_ctes_are_linear_not_exponential(self) -> None:
+        # 25 chained self-joined CTEs would require >2^25 recursive expansions without memoization.
+        ctes = ["c0 AS (SELECT parent_span_id, span_start_time FROM spans)"]
+        for idx in range(1, 25):
+            prev = f"c{idx - 1}"
+            ctes.append(
+                f"c{idx} AS (SELECT a.* FROM {prev} AS a"
+                f" JOIN {prev} AS b ON a.parent_span_id = b.parent_span_id)"
+            )
+        sql = (
+            f"WITH {', '.join(ctes)}"
+            " SELECT p.name FROM c24 AS c"
+            " JOIN spans AS p ON p.span_id = c.parent_span_id"
+            " WHERE span_start_time >= '2026-09-01'"
+        )
+        with pytest.raises(SqlValidationError, match="p\\.span_start_time"):
+            scope_and_render(sql, PID)
+
+    def test_cyclic_scope_does_not_pollute_memo(self) -> None:
+        import sqlglot
+        from sqlglot.optimizer.scope import build_scope
+
+        # Build two scopes in a synthetic cycle: A -> B -> A, plus a column in B.
+        tree_a = sqlglot.parse_one("SELECT * FROM b", read="clickhouse")
+        tree_b = sqlglot.parse_one("SELECT a.*, span_start_time FROM a", read="clickhouse")
+        scope_a = build_scope(tree_a)
+        scope_b = build_scope(tree_b)
+        assert scope_a is not None and scope_b is not None
+        scope_a.sources["b"] = scope_b
+        scope_b.sources["a"] = scope_a
+
+        memo: dict[int, tuple[list[str], bool]] = {}
+        # Starting at A visits B while A is in `visiting`, hitting the cycle edge.
+        cols_a, _, cycle_a = rewriter_mod._source_output_names(scope_a, memo=memo)
+        assert cycle_a is True
+        assert "span_start_time" in cols_a
+        # Neither cycle-dependent scope should be cached in `memo`.
+        assert id(scope_a) not in memo
+        assert id(scope_b) not in memo
