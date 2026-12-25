@@ -13,8 +13,9 @@ traceroot traces any provider that speaks the OpenAI API, such as xAI, Moonshot 
 | xAI (Grok)      | `https://api.x.ai/v1`                  |
 | Moonshot (Kimi) | `https://api.moonshot.ai/v1`           |
 | Z.AI (GLM)      | `https://open.bigmodel.cn/api/paas/v4` |
+| Ollama (local)  | `http://localhost:11434/v1`            |
 
-Any other OpenAI-compatible endpoint works the same way, including self-hosted servers such as vLLM or a LiteLLM proxy: pass its URL as the base URL. [OpenRouter](/integrations/openrouter) follows the same pattern.
+Any other OpenAI-compatible endpoint works the same way, including self-hosted servers such as vLLM or a LiteLLM proxy: pass its URL as the base URL. Ollama ignores the API key, but the `openai` SDK needs a non-empty value, so pass any string such as `"ollama"`; see the [Python Ollama example](https://github.com/traceroot-ai/traceroot/tree/main/examples/python/ollama-tool-agent). [OpenRouter](/integrations/openrouter) follows the same pattern.
 
 ## Setup
 
