@@ -18,6 +18,7 @@ import {
 } from "./session.js";
 import { withAgentTrace, currentToolSpanIds, type AgentTraceMeta } from "./self-trace.js";
 import { publicErrorMessage } from "@traceroot/core/public-error";
+import { sanitizeEventErrors } from "./forwarded-errors.js";
 
 /**
  * The slice of hono's SSEStreamingApi the run needs — kept structural so
@@ -138,8 +139,9 @@ export function waitForRunToSettle(
  * as skip, so the turn can finish narrating instead of hanging forever.
  *
  * Resolves with how the run ended, for a caller with no stream reader (the
- * Loop run route): the sanitised error (the run's own, else a model call that
- * ended with stopReason "error"), and the turn's token usage as persisted.
+ * Loop run route): the sanitised error (the run's own, thrown or caught by the
+ * SDK's run loop, else a model call that ended with stopReason "error"), and
+ * the turn's token usage as persisted.
  */
 export async function runAgentStream(
   stream: AgentRunStream,
@@ -158,6 +160,8 @@ export async function runAgentStream(
   const usageAccumulator = new UsageAccumulator();
   let loggedFirstUpdate = false;
   let modelError: string | null = null;
+  // A failure the agent SDK caught inside its run loop (see agent_end below).
+  let loopFailure: Error | undefined;
   let usage: TokenUsageData | undefined;
 
   // The write-policy hook parks confirm-class calls against this channel:
@@ -218,7 +222,21 @@ export async function runAgentStream(
             );
             if (msg?.stopReason === "error") {
               console.error(`[Agent] API error:`, msg.errorMessage || "unknown");
-              modelError = publicErrorMessage(new Error(msg.errorMessage || "model call failed"));
+              modelError = publicErrorMessage(new Error(msg.errorMessage ?? ""));
+            }
+          }
+          // pi-agent-core catches a throw inside its run loop (the model stream
+          // cannot be opened, the key lookup rejects) and ends the run with an
+          // agent_end whose last message is the failure, rather than rejecting
+          // prompt(). That is the run's error, reported in onDone like a thrown
+          // one. Not when a model call already ended in an error: its
+          // message_end reported it, and the agent_end after it carries the same
+          // message (first error wins). An aborted run (stopReason "aborted":
+          // a deleted session, a Loop run stopped at its deadline) is no error.
+          if (event.type === "agent_end" && modelError === null) {
+            const last = event.messages.at(-1);
+            if (last && "stopReason" in last && last.stopReason === "error") {
+              loopFailure = new Error(last.errorMessage ?? "");
             }
           }
           // A declined proposal's blocked result leaves the loop with empty
@@ -233,10 +251,19 @@ export async function runAgentStream(
             }
           }
 
+          // The browser gets a copy where a failed model call's raw error text
+          // (provider detail, stack frames) is replaced by the same public
+          // text the run's error frame and a reload carry. Every event that
+          // carries the failed message is covered, not only message_end. The
+          // persister and the usage accumulator read the unsanitised outbound:
+          // the persister sanitises once itself (the same function on the same
+          // input, so a reload equals the chat) and nothing is sanitised twice.
+          const wire = sanitizeEventErrors(outbound);
+
           // Forward all events to the frontend
           stream.writeSSE({
-            event: outbound.type,
-            data: JSON.stringify(outbound),
+            event: wire.type,
+            data: JSON.stringify(wire),
           });
 
           // Mirror the event into token totals and durable rows
@@ -278,6 +305,8 @@ export async function runAgentStream(
           }
         },
         onDone: async () => {
+          // prompt() resolved, but the run failed inside the SDK's loop.
+          if (loopFailure) return handler.onError(loopFailure);
           try {
             // Backstop: a completed run must leave nothing parked behind.
             decisions.releaseSession(sessionId, RUN_ENDED_SKIP_REASON);

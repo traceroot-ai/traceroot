@@ -1,5 +1,6 @@
 import type { AgentEvent } from "@earendil-works/pi-agent-core";
 import { applyCapturePolicy } from "@traceroot/core/capture-policy";
+import { publicErrorMessage } from "@traceroot/core/public-error";
 import { persistedCaptureInput } from "./capture-input.js";
 import type { TokenUsageData } from "./session.js";
 import type { AgentTraceOutcome } from "./self-trace.js";
@@ -113,7 +114,7 @@ export class StreamPersister {
       const message = (event as { message?: { stopReason?: string; errorMessage?: string } })
         .message;
       if (message?.stopReason === "error") {
-        this.recordError(message.errorMessage || "unknown error");
+        this.recordError(message.errorMessage ?? "");
       }
       return;
     }
@@ -157,10 +158,12 @@ export class StreamPersister {
   /**
    * Record a run-level failure so it persists with the final segment. The
    * first recorded message wins: a message_end's specific API error beats the
-   * generic run-failed wrapper that follows it.
+   * generic run-failed wrapper that follows it. What is stored is the same
+   * sanitised text the live chat shows (publicErrorMessage): a reload shows
+   * it verbatim, so the raw provider or agent message must not reach it.
    */
   recordError(message: string): void {
-    this.runError ??= message || "unknown error";
+    this.runError ??= publicErrorMessage(message);
   }
 
   /** Flush the trailing text segment (with the run's usage and trace outcome) and wait for all inserts. */
