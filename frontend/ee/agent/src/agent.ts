@@ -1,7 +1,8 @@
+import { isDeepStrictEqual } from "node:util";
 import { Agent, type AgentEvent, type AgentTool } from "@earendil-works/pi-agent-core";
 import * as piAgentCore from "@earendil-works/pi-agent-core";
 import { getEnvApiKey } from "@earendil-works/pi-ai/compat";
-import { withProviderNetworkPolicy } from "@traceroot/core/provider-url";
+import { InvalidProviderUrlError, withProviderNetworkPolicy } from "@traceroot/core/provider-url";
 import { ADAPTER_TO_PI_AI, BEDROCK_USE_DEFAULT_CREDENTIALS, ModelSource } from "@traceroot/core";
 import { applyCapturePolicy } from "@traceroot/core/capture-policy";
 import { withheldOutputText } from "@traceroot/core/capture-note";
@@ -16,6 +17,7 @@ import {
 import { REGISTRY } from "@traceroot-ai/tools";
 import { SessionManager, type Persist, type TurnAttribution } from "./session.js";
 import { automatedRcaMessage, messagesToLlm } from "./automated-rca.js";
+import { isRunActive } from "./run-stream.js";
 import { createWritePolicyHook } from "./tools/write-policy.js";
 import { captureLlmContent, TRUNCATED_ATTRIBUTE } from "./llm-content.js";
 import { agentCaptureInput } from "./capture-input.js";
@@ -97,10 +99,44 @@ async function fetchProviderKey(workspaceId: string, provider: string): Promise<
   return envKey;
 }
 
-// Agent cache: one Agent per conversation session
-const sessionAgents = new Map<string, Agent>();
-const sessionManagers = new Map<string, SessionManager>();
-const sessionModels = new Map<string, string>();
+// Idle history is rebuilt from storage. Revalidate BYOK config between turns
+// without rebuilding live conversation context when the config is unchanged.
+const SESSION_IDLE_TTL_MS = 30 * 60_000;
+const PROVIDER_RECHECK_MS = 60_000;
+const CACHE_SWEEP_MS = 60_000;
+interface CachedSessionAgent {
+  agent: Agent;
+  sessionManager: SessionManager;
+  modelKey: string;
+  workspaceId: string;
+  providerName?: string;
+  providerConfig: ProviderModelConfig | null;
+  providerCheckedAt: number;
+  lastUsedAt: number;
+  invalidated: boolean;
+}
+const sessionAgents = new Map<string, CachedSessionAgent>();
+let cacheSweep: ReturnType<typeof setInterval> | undefined;
+
+function startCacheSweep(): void {
+  if (cacheSweep) return;
+  cacheSweep = setInterval(() => {
+    const now = Date.now();
+    for (const [sessionId, entry] of sessionAgents) {
+      if (isRunActive(sessionId) || entry.agent.state.isStreaming) continue;
+      if (entry.invalidated || now - entry.lastUsedAt >= SESSION_IDLE_TTL_MS) {
+        removeAgent(sessionId);
+      }
+    }
+  }, CACHE_SWEEP_MS);
+  cacheSweep.unref();
+}
+
+/** Start the idle clock when the whole turn, including persistence, settles. */
+export function markAgentIdle(sessionId: string): void {
+  const entry = sessionAgents.get(sessionId);
+  if (entry) entry.lastUsedAt = Date.now();
+}
 
 export interface AgentRunnerConfig {
   sessionId: string;
@@ -121,6 +157,11 @@ export interface AgentEventHandler {
   onDone: () => void;
 }
 
+/** The turn's BYOK provider is missing or disabled. Its message is safe to show the user. */
+export class ProviderUnavailableError extends Error {
+  override name = "ProviderUnavailableError";
+}
+
 /**
  * Get or create an Agent + SessionManager for a conversation session.
  */
@@ -130,9 +171,54 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
 }> {
   const requestedModel = config.model || "claude-sonnet-4-5";
   const cacheKeyModel = `${requestedModel}:${config.providerName || ""}:${config.source || ""}`;
-  const cachedModel = sessionModels.get(config.sessionId);
-  const existingAgent = sessionAgents.get(config.sessionId);
-  const existingManager = sessionManagers.get(config.sessionId);
+  const cached = sessionAgents.get(config.sessionId);
+  const now = Date.now();
+  const expired = cached && now - cached.lastUsedAt >= SESSION_IDLE_TTL_MS;
+  if (cached?.agent.state.isStreaming) {
+    throw new Error("Session already has an active agent run");
+  }
+
+  const reusable = cached && cached.modelKey === cacheKeyModel && !expired;
+  // An invalidation that lands while this call awaits the database or history
+  // means what it read may predate the update; keep the entry marked for renewal.
+  const generation = providerGeneration(config.workspaceId, config.providerName);
+  const changedSinceRead = () =>
+    providerGeneration(config.workspaceId, config.providerName) !== generation;
+  let providerConfig: ProviderModelConfig | null = null;
+  let providerCheckedAt = cached?.providerCheckedAt ?? now;
+  if (config.source === ModelSource.BYOK && config.providerName) {
+    const needsConfig =
+      !reusable || cached.invalidated || now - cached.providerCheckedAt >= PROVIDER_RECHECK_MS;
+    if (!needsConfig) {
+      providerConfig = cached.providerConfig;
+    } else {
+      try {
+        providerConfig = await fetchProviderConfig(config.workspaceId, config.providerName, {
+          strict: true,
+        });
+        providerCheckedAt = now;
+      } catch (error) {
+        // A failed read (the database, say) says nothing about the provider. A
+        // live agent whose provider wasn't just changed keeps its configuration
+        // and checks again next turn; without one, the turn fails.
+        if (!reusable || cached.invalidated || error instanceof InvalidProviderUrlError) {
+          throw error;
+        }
+        console.warn(
+          `[Agent] Provider check for session ${config.sessionId} failed; keeping its agent:`,
+          error,
+        );
+        providerConfig = cached.providerConfig;
+      }
+    }
+    if (!providerConfig) {
+      removeAgent(config.sessionId);
+      throw new ProviderUnavailableError(
+        `BYOK provider "${config.providerName}" not found or disabled. ` +
+          `Check workspace settings.`,
+      );
+    }
+  }
 
   // Return cached agent if model hasn't changed. Tools close over
   // per-request context (projectId from the URL, the current executor), and
@@ -142,28 +228,17 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
   // trace/session/project) and pi-agent-core reads state.systemPrompt at
   // prompt time, so refresh it the same way — a stale prompt would have the
   // model reason about one context while its tools bind to another.
-  if (existingAgent && existingManager && cachedModel === cacheKeyModel) {
-    existingAgent.state.tools = config.tools;
-    existingAgent.state.systemPrompt = config.systemPrompt;
-    return { agent: existingAgent, sessionManager: existingManager };
+  if (reusable && isDeepStrictEqual(cached.providerConfig, providerConfig)) {
+    cached.lastUsedAt = now;
+    cached.providerCheckedAt = providerCheckedAt;
+    cached.invalidated = changedSinceRead();
+    cached.agent.state.tools = config.tools;
+    cached.agent.state.systemPrompt = config.systemPrompt;
+    return { agent: cached.agent, sessionManager: cached.sessionManager };
   }
 
-  // Model changed mid-session — discard old agent
-  if (existingAgent) {
-    sessionAgents.delete(config.sessionId);
-  }
-
-  // Fetch BYOK provider config if this is a BYOK model
-  let providerConfig: ProviderModelConfig | null = null;
-  if (config.source === ModelSource.BYOK && config.providerName) {
-    providerConfig = await fetchProviderConfig(config.workspaceId, config.providerName);
-    if (!providerConfig) {
-      throw new Error(
-        `BYOK provider "${config.providerName}" not found or disabled. ` +
-          `Check workspace settings.`,
-      );
-    }
-  }
+  // A changed model/config or idle expiry needs a fresh history too.
+  removeAgent(config.sessionId);
 
   const model = resolvePiModel(config.model, providerConfig);
   console.log(
@@ -213,12 +288,19 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
     agent.state.messages = agentMessages;
   }
 
-  sessionAgents.set(config.sessionId, agent);
-  sessionModels.set(config.sessionId, cacheKeyModel);
-  if (!existingManager) {
-    sessionManagers.set(config.sessionId, sessionManager);
-  }
-  return { agent, sessionManager: existingManager || sessionManager };
+  sessionAgents.set(config.sessionId, {
+    agent,
+    sessionManager,
+    modelKey: cacheKeyModel,
+    workspaceId: config.workspaceId,
+    providerName: config.providerName,
+    providerConfig,
+    providerCheckedAt: now,
+    lastUsedAt: Date.now(),
+    invalidated: changedSinceRead(),
+  });
+  startCacheSweep();
+  return { agent, sessionManager };
 }
 
 /**
@@ -258,7 +340,7 @@ export async function runAgent(
  * would still run writes into a session row that no longer exists.
  */
 export function abortSessionRun(sessionId: string): void {
-  sessionAgents.get(sessionId)?.abort();
+  sessionAgents.get(sessionId)?.agent.abort();
 }
 
 /**
@@ -266,8 +348,19 @@ export function abortSessionRun(sessionId: string): void {
  */
 export function removeAgent(sessionId: string): void {
   sessionAgents.delete(sessionId);
-  sessionManagers.delete(sessionId);
-  sessionModels.delete(sessionId);
+  if (sessionAgents.size === 0 && cacheSweep) {
+    clearInterval(cacheSweep);
+    cacheSweep = undefined;
+  }
+}
+
+/** Bumped by each provider invalidation, so a read in flight can tell it may be stale. */
+const providerGenerations = new Map<string, number>();
+function providerGenerationKey(workspaceId: string, providerName?: string): string {
+  return `${workspaceId}:${providerName ?? ""}`;
+}
+function providerGeneration(workspaceId: string, providerName?: string): number {
+  return providerGenerations.get(providerGenerationKey(workspaceId, providerName)) ?? 0;
 }
 
 /**
@@ -276,11 +369,16 @@ export function removeAgent(sessionId: string): void {
  */
 export function invalidateProviderCache(workspaceId: string, providerName: string): void {
   invalidateProviderConfigCache(workspaceId, providerName);
+  const key = providerGenerationKey(workspaceId, providerName);
+  providerGenerations.set(key, (providerGenerations.get(key) ?? 0) + 1);
   // Evict session agents that may hold a stale key in their closure
-  for (const [sessionId, modelKey] of sessionModels) {
-    if (modelKey.includes(providerName)) {
-      sessionAgents.delete(sessionId);
-      sessionModels.delete(sessionId);
+  for (const [sessionId, entry] of sessionAgents) {
+    if (entry.workspaceId !== workspaceId || entry.providerName !== providerName) continue;
+    if (isRunActive(sessionId) || entry.agent.state.isStreaming) {
+      // Keep the active abort handle until the run ends; renew before its next turn.
+      entry.invalidated = true;
+    } else {
+      removeAgent(sessionId);
     }
   }
 }
