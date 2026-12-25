@@ -1,6 +1,6 @@
 /**
- * Calls each of the 24 exposed tools over MCP and compares the result with a
- * baseline: the pinned `traceroot-cli --json` for 20 tools, a plain HTTP request
+ * Calls each of the 26 exposed tools over MCP and compares the result with a
+ * baseline: the pinned `traceroot-cli --json` for 22 tools, a plain HTTP request
  * to the public API for the 4 the CLI does not cover. Exits non-zero on any
  * difference outside the allow-list in parity-cases.ts. Only the result text is
  * compared (structuredContent carries the same object), and the baseline is
@@ -10,7 +10,8 @@
  *     [--host http://localhost:8000] [--only get_trace] [--run-id <evaluation run id>]
  *
  * --host is the public API the CLI and the HTTP baseline call (default
- * TRACEROOT_HOST_URL); --run-id seeds get_evaluation_run, which has no list tool.
+ * TRACEROOT_HOST_URL); --run-id picks the run get_evaluation_run reads, which is
+ * otherwise the newest one list_evaluation_runs returns.
  */
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { execFile } from "node:child_process";
@@ -39,7 +40,7 @@ export interface ParityOptions {
   key: string;
   /** The public API the CLI and the HTTP baseline call. */
   host: string;
-  /** Seeds get_evaluation_run, which has no list tool. */
+  /** The run get_evaluation_run reads; the newest listed run when left out. */
   runId?: string;
   /** Run only this tool's cases. */
   only?: string;
@@ -149,7 +150,6 @@ async function seeds(src: Sources, runId: string | undefined): Promise<Seeds> {
   const s: Seeds = {
     start: new Date(end.getTime() - 24 * 3600_000).toISOString(),
     end: end.toISOString(),
-    runId,
   };
   // A failed seed call leaves its cases SKIPPED; say why, so a SKIP is not a mystery.
   const read = async (tool: string, args: Record<string, unknown> = {}) =>
@@ -167,6 +167,8 @@ async function seeds(src: Sources, runId: string | undefined): Promise<Seeds> {
     alertId: first(await read("list_alerts", { limit: 1 }), "data", "id"),
     dashboardId: first(await read("list_dashboards"), "data", "id"),
     datasetId: first(await read("list_datasets", { limit: 1 }), "datasets", "dataset_id"),
+    runId:
+      runId ?? first(await read("list_evaluation_runs", { limit: 1 }), "runs", "evaluation_run_id"),
   });
   if (s.dashboardId)
     s.widgetId = first(
