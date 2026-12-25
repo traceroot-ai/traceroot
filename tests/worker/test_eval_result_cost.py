@@ -4,11 +4,11 @@ The load-bearing rule: a scorer can call an LLM of its own — an ``llm_judge``
 self-instruments its model call, and a hand-rolled ``@scorer`` may call a provider
 directly — and that LLM span lands in the SAME trace, nested under the SCORER span.
 Folding it into the result over-reports what the candidate cost to run, so the whole
-scorer subtree is dropped before summing.
+scorer subtree is kept out of the task's totals and measured on its own.
 
 `rows` mirror the ClickHouse projection the worker queries:
 ``(trace_id, span_id, parent_span_id, span_kind, cost, input_tokens, output_tokens,
-total_tokens, span_start_time, span_end_time, usage_details)``.
+total_tokens, span_start_time, span_end_time, usage_details, model_name)``.
 
 The same exclusion governs TOKENS, and matters more there: an llm_judge reports usage
 just as a candidate model call does, so a naive trace-wide sum would bill the candidate
@@ -17,7 +17,9 @@ for grading itself.
 
 import logging
 import re
+import sys
 from datetime import datetime, timedelta
+from decimal import ROUND_DOWN, Decimal
 from typing import ClassVar
 from unittest.mock import MagicMock, patch
 
@@ -26,8 +28,8 @@ import pytest
 from db.clickhouse.client import ClickHouseClient
 from tests.fixtures.otel_payloads import make_attr, make_otel_payload, make_span
 from worker.ingest_tasks import (
+    _eval_metrics_by_trace,
     _int4_or_none,
-    _task_metrics_by_trace,
     _update_eval_result_costs,
     process_s3_traces,
 )
@@ -47,12 +49,12 @@ def _row(span_id, parent, kind, cost, *, tokens=None, ms=None, at=0, trace=T):
     start = datetime(2026, 8, 24, 12, 0, 0) + timedelta(milliseconds=at)
     end = start + timedelta(milliseconds=ms) if ms is not None else None
     usage_details = {"cache_read_tokens": 0, "cache_write_tokens": 0} if tokens else {}
-    return (trace, span_id, parent, kind, cost, it, ot, tt, start, end, usage_details)
+    return (trace, span_id, parent, kind, cost, it, ot, tt, start, end, usage_details, None)
 
 
 def _cost(rows, trace=T):
     """The candidate-task cost, the property the original tests were written against."""
-    return _task_metrics_by_trace(rows)[trace].cost
+    return _eval_metrics_by_trace(rows)[trace].task.cost
 
 
 class TestScorerSubtreeIsExcluded:
@@ -144,7 +146,7 @@ class TestLlmMetricsShareTheExclusion:
     """
 
     def _metrics(self, rows):
-        return _task_metrics_by_trace(rows)[T]
+        return _eval_metrics_by_trace(rows)[T].task
 
     def test_judge_tokens_are_not_charged_to_the_candidate(self):
         m = self._metrics(
@@ -283,6 +285,7 @@ class TestCacheTokensAreCountedOnce:
                 "span_start_time",
                 "span_end_time",
                 "usage_details",
+                "model_name",
             )
         )
         return s, row
@@ -299,30 +302,31 @@ class TestCacheTokensAreCountedOnce:
     def test_prompt_tokens_equal_the_stored_cache_inclusive_input(self, input_attr, gross_input):
         s, row = self._stored_row(input_attr)
         assert s["input_tokens"] == gross_input
-        m = _task_metrics_by_trace([row])[row[0]]
+        m = _eval_metrics_by_trace([row])[row[0]].task
         assert m.prompt_tokens == s["input_tokens"]
         assert m.completion_tokens == 27
         assert m.total_tokens == s["total_tokens"] == gross_input + 27
         assert m.cost == pytest.approx(s["cost"])
 
     def test_cache_counts_are_not_added_to_an_already_gross_row(self):
-        m = _task_metrics_by_trace(
+        m = _eval_metrics_by_trace(
             [
                 _row("root", None, "EVALUATION", None),
                 # 3 uncached + 3581 cache read + 834 cache write, stored gross.
                 _row("llm", "root", "LLM", 0.01, tokens=(4418, 27, 4445), ms=10),
             ]
-        )[T]
+        )[T].task
         assert (m.prompt_tokens, m.total_tokens) == (4418, 4445)
 
 
 class TestEachModelCallIsCountedOnce:
     """Two instrumentors on one call, or an LLM-kind step wrapper around several calls, nest
-    LLM spans in each other; counting every LLM span counts those calls twice. A call beneath
-    a tool or an agent is another call: the LLM span above it stayed open while they ran."""
+    LLM spans in each other; counting every LLM span counts and bills those calls twice. A
+    call beneath a tool or an agent is another call: the LLM span above it stayed open while
+    they ran."""
 
     def _metrics(self, rows):
-        return _task_metrics_by_trace(rows)[T]
+        return _eval_metrics_by_trace(rows)[T].task
 
     def test_two_instrumentors_on_one_call_count_as_one_call(self):
         # LangChain's ChatOpenAI span around the OpenAI client's span, same usage on both.
@@ -489,25 +493,29 @@ class TestEachModelCallIsCountedOnce:
         assert m.llm_calls == 1
         assert m.total_tokens == 10
 
-    def test_cost_is_still_summed_over_every_priced_span(self):
+    def test_nested_instrumentation_bills_the_call_once(self):
+        # Both instrumentors priced the same call. Summing every priced span billed 0.008.
         m = self._metrics(
             [
                 _row("root", None, "EVALUATION", None),
-                _row("chain", "root", "LLM", 0.10),
-                _row("client", "chain", "LLM", 0.10),
+                _row("chain", "root", "LLM", 0.004),
+                _row("client", "chain", "LLM", 0.004),
             ]
         )
-        assert m.cost == pytest.approx(0.20)
+        assert (m.llm_calls, m.priced_llm_calls) == (1, 1)
+        assert m.cost == pytest.approx(0.004)
 
 
 class TestAUsageLessCallBorrowsItsWrappersUsage:
     """Streaming often leaves the client's LLM span without usage while the framework's
     LLM span around it has it. The call is still counted once, at the inner span, but its
     tokens come from the nearest LLM ancestor — as long as that ancestor wraps only this
-    call, so a step wrapper's total for several calls is never borrowed."""
+    call, so a step wrapper's total for several calls is never borrowed. Cost is borrowed
+    from the same ancestor on its own terms: whenever the call has no cost, even if it
+    reported tokens."""
 
     def _metrics(self, rows):
-        return _task_metrics_by_trace(rows)[T]
+        return _eval_metrics_by_trace(rows)[T].task
 
     def test_the_outer_spans_usage_stands_for_a_usage_less_inner_call(self):
         m = self._metrics(
@@ -580,15 +588,92 @@ class TestAUsageLessCallBorrowsItsWrappersUsage:
         )
         assert (m.llm_calls, m.total_tokens) == (1, 0)
 
-    def test_cost_is_unchanged_by_the_fallback(self):
+    def test_a_streaming_call_takes_its_wrappers_cost_too(self):
         m = self._metrics(
             [
                 _row("root", None, "EVALUATION", None),
-                _row("chain", "root", "LLM", 0.10, tokens=(18, 29, 47)),
+                _row("chain", "root", "LLM", 0.003, tokens=(18, 29, 47)),
                 _row("client", "chain", "LLM", None),
             ]
         )
-        assert m.cost == pytest.approx(0.10)
+        assert (m.llm_calls, m.priced_llm_calls) == (1, 1)
+        assert m.cost == pytest.approx(0.003)
+
+    def test_a_call_with_tokens_but_no_price_takes_its_wrappers_cost(self):
+        # The framework span is priced from its model name; the client span under it
+        # reported tokens but no model name, so it has no price of its own.
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("chain", "root", "LLM", 0.004),
+                _row("client", "chain", "LLM", None, tokens=(10, 5, 15)),
+            ]
+        )
+        assert (m.llm_calls, m.priced_llm_calls) == (1, 1)
+        assert m.cost == pytest.approx(0.004)
+        # Tokens still come from the call itself, which reported them.
+        assert (m.prompt_tokens, m.completion_tokens, m.total_tokens) == (10, 5, 15)
+
+    def test_a_judge_call_with_tokens_but_no_price_takes_its_wrappers_cost(self):
+        m = _eval_metrics_by_trace(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("scorer", "root", "SCORER", None),
+                _row("chain", "scorer", "LLM", 0.004),
+                _row("client", "chain", "LLM", None, tokens=(10, 5, 15)),
+            ]
+        )[T].scorer
+        assert (m.llm_calls, m.priced_llm_calls) == (1, 1)
+        assert m.cost == pytest.approx(0.004)
+        assert (m.prompt_tokens, m.completion_tokens, m.total_tokens) == (10, 5, 15)
+
+    def test_a_zero_token_zero_cost_call_takes_its_wrappers_cost(self):
+        # Ingest prices a call with no usage and no captured text from zero tokens, so a
+        # priced model stores cost 0.0 for it. That 0 is missing telemetry, not a price.
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("chain", "root", "LLM", 0.003, tokens=(18, 29, 47)),
+                _row("client", "chain", "LLM", 0.0, tokens=(0, 0, 0)),
+            ]
+        )
+        assert (m.llm_calls, m.priced_llm_calls) == (1, 1)
+        assert m.cost == pytest.approx(0.003)
+        assert (m.prompt_tokens, m.completion_tokens, m.total_tokens) == (18, 29, 47)
+
+    def test_a_zero_token_zero_cost_call_alone_is_unpriced(self):
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("client", "root", "LLM", 0.0, tokens=(0, 0, 0)),
+            ]
+        )
+        assert (m.llm_calls, m.priced_llm_calls) == (1, 0)
+
+    def test_a_wrappers_zero_token_zero_cost_is_not_lent(self):
+        # The same missing telemetry on the wrapper side: it must not price the call at $0.
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("chain", "root", "LLM", 0.0, tokens=(0, 0, 0)),
+                _row("client", "chain", "LLM", None, tokens=(10, 5, 15)),
+            ]
+        )
+        assert (m.llm_calls, m.priced_llm_calls) == (1, 0)
+
+    def test_a_wrapper_around_several_calls_lends_no_cost(self):
+        # The step's 0.01 is for both calls, so neither call can take it as its own. It
+        # still counts: call-b has no price, and 0.008 of the 0.01 is for it.
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("step", "root", "LLM", 0.01),
+                _row("call-a", "step", "LLM", 0.002),
+                _row("call-b", "step", "LLM", None),
+            ]
+        )
+        assert (m.llm_calls, m.priced_llm_calls) == (2, 1)
+        assert m.cost == pytest.approx(0.01)
 
 
 TRACE_HEX = "aa" * 16
@@ -598,15 +683,25 @@ ANSWER = "word " * 400
 PROMPT_ESTIMATE, ANSWER_ESTIMATE = len(PROMPT) // 4, len(ANSWER) // 4
 
 
-def _span(number, parent, kind="LLM", *, output=None, usage=None, failed=False):
+def _span(
+    number,
+    parent,
+    kind="LLM",
+    *,
+    output=None,
+    usage=None,
+    cost=None,
+    failed=False,
+    model="claude-sonnet-4",
+):
     """One span as an instrumentor sends it. An LLM span always records its model and its
-    prompt, and ``output`` and ``usage`` (input, output) only when given."""
+    prompt, and ``output``, ``usage`` (input, output) and ``cost`` only when given."""
     attributes = [make_attr("openinference.span.kind", kind)]
     if kind in ("EVALUATION", "TASK", "SCORER"):
         attributes = [make_attr("traceroot.span.type", kind.lower())]
     if kind == "LLM":
         attributes += [
-            make_attr("llm.model_name", "claude-sonnet-4-20250514"),
+            make_attr("llm.model_name", model),
             make_attr("input.value", PROMPT),
         ]
     if output is not None:
@@ -616,6 +711,8 @@ def _span(number, parent, kind="LLM", *, output=None, usage=None, failed=False):
             make_attr("llm.token_count.prompt", usage[0]),
             make_attr("llm.token_count.completion", usage[1]),
         ]
+    if cost is not None:
+        attributes.append(make_attr("llm.cost.total", cost))
     return make_span(
         TRACE_HEX,
         f"{number:016x}",
@@ -626,18 +723,30 @@ def _span(number, parent, kind="LLM", *, output=None, usage=None, failed=False):
     )
 
 
-def _ingested_result(*spans):
+PRICES = {"claude-sonnet-4": {"input": 0.000001, "output": 0.00001}}
+
+
+def _ingested_result(*spans, prices=PRICES, prices_later=None):
     """The columns the worker writes for a trace whose spans went through the real ingest
     transform, the real row building and the worker's own query. Only ingest makes
-    estimates, so a row written by hand can't show one."""
+    estimates, so a row written by hand can't show one. ``prices_later`` is the catalog by
+    the time the worker derives the result, when it has changed since ingest."""
     stored = []
+
+    def insert(_table, rows, column_names, **_):
+        for row in rows:
+            record = dict(zip(column_names, row, strict=True))
+            if record["cost"] is not None:
+                # What the Decimal64(9) column keeps of it.
+                record["cost"] = Decimal(str(record["cost"])).quantize(
+                    Decimal("1e-9"), rounding=ROUND_DOWN
+                )
+            stored.append(record)
+
     driver, ch = MagicMock(), MagicMock()
-    driver.insert.side_effect = lambda _table, rows, column_names, **_: stored.extend(
-        dict(zip(column_names, row, strict=True)) for row in rows
-    )
+    driver.insert.side_effect = insert
     payload = make_otel_payload([_span(1, None, "EVALUATION"), _span(2, 1, "TASK"), *spans])
-    prices = {"input": 0.000001, "output": 0.00001}
-    with patch("worker.tokens.pricing.get_model_price", return_value=prices):
+    with patch("worker.tokens.pricing.get_model_price", side_effect=prices.get):
         ClickHouseClient(driver).insert_spans_batch(
             transform_otel_to_clickhouse(payload, "proj-1")[1]
         )
@@ -650,7 +759,10 @@ def _ingested_result(*spans):
     conn, cur = MagicMock(), MagicMock()
     cur.fetchall.return_value = [(TRACE_HEX,)]
     conn.cursor.return_value.__enter__.return_value = cur
-    with patch("psycopg2.connect", return_value=conn):
+    catalog = patch(
+        "worker.tokens.pricing.get_model_price", side_effect=(prices_later or prices).get
+    )
+    with catalog, patch("psycopg2.connect", return_value=conn):
         _update_eval_result_costs("proj-1", {TRACE_HEX}, ch)
     ((sql, params),) = [c[0] for c in cur.execute.call_args_list if "NULLIF" in c[0][0]]
     return dict(zip(re.findall(r"(\w+) = (?:NULLIF\()?%s", sql.split(" WHERE ")[0]), params))
@@ -673,6 +785,73 @@ class TestAnEstimateGivesWayToReportedUsage:
         )
         assert result["llm_calls"] == 1
         assert _tokens(result) == (2054, 500, 2554)
+        assert (result["cost"], result["priced_llm_calls"]) == (pytest.approx(0.007054), 1)
+
+    def test_a_judges_streamed_call_does_too(self):
+        result = _ingested_result(
+            _span(3, 1, "SCORER"), _span(4, 3, output=ANSWER, usage=(2054, 500)), _span(5, 4)
+        )
+        assert (result["scorer_llm_calls"], result["scorer_priced_llm_calls"]) == (1, 1)
+        assert result["scorer_cost"] == pytest.approx(0.007054)
+        assert (result["llm_calls"], result["cost"]) == (0, 0)
+
+    def test_an_estimated_price_never_sits_beside_reported_tokens(self):
+        # The wrapper's model isn't in the catalog, so the call has no price. The price ingest
+        # gave the client's span is the estimate's.
+        result = _ingested_result(
+            _span(3, 2, output=ANSWER, usage=(2054, 500), model="claude-unlisted"), _span(4, 3)
+        )
+        assert _tokens(result) == (2054, 500, 2554)
+        assert (result["llm_calls"], result["priced_llm_calls"], result["cost"]) == (1, 0, 0)
+
+    @pytest.mark.parametrize("model", ["claude-sonnet-4", "claude-unlisted"])
+    def test_a_cost_the_call_reported_is_kept_beside_its_wrappers_tokens(self, model):
+        # A gateway's bill, reported without tokens. The text on the span still gives it an
+        # estimate, and the estimate is all that gives way.
+        result = _ingested_result(
+            _span(3, 2, output=ANSWER, usage=(2054, 500), model=model),
+            _span(4, 3, output=ANSWER, cost=0.5, model=model),
+        )
+        assert _tokens(result) == (2054, 500, 2554)
+        assert (result["cost"], result["priced_llm_calls"]) == (pytest.approx(0.5), 1)
+
+    def test_an_estimated_price_gives_way_to_a_cost_its_wrapper_reported(self):
+        result = _ingested_result(_span(3, 2, output=ANSWER, cost=0.5), _span(4, 3, output=ANSWER))
+        assert _tokens(result)[:2] == (PROMPT_ESTIMATE, ANSWER_ESTIMATE)
+        assert (result["cost"], result["priced_llm_calls"]) == (pytest.approx(0.5), 1)
+
+    def test_an_estimated_price_is_known_by_what_the_cost_column_keeps_of_it(self):
+        # 1,050 prompt tokens at this price come to 0.0000864197523, cut to nine decimals.
+        prices = {"claude-sonnet-4": {"input": 0.0000000823045260, "output": 0.00001}}
+        result = _ingested_result(
+            _span(3, 2, output=ANSWER, usage=(2054, 500)), _span(4, 3), prices=prices
+        )
+        assert result["cost"] == pytest.approx(2054 * 0.0000000823045260 + 0.005, abs=1e-8)
+
+    def test_a_cost_is_kept_when_the_catalog_has_changed_since_ingest(self):
+        # Nothing tells the old estimate's price from a reported cost any more.
+        spans = (_span(3, 2, output=ANSWER, usage=(2054, 500)), _span(4, 3))
+        later = {"claude-sonnet-4": {"input": 0.000002, "output": 0.00002}}
+        result = _ingested_result(*spans, prices_later=later)
+        assert _tokens(result) == (2054, 500, 2554)
+        assert result["cost"] == pytest.approx(PROMPT_ESTIMATE * 1e-6)
+
+    def test_a_call_reported_as_free_stays_free(self):
+        result = _ingested_result(
+            _span(3, 2, output=ANSWER, usage=(2054, 500)), _span(4, 3, output=ANSWER, cost=0.0)
+        )
+        assert _tokens(result) == (2054, 500, 2554)
+        assert (result["cost"], result["priced_llm_calls"]) == (0, 1)
+
+    def test_a_call_that_reported_its_usage_takes_no_estimated_price(self):
+        # The wrapper's price is still part of the cost, as a step's is above an unpriced call.
+        result = _ingested_result(
+            _span(3, 2, output=ANSWER),
+            _span(4, 3, output=ANSWER, usage=(2054, 500), model="claude-unlisted"),
+        )
+        assert _tokens(result) == (2054, 500, 2554)
+        assert (result["llm_calls"], result["priced_llm_calls"]) == (1, 0)
+        assert result["cost"] == pytest.approx(PROMPT_ESTIMATE * 1e-6 + ANSWER_ESTIMATE * 1e-5)
 
     def test_a_chain_between_the_two_changes_nothing(self):
         result = _ingested_result(
@@ -691,6 +870,7 @@ class TestAnEstimateGivesWayToReportedUsage:
         result = _ingested_result(_span(3, 2, output=ANSWER + ANSWER), _span(4, 3, output=ANSWER))
         assert result["llm_calls"] == 1
         assert _tokens(result)[:2] == (PROMPT_ESTIMATE, ANSWER_ESTIMATE)
+        assert result["cost"] == pytest.approx(PROMPT_ESTIMATE * 1e-6 + ANSWER_ESTIMATE * 1e-5)
 
     def test_a_call_with_no_wrapper_keeps_its_estimate(self):
         result = _ingested_result(_span(3, 2, output=ANSWER))
@@ -721,6 +901,7 @@ class TestAnEstimateGivesWayToReportedUsage:
         # empty answer on its span and ingest estimated the prompt.
         result = _ingested_result(_span(3, 2, output="{}", failed=True), _span(4, 3, failed=True))
         assert (result["llm_calls"], _tokens(result)) == (1, (0, 0, 0))
+        assert result["priced_llm_calls"] == 0
 
 
 class TestDecisionSpansAreModelCalls:
@@ -729,7 +910,7 @@ class TestDecisionSpansAreModelCalls:
     DECISION spans stores a cost with NULL calls and tokens."""
 
     def _metrics(self, rows):
-        return _task_metrics_by_trace(rows)[T]
+        return _eval_metrics_by_trace(rows)[T].task
 
     def test_a_priced_decision_span_under_the_task_is_one_call(self):
         m = self._metrics(
@@ -769,6 +950,311 @@ class TestDecisionSpansAreModelCalls:
         )
         assert m.llm_calls == 1
         assert (m.prompt_tokens, m.completion_tokens, m.total_tokens) == (12, 4, 16)
+
+
+class TestTheScorersAreMeasuredApart:
+    """The scorer subtree is not thrown away: its calls and cost are the scorers' own
+    totals, folded by the same once-per-call and borrowing rules as the task's. Each part
+    also counts how many of its calls carried a price, so an unpriced call is never read
+    as a free one."""
+
+    def _metrics(self, rows):
+        return _eval_metrics_by_trace(rows)[T]
+
+    def test_a_task_and_a_judge_in_one_trace_are_split(self):
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("task", "root", "TASK", None),
+                _row("priced", "task", "LLM", 0.002),
+                _row("unpriced", "task", "LLM", None, tokens=(10, 5, 15)),
+                _row("scorer", "root", "SCORER", None),
+                _row("judge", "scorer", "LLM", 0.001),
+            ]
+        )
+        assert (m.task.llm_calls, m.task.priced_llm_calls) == (2, 1)
+        assert m.task.cost == pytest.approx(0.002)
+        assert (m.scorer.llm_calls, m.scorer.priced_llm_calls) == (1, 1)
+        assert m.scorer.cost == pytest.approx(0.001)
+
+    def test_a_code_only_scorer_has_no_calls_and_nothing_priced(self):
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("task-llm", "root", "LLM", 0.002),
+                _row("scorer", "root", "SCORER", None),
+                _row("check", "scorer", "SPAN", None),
+            ]
+        )
+        assert (m.scorer.llm_calls, m.scorer.priced_llm_calls) == (0, 0)
+        assert m.scorer.cost == 0.0
+
+    def test_a_duplicated_span_row_counts_once(self):
+        rows = [
+            _row("root", None, "EVALUATION", None),
+            _row("llm", "root", "LLM", 0.002, tokens=(10, 5, 15)),
+        ]
+        m = self._metrics([*rows, rows[1]])
+        assert (m.task.llm_calls, m.task.priced_llm_calls) == (1, 1)
+        assert m.task.cost == pytest.approx(0.002)
+
+    def test_a_call_deep_under_a_scorer_is_the_scorers(self):
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("scorer", "root", "SCORER", None),
+                _row("chain", "scorer", "CHAIN", None),
+                _row("judge", "chain", "LLM", 0.001),
+            ]
+        )
+        assert (m.scorer.llm_calls, m.scorer.priced_llm_calls) == (1, 1)
+        assert m.scorer.cost == pytest.approx(0.001)
+        assert (m.task.llm_calls, m.task.priced_llm_calls, m.task.cost) == (0, 0, 0.0)
+
+    def test_a_judge_call_does_not_borrow_from_a_task_call_above_its_scorer(self):
+        # The scorer sits under a task LLM span. The usage-less judge call must not take
+        # the task call's usage or cost, which would bill that call to both parts.
+        m = self._metrics(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("task-llm", "root", "LLM", 0.05, tokens=(5, 5, 10)),
+                _row("scorer", "task-llm", "SCORER", None),
+                _row("judge", "scorer", "LLM", None),
+            ]
+        )
+        assert (m.task.llm_calls, m.task.priced_llm_calls, m.task.total_tokens) == (1, 1, 10)
+        assert m.task.cost == pytest.approx(0.05)
+        assert (m.scorer.llm_calls, m.scorer.priced_llm_calls, m.scorer.total_tokens) == (1, 0, 0)
+        assert m.scorer.cost == 0.0
+
+
+class TestCostsOnOtherSpansAreAdded:
+    """A run's cost includes what its tool, API and agent spans reported, as the trace's own
+    total does, without counting those spans as model calls and without billing the work
+    beneath a span twice. The trace's total is the plain sum of every span's cost."""
+
+    @staticmethod
+    def _task(rows):
+        return _eval_metrics_by_trace([_row("root", None, "EVALUATION", None), *rows])[T].task
+
+    def test_a_paid_tool_and_an_agents_own_usage_are_part_of_the_cost(self):
+        task = self._task(
+            [
+                _row("llm", "root", "LLM", 0.10, tokens=(100, 50, 150)),
+                _row("search", "root", "TOOL", 0.04),
+                _row("api", "root", "SPAN", 0.02),
+                _row("agent", "root", "AGENT", 0.03, tokens=(30, 10, 40)),
+            ]
+        )
+        assert task.cost == pytest.approx(0.19)
+        # None of the three is a call, so the coverage and the tokens are the LLM's alone.
+        assert (task.llm_calls, task.priced_llm_calls, task.total_tokens) == (1, 1, 150)
+
+    def test_a_tools_price_is_added_to_the_calls_it_wraps(self):
+        task = self._task(
+            [_row("search", "root", "TOOL", 0.04), _row("llm", "search", "LLM", 0.10)]
+        )
+        assert task.cost == pytest.approx(0.14)
+
+    @pytest.mark.parametrize("kind", ["AGENT", "SPAN", "TASK"])
+    @pytest.mark.parametrize(
+        ("reported", "billed"),
+        [
+            pytest.param(0.14, 0.14, id="the-sum-of-its-children"),
+            pytest.param(0.17, 0.17, id="more-than-its-children"),
+            pytest.param(0.03, 0.14, id="less-than-its-children"),
+        ],
+    )
+    def test_a_wrappers_total_is_not_added_to_what_it_already_covers(self, kind, reported, billed):
+        task = self._task(
+            [
+                _row("wrapper", "root", kind, reported),
+                _row("step", "wrapper", "SPAN", None),
+                _row("llm", "step", "LLM", 0.10),
+                _row("search", "step", "TOOL", 0.04),
+            ]
+        )
+        assert task.cost == pytest.approx(billed)
+        assert (task.llm_calls, task.priced_llm_calls) == (1, 1)
+
+    def test_nested_totals_are_billed_once(self):
+        task = self._task(
+            [
+                _row("outer", "root", "AGENT", 0.10),
+                _row("inner", "outer", "AGENT", 0.10),
+                # Two instrumentors on one call, the client span without a price.
+                _row("framework", "inner", "LLM", 0.10, tokens=(5, 5, 10)),
+                _row("client", "framework", "LLM", None),
+            ]
+        )
+        assert task.cost == pytest.approx(0.10)
+        assert (task.llm_calls, task.priced_llm_calls) == (1, 1)
+
+    def test_an_agents_total_stands_in_for_calls_that_have_no_price(self):
+        task = self._task([_row("agent", "root", "AGENT", 0.10), _row("llm", "agent", "LLM", None)])
+        assert task.cost == pytest.approx(0.10)
+        assert (task.llm_calls, task.priced_llm_calls) == (1, 0)
+
+    @pytest.mark.parametrize(
+        ("call_costs", "billed"),
+        [
+            pytest.param((None, None), 0.30, id="no-call-has-a-price"),
+            pytest.param((0.10, None), 0.30, id="one-call-has-no-price"),
+            pytest.param((0.10, 0.15), 0.25, id="every-call-has-its-own-price"),
+            pytest.param((0.35, None), 0.35, id="the-calls-cost-more-than-the-step"),
+        ],
+    )
+    @pytest.mark.parametrize("between", [None, "SPAN"])
+    def test_a_steps_price_is_kept_when_a_call_it_wraps_has_none(self, between, call_costs, billed):
+        rows = [_row("step", "root", "LLM", 0.30, tokens=(9, 9, 18))]
+        if between:
+            rows.append(_row("between", "step", between, None))
+        rows += [
+            _row(f"call-{i}", "between" if between else "step", "LLM", cost, tokens=(5, 5, 10))
+            for i, cost in enumerate(call_costs)
+        ]
+        task = self._task(rows)
+        assert task.cost == pytest.approx(billed)
+        # The step's price doesn't say what either call cost, so it prices neither.
+        assert (task.llm_calls, task.priced_llm_calls) == (
+            2,
+            sum(c is not None for c in call_costs),
+        )
+
+    def test_only_the_nearest_step_with_a_price_stands_in_for_unpriced_calls(self):
+        task = self._task(
+            [
+                _row("outer", "root", "LLM", 0.35),
+                _row("step", "outer", "LLM", 0.30),
+                _row("call-a", "step", "LLM", None),
+                _row("call-b", "step", "LLM", None),
+            ]
+        )
+        assert task.cost == pytest.approx(0.30)
+
+    def test_a_tools_price_is_added_to_the_model_call_that_stays_open_over_it(self):
+        # The price of a model-call span is for model calls, whether one span saw the call or
+        # a framework and a client did. So the tool's is never taken to be part of it.
+        tool = _row("search", "framework", "TOOL", 0.04)
+        framework = _row("framework", "root", "LLM", 0.10, tokens=(5, 5, 10))
+        client = _row("client", "framework", "LLM", None)
+        for rows in ([framework, tool], [framework, client, tool]):
+            task = self._task(rows)
+            assert task.cost == pytest.approx(0.14)
+            assert (task.llm_calls, task.priced_llm_calls) == (1, 1)
+
+    @pytest.mark.parametrize("agent_cost", [None, 0.34])
+    def test_every_call_is_billed_when_one_stays_open_over_a_sub_agent(self, agent_cost):
+        # Three calls at 0.10 and a paid tool at 0.04, with or without the agent's total.
+        task = self._task(
+            [
+                _row("agent", "root", "AGENT", agent_cost),
+                _row("asks", "agent", "LLM", 0.10, tokens=(5, 5, 10)),
+                _row("tool", "asks", "TOOL", 0.04),
+                _row("child", "tool", "AGENT", None),
+                _row("answers", "child", "LLM", 0.10, tokens=(5, 5, 10)),
+                _row("final", "agent", "LLM", 0.10, tokens=(5, 5, 10)),
+            ]
+        )
+        assert task.cost == pytest.approx(0.34)
+        assert (task.llm_calls, task.priced_llm_calls, task.total_tokens) == (3, 3, 30)
+
+    def test_each_part_keeps_its_own_spans_costs(self):
+        m = _eval_metrics_by_trace(
+            [
+                # The root wraps the scorer, but the scorer's cost isn't beneath it here.
+                _row("root", None, "EVALUATION", 0.05),
+                _row("search", "root", "TOOL", 0.04),
+                _row("scorer", "root", "SCORER", 0.03),
+                _row("judge", "scorer", "LLM", 0.01),
+                _row("lookup", "scorer", "TOOL", 0.01),
+            ]
+        )[T]
+        assert m.task.cost == pytest.approx(0.05)
+        assert m.scorer.cost == pytest.approx(0.03)
+        assert (m.scorer.llm_calls, m.scorer.priced_llm_calls) == (1, 1)
+
+
+def _calls_made(fn) -> int:
+    """How many calls ``fn()`` makes, builtins such as ``dict.get`` and ``set.add`` included.
+
+    A count, not a timing, so it comes out the same on every machine."""
+    made = 0
+
+    def count(frame, event, arg):
+        nonlocal made
+        if event in ("call", "c_call"):
+            made += 1
+
+    previous = sys.getprofile()
+    sys.setprofile(count)
+    try:
+        fn()
+    finally:
+        sys.setprofile(previous)
+    return made
+
+
+class TestDeepTreesTakeLinearWork:
+    """A project sends whatever span tree it likes, so the derivation must not walk every
+    call up through all its ancestors. That costs calls times depth: 9 million steps for a
+    chain of 3,000 spans ending in 3,000 calls, on every derivation of the trace."""
+
+    @staticmethod
+    def _calls_under_a_chain(depth, calls, kind="SPAN"):
+        """``depth`` spans in a chain, the deepest wrapping ``calls`` priced calls."""
+        rows = [_row("s0", None, "EVALUATION", None)]
+        rows += [_row(f"s{i}", f"s{i - 1}", kind, None) for i in range(1, depth)]
+        rows += [
+            _row(f"llm{i}", f"s{depth - 1}", "LLM", 0.001, tokens=(2, 1, 3)) for i in range(calls)
+        ]
+        return rows
+
+    @staticmethod
+    def _a_call_at_every_level(depth, kind="SPAN"):
+        """A chain of ``depth`` spans with a priced call hanging off each one."""
+        rows = [_row("s0", None, "EVALUATION", None)]
+        rows += [_row(f"s{i}", f"s{i - 1}", kind, None) for i in range(1, depth)]
+        rows += [_row(f"llm{i}", f"s{i}", "LLM", 0.001, tokens=(2, 1, 3)) for i in range(depth)]
+        return rows
+
+    def test_a_deep_chain_ending_in_many_calls_counts_each_once(self):
+        task = _eval_metrics_by_trace(self._calls_under_a_chain(3000, 3000))[T].task
+        assert (task.llm_calls, task.priced_llm_calls) == (3000, 3000)
+        assert task.cost == pytest.approx(3.0)
+        assert (task.prompt_tokens, task.completion_tokens, task.total_tokens) == (
+            6000,
+            3000,
+            9000,
+        )
+
+    @pytest.mark.parametrize("kind", ["SPAN", "TOOL"])
+    @pytest.mark.parametrize("shape", ["calls_under_a_chain", "a_call_at_every_level"])
+    def test_the_work_grows_with_the_spans_not_with_spans_times_depth(self, shape, kind):
+        if shape == "calls_under_a_chain":
+            rows = self._calls_under_a_chain(1000, 1000, kind)
+        else:
+            rows = self._a_call_at_every_level(1000, kind)
+        made = _calls_made(lambda: _eval_metrics_by_trace(rows))
+        # A handful of calls per span. Walking each call up a 1,000-span chain makes one
+        # to two million.
+        assert made < 50 * len(rows), f"{made} calls for {len(rows)} spans"
+
+    def test_parent_links_that_loop_end_and_count_the_call_beneath_once(self):
+        # No tracer sends a loop, but a project can. Each span of the loop is above the
+        # other, so the LLM span on it wraps a call and is not a call itself. The one call
+        # hangs off the loop, reported no usage, and borrows from that span, which wraps it
+        # alone.
+        task = _eval_metrics_by_trace(
+            [
+                _row("a", "b", "SPAN", None),
+                _row("b", "a", "LLM", 0.5, tokens=(7, 3, 10)),
+                _row("call", "a", "LLM", None),
+            ]
+        )[T].task
+        assert (task.llm_calls, task.priced_llm_calls) == (1, 1)
+        assert task.cost == pytest.approx(0.5)
+        assert task.total_tokens == 10
 
 
 class TestWriteIsUnconditional:
@@ -931,6 +1417,177 @@ class TestOutOfRangeMetricsCannotPoisonTheBatch:
         assert "llm_duration_ms=1700000000000" in warnings[0]
         assert "project proj-1" in warnings[0]
         assert "trace bad" in warnings[0]
+
+
+class TestTheScorerColumnsAreWritten:
+    """The priced-call counts and the scorer totals ride the metrics UPDATE. The counts
+    are real counts, 0 included, for every result whose trace had spans; they stay NULL
+    only for a result with no spans, which the run read takes as "no spans found".
+    ``scorer_cost`` is NULL when nothing under the scorers had a cost, never a made-up 0."""
+
+    NEW_COLUMNS = (
+        "priced_llm_calls",
+        "scorer_cost",
+        "scorer_llm_calls",
+        "scorer_priced_llm_calls",
+    )
+
+    def _run(self, rows, trace_ids):
+        ch = MagicMock()
+        ch.query.return_value.result_rows = rows
+        conn, cur = MagicMock(), MagicMock()
+        cur.fetchall.return_value = [(t,) for t in trace_ids]
+        conn.cursor.return_value.__enter__.return_value = cur
+        with patch("psycopg2.connect", return_value=conn):
+            _update_eval_result_costs("proj-1", set(trace_ids), ch)
+        return cur
+
+    def _writes(self, cur):
+        """``{trace_id: {column: param}}`` for each metrics UPDATE, every column in it.
+
+        Columns are paired with params by parsing the SQL, not by position, so a swap of
+        two columns' values fails the test that reads them."""
+        out = {}
+        for c in cur.execute.call_args_list:
+            sql, params = c[0]
+            if "NULLIF" not in sql:
+                continue
+            for column in self.NEW_COLUMNS:
+                # Real counts and a real sum: none of the four is NULLIF'd.
+                assert re.search(rf"(?<![a-z_]){column} = %s", sql), column
+            columns = re.findall(r"(\w+) = (?:NULLIF\()?%s", sql)
+            write = dict(zip(columns, params, strict=True))
+            out[write["trace_id"]] = write
+        return out
+
+    def _new_columns(self, cur):
+        """``{trace_id: {new column: param}}``, the four columns this change adds."""
+        return {
+            trace: {column: write[column] for column in self.NEW_COLUMNS}
+            for trace, write in self._writes(cur).items()
+        }
+
+    def test_a_trace_with_spans_writes_all_four_and_one_without_gets_only_the_markers(self):
+        cur = self._run(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("task", "root", "TASK", None),
+                _row("priced", "task", "LLM", 0.002),
+                _row("unpriced", "task", "LLM", None, tokens=(10, 5, 15)),
+                _row("scorer", "root", "SCORER", None),
+                _row("judge", "scorer", "LLM", 0.001),
+            ],
+            [T, "no-spans"],
+        )
+        writes = self._new_columns(cur)
+        assert set(writes) == {T}, "a trace with no spans gets no metrics UPDATE"
+        assert writes[T] == {
+            "priced_llm_calls": 1,
+            "scorer_cost": pytest.approx(0.001),
+            "scorer_llm_calls": 1,
+            "scorer_priced_llm_calls": 1,
+        }
+        stamps = [c[0] for c in cur.execute.call_args_list if "_derived_at = now()" in c[0][0]]
+        assert len(stamps) == 1
+        sql, params = stamps[0]
+        # Every derivation stamps all three markers, so a row this worker handled leaves
+        # the scorer columns' own backfill selection.
+        assert set(re.findall(r"(\w+) = now\(\)", sql)) == {
+            "cost_derived_at",
+            "metrics_derived_at",
+            "scorer_metrics_derived_at",
+        }
+        assert set(params[1]) == {T, "no-spans"}
+
+    def test_a_code_only_scorer_writes_null_cost_and_zero_counts(self):
+        cur = self._run(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("task-llm", "root", "LLM", None),
+                _row("scorer", "root", "SCORER", None),
+            ],
+            [T],
+        )
+        assert self._new_columns(cur)[T] == {
+            "priced_llm_calls": 0,
+            "scorer_cost": None,
+            "scorer_llm_calls": 0,
+            "scorer_priced_llm_calls": 0,
+        }
+
+    def test_a_scorer_that_only_pays_for_a_tool_writes_its_cost_and_zero_counts(self):
+        cur = self._run(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("scorer", "root", "SCORER", None),
+                _row("search", "scorer", "TOOL", 0.005),
+            ],
+            [T],
+        )
+        assert self._new_columns(cur)[T] == {
+            "priced_llm_calls": 0,
+            "scorer_cost": pytest.approx(0.005),
+            "scorer_llm_calls": 0,
+            "scorer_priced_llm_calls": 0,
+        }
+
+    def test_the_counts_land_in_their_own_columns(self):
+        # Every count differs (task 4 calls, 3 priced; scorers 2 calls, 1 priced), so a
+        # value written to the wrong column cannot pass.
+        cur = self._run(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("task", "root", "TASK", None),
+                _row("a", "task", "LLM", 0.001),
+                _row("b", "task", "LLM", 0.002),
+                _row("c", "task", "LLM", 0.003),
+                _row("d", "task", "LLM", None, tokens=(10, 5, 15)),
+                _row("scorer", "root", "SCORER", None),
+                _row("judge-priced", "scorer", "LLM", 0.004),
+                _row("judge-unpriced", "scorer", "LLM", None, tokens=(10, 5, 15)),
+            ],
+            [T],
+        )
+        write = self._writes(cur)[T]
+        assert (write["llm_calls"], write["priced_llm_calls"]) == (4, 3)
+        assert (write["scorer_llm_calls"], write["scorer_priced_llm_calls"]) == (2, 1)
+        assert write["cost"] == pytest.approx(0.006)
+        assert write["scorer_cost"] == pytest.approx(0.004)
+
+    def test_a_judge_that_lands_before_its_scorer_moves_over_on_the_next_batch(self):
+        # Under BatchSpanProcessor the SCORER exports after its judge call. Until the
+        # SCORER lands, the judge reads as a task call; the next batch moves it over.
+        root = _row("root", None, "EVALUATION", None)
+        judge = _row("judge", "scorer", "LLM", 0.001, tokens=(10, 5, 15))
+
+        first = self._writes(self._run([root, judge], [T]))[T]
+        assert (first["llm_calls"], first["priced_llm_calls"]) == (1, 1)
+        assert first["cost"] == pytest.approx(0.001)
+        assert first["scorer_cost"] is None
+        assert (first["scorer_llm_calls"], first["scorer_priced_llm_calls"]) == (0, 0)
+
+        scorer = _row("scorer", "root", "SCORER", None)
+        second = self._writes(self._run([root, scorer, judge], [T]))[T]
+        assert (second["llm_calls"], second["priced_llm_calls"]) == (0, 0)
+        assert second["cost"] == 0.0, "written, so NULLIF clears the task's cost"
+        assert second["scorer_cost"] == pytest.approx(0.001)
+        assert (second["scorer_llm_calls"], second["scorer_priced_llm_calls"]) == (1, 1)
+
+    def test_a_priced_judge_that_cost_nothing_writes_a_real_zero(self):
+        # The judge reported real usage and its model is free, so 0 is its price, not
+        # missing telemetry.
+        cur = self._run(
+            [
+                _row("root", None, "EVALUATION", None),
+                _row("scorer", "root", "SCORER", None),
+                _row("judge", "scorer", "LLM", 0.0, tokens=(12, 4, 16)),
+            ],
+            [T],
+        )
+        write = self._new_columns(cur)[T]
+        assert write["scorer_cost"] == 0.0
+        assert write["scorer_cost"] is not None
+        assert (write["scorer_llm_calls"], write["scorer_priced_llm_calls"]) == (1, 1)
 
 
 class TestOrdinaryIngestDoesNotTouchPostgres:
