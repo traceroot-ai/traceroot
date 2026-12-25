@@ -411,7 +411,7 @@ A passing check holds for the base commit it ran against. A later change to the 
 
 The example needs no secret. If your task calls a model, or you add `--upload`, pass the keys to the gate step only, as `env:` entries such as `TRACEROOT_API_KEY: ${{ secrets.TRACEROOT_API_KEY }}`, and keep the `pull_request` trigger.
 
-With `--upload`, each run also publishes the evaluation's cases to the project's dataset with the same key, as its new current version when they changed, even when the gate refuses the pull request. The gate still compares against the committed baseline, but an unreviewed pull request can change the cases everyone in that project sees. Upload pull-request runs to a project of their own.
+With `--upload`, a run that starts publishes the evaluation's cases to the project's dataset with the same key, as its new current version when they changed. A refusal after that, such as of a pull request whose cases no longer match the baseline, doesn't undo it; a refusal before the run, of the baseline or the SDK, publishes nothing. The gate still compares against the committed baseline, but an unreviewed pull request can change the cases everyone in that project sees. Upload pull-request runs to a project of their own.
 
 Required review doesn't protect those keys. On `pull_request` the job runs before anyone reviews the code, so anyone who can push a branch to the repository can read a key from the code they push.
 
