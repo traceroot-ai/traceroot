@@ -8,9 +8,11 @@ orthogonal concepts that must not share a field.
 
 from unittest.mock import MagicMock
 
+import pytest
+
 from db.clickhouse.client import ClickHouseClient
 from tests.fixtures.otel_payloads import make_attr, make_otel_payload, make_span
-from worker.otel_transform import transform_otel_to_clickhouse
+from worker.otel_transform import get_span_kind, transform_otel_to_clickhouse
 
 PROJECT = "proj-eval"
 TRACE_ID = "1a" * 16
@@ -114,6 +116,26 @@ class TestClassificationIsIndependentOfEnvironment:
         traces, spans = _transform([make_span(TRACE_ID, ROOT_SPAN_ID)])
         assert traces[0].get("is_evaluation") is not True
         assert spans[0].get("is_evaluation") is not True
+
+
+class TestUserSetEvalKindIsNotAnEvaluation:
+    """@observe(type="task") sends the eval kind without any traceroot.eval.* attribute."""
+
+    @pytest.mark.parametrize("kind", ["task", "evaluation", "scorer"])
+    def test_kind_alone_is_an_ordinary_trace(self, kind):
+        attributes = [make_attr("traceroot.span.type", kind)]
+        traces, spans = _transform([make_span(TRACE_ID, ROOT_SPAN_ID, attributes=attributes)])
+        assert spans[0]["span_kind"] == "SPAN"
+        assert spans[0].get("is_evaluation") is not True
+        assert traces[0].get("is_evaluation") is not True
+
+    def test_kind_alone_still_uses_other_kind_signals(self):
+        attrs = {"traceroot.span.type": "task", "openinference.span.kind": "TOOL"}
+        assert get_span_kind(attrs, None) == "TOOL"
+
+    def test_any_eval_attribute_keeps_the_kind(self):
+        attrs = {"traceroot.span.type": "scorer", "traceroot.eval.scorer_name": "accuracy"}
+        assert get_span_kind(attrs, None) == "SCORER"
 
 
 class TestRootArrivesInALaterBatch:
