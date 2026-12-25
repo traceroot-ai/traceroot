@@ -148,7 +148,7 @@ The gateway rejects:
 - tables other than `spans` and `traces`, including table functions;
 - database-qualified names and the internal view names;
 - `FINAL`, `SETTINGS`, and `FORMAT` clauses;
-- a clause written twice in one query, such as two `WHERE` clauses;
+- a clause written twice in one `SELECT`, such as two `WHERE` clauses, except `LIMIT n BY columns` followed by a plain `LIMIT`;
 - any reference or alias named `project_id`;
 - a CTE named `spans` or `traces`;
 - a `WHERE` that filters on `span_start_time` or `trace_start_time` in any other form than a direct comparison with a constant (`>=`, `>`, `<`, `<=`, `=`, or `BETWEEN`), joined to the rest of the clause by `AND`; and

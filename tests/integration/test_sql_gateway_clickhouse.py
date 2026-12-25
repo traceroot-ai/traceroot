@@ -214,7 +214,9 @@ def test_a_project_sees_exactly_its_own_rows(gateway, scoping_mode, project, lab
         ("LIMIT 1 BY trace_id LIMIT 2 OFFSET 1", ["a-t1-s0", "a-t2-s0"]),
     ],
 )
-def test_limit_by_is_applied_before_the_limit_on_the_whole_result(gateway, limits, expected):
+def test_limit_by_is_applied_before_the_limit_on_the_whole_result(
+    gateway, scoping_mode, limits, expected
+):
     """sqlglot dropped the ``LIMIT n BY``, so these answered with other rows and no error."""
     sql = f"SELECT span_id FROM spans ORDER BY trace_id, span_id {limits}"
     assert [row[0] for row in _rows(gateway, sql, PROJECT_A)] == expected
