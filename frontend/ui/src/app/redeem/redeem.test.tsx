@@ -24,6 +24,7 @@ it("renders cents as dollars and continues without resending the code", async ()
   fireEvent.change(input, { target: { value: "test" } });
   fireEvent.click(screen.getByText("Review offer"));
   await screen.findByText("$160.00 USD");
+  screen.getByText(/Percentage discounts also apply to event blocks/);
   screen.getByText(/\$200.00 per month from month 3/);
   fireEvent.click(screen.getByText("Continue to Checkout"));
   await screen.findByText("Offer changed");

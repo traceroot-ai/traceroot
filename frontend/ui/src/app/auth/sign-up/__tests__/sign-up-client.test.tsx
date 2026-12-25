@@ -402,3 +402,31 @@ describe("SignUpPage social buttons", () => {
     ).toBe(true);
   });
 });
+
+it.each(["google", "github"] as const)(
+  "keeps the canonical redemption callback through %s",
+  async (provider) => {
+    setParams({
+      callbackUrl: "/redeem?code=ignored",
+      utm_source: "partner",
+      utm_campaign: "seasonal",
+    });
+    mocks.signInSocial.mockResolvedValue({ error: null });
+    env.AUTH_GITHUB_CLIENT_ID = "configured";
+    env.AUTH_GITHUB_CLIENT_SECRET = "configured";
+    env.AUTH_GOOGLE_CLIENT_ID = "configured";
+    env.AUTH_GOOGLE_CLIENT_SECRET = "configured";
+    await renderPage();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: provider === "google" ? "Continue with Google" : "Continue with GitHub",
+      }),
+    );
+    await waitFor(() =>
+      expect(mocks.signInSocial).toHaveBeenCalledWith({
+        provider,
+        callbackURL: "/onboarding?callbackUrl=%2Fredeem",
+      }),
+    );
+  },
+);
