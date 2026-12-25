@@ -113,6 +113,13 @@ const TOOL_OPTIONS: Readonly<Partial<Record<ExposedTool, ToolShaping>>> = {
       },
     },
   },
+  list_signals: {
+    paramOverrides: {
+      detector_id: {
+        description: "Id of the detector whose signals to list, as returned by list_detectors.",
+      },
+    },
+  },
 };
 
 // Looked up by entry name; the typed map above is what catches a misspelt tool.

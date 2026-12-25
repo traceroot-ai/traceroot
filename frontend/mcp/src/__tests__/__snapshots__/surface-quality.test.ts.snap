@@ -776,7 +776,7 @@ exports[`every exposed tool > is a snapshot of the surface, so a change to it is
       "additionalProperties": false,
       "properties": {
         "detector_id": {
-          "description": "Only signals of this detector",
+          "description": "Id of the detector whose signals to list, as returned by list_detectors.",
           "type": "string",
         },
         "limit": {
