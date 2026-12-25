@@ -50,6 +50,27 @@ def test_flags_only_when_every_catalog_disagrees():
     assert flag["pricing_page"] == PRICING_PAGES["openai"]
 
 
+def test_mistral_rows_are_compared_and_flagged_with_mistrals_pricing_page():
+    rows = [row("mistral-large-x", "mistral", input_=1e-6)]
+    # LiteLLM prefixes Mistral keys; models.dev lists them under its mistral provider.
+    litellm = {
+        "mistral/mistral-large-x": ll_entry("mistral", input_=2e-6),
+        "mistral/mistral-new": ll_entry("mistral"),
+    }
+    modelsdev = md_catalog(mistral={"mistral-large-x": md_model(input_=2e-6)})
+    report = report_for(rows, litellm, modelsdev)
+
+    assert report["compared_rows"] == ["mistral-large-x"]
+    assert report["unmapped_providers"] == []
+    [flag] = report["flagged"]
+    assert (flag["model"], flag["field"], flag["litellm"]) == ("mistral-large-x", "input", 2e-6)
+    assert flag["modelsdev"] == pytest.approx(2e-6)
+    assert flag["pricing_page"] == PRICING_PAGES["mistral"]
+    # A Mistral model no row prices is listed too, under the name people write.
+    assert report["missing"] == [{"model": "mistral-new", "provider": "mistral", "in": ["litellm"]}]
+    assert "Mistral 1" in _block_text(build_payload(report)["blocks"][1])
+
+
 def test_one_catalog_is_enough_when_the_other_lacks_the_model():
     rows = [row("gemini-c", "google", output=2e-6)]
     # LiteLLM prefixes Gemini keys; the prefix is stripped to get the model ID.
@@ -241,6 +262,37 @@ def test_a_dotted_versions_dash_spelling_is_compared_with_the_row_that_prices_it
         ("openai/gpt-m-2", "input", 1e-6, "gpt-m"),
     ]
     assert "gpt-g-5 (priced as gpt-g)         input  1.00  → 5.00" in format_report(report)
+
+
+def test_a_catalog_model_is_compared_only_with_rows_of_its_own_provider():
+    # Mistral also serves Z.ai's and DeepSeek's models at its own prices, at times under
+    # their bare IDs. Production prices by model ID alone, so their rows price such a span
+    # either way, and Mistral's price is no reason to change their rates.
+    rows = [
+        row("glm-5.2", "zai", cache_read=2.6e-7, pattern=r"(?i)^(zai\/)?glm-5[.-]2(-[\d-]+)?$"),
+        row(
+            "deepseek-v4-flash",
+            "deepseek",
+            input_=1.5e-7,
+            output=6e-7,
+            cache_read=3e-9,
+            pattern=r"(?i)^(deepseek\/)?deepseek-v4-flash(-[\d-]+)?$",
+        ),
+        # Prices only the dash spelling of glm-9.1.
+        row("glm-9-1", "zai", pattern=r"(?i)^glm-9-1$"),
+    ]
+    litellm = {
+        "zai/glm-5.2": ll_entry("zai", cache_read=2.6e-7),
+        "mistral/glm-5-2": ll_entry("mistral", cache_read=1.4e-7),
+        "mistral/deepseek-v4-flash-1017": ll_entry(
+            "mistral", input_=3e-7, output=1.2e-6, cache_read=7e-9
+        ),
+        "mistral/glm-9.1": ll_entry("mistral", input_=2e-6),
+    }
+    report = report_for(rows, litellm, md_catalog())
+
+    assert report["compared_rows"] == ["glm-5.2"]
+    assert report["flagged"] == []
 
 
 def test_a_catalog_id_that_differs_only_in_case_is_compared_with_the_row_that_prices_it():

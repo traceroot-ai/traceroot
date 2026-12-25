@@ -54,8 +54,27 @@ def test_litellm_hosts_and_the_sample_spec_stay_out_of_the_index():
         "deepseek",
         "moonshot",
         "zai",
+        "mistral",
     }
     assert all("/" not in model_id and "@" not in model_id for _, model_id in index)
+
+
+def test_mistral_rates_come_from_both_catalogs():
+    litellm = index_litellm(LITELLM)[("mistral", "mistral-large-latest")]
+    modelsdev = index_modelsdev(MODELSDEV)[("mistral", "mistral-large-latest")]
+
+    # LiteLLM's key is mistral/mistral-large-latest; the prefix is stripped.
+    assert litellm["rates"] == {
+        "input": 7e-07,
+        "output": 2.1e-06,
+        "cacheRead": 7e-08,
+        "cacheWrite": None,
+        "cacheWrite1h": None,
+    }
+    assert modelsdev["rates"]["input"] == pytest.approx(7e-07)
+    assert modelsdev["rates"]["output"] == pytest.approx(2.1e-06)
+    assert modelsdev["rates"]["cacheRead"] == pytest.approx(7e-08)
+    assert (litellm["text"], modelsdev["text"]) == (True, True)
 
 
 def test_litellm_long_context_threshold_comes_from_the_above_200k_keys():
