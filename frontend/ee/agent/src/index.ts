@@ -38,7 +38,7 @@ import {
 } from "./self-trace.js";
 import { messageTurnAttribution, TRACE_KIND } from "./turn-attribution.js";
 import { loopRunRoute } from "./loop-run-route.js";
-import { repairRoute } from "./repair-route.js";
+import { repairRoute, stopRepairReproductions } from "./repair-route.js";
 import { getSystemPrompt } from "./prompts/system.js";
 import { createExecutor, sandboxProvider } from "./executors/index.js";
 import { reclaimOrphanedSandboxes } from "./executors/docker.js";
@@ -438,6 +438,7 @@ const cleanupSandboxes = createCleanup(
     consumer: () => stopLoopConsumer(),
     clones: closeCloneWorkers,
     sessions: () => sessionExecutors.destroyAll(),
+    repairs: stopRepairReproductions,
   },
   { daytona: closeDaytonaV2Client },
 );

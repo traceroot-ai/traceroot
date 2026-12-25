@@ -106,7 +106,18 @@ function withoutSandboxes(env: NodeJS.ProcessEnv): RepairStartCheck | null {
 const INSTANCE = `agent-repair:${randomUUID()}`;
 
 /** Attempts this process is reproducing now; a second request for one is refused. */
-const running = new Set<string>();
+const running = new Map<string, { stop: AbortController; done: Promise<void> }>();
+
+/**
+ * Stop every reproduction this process runs and wait until each has destroyed
+ * its sandbox (shutdown only). The worker's request then ends as if the agent
+ * had died: the attempt's lease lapses and the attempt is recorded as interrupted.
+ */
+export async function stopRepairReproductions(): Promise<void> {
+  const runs = [...running.values()];
+  for (const run of runs) run.stop.abort("shutdown");
+  await Promise.all(runs.map((run) => run.done));
+}
 
 async function liveWorkspaceId(db: Db, projectId: string): Promise<string | null> {
   const project = await db.project.findFirst({
@@ -222,10 +233,11 @@ export function createRepairRoute(deps: RepairRouteDeps): Hono {
       );
     }
 
-    running.add(attempt.id);
     // The worker is the only client: when its request goes away (it stopped, lost
     // the lease or was cancelled), the reproduction stops and its sandbox goes.
     const stop = new AbortController();
+    let finished!: () => void;
+    running.set(attempt.id, { stop, done: new Promise((resolve) => (finished = resolve)) });
     const request_ = c.req.raw.signal;
     const onAbort = () => stop.abort("cancelled");
     if (request_.aborted) onAbort();
@@ -241,6 +253,10 @@ export function createRepairRoute(deps: RepairRouteDeps): Hono {
           signal: stop.signal,
         },
       );
+      // Stopped by this agent's shutdown, which is not a member's cancel.
+      if (stop.signal.reason === "shutdown") {
+        return refuse("agent_stopped", "The agent service stopped during the reproduction");
+      }
       return c.json(answer(result));
     } catch (error) {
       console.error(`[Agent] Repair reproduction ${attempt.id} failed:`, error);
@@ -248,6 +264,7 @@ export function createRepairRoute(deps: RepairRouteDeps): Hono {
     } finally {
       request_.removeEventListener("abort", onAbort);
       running.delete(attempt.id);
+      finished();
     }
   });
 
