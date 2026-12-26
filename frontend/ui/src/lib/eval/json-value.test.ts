@@ -260,7 +260,7 @@ describe("losesDigits", () => {
 });
 
 describe("parseKeepingDigits", () => {
-  it("keeps a number a double can't hold as its digits, at any depth", () => {
+  it("keeps a number a double can't hold as its digits, in objects and arrays", () => {
     expect(parseKeepingDigits('{"id":1234567890123456789,"ids":[9007199254740993]}')).toEqual({
       id: new LongNumber("1234567890123456789"),
       ids: [new LongNumber("9007199254740993")],
@@ -275,6 +275,13 @@ describe("parseKeepingDigits", () => {
     for (const raw of [text, "42", '"note"', "null", "[]", "plain note", '{"bad": ']) {
       expect(parseKeepingDigits(raw)).toEqual(decodeJsonValue(raw));
     }
+  });
+
+  it("rounds a long number nested deeper than the call stack allows, without throwing", () => {
+    const depth = 100_000;
+    let value = parseKeepingDigits(`${"[".repeat(depth)}9007199254740993${"]".repeat(depth)}`);
+    while (Array.isArray(value)) value = value[0];
+    expect(value).toBe(9007199254740992);
   });
 
   it("does not read a string that looks like a kept number as one", () => {
