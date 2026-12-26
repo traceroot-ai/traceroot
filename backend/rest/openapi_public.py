@@ -1761,7 +1761,10 @@ _DOCS_USAGE_NOTES = {
     ),
     "read_run": (
         "Numeric scores return a mean and Boolean scores a pass rate. Categorical, mixed-type, "
-        "or unobserved scores return null. `usage` totals the run's LLM calls and its cost "
+        "or unobserved scores return null. `metrics` holds per-case means of `duration` and of "
+        "the task's `cost`, `prompt_tokens`, `completion_tokens`, `total_tokens`, `llm_calls` "
+        "and `llm_duration`, each over the cases that reported it. "
+        "`usage` totals the run's LLM calls and its cost "
         "(USD, paid tools included) for the task, the scorers and both, as of the spans "
         "received so far, with a `state` for how complete each total is. This endpoint "
         "summarizes a single run."
