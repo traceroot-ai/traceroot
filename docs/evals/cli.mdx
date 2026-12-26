@@ -112,7 +112,7 @@ llm_duration       980     ms     25     (mean per case)
 https://app.traceroot.ai/projects/…/evaluations/…
 ```
 
-The `Cost` line is the run's total, as traceroot priced it from the run's traces: the task, your scorers, and both together. It includes what paid tools reported. A part whose calls weren't all priced says how many were, as in `task $0.32 (48 of 52 calls priced)`, and a part with no priced call reads `unknown`, never `$0`. While traceroot is still processing some of the run's traces, the line says so instead. Run the command again for the full cost.
+The `Cost` line is the run's total, as traceroot priced it from the run's traces: the task, your scorers, and both together. It includes what paid tools reported. A part whose calls weren't all priced says how many were, as in `task $0.32 (48 of 52 calls priced)`. A part with no cost reads `unknown`, never `$0`, and a part with no LLM calls reads `no LLM calls recorded`. While traceroot is still processing some of the run's traces, the line says so instead. Run the command again for the full cost.
 
 Each score and metric in the table is a **mean over the results that carried it**, not a headline number for the run:
 
