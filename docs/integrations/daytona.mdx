@@ -56,7 +56,7 @@ The agent creates the sandbox the first time a session needs it.
 | Base image | `ubuntu:24.04` | `daytona-base` |
 | Tools | Installs Git, jq, curl and CA certificates on a best-effort basis | Checks bash, Python 3, Git, jq, curl and CA certificates individually; installs and verifies missing prerequisites before becoming ready |
 | Workspace | `/workspace`, with `repos`, `traces` and `notes` folders | Same layout |
-| Region | Daytona's `us` target | Daytona's default region |
+| Region | Daytona's `us` target | Daytona's `us` region |
 | Resources | Image defaults | Capped at 1 core (2 vCPU), 2 GiB memory and 10 GiB disk |
 | Idle deletion | After 15 minutes without activity, even with an internal process running | After 15 minutes idle, using an explicit lifecycle policy |
 | Maximum lifetime | Ephemeral; deleted when stopped | Deleted after at most six hours |
@@ -82,7 +82,7 @@ Repository credentials reach `git` through environment variables and never appea
 
 ### Sandbox creation fails or times out
 
-The agent uses `DAYTONA_API_KEY` from `.env` and waits up to 60 seconds for creation. V0 uses Daytona's `us` target and `app.daytona.io`; v2 uses Daytona's default region, `api.daytona.com` and regional toolbox endpoints. Check that the key and `DAYTONA_API_VERSION` are set for the agent process and that the corresponding endpoints are reachable over HTTPS. Retry the sandbox call after correcting the settings.
+The agent uses `DAYTONA_API_KEY` from `.env` and waits up to 60 seconds for creation. V0 uses Daytona's `us` target and `app.daytona.io`; v2 uses Daytona's `us` region, `api.daytona.com` and regional toolbox endpoints. Check that the key and `DAYTONA_API_VERSION` are set for the agent process and that the corresponding endpoints are reachable over HTTPS. Retry the sandbox call after correcting the settings.
 
 ### The repository clone is gone
 
