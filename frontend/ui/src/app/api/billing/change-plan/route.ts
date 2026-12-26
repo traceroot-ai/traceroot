@@ -184,6 +184,28 @@ async function handlePOST(req: NextRequest) {
         currentPriceId: findPlanItem(updatedSub.items.data, meteredPriceIds)?.price.id,
       });
 
+      // Only grant the new plan once Stripe says the subscription is
+      // actually paying. With proration_behavior "always_invoice" a failed
+      // first charge leaves the subscription past_due (or incomplete /
+      // unpaid); writing newPlan then would give the paid plan away for
+      // free. Record the status so the UI can show the failed payment, keep
+      // the current plan, and let the webhook grant the upgrade when a
+      // later payment succeeds.
+      if (updatedSub.status !== "active" && updatedSub.status !== "trialing") {
+        await prisma.workspace.update({
+          where: { id: workspaceId },
+          data: { billingStatus: updatedSub.status },
+        });
+        return NextResponse.json(
+          {
+            success: false,
+            error:
+              "Payment for the upgrade did not succeed, so the plan was not changed. Please update your payment method and try again.",
+          },
+          { status: 402 },
+        );
+      }
+
       // Update database immediately for better UX (webhook will also update, but may be delayed)
       await prisma.workspace.update({
         where: { id: workspaceId },

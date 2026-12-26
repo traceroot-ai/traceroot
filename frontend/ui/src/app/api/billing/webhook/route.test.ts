@@ -59,6 +59,7 @@ function subscriptionEvent(
   type: "customer.subscription.updated" | "customer.subscription.deleted",
   workspaceId: string | undefined = "ws-gone",
   priceIds: string[] = ["price_pro"],
+  status: string = "active",
 ) {
   const now = Math.floor(Date.now() / 1000);
   return {
@@ -67,7 +68,7 @@ function subscriptionEvent(
       object: {
         id: "sub_test123",
         customer: "cus_test123",
-        status: "active",
+        status,
         metadata: workspaceId ? { workspaceId } : {},
         current_period_start: now,
         current_period_end: now + 2_592_000,
@@ -186,6 +187,39 @@ describe("POST /api/billing/webhook — healthy path", () => {
     const arg = write[0] as { data: { billingPlan: string; billingSubscriptionId: null } };
     expect(arg.data.billingPlan).toBe("free");
     expect(arg.data.billingSubscriptionId).toBeNull();
+  });
+});
+
+describe("POST /api/billing/webhook — non-paying subscriptions (#4386)", () => {
+  it.each(["unpaid", "incomplete_expired", "canceled"])(
+    "drops the workspace to free when the subscription status is %s",
+    async (status) => {
+      constructEventMock.mockReturnValue(
+        subscriptionEvent("customer.subscription.updated", "ws-live", ["price_pro"], status),
+      );
+
+      const res = await POST(makeRequest());
+
+      expect(res.status).toBe(200);
+      const write = workspaceUpdateManyMock.mock.calls[0];
+      const arg = write[0] as { data: { billingPlan: string; billingStatus: string } };
+      expect(arg.data.billingPlan).toBe("free");
+      expect(arg.data.billingStatus).toBe(status);
+    },
+  );
+
+  it("keeps the paid plan while past_due (dunning grace window)", async () => {
+    constructEventMock.mockReturnValue(
+      subscriptionEvent("customer.subscription.updated", "ws-live", ["price_pro"], "past_due"),
+    );
+
+    const res = await POST(makeRequest());
+
+    expect(res.status).toBe(200);
+    const write = workspaceUpdateManyMock.mock.calls[0];
+    const arg = write[0] as { data: { billingPlan: string; billingStatus: string } };
+    expect(arg.data.billingPlan).toBe("pro");
+    expect(arg.data.billingStatus).toBe("past_due");
   });
 });
 

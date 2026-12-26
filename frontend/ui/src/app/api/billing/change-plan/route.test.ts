@@ -129,6 +129,26 @@ describe("POST /api/billing/change-plan discounts", () => {
     expect("discounts" in m.subUpdate.mock.calls[0][1]).toBe(false);
   });
 
+  it("does not grant the upgrade when the proration invoice fails (#4386)", async () => {
+    workspace("starter");
+    m.subRetrieve.mockResolvedValue(subscription("price_starter", []));
+    m.subUpdate.mockResolvedValue({ id: "sub_1", status: "past_due", items: { data: [] } });
+    const res = await POST(req({ workspaceId: "ws-1", newPlan: "pro" }));
+    expect(res.status).toBe(402);
+    // The only write records the failed status; it must not carry the new plan.
+    expect(m.wsUpdate).toHaveBeenCalledTimes(1);
+    expect(m.wsUpdate.mock.calls[0][0].data).toEqual({ billingStatus: "past_due" });
+  });
+
+  it("grants the upgrade when the updated subscription is trialing", async () => {
+    workspace("starter");
+    m.subRetrieve.mockResolvedValue(subscription("price_starter", []));
+    m.subUpdate.mockResolvedValue({ id: "sub_1", status: "trialing", items: { data: [] } });
+    const res = await POST(req({ workspaceId: "ws-1", newPlan: "pro" }));
+    expect(res.status).toBe(200);
+    expect(m.wsUpdate.mock.calls[0][0].data.billingPlan).toBe("pro");
+  });
+
   it("scheduled downgrade carries the active discount in the current phase only", async () => {
     workspace("pro");
     m.subRetrieve.mockResolvedValue(subscription("price_pro", [discount("di_p", "pro")]));
