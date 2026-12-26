@@ -1,7 +1,5 @@
 import { prisma } from "@traceroot/core";
-
-/** better-auth's provider id for an email-and-password account. */
-const PASSWORD_PROVIDER_ID = "credential";
+import { PASSWORD_PROVIDER_ID } from "@/lib/social-providers";
 
 /**
  * Whether this account's email address can stand as proof that the person is

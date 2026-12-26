@@ -323,6 +323,15 @@ describe("PATCH model-providers - local address protection", () => {
       data: { baseUrl, keyCipher: "enc(replacement)" },
     });
   });
+
+  it("rejects a Base URL longer than 2048 characters without saving it", async () => {
+    const baseUrl = `https://h.example/${"a".repeat(2031)}`;
+    const res = await PATCH(makeRequest({ baseUrl, apiKey: "replacement" }), makeParams());
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "Base URL must be at most 2048 characters" });
+    expect(modelProviderUpdateMock).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
 });
 
 it("allows disabling a historical private provider without changing its destination", async () => {

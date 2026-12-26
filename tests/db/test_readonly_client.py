@@ -185,14 +185,15 @@ class TestReadonlyClient:
         # read-only user there is no CONST settings profile, so the caps have to ride
         # on the handle or user SQL runs with no limits at all.
         assert client is sentinel.with_default_settings.return_value
-        caps = sentinel.with_default_settings.call_args.args[0]
-        limits = {k: v for k, v in caps.items() if k != "use_query_cache"}
+        limits = dict(sentinel.with_default_settings.call_args.args[0])
+        assert limits.pop("compatibility") == "26.4", "customer SQL must keep its date rules"
+        assert limits.pop("use_query_cache") == 0
         assert set(limits) == {
             "max_execution_time",
             "max_result_rows",
             "max_result_bytes",
             "max_memory_usage",
-        }, f"self-host fallback must carry every resource cap, got {sorted(caps)}"
+        }, f"self-host fallback must carry every resource cap, got {sorted(limits)}"
         assert all(isinstance(v, int) and v > 0 for v in limits.values())
 
         assert any(

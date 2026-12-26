@@ -20,7 +20,7 @@ node scripts/email-check/visual.mjs --webkit "$out"
 echo "$out"
 ```
 
-- Read `manifest.json` for subjects, expected body text, transports, header modes and PNG hashes. Omitting `--variants` captures the 23 primary cases. CI includes First look, long digests, invitations with fallback and custom branding, and follow-ups with open signals.
+- Read `manifest.json` for subjects, expected body text, transports, header modes and PNG hashes. Omitting `--variants` captures the 25 primary cases, including the transactional email verification link. CI includes the First look Signal, single and multiple Loop invitations, long digests, invitations with fallback and custom branding, and follow-ups with open signals.
 - Inspect `raw/*.eml` for Nodemailer MIME or `raw/*.json` for the Resend request body. These preserve the serialized HTML, plain text, inline attachments and product footers. The top-level HTML files are offline browser previews with images resolved from those attachments or the repository.
 - Compare `shots/first-look-390-light-original-images.png` and `shots/first-look-390-dark-quote-images.png`. Chromium writes `visual.json`, and WebKit writes `visual-webkit.json` and adds `-webkit` to screenshots. Filter by sample ID to inspect `problems`, header dimensions, overflow and contrast ratios. Each browser checks 72 states per sample across three widths, light and dark themes, original and quoted mail, two font settings and three image states. `no-images` removes the source. `failed-images` leaves a broken CID on the stock header and blocks image URLs elsewhere. Dark mode and quoting are simulations. Received Gmail messages require separate inbox checks.
 

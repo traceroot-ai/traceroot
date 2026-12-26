@@ -165,9 +165,8 @@ def _upstream_path(method: str, *parts: str) -> str:
             (rather than 400) keeps the gateway from confirming which internal
             paths exist.
     """
-    segments = [s for part in parts for s in part.split("/") if s]
-    if not segments:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    # Keep empty segments so they fail _SEGMENT_RE; dropping them bypasses the typed routes.
+    segments = [s for part in parts for s in part.split("/")]
     for segment in segments:
         if segment in _DOT_SEGMENTS or not _SEGMENT_RE.fullmatch(segment):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
