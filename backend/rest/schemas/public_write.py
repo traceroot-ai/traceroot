@@ -35,7 +35,7 @@ from pydantic.experimental.missing_sentinel import MISSING
 from pydantic.json_schema import SkipJsonSchema
 
 from rest.schemas.dashboards import WidgetSpec
-from rest.schemas.eval import EVAL_PAYLOAD_TEXT_MAX, JsonBool, JsonInt
+from rest.schemas.eval import EVAL_METADATA_MAX, EVAL_PAYLOAD_TEXT_MAX, JsonBool, JsonInt
 from rest.schemas.public import (
     AlertChannels,
     AlertDetail,
@@ -954,9 +954,17 @@ class SignalStatusResponse(BaseModel):
 CaseReview = Literal["needs_review", "ready"]
 CaseCaptureReason = Literal["manual", "error", "failed_tool", "negative_feedback"]
 
-# Free-form like the other JSON payload fields, but the size bound is the eval
-# contract's EVAL_METADATA_MAX, which the write service enforces itself.
-FiniteJsonDict = Annotated[dict[str, Any], AfterValidator(_require_finite_json)]
+
+def _require_case_metadata(value: dict[str, Any]) -> dict[str, Any]:
+    """Bound metadata before proxying, using the case contract's UTF-16 character count."""
+    _require_finite_json(value)
+    serialized = json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    if len(serialized.encode("utf-16-le", errors="surrogatepass")) // 2 > EVAL_METADATA_MAX:
+        raise ValueError(f"metadata must serialize to at most {EVAL_METADATA_MAX} characters")
+    return value
+
+
+FiniteJsonDict = Annotated[dict[str, Any], AfterValidator(_require_case_metadata)]
 
 
 class CreateTestCaseFromTraceRequest(BaseModel):
@@ -995,7 +1003,7 @@ class SavedTestCase(BaseModel):
     test_case_id: str
     dataset_id: str = Field(description="The dataset's id, as list_datasets reports it")
     review: CaseReview
-    expected_set: bool = Field(description="Whether the case has an expected answer")
+    expected_set: JsonBool = Field(description="Whether the case has an expected answer")
     capture_reason: CaseCaptureReason
     source_trace_id: str
     source_span_id: str
@@ -1011,8 +1019,8 @@ class CreateTestCaseFromTraceResponse(BaseModel):
     answer then names the existing case and the dataset's current version.
     """
 
-    created: bool
+    created: JsonBool
     test_case: SavedTestCase
     dataset_version_id: str
-    version_number: int
+    version_number: JsonInt
     url: str = Field(description="The dataset's page in the web app")

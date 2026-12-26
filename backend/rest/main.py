@@ -42,6 +42,7 @@ from rest.routers.public.alerts_read import router as public_alerts_read_router
 from rest.routers.public.alerts_write import router as public_alerts_write_router
 from rest.routers.public.api_keys import router as public_api_keys_router
 from rest.routers.public.dashboards_read import router as public_dashboards_read_router
+from rest.routers.public.datasets_write import TEST_CASE_REQUEST_MAX_BYTES
 from rest.routers.public.datasets_write import router as public_datasets_write_router
 from rest.routers.public.detectors_read import router as public_detectors_read_router
 from rest.routers.public.eval import router as public_eval_router
@@ -84,6 +85,13 @@ app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.add_middleware(
     SqlBodyLimitMiddleware,
     path=re.compile(rf"^(?:{PUBLIC_PREFIX}sql|/api/v1/internal/projects/[^/]+/sql)$"),
+)
+# The trace-to-case write also accepts caller-authored JSON, including expected
+# text and metadata. Bound it before FastAPI buffers or parses the request.
+app.add_middleware(
+    SqlBodyLimitMiddleware,
+    path=re.compile(rf"^{PUBLIC_PREFIX}datasets/[^/]+/test-cases$"),
+    max_bytes=TEST_CASE_REQUEST_MAX_BYTES,
 )
 
 # Rate limiting. Enforcement + X-RateLimit-* headers are handled by the

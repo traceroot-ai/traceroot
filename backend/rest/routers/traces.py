@@ -446,16 +446,18 @@ async def get_span_io(
     trace_id: str,
     span_id: str,
     _access: RateLimitedProjectAccess,  # Validates access + sets rate-limit identity
+    customer_only: bool = Query(False, description="Read customer traffic only"),
 ):
     """Get full input/output/metadata for a single span on demand."""
     service = get_trace_reader_service()
+    scope = {"customer_only": True} if customer_only else {}
     try:
-        trace_start = service.get_trace_start_time(project_id, trace_id)
+        trace_start = service.get_trace_start_time(project_id, trace_id, **scope)
         if trace_start is None:
             # No root span yet: judge retention by the trace's earliest span, so a
-            # missing root never lets expired I/O through. Unscoped, like this read.
+            # missing root never lets expired I/O through. Use the same source scope.
             trace_start = await asyncio.to_thread(
-                service.get_trace_earliest_span_time, project_id, trace_id
+                service.get_trace_earliest_span_time, project_id, trace_id, **scope
             )
         enforce_retention_by_time(_access.billing_plan, trace_start)
 
@@ -463,6 +465,7 @@ async def get_span_io(
             project_id=project_id,
             trace_id=trace_id,
             span_id=span_id,
+            **scope,
         )
 
         if not result:
