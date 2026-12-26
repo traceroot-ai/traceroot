@@ -1,6 +1,6 @@
 # Agent Eval (TypeScript)
 
-An offline eval of a tool-using [Vercel AI SDK](https://sdk.vercel.ai/) agent, scored with [traceroot](https://traceroot.ai) over four tool-use cases whose data is fixed, so every question has an exact ground-truth answer (NVDA at `495.20`, a 10% rise to `544.72`). Mirror of [`examples/python/agent-eval`](../../python/agent-eval), so both runs converge into one history.
+An offline eval of a tool-using [Vercel AI SDK](https://ai-sdk.dev) agent, scored with [traceroot](https://traceroot.ai) over four tool-use cases whose data is fixed, so every question has an exact ground-truth answer (NVDA at `495.20`, a 10% rise to `544.72`). Mirror of [`examples/python/agent-eval`](../../python/agent-eval), so both runs converge into one history.
 
 ## Setup
 
