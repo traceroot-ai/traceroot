@@ -288,10 +288,11 @@ export function CaseInspector({
         }}
       >
         <TraceViewerPanel
-          // No key: moving between cases updates the panel in place, its view, diff mode
-          // and size kept, as stepping through results on run detail does.
+          // No key: moving between cases updates the panel in place, its view, diff mode,
+          // size and selected span kept, as stepping through results on run detail does.
           projectId={projectId}
           traceId={traceId}
+          keepSpanSelection
           traceOverride={override}
           notice={notice}
           embedded

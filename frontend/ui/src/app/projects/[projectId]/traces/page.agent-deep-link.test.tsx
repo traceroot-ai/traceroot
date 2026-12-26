@@ -62,15 +62,22 @@ vi.mock("@/features/traces/components", () => ({
   TraceViewerPanel: ({
     traceId,
     source,
+    keepSpanSelection,
     onNavigate,
     onClose,
   }: {
     traceId: string;
     source?: string;
+    keepSpanSelection?: boolean;
     onNavigate: (d: "up" | "down") => void;
     onClose: () => void;
   }) => (
-    <div data-testid="trace-panel" data-trace-id={traceId} data-source={String(source)}>
+    <div
+      data-testid="trace-panel"
+      data-trace-id={traceId}
+      data-source={String(source)}
+      data-keep-span-selection={String(keepSpanSelection)}
+    >
       <button type="button" onClick={() => onNavigate("down")}>
         panel-down
       </button>
@@ -132,5 +139,19 @@ describe("TracesPage ?traceId=&source=agent deep link (popout from an agent view
     const panel = screen.getByTestId("trace-panel");
     expect(panel.getAttribute("data-trace-id")).toBe("t1");
     expect(panel.getAttribute("data-source")).toBe("user");
+  });
+});
+
+describe("TracesPage stepping from trace to trace", () => {
+  it("keeps the selected span, moving the same panel to the next trace", () => {
+    search = "traceId=t1";
+    render(<TracesPage />, { wrapper: Wrapper });
+    const panel = screen.getByTestId("trace-panel");
+    expect(panel.getAttribute("data-keep-span-selection")).toBe("true");
+
+    fireEvent.click(screen.getByRole("button", { name: "panel-down" }));
+    // Moved in place, so the panel still has the span it is keeping.
+    expect(screen.getByTestId("trace-panel")).toBe(panel);
+    expect(panel.getAttribute("data-trace-id")).toBe("t2");
   });
 });

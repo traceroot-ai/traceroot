@@ -420,6 +420,8 @@ export default function TracesPage() {
         <TraceViewerPanel
           projectId={projectId}
           traceId={selectedTraceId}
+          // Stepping to the next trace (or clicking another row) keeps the span selected.
+          keepSpanSelection
           onClose={() => {
             selectTrace(null);
             setStartFullscreen(false);
