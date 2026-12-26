@@ -112,6 +112,7 @@ How the judge call is made:
 - A model ID that starts with `claude` or `anthropic` is called through the Anthropic package (`anthropic` in Python, `@anthropic-ai/sdk` in TypeScript). Any other model ID is called through the `openai` package. Each package reads its own API key from your environment.
 - To call another provider, pass `complete=` (Python) or `complete:` (TypeScript): a function that takes the model and the rendered messages and returns the judge's reply as a string. The same option stubs the judge in tests and CI.
 - With the built-in Anthropic and OpenAI calls, the judge's token counts are recorded in the case's trace, so you can see what the judge cost. A `complete` function returns only text, so no token counts or cost are recorded for it unless an instrumented client in that function reports them.
+- A run's cost keeps your scorers apart from the task: [`traceroot evals runs get`](/evals/cli#read-a-run) prints both and their total, and the per-case `cost` mean stays the task's alone.
 
 <Tabs>
   <Tab title="Python">
