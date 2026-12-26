@@ -4,8 +4,15 @@ const { mockCallSystemOne } = vi.hoisted(() => ({ mockCallSystemOne: vi.fn() }))
 
 vi.mock("../typesafe-client.js", () => ({ callSystemOne: mockCallSystemOne }));
 
+const { mockTracedSystemOne } = vi.hoisted(() => ({
+  // Runs the call untraced; the test reads the meta it was given.
+  mockTracedSystemOne: vi.fn((_meta: unknown, call: () => Promise<unknown>) => call()),
+}));
+vi.mock("../traced-system-one.js", () => ({ tracedSystemOne: mockTracedSystemOne }));
+
 import { runJevDetection, JEV_DEFAULT_MODEL_ID } from "../jev-eval.js";
 import type { DetectorConfig } from "../sandbox-eval.js";
+import { buildTraceTranscript } from "../trace-transcript.js";
 
 const DETECTOR: DetectorConfig = {
   id: "det-jev",
@@ -178,5 +185,53 @@ describe("runJevDetection", () => {
 
     expect(Object.keys(sentOptions().questions.label.criteria)).toEqual(["problem", "none"]);
     expect(result.summary).toBe("Problem (75% likely); no written rationale.");
+  });
+
+  it("sends the transcript as the state when one is given, and records that state", async () => {
+    const spansJsonl =
+      JSON.stringify({
+        trace_id: "t-1",
+        span_id: "s1",
+        name: "chat",
+        span_kind: "LLM",
+        input: JSON.stringify([{ role: "user", content: "What is the weather?" }]),
+        output: JSON.stringify({ role: "assistant", content: "Sunny." }),
+      }) + "\n";
+    const transcript = buildTraceTranscript(spansJsonl);
+    mockCallSystemOne.mockResolvedValueOnce(answers(0.2, FAILURE_PROBS));
+    mockTracedSystemOne.mockClear();
+
+    await run({ spansJsonl, transcript });
+
+    const state = sentOptions().state;
+    expect(state.trace.turns.map((t: { text: string }) => t.text)).toEqual([
+      "What is the weather?",
+      "Sunny.",
+    ]);
+    expect(state.trace.spans).toEqual(["[1] chat · LLM · OK"]);
+    const meta = mockTracedSystemOne.mock.calls[0][0] as unknown as {
+      statePreview: string;
+      stateStats: Record<string, number>;
+    };
+    // As in spans mode, the preview is the request state.
+    expect(meta.statePreview).toBe(JSON.stringify(state));
+    expect(meta.stateStats.transcript_input).toBe(1);
+    expect(meta.stateStats.turns).toBe(2);
+  });
+
+  it("sends spans when the transcript is null", async () => {
+    mockCallSystemOne.mockResolvedValueOnce(answers(0.2, FAILURE_PROBS));
+    mockTracedSystemOne.mockClear();
+
+    await run({ transcript: null });
+
+    expect(sentOptions().state.trace.spans.map((s: { name: string }) => s.name)).toEqual([
+      "agent.run",
+      "tool.get_weather",
+    ]);
+    const meta = mockTracedSystemOne.mock.calls[0][0] as unknown as {
+      stateStats: Record<string, number>;
+    };
+    expect(meta.stateStats.transcript_input).toBe(0);
   });
 });
