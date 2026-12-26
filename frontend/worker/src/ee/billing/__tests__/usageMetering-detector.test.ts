@@ -32,11 +32,7 @@ vi.mock("./clickhouse.js", () => ({
   }), // unused
 }));
 
-import {
-  hostedOverageUnits,
-  reportDetectorOverageToStripe,
-  reportHostedDelta,
-} from "../usageMetering.js";
+import { hostedOverageUnits, reportMeterEvent, reportMeterDelta } from "../usageMetering.js";
 
 function makeStripe() {
   const create = vi.fn().mockResolvedValue({});
@@ -50,7 +46,7 @@ function makeStripe() {
   };
 }
 
-describe("reportDetectorOverageToStripe", () => {
+describe("reportMeterEvent (detector)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -58,7 +54,7 @@ describe("reportDetectorOverageToStripe", () => {
   it("emits a detector_usage meter event with correct units", async () => {
     const { client, create } = makeStripe();
 
-    const ok = await reportDetectorOverageToStripe("ws-1", "cus_x", 42, client);
+    const ok = await reportMeterEvent("detector", "ws-1", "cus_x", 42, client);
 
     expect(ok).toBe(true);
     expect(create).toHaveBeenCalledTimes(1);
@@ -71,8 +67,8 @@ describe("reportDetectorOverageToStripe", () => {
   it("skips and returns false when units <= 0 (idempotency: nothing to report)", async () => {
     const { client, create } = makeStripe();
 
-    const a = await reportDetectorOverageToStripe("ws-1", "cus_x", 0, client);
-    const b = await reportDetectorOverageToStripe("ws-1", "cus_x", -5, client);
+    const a = await reportMeterEvent("detector", "ws-1", "cus_x", 0, client);
+    const b = await reportMeterEvent("detector", "ws-1", "cus_x", -5, client);
 
     expect(a).toBe(false);
     expect(b).toBe(false);
@@ -83,7 +79,7 @@ describe("reportDetectorOverageToStripe", () => {
     const { client, create } = makeStripe();
     create.mockRejectedValueOnce(new Error("stripe down"));
 
-    const ok = await reportDetectorOverageToStripe("ws-1", "cus_x", 100, client);
+    const ok = await reportMeterEvent("detector", "ws-1", "cus_x", 100, client);
 
     expect(ok).toBe(false);
   });
@@ -225,14 +221,14 @@ describe("hostedOverageUnits", () => {
   });
 });
 
-describe("reportHostedDelta", () => {
+describe("reportMeterDelta", () => {
   const PERIOD = "2026-05-01T00:00:00Z";
   const report = (
     client: import("stripe").default,
     totalUnits: number,
     previous: { lastReportedUnits?: number; lastReportedPeriodStart?: string | null },
   ) =>
-    reportHostedDelta({
+    reportMeterDelta({
       source: "detector",
       totalUnits,
       previous,
