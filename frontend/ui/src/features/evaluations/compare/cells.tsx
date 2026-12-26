@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { badgeVariants } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { changeSentiment, SENTIMENT_CLASS } from "@/features/offline-eval/utils";
 import type { ScorerDirection } from "@/lib/eval/comparison";
@@ -133,15 +134,25 @@ function ClippedText({ text: t }: { text: string }) {
   );
 }
 
-/** In place of a value: why the run has none, with the error's own message on hover. */
-export function CellStateLabel({ state }: { state: Exclude<CellState, { kind: "value" }> }) {
+/** In place of a value: why the run has none, with the error's own message on hover.
+ *  `marked` sets a task or scorer error in the danger tone, as the trace list marks a
+ *  failed trace; its words still name it, so the tone is never the only cue. */
+export function CellStateLabel({
+  state,
+  marked = false,
+}: {
+  state: Exclude<CellState, { kind: "value" }>;
+  marked?: boolean;
+}) {
   const label = CELL_STATE_LABEL[state.kind];
-  const message = "message" in state ? state.message : "";
-  if (!message) return <span className="text-muted-foreground">{label}</span>;
+  const isError = "message" in state;
+  const message = isError ? state.message : "";
+  const tone = marked && isError ? badgeVariants({ variant: "danger" }) : "text-muted-foreground";
+  if (!message) return <span className={tone}>{label}</span>;
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <span tabIndex={0} data-tooltip-trigger className="cursor-default text-muted-foreground">
+        <span tabIndex={0} data-tooltip-trigger className={cn("cursor-default", tone)}>
           {label}
         </span>
       </TooltipTrigger>

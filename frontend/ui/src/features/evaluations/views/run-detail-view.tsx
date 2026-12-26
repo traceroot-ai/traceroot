@@ -9,11 +9,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SearchFilterBar } from "@/components/search-filter-bar";
 import { Table, TBody, THead, TR, TRHead, Td, Th } from "@/components/ui/table";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { ProjectBreadcrumb } from "@/features/projects/components";
 import { TraceViewerPanel } from "@/features/traces/components";
 import { useTrace } from "@/features/traces/hooks";
 import { useListReturnHref } from "@/lib/hooks/use-list-return";
 import { runLoadError, useEvaluationRun } from "../hooks";
+import { CellStateLabel } from "../compare/cells";
+import { scoreRowsOf, scorerCellState, taskErrorOf } from "../compare/cell-state";
 import { oldestFirst } from "../compare/run-order";
 import { RunPicker } from "../compare/run-picker";
 import { ReconstructedTraceTag } from "../components/reconstructed-trace-tag";
@@ -253,6 +256,29 @@ export function RunDetailView({ projectId, runId }: { projectId: string; runId: 
   );
 }
 
+/** A result's output, or why it has none: a task that raised (marked, its message on
+ *  hover), or a task that returned nothing. */
+function ResultOutput({ result }: { result: ResultRow }) {
+  const taskError = taskErrorOf(result);
+  if (taskError !== null) {
+    return <CellStateLabel state={{ kind: "task_error", message: taskError }} marked />;
+  }
+  return result.candidateOutput ?? <span className="text-muted-foreground">No output</span>;
+}
+
+/** A scorer's value on a result, read from the row the comparison reads, or "—". A scorer
+ *  that raised is marked in its own column, its message on hover. A task that raised is
+ *  marked once, in the result's output, so its scorers' cells only read "—". */
+function ResultScore({ result, scorerName }: { result: ResultRow; scorerName: string }) {
+  const state = scorerCellState(result, scorerName);
+  if (state.kind === "scorer_error") return <CellStateLabel state={state} marked />;
+  const score = scoreRowsOf(result).get(scorerName);
+  if (!score || state.kind === "task_error") {
+    return <span className="text-muted-foreground">—</span>;
+  }
+  return scoreValue(score);
+}
+
 function ResultsSection({
   results,
   onOpen,
@@ -277,14 +303,12 @@ function ResultsSection({
 
   // One column per scorer that appears in the results (union, stable order). A run
   // can carry many scorers, so the table below scrolls horizontally rather than
-  // squeezing them. Each cell shows that scorer's value for the case, or "—".
+  // squeezing them. Each cell shows that scorer's value for the case, its error, or "—".
   const scorerNames = React.useMemo(() => {
     const names = new Set<string>();
     for (const r of results) for (const s of r.scores) names.add(s.scorerName);
     return [...names].sort();
   }, [results]);
-  const scoreFor = (result: ResultRow, name: string) =>
-    result.scores.find((s) => s.scorerName === name) ?? null;
   // Input, Output, Expected, Duration, Cost + one per scorer.
   const columnCount = 5 + scorerNames.length;
 
@@ -307,76 +331,74 @@ function ResultsSection({
         }
       />
 
-      <div className="min-h-0 flex-1 overflow-auto">
-        <Table>
-          <THead>
-            <TRHead>
-              <Th className="min-w-[200px]">Input</Th>
-              <Th className="min-w-[200px]">Output</Th>
-              <Th className="min-w-[180px]">Expected</Th>
-              {/* One column per scorer (e.g. no_conclusion, covers_both_cities). */}
-              {scorerNames.map((name) => (
-                <Th key={name} className="w-[130px] whitespace-nowrap text-right capitalize">
-                  {name}
-                </Th>
-              ))}
-              <Th className="w-[90px] text-right">Duration</Th>
-              <Th className="w-[90px] text-right">Cost</Th>
-            </TRHead>
-          </THead>
-          <TBody>
-            {visible.length === 0 ? (
-              <tr>
-                <td colSpan={columnCount}>
-                  <p className="px-4 py-12 text-center text-[12px] text-muted-foreground">
-                    {results.length === 0
-                      ? "No per-case results reported for this run yet."
-                      : "No results match this filter."}
-                  </p>
-                </td>
-              </tr>
-            ) : (
-              visible.map((result) => (
-                <TR
-                  key={result.id}
-                  interactive
-                  selected={result.id === openResultId}
-                  onClick={() => onOpen(result.id)}
-                >
-                  <Td className="max-w-[260px] truncate">{result.input}</Td>
-                  <Td className="max-w-[260px]">
-                    <span className="block truncate">
-                      {result.candidateOutput ?? (
-                        <span className="text-muted-foreground">No output</span>
-                      )}
-                    </span>
-                  </Td>
-                  <Td className="max-w-[220px] truncate text-muted-foreground">
-                    {result.expectedOutput ?? "—"}
-                  </Td>
-                  {scorerNames.map((name) => {
-                    const s = scoreFor(result, name);
-                    return (
+      {/* An error's message shows on hover or focus, as on the comparison page. */}
+      <TooltipProvider delayDuration={400}>
+        <div className="min-h-0 flex-1 overflow-auto">
+          <Table>
+            <THead>
+              <TRHead>
+                <Th className="min-w-[200px]">Input</Th>
+                <Th className="min-w-[200px]">Output</Th>
+                <Th className="min-w-[180px]">Expected</Th>
+                {/* One column per scorer (e.g. no_conclusion, covers_both_cities). */}
+                {scorerNames.map((name) => (
+                  <Th key={name} className="w-[130px] whitespace-nowrap text-right capitalize">
+                    {name}
+                  </Th>
+                ))}
+                <Th className="w-[90px] text-right">Duration</Th>
+                <Th className="w-[90px] text-right">Cost</Th>
+              </TRHead>
+            </THead>
+            <TBody>
+              {visible.length === 0 ? (
+                <tr>
+                  <td colSpan={columnCount}>
+                    <p className="px-4 py-12 text-center text-[12px] text-muted-foreground">
+                      {results.length === 0
+                        ? "No per-case results reported for this run yet."
+                        : "No results match this filter."}
+                    </p>
+                  </td>
+                </tr>
+              ) : (
+                visible.map((result) => (
+                  <TR
+                    key={result.id}
+                    interactive
+                    selected={result.id === openResultId}
+                    onClick={() => onOpen(result.id)}
+                  >
+                    <Td className="max-w-[260px] truncate">{result.input}</Td>
+                    <Td className="max-w-[260px]">
+                      <span className="block truncate">
+                        <ResultOutput result={result} />
+                      </span>
+                    </Td>
+                    <Td className="max-w-[220px] truncate text-muted-foreground">
+                      {result.expectedOutput ?? "—"}
+                    </Td>
+                    {scorerNames.map((name) => (
                       <Td
                         key={name}
                         className="whitespace-nowrap text-right text-[12px] tabular-nums"
                       >
-                        {s ? scoreValue(s) : <span className="text-muted-foreground">—</span>}
+                        <ResultScore result={result} scorerName={name} />
                       </Td>
-                    );
-                  })}
-                  <Td className="whitespace-nowrap text-right text-[12px] tabular-nums text-muted-foreground">
-                    {fmtDurationMs(result.durationMs)}
-                  </Td>
-                  <Td className="whitespace-nowrap text-right text-[12px] tabular-nums text-muted-foreground">
-                    {result.cost === null ? "—" : `$${result.cost.toFixed(4)}`}
-                  </Td>
-                </TR>
-              ))
-            )}
-          </TBody>
-        </Table>
-      </div>
+                    ))}
+                    <Td className="whitespace-nowrap text-right text-[12px] tabular-nums text-muted-foreground">
+                      {fmtDurationMs(result.durationMs)}
+                    </Td>
+                    <Td className="whitespace-nowrap text-right text-[12px] tabular-nums text-muted-foreground">
+                      {result.cost === null ? "—" : `$${result.cost.toFixed(4)}`}
+                    </Td>
+                  </TR>
+                ))
+              )}
+            </TBody>
+          </Table>
+        </div>
+      </TooltipProvider>
     </div>
   );
 }
