@@ -164,7 +164,7 @@ async function toConsentPage(
 }
 
 // Runs an authorization through the picker and consent and returns the code.
-// `consent` is what the consent page sends with Allow.
+// `consent.scope` is what the consent page sends with Allow.
 async function authorize(
   clientId: string,
   cookie: string,
@@ -173,9 +173,11 @@ async function authorize(
   consent: { scope?: string } = {},
 ) {
   const consentPage = await toConsentPage(clientId, cookie, challenge, extra);
+  // The consent page always names what Allow grants; by default, what it shows.
+  const scope = consent.scope ?? consentPage.searchParams.get("scope") ?? "";
   const consented = await call("/oauth2/consent", {
     cookie,
-    body: { accept: true, ...consent, oauth_query: consentPage.search.slice(1) },
+    body: { accept: true, scope, oauth_query: consentPage.search.slice(1) },
   });
   const callback = new URL(((await consented.json()) as { url: string }).url);
   const code = callback.searchParams.get("code");
