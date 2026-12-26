@@ -7,7 +7,7 @@
  * - Signal assignment: BullMQ worker grouping detector hits into signals
  * - Web tick: BullMQ scheduler that runs the web app's periodic work
  * - Loops: the Loop tick, the BullMQ worker running Loop runs, and the First look sweep
- *   (LOOP_SCHEDULER_ENABLED)
+ *   (LOOP_SCHEDULER_ENABLED; FIRST_LOOK_SCHEDULER_ENABLED turns only the sweep off)
  */
 
 import { prisma } from "@traceroot/core";
@@ -33,7 +33,7 @@ import {
   startTraceDeletionWorker,
 } from "./trace-deletions/trace-deletions.js";
 import { drainCronTicks } from "./scheduling/cron-tick.js";
-import { isLoopSchedulerEnabled } from "./loops/config.js";
+import { isFirstLookSchedulerEnabled, isLoopSchedulerEnabled } from "./loops/config.js";
 import { closeLoopRunQueue, startLoopScheduler } from "./loops/scheduler.js";
 import {
   closeFirstLookWorker,
@@ -192,17 +192,27 @@ async function main(): Promise<void> {
     logInfo('alerts disabled (set ALERTS_SCHEDULER_ENABLED="true" to run them)');
   }
 
-  // Loops: the tick that claims and enqueues runs, the worker that runs them, and
-  // the hourly First look sweep. Off unless LOOP_SCHEDULER_ENABLED is set (LOOPS_ENABLED
-  // only shows the UI); while off, a sweep schedule left in Redis is removed.
+  // Loops: the tick that claims and enqueues runs, and the worker that runs them. Off
+  // unless LOOP_SCHEDULER_ENABLED is set (LOOPS_ENABLED only shows the UI).
   if (isLoopSchedulerEnabled()) {
     loopRunWorker = startLoopRunWorker();
     loopScheduler = startLoopScheduler();
+    console.log("[Detector Worker] Loop run worker and tick started");
+  } else {
+    console.log('[Detector Worker] Loops disabled (set LOOP_SCHEDULER_ENABLED="true" to run them)');
+  }
+
+  // Once an hour, starts First looks in new signups' projects that have enough traces, and
+  // retries failed ones. On wherever Loops run unless FIRST_LOOK_SCHEDULER_ENABLED turns it
+  // off; while off, a schedule an earlier start left in Redis is removed.
+  if (isFirstLookSchedulerEnabled()) {
     firstLookWorker = startFirstLookWorker();
-    console.log("[Detector Worker] Loop run worker, tick and First look sweep started");
+    console.log("[Detector Worker] First look sweep scheduled");
   } else {
     void removeFirstLookScheduler();
-    console.log('[Detector Worker] Loops disabled (set LOOP_SCHEDULER_ENABLED="true" to run them)');
+    console.log(
+      '[Detector Worker] First look sweep off (it runs with Loops when FIRST_LOOK_SCHEDULER_ENABLED is unset or "true")',
+    );
   }
 
   // Construct the self-trace emitter up front so the first detector run does

@@ -15,6 +15,18 @@ export function isLoopSchedulerEnabled(
   return isTruthyEnvValue(value);
 }
 
+/**
+ * Whether the hourly First look sweep runs. Off while the Loop scheduler is, since nothing
+ * would start the runs it creates. Otherwise on when unset or blank, and off for any other
+ * value but "true", "1", "yes" or "on".
+ */
+export function isFirstLookSchedulerEnabled(
+  value: string | undefined = process.env.FIRST_LOOK_SCHEDULER_ENABLED,
+): boolean {
+  if (!isLoopSchedulerEnabled()) return false;
+  return !value?.trim() || isTruthyEnvValue(value);
+}
+
 export const DEFAULT_LOOP_TICK_CRON = "*/5 * * * *";
 
 /** A run still "running" this long past its timeout belongs to a dead worker. */

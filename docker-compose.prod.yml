@@ -611,6 +611,10 @@ services:
       LOOP_TICK_CRON: ${LOOP_TICK_CRON:-*/5 * * * *}
       LOOP_RUN_TIMEOUT_MS: ${LOOP_RUN_TIMEOUT_MS:-1200000}
       LOOP_RUN_CONCURRENCY: ${LOOP_RUN_CONCURRENCY:-2}
+      # First look: one Loop run this worker starts by itself in a new signup's
+      # project once it has enough traces. On wherever the Loop scheduler is;
+      # "false" stops new ones and leaves all Loops running.
+      FIRST_LOOK_SCHEDULER_ENABLED: ${FIRST_LOOK_SCHEDULER_ENABLED:-true}
       # --- Trace TTL config ---
       # Once a day, deletes the trace data of every project that sets
       # trace_ttl_days once it is older than that many days (30 at least),
