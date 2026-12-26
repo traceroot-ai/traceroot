@@ -1515,7 +1515,15 @@ export function pendingCardModel(
  */
 function pendingTestCaseModel(step: ToolCallStep): ResourceCardModel {
   const args = plainObject(step.args);
-  const expected = args === null ? null : str(args.expected, MAX_DESCRIPTION_CHARS);
+  // Quote supplied text so literal "not set", an empty string, and whitespace
+  // cannot look like the placeholder for an omitted answer. Keep the preview
+  // bounded, with truncation outside the quotes.
+  const rawExpected = args?.expected;
+  const expected =
+    typeof rawExpected === "string"
+      ? JSON.stringify(rawExpected.slice(0, MAX_DESCRIPTION_CHARS)) +
+        (rawExpected.length > MAX_DESCRIPTION_CHARS ? "…" : "")
+      : null;
   return {
     resourceType: "test_case",
     resourceId: step.toolCallId,

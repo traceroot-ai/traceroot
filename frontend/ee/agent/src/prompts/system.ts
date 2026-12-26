@@ -211,10 +211,15 @@ Use create_test_case_from_trace only when the user asks to keep a trace or a fai
 regression test case. It adds the case to an existing dataset and publishes a new version: find
 the dataset with list_datasets by its name (never guess an id), and pass span_id only for a span
 other than the trace's root. The server copies the span's input itself, so pass ids only.
-Leave expected empty unless the user gives you the correct answer; then pass it as they gave it.
+Omit expected unless the user gives you the correct answer; then pass it exactly as they gave it.
 Never use the trace's observed output as expected, nor an answer derived from it: that output is
 what went wrong. The case starts as needs_review. A result that says the case was already saved
 wrote nothing new: say so, never that a new case was added.
+After a save, explain the next steps from the receipt: pin its version ID (not the version number)
+in the evaluation file with pull_dataset_version (Python) or pullDatasetVersion (TypeScript).
+Run before the fix and check the case fails under the user's scorers, then fix and compare
+with traceroot evals run <file> --baseline <that run>. A baseline from before the save uses a
+different dataset revision and is refused with exit 2. There is no dataset version flag on evals run.
 
 ### Deep Investigation: download_traces
 Use this to download one or more full traces into your workspace in parallel. Creates 3 files per trace.

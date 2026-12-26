@@ -37,7 +37,7 @@ from rest.routers.public.account_write import (
     _write_service_error,
 )
 from rest.routers.public.deps import AccountStampedAuth
-from rest.schemas.eval import ErrorResponse
+from rest.schemas.eval import EVAL_METADATA_MAX, EVAL_PAYLOAD_TEXT_MAX, ErrorResponse
 from rest.schemas.public_write import (
     CreateTestCaseFromTraceRequest,
     CreateTestCaseFromTraceResponse,
@@ -47,6 +47,10 @@ from rest.url_utils import build_dataset_url
 from shared.config import settings
 
 router = APIRouter(prefix="/public", tags=["Offline Eval"])
+
+# Allow JSON's worst-case escaped text while bounding the body before parsing.
+# The smaller field-level limits still govern what gets forwarded to the app.
+TEST_CASE_REQUEST_MAX_BYTES = 12 * (EVAL_PAYLOAD_TEXT_MAX + EVAL_METADATA_MAX) + 16_384
 
 
 @router.post(
@@ -80,6 +84,7 @@ router = APIRouter(prefix="/public", tags=["Offline Eval"])
                 "dataset kept changing during the save"
             ),
         },
+        413: {"model": ErrorResponse, "description": "Request body too large"},
     },
     summary="Save a trace as a test case",
 )

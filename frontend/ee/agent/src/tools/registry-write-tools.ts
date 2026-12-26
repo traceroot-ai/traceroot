@@ -537,14 +537,18 @@ function buildTestCaseSuccess(
   if (payload === null || testCase === null || dataset === null) return verbatim(result);
   const { testCaseId, review, expectedSet } = testCase;
   const { id: datasetId, name: datasetName } = dataset;
-  const { versionNumber } = payload;
+  const { versionNumber, datasetVersionId } = payload;
   if (
     typeof testCaseId !== "string" ||
     typeof review !== "string" ||
     typeof expectedSet !== "boolean" ||
     typeof datasetId !== "string" ||
     typeof datasetName !== "string" ||
-    typeof versionNumber !== "number"
+    typeof versionNumber !== "number" ||
+    !Number.isInteger(versionNumber) ||
+    typeof datasetVersionId !== "string" ||
+    !datasetVersionId ||
+    typeof payload.created !== "boolean"
   ) {
     return verbatim(result);
   }
@@ -561,11 +565,16 @@ function buildTestCaseSuccess(
   const name = JSON.stringify(datasetName);
   const facts = `review: ${review}; expected: ${expectedSet ? "set" : "not set"}`;
   const link = datasetPageUrl(tenancyIds.projectId, datasetId);
+  const receipt = created
+    ? `Saved test case ${testCaseId} to dataset ${name} as version ${versionNumber} (${facts}) — ${link}`
+    : `Already saved as test case ${testCaseId} in dataset ${name} (version ${versionNumber}); ` +
+      `nothing new was written (${facts}) — ${link}`;
   return {
-    text: created
-      ? `Saved test case ${testCaseId} to dataset ${name} as version ${versionNumber} (${facts}) — ${link}`
-      : `Already saved as test case ${testCaseId} in dataset ${name} (version ${versionNumber}); ` +
-        `nothing new was written (${facts}) — ${link}`,
+    text:
+      `${receipt} Next: pin version ${versionNumber} in the evaluation file with ` +
+      `pull_dataset_version(${JSON.stringify(datasetVersionId)}), run before the fix and check ` +
+      "that the case fails under your scorers, then fix and run " +
+      "traceroot evals run <file> --baseline <that run>.",
     details,
   };
 }

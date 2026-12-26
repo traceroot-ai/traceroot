@@ -134,7 +134,7 @@ function ReceiptRows({ rows }: { rows: ReceiptRow[] }) {
       {rows.map((row) => (
         <div key={row.label} className="contents">
           <dt className="text-muted-foreground/70">{row.label}</dt>
-          <dd className="min-w-0 break-words font-mono text-[12px] text-foreground/70 [overflow-wrap:anywhere]">
+          <dd className="min-w-0 whitespace-pre-wrap break-words font-mono text-[12px] text-foreground/70 [overflow-wrap:anywhere]">
             {row.value}
           </dd>
         </div>
@@ -359,7 +359,7 @@ export function ResourceCard({
                   <TooltipTrigger asChild>
                     <Link
                       href={model.href}
-                      aria-label={`Open ${resourceTypeWords(model.resourceType)}`}
+                      aria-label={`Open ${model.resourceType === "test_case" ? "dataset" : resourceTypeWords(model.resourceType)}`}
                       className={iconActionClasses}
                     >
                       <ExternalLink className="h-3 w-3" />

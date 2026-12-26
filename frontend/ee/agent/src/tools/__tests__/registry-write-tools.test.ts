@@ -769,6 +769,10 @@ describe("create_alert", () => {
 });
 
 describe("create_test_case_from_trace", () => {
+  const nextSteps = (versionNumber: number) =>
+    ` Next: pin version ${versionNumber} in the evaluation file with ` +
+    'pull_dataset_version("dv3"), run before the fix and check that the case fails under ' +
+    "your scorers, then fix and run traceroot evals run <file> --baseline <that run>.";
   const saveTool = (client: ApiClient = stubClient().client) =>
     makeTools(client).find((t) => t.name === "create_test_case_from_trace")!;
   // The internal route's 200: the case under testCase, the dataset row beside it
@@ -888,7 +892,8 @@ describe("create_test_case_from_trace", () => {
     });
     expect(result.content[0]!.text).toBe(
       'Saved test case tc_9 to dataset "Support" as version 3 (review: needs_review; ' +
-        "expected: not set) — http://localhost:3000/projects/p1/datasets/ds_row1",
+        "expected: not set) — http://localhost:3000/projects/p1/datasets/ds_row1" +
+        nextSteps(3),
     );
     expect(result.details).toEqual({
       kind: "resource_created",
@@ -922,7 +927,8 @@ describe("create_test_case_from_trace", () => {
     });
     expect(result.content[0]!.text).toBe(
       'Already saved as test case tc_9 in dataset "Support" (version 5); nothing new was ' +
-        "written (review: ready; expected: set) — http://localhost:3000/projects/p1/datasets/ds_row1",
+        "written (review: ready; expected: set) — http://localhost:3000/projects/p1/datasets/ds_row1" +
+        nextSteps(5),
     );
     expect(result.details).toEqual({
       kind: "resource_created",
@@ -988,6 +994,9 @@ describe("create_test_case_from_trace", () => {
       { created: true, testCase: saved().testCase, versionNumber: 3 },
       saved({ dataset: { id: 7, name: "Support" } }),
       saved({ versionNumber: "3" }),
+      saved({ versionNumber: true }),
+      saved({ datasetVersionId: undefined }),
+      saved({ created: "yes" }),
       saved({ testCase: { ...saved().testCase, testCaseId: null } }),
       null,
     ]) {

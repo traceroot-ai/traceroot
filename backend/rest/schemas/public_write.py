@@ -954,8 +954,11 @@ class SignalStatusResponse(BaseModel):
 CaseReview = Literal["needs_review", "ready"]
 CaseCaptureReason = Literal["manual", "error", "failed_tool", "negative_feedback"]
 
-# Free-form like the other JSON payload fields, but the size bound is the eval
-# contract's EVAL_METADATA_MAX, which the write service enforces itself.
+
+# The raw request is byte-capped before parsing. Keep the exact metadata size
+# decision in the writer, which uses JSON.stringify: Python formats numbers
+# differently and can otherwise reject valid cases at the boundary. Finiteness
+# is checked here because the proxy must encode the request as strict JSON.
 FiniteJsonDict = Annotated[dict[str, Any], AfterValidator(_require_finite_json)]
 
 
@@ -995,7 +998,7 @@ class SavedTestCase(BaseModel):
     test_case_id: str
     dataset_id: str = Field(description="The dataset's id, as list_datasets reports it")
     review: CaseReview
-    expected_set: bool = Field(description="Whether the case has an expected answer")
+    expected_set: JsonBool = Field(description="Whether the case has an expected answer")
     capture_reason: CaseCaptureReason
     source_trace_id: str
     source_span_id: str
@@ -1011,8 +1014,8 @@ class CreateTestCaseFromTraceResponse(BaseModel):
     answer then names the existing case and the dataset's current version.
     """
 
-    created: bool
+    created: JsonBool
     test_case: SavedTestCase
     dataset_version_id: str
-    version_number: int
+    version_number: JsonInt
     url: str = Field(description="The dataset's page in the web app")

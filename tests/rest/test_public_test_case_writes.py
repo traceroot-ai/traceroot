@@ -19,6 +19,7 @@ from jwt.algorithms import OKPAlgorithm
 
 from rest.main import app
 from rest.routers.public import deps
+from rest.routers.public.datasets_write import TEST_CASE_REQUEST_MAX_BYTES
 from rest.routers.public.deps import AuthResult, authenticate_api_key
 from rest.routers.public.jwks_cache import JwksCache
 from shared.config import settings
@@ -347,6 +348,10 @@ def test_a_timeout_is_a_503():
         {**SAVED, "testCase": {**CASE_ROW, "review": "approved"}},
         {**SAVED, "versionNumber": None},
         {**SAVED, "created": None},
+        {**SAVED, "versionNumber": True},
+        {**SAVED, "versionNumber": "2"},
+        {**SAVED, "created": "yes"},
+        {**SAVED, "testCase": {**CASE_ROW, "expectedSet": 1}},
     ],
 )
 def test_a_malformed_success_body_is_a_503(payload):
@@ -381,6 +386,45 @@ def test_bad_bodies_are_a_422_naming_the_field(override, field):
 
     assert resp.status_code == 422
     assert resp.json()["detail"].startswith(f"{field}:")
+    assert write.call_count == 0
+
+
+@respx.mock
+def test_metadata_size_refusal_passes_through_from_the_canonical_service():
+    _mock_account_auth()
+    message = "metadata must serialize to at most 64000 characters"
+    write = _mock_write(WRITE_URL, {"error": message}, 400)
+    metadata = {"x": "a" * 64_000}
+    resp = _client().post(PATH, json={**BODY, "metadata": metadata}, headers=USER_HEADER)
+    assert resp.status_code == 400
+    assert resp.json() == {"detail": message}
+    assert _sent(write)["metadata"] == metadata
+
+
+@respx.mock
+def test_metadata_at_the_javascript_limit_is_not_rejected_using_python_number_formatting():
+    _mock_account_auth()
+    write = _mock_write(WRITE_URL, SAVED)
+    # JSON.stringify emits 1 for 1.0, so this is exactly 64000 characters in
+    # the writer, although Python's compact JSON serialization is two longer.
+    skeleton = json.dumps({"x": "", "n": 1}, separators=(",", ":"))
+    metadata = {"x": "a" * (64_000 - len(skeleton)), "n": 1.0}
+    assert len(json.dumps(metadata, separators=(",", ":"))) > 64_000
+    resp = _client().post(PATH, json={**BODY, "metadata": metadata}, headers=USER_HEADER)
+    assert resp.status_code == 200
+    assert _sent(write)["metadata"] == metadata
+
+
+@respx.mock
+def test_oversized_body_is_refused_before_parsing_or_forwarding():
+    write = _mock_write(WRITE_URL, SAVED)
+    resp = _client().post(
+        PATH,
+        content=b" " * (TEST_CASE_REQUEST_MAX_BYTES + 1),
+        headers={**USER_HEADER, "Content-Type": "application/json"},
+    )
+    assert resp.status_code == 413
+    assert resp.json() == {"detail": "Request body too large"}
     assert write.call_count == 0
 
 

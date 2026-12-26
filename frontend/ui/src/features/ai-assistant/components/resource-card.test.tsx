@@ -765,13 +765,22 @@ describe("ResourceCard edits and deletes", () => {
         title: "Support",
         meta: ["Test case", "v3", "Needs review"],
         href: "/projects/p1/datasets/ds_row1",
-        body: { kind: "receipt", rows: [{ label: "case", value: "tc_9" }] },
+        body: {
+          kind: "receipt",
+          rows: [
+            { label: "case", value: "tc_9" },
+            { label: "expected", value: '"  refund  "' },
+          ],
+        },
         ...overrides,
       });
     const { unmount } = render(<ResourceCard model={testCase({ outcome: "saved" })} />);
     expect(screen.getByText("Saved")).toBeTruthy();
     expect(screen.getByText("Test case · v3 · Needs review")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Open test case" }).getAttribute("href")).toBe(
+    expect(screen.getByText('"  refund  "', { normalizer: (value) => value }).className).toContain(
+      "whitespace-pre-wrap",
+    );
+    expect(screen.getByRole("link", { name: "Open dataset" }).getAttribute("href")).toBe(
       "/projects/p1/datasets/ds_row1",
     );
     unmount();

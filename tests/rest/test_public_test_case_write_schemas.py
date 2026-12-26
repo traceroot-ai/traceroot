@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from rest.schemas.eval import EVAL_PAYLOAD_TEXT_MAX
+from rest.schemas.eval import EVAL_METADATA_MAX, EVAL_PAYLOAD_TEXT_MAX
 from rest.schemas.public_write import (
     CaseCaptureReason,
     CaseReview,
@@ -83,6 +83,17 @@ def test_bad_shapes_are_refused(override):
 def test_missing_trace_is_refused():
     with pytest.raises(ValidationError):
         CreateTestCaseFromTraceRequest.model_validate({"project_id": "proj-1"})
+
+
+@pytest.mark.parametrize("char", ["a", "界", "😀"])
+def test_metadata_size_is_left_to_the_canonical_writer(char):
+    # The raw body is capped before parsing. The service owns the exact
+    # JSON.stringify size limit and returns its canonical 400 when exceeded.
+    metadata = {"x": char * EVAL_METADATA_MAX}
+    assert (
+        CreateTestCaseFromTraceRequest.model_validate({**BODY, "metadata": metadata}).metadata
+        == metadata
+    )
 
 
 def test_expected_at_the_cap_and_explicit_nulls_pass():
