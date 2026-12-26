@@ -134,7 +134,12 @@ function ReceiptRows({ rows }: { rows: ReceiptRow[] }) {
       {rows.map((row) => (
         <div key={row.label} className="contents">
           <dt className="text-muted-foreground/70">{row.label}</dt>
-          <dd className="min-w-0 break-words font-mono text-[12px] text-foreground/70 [overflow-wrap:anywhere]">
+          <dd
+            className={cn(
+              "min-w-0 break-words font-mono text-[12px] text-foreground/70 [overflow-wrap:anywhere]",
+              row.verbatim && "whitespace-pre-wrap",
+            )}
+          >
             {row.value}
           </dd>
         </div>

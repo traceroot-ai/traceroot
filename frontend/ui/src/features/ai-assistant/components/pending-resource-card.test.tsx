@@ -65,6 +65,35 @@ describe("PendingResourceCard", () => {
   });
 });
 
+describe("PendingResourceCard — a proposed test case", () => {
+  it("draws a supplied expected answer with its spaces kept on screen", () => {
+    render(
+      <PendingResourceCard
+        model={{
+          resourceType: "test_case",
+          resourceId: "tc4",
+          created: true,
+          title: "support-golden",
+          meta: ["Test case"],
+          href: null,
+          body: {
+            kind: "receipt",
+            rows: [
+              { label: "trace", value: "t1" },
+              { label: "expected", value: "“  Refund issued ”", verbatim: true },
+            ],
+          },
+        }}
+      />,
+    );
+    // No normalizer: the default one would collapse the two leading spaces.
+    const supplied = screen.getByText("“  Refund issued ”", { normalizer: (text) => text });
+    expect(supplied.className).toContain("whitespace-pre-wrap");
+    // Other rows wrap as before.
+    expect(screen.getByText("t1").className).not.toContain("whitespace-pre-wrap");
+  });
+});
+
 describe("PendingResourceCard — a proposed delete", () => {
   it("renders the destructive card with the reason, marked proposed and with nothing to open", () => {
     const { container } = render(
