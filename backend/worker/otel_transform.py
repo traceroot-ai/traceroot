@@ -96,11 +96,11 @@ def _has_recorded_response(output: Any) -> bool:
 
 
 def _skip_text_token_estimation(scope_name: str | None, span_name: str) -> bool:
-    # LlamaIndex's OpenAI predict methods delegate to an instrumented chat or
-    # completion call. The wrapper can arrive in a separate OTLP batch (#1173).
+    # LlamaIndex's predict methods delegate to an instrumented chat or completion
+    # call. The wrapper can arrive in a separate OTLP batch (#1173).
     return scope_name in _SKIP_TEXT_TOKEN_ESTIMATION_SCOPES or (
         scope_name == "openinference.instrumentation.llama_index"
-        and span_name in ("OpenAI.predict", "OpenAI.apredict")
+        and span_name.rpartition(".")[2] in ("predict", "apredict")
     )
 
 

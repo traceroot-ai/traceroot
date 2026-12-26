@@ -133,15 +133,24 @@ def test_explicit_traceroot_agent_type_gets_no_estimated_tokens():
 
 
 @pytest.mark.parametrize(
-    ("wrapper_method", "call_method"), [("predict", "chat"), ("apredict", "achat")]
+    ("wrapper_name", "call_name"),
+    [
+        ("OpenAI.predict", "OpenAI.chat"),
+        ("OpenAI.apredict", "OpenAI.achat"),
+        ("AzureOpenAI.predict", "AzureOpenAI.chat"),
+        ("OpenAIResponses.apredict", "OpenAIResponses.achat"),
+        ("Anthropic.predict", "Anthropic.chat"),
+        # Older LlamaIndex names the wrapper after the base class.
+        ("LLM.predict", "OpenAI.chat"),
+    ],
 )
-def test_llamaindex_openai_predict_does_not_duplicate_provider_usage(wrapper_method, call_method):
+def test_llamaindex_predict_does_not_duplicate_provider_usage(wrapper_name, call_name):
     attrs = _model_and_text([make_attr("openinference.span.kind", "LLM")])
-    wrapper = _span_with(attrs, span_id="11" * 8, name=f"OpenAI.{wrapper_method}")
+    wrapper = _span_with(attrs, span_id="11" * 8, name=wrapper_name)
     call = make_span(
         TRACE_ID,
         "22" * 8,
-        name=f"OpenAI.{call_method}",
+        name=call_name,
         parent_span_id_hex="11" * 8,
         attributes=[
             *attrs,
@@ -149,7 +158,7 @@ def test_llamaindex_openai_predict_does_not_duplicate_provider_usage(wrapper_met
             make_attr("llm.token_count.completion", 7),
         ],
     )
-    uncounted_call = _span_with(attrs, span_id="33" * 8, name=f"OpenAI.{call_method}")
+    uncounted_call = _span_with(attrs, span_id="33" * 8, name=call_name)
     prices = {"input": 0.000003, "output": 0.000015}
     with patch("worker.tokens.pricing.get_model_price", return_value=prices):
         # The BatchSpanProcessor can export the child before the wrapper ends.
