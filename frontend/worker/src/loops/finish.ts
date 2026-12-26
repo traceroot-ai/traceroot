@@ -27,6 +27,8 @@ export interface LoopRunFinish {
   costUsd?: number | null;
   /** Merged into the run's metadata. */
   metadata?: Record<string, unknown>;
+  /** No agent ever started it, which says nothing about the Loop. */
+  neverStarted?: boolean;
 }
 
 export interface FinishTarget {
@@ -77,12 +79,15 @@ export async function finishLoopRun(
         ...(finish.tracesRead !== undefined && { tracesRead: finish.tracesRead }),
         ...(finish.costUsd !== undefined && { costUsd: finish.costUsd }),
         ...(metadata !== undefined && { metadata }),
+        // Its wait is not time it worked.
+        ...(finish.neverStarted && { startedAt: null }),
       },
     });
     if (written.count === 0) return false;
 
-    // A skipped run did not run: the Loop's lastRunAt and streak stay as they were.
-    if (finish.status !== "skipped_no_traces") await settleLoop(tx, run, finish.status, now);
+    // A run that did not run leaves the Loop's lastRunAt and streak as they were.
+    if (finish.status !== "skipped_no_traces" && !finish.neverStarted)
+      await settleLoop(tx, run, finish.status, now);
     return true;
   });
 }

@@ -13,6 +13,7 @@ import { prisma, type Prisma } from "@traceroot/core";
 import {
   FIRST_LOOK,
   FIRST_LOOK_TEMPLATE,
+  LOOP_CLAIM_WAIT_MS,
   LOOP_LIMITS,
   claimNextLoopAttempt,
   createLoopWithDetector,
@@ -25,6 +26,7 @@ import {
   reclaimStaleRuns,
   reconcileDurableRuns,
   runLoopTick,
+  LOOP_NEVER_CLAIMED_ERROR,
   WORKER_STOPPED_ERROR,
 } from "../scheduler.js";
 import { finishLoopRun } from "../finish.js";
@@ -1171,7 +1173,7 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
       });
       return { ...run, sessionId: session.id, loopId: loop.id };
     }
-    const dispatch = (run: { id: string; sessionId: string }, timeoutMs: number) =>
+    const dispatch = (run: { id: string; sessionId: string }, timeoutMs = 60_000) =>
       dispatchLoopAttempt(prisma, {
         runId: run.id,
         attempt: 1,
@@ -1192,9 +1194,9 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
         { timeout: 10_000, interval: 100 },
       );
 
-    it("times out an attempt never claimed before its deadline, without the agent running", async () => {
-      const run = await startedRun(new Date());
-      expect(await dispatch(run, 1_500)).toBe(true);
+    it("times out an attempt no agent claimed in time, without counting it as a failure", async () => {
+      const run = await startedRun(new Date(Date.now() - LOOP_CLAIM_WAIT_MS + 1_500));
+      expect(await dispatch(run)).toBe(true);
       const { deadline } = await prisma.loopRunAttempt.findUniqueOrThrow({
         where: { runId: run.id },
       });
@@ -1205,59 +1207,70 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
 
       expect(await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } })).toMatchObject({
         status: "timed_out",
-        error: "The run exceeded its deadline.",
+        error: LOOP_NEVER_CLAIMED_ERROR,
+        startedAt: null,
+      });
+      expect(await prisma.loop.findUniqueOrThrow({ where: { id: run.loopId } })).toMatchObject({
+        failureStreak: 0,
+        lastRunAt: null,
       });
       expect(
         await prisma.loopRunAttempt.findUniqueOrThrow({ where: { runId: run.id } }),
       ).toMatchObject({ owner: null, leaseUntil: null, result: null });
     });
 
-    // BUG: the deadline runs from started_at at dispatch, so time spent waiting for an agent slot burns it.
-    it.fails(
-      "gives the third of three runs started together its budget once an agent slot frees",
-      async () => {
-        // The worker starts and dispatches all three at once: its processor returns
-        // right after the dispatch, so its own concurrency never holds a run back.
-        const startedAt = new Date();
-        const runs = [];
-        for (let i = 0; i < 3; i++) runs.push(await startedRun(startedAt));
-        for (const run of runs) expect(await dispatch(run, 2_000)).toBe(true);
-        const attempts = await prisma.loopRunAttempt.findMany({
-          where: { runId: { in: runs.map((r) => r.id) } },
-        });
-        // One deadline for all three, fixed at dispatch from the shared started_at.
-        expect(new Set(attempts.map((a) => a.deadline.getTime()))).toEqual(
-          new Set([startedAt.getTime() + 2_000]),
-        );
+    it("times out a claimed attempt at its own deadline and counts it as a failure", async () => {
+      const run = await startedRun(new Date());
+      expect(await dispatch(run, 1_000)).toBe(true);
+      const claimed = (await claimNextLoopAttempt(prisma, 30_000))!;
+      expect(claimed.runId).toBe(run.id);
+      await waitPast(claimed.deadline);
+      await reconcileDurableRuns(new Date());
 
-        // One agent replica, loopRunConcurrency() = 2: it claims two and is then full.
-        const claimed = [
-          await claimNextLoopAttempt(prisma, 30_000),
-          await claimNextLoopAttempt(prisma, 30_000),
-        ];
-        const claimedIds = claimed.map((c) => c!.runId);
-        expect(runs.map((r) => r.id)).toEqual(expect.arrayContaining(claimedIds));
-        const waiting = runs.find((r) => !claimedIds.includes(r.id))!;
+      expect(await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } })).toMatchObject({
+        status: "timed_out",
+        error: "The run exceeded its deadline.",
+      });
+      expect(await prisma.loop.findUniqueOrThrow({ where: { id: run.loopId } })).toMatchObject({
+        failureStreak: 1,
+      });
+    });
 
-        // Both turns run for their whole budget; their slots free only at the deadline.
-        await waitPast(attempts[0]!.deadline);
-        const next = await claimNextLoopAttempt(prisma, 30_000);
-        await reconcileDurableRuns(new Date());
-        const { status, error } = await prisma.loopRun.findUniqueOrThrow({
-          where: { id: waiting.id },
-        });
-        const { owner } = await prisma.loopRunAttempt.findUniqueOrThrow({
-          where: { runId: waiting.id },
-        });
+    it("gives the third of three runs started together its budget once an agent slot frees", async () => {
+      // The worker starts and dispatches all three at once: its processor returns
+      // right after the dispatch, so its own concurrency never holds a run back.
+      const startedAt = new Date();
+      const runs = [];
+      for (let i = 0; i < 3; i++) runs.push(await startedRun(startedAt));
+      for (const run of runs) expect(await dispatch(run, 2_000)).toBe(true);
 
-        // The run that never got a slot should be claimed now and keep running.
-        expect({ claimed: next?.runId ?? null, ran: owner !== null, status, error }).toEqual({
-          claimed: waiting.id,
-          ran: true,
-          status: "running",
-          error: null,
-        });
-      },
-    );
+      // One agent replica, loopRunConcurrency() = 2: it claims two and is then full.
+      const claimed = [
+        await claimNextLoopAttempt(prisma, 30_000),
+        await claimNextLoopAttempt(prisma, 30_000),
+      ];
+      const claimedIds = claimed.map((c) => c!.runId);
+      expect(runs.map((r) => r.id)).toEqual(expect.arrayContaining(claimedIds));
+      const waiting = runs.find((r) => !claimedIds.includes(r.id))!;
+
+      // Both turns run for their whole budget; their slots free only at the deadline.
+      for (const c of claimed) await waitPast(c!.deadline);
+      const next = await claimNextLoopAttempt(prisma, 30_000);
+      await reconcileDurableRuns(new Date());
+      const { status, error } = await prisma.loopRun.findUniqueOrThrow({
+        where: { id: waiting.id },
+      });
+      const { owner } = await prisma.loopRunAttempt.findUniqueOrThrow({
+        where: { runId: waiting.id },
+      });
+
+      // The run that never got a slot should be claimed now and keep running.
+      expect({ claimed: next?.runId ?? null, ran: owner !== null, status, error }).toEqual({
+        claimed: waiting.id,
+        ran: true,
+        status: "running",
+        error: null,
+      });
+    });
   });
 });
