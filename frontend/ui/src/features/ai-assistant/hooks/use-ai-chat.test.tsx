@@ -1079,6 +1079,90 @@ describe("useAiChat session switching", () => {
     expect(result.current.currentSessionId).toBe("S2");
   });
 
+  /** Holds each session creation; a creation answers only when released. */
+  const holdCreations = (honorsAbort: boolean) => {
+    const creations: Array<(id: string) => void> = [];
+    const messagePosts: Array<{ sessionId: string; message: string }> = [];
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/ai/sessions")) {
+        return new Promise<Response>((resolve, reject) => {
+          creations.push((id) => resolve(jsonResponse({ id })));
+          if (honorsAbort) {
+            init?.signal?.addEventListener("abort", () =>
+              reject(new DOMException("aborted", "AbortError")),
+            );
+          }
+        });
+      }
+      const messageMatch = url.match(/\/ai\/sessions\/([^/]+)\/messages$/);
+      if (init?.method === "POST" && messageMatch) {
+        messagePosts.push({
+          sessionId: messageMatch[1],
+          message: JSON.parse(String(init.body)).message,
+        });
+        return Promise.resolve(createSSE().response);
+      }
+      throw new Error(`unexpected fetch: ${init?.method} ${url}`);
+    });
+    return { creations, messagePosts };
+  };
+
+  it.each([
+    ["the request is cancelled", true],
+    ["its response arrives anyway", false],
+  ])("Stop before a new chat's session exists sends nothing when %s", async (_, honorsAbort) => {
+    const { creations, messagePosts } = holdCreations(honorsAbort);
+    const { result } = renderChat();
+
+    let first!: Promise<boolean | void>;
+    act(() => {
+      first = result.current.handleSend("stop me", MODEL);
+    });
+    expect(result.current.isStreaming).toBe(true);
+    let accepted: boolean | void = undefined;
+    await act(async () => {
+      result.current.handleAbort();
+      if (!honorsAbort) creations[0]("S1");
+      accepted = await first;
+    });
+    // Refused, so the composer gets the text back.
+    expect(accepted).toBe(false);
+    expect(messagePosts).toEqual([]);
+    expect(result.current.isStreaming).toBe(false);
+    expect(result.current.currentSessionId).toBeNull();
+
+    await act(async () => {
+      const next = result.current.handleSend("next", MODEL);
+      creations[1]("S2");
+      await next;
+    });
+    expect(messagePosts).toEqual([{ sessionId: "S2", message: "next" }]);
+    expect(result.current.currentSessionId).toBe("S2");
+  });
+
+  it("Stop in a new chat leaves an earlier chat's waiting message alone", async () => {
+    const { creations, messagePosts } = holdCreations(true);
+    const { result } = renderChat();
+
+    let earlier!: Promise<boolean | void>;
+    let current!: Promise<boolean | void>;
+    act(() => {
+      earlier = result.current.handleSend("earlier", MODEL);
+    });
+    act(() => {
+      result.current.handleNewSession();
+      current = result.current.handleSend("current", MODEL);
+    });
+    await act(async () => {
+      result.current.handleAbort();
+      expect(await current).toBe(false);
+      creations[0]("S1");
+      await earlier;
+    });
+    expect(messagePosts).toEqual([{ sessionId: "S1", message: "earlier" }]);
+  });
+
   it("deleting the active session clears the view and stops its stream", async () => {
     const { result } = renderChat();
     await startStreamInA(result);
