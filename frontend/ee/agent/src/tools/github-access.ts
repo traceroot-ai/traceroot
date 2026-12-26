@@ -1,6 +1,11 @@
 import { Type } from "@earendil-works/pi-ai";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { agentInternalSecret } from "../internal-secret.js";
+import { readBody } from "./read-body.js";
+
+const MAX_TOKEN_BYTES = 64 * 1024;
+const MAX_REPO_BYTES = 2 * 1024 * 1024;
+const MAX_ERROR_BYTES = 8 * 1024;
 
 const schema = Type.Object({
   repo: Type.String({ description: "Repository in 'owner/repo' format" }),
@@ -16,7 +21,7 @@ export function createCheckGitHubAccessTool(
     description:
       "Check if your GitHub App installation has access to a repository. Use this before attempting to clone.",
     parameters: schema,
-    execute: async (_, params): Promise<AgentToolResult<undefined>> => {
+    execute: async (_, params, signal): Promise<AgentToolResult<undefined>> => {
       // 1. Get installation token from UI service (pass repo to resolve correct installation)
       const tokenRes = await fetch(
         `${uiBaseUrl}/api/github/token?repo=${encodeURIComponent(params.repo)}`,
@@ -25,6 +30,7 @@ export function createCheckGitHubAccessTool(
             "x-workspace-id": workspaceId,
             "X-Internal-Secret": agentInternalSecret(),
           },
+          signal,
         },
       );
 
@@ -40,7 +46,7 @@ export function createCheckGitHubAccessTool(
         };
       }
 
-      const { token } = await tokenRes.json();
+      const { token } = JSON.parse((await readBody(tokenRes, MAX_TOKEN_BYTES, signal)).body);
 
       // 2. Check if installation has access to this repo
       const repoRes = await fetch(`https://api.github.com/repos/${params.repo}`, {
@@ -49,10 +55,11 @@ export function createCheckGitHubAccessTool(
           Accept: "application/vnd.github.v3+json",
           "User-Agent": "TraceRoot-Agent",
         },
+        signal,
       });
 
       if (repoRes.ok) {
-        const repoData = await repoRes.json();
+        const repoData = JSON.parse((await readBody(repoRes, MAX_REPO_BYTES, signal)).body);
         return {
           content: [
             {
@@ -73,11 +80,12 @@ export function createCheckGitHubAccessTool(
           details: undefined,
         };
       } else {
+        const { body } = await readBody(repoRes, MAX_ERROR_BYTES, signal);
         return {
           content: [
             {
               type: "text",
-              text: `GitHub API error: ${repoRes.status}\n\n${await repoRes.text()}`,
+              text: `GitHub API error: ${repoRes.status}\n\n${body}`,
             },
           ],
           details: undefined,
