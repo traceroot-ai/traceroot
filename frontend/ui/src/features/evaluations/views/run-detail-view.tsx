@@ -17,7 +17,7 @@ import { readScore } from "@/lib/eval/comparison";
 import { useListReturnHref } from "@/lib/hooks/use-list-return";
 import { runLoadError, useEvaluationRun } from "../hooks";
 import { CellStateLabel } from "../compare/cells";
-import { scoreRowsOf, scorerCellState, taskErrorOf } from "../compare/cell-state";
+import { scoreRowsOf, taskErrorOf } from "../compare/cell-state";
 import { clickOpensRow } from "../compare/row-activation";
 import { oldestFirst } from "../compare/run-order";
 import { RunPicker } from "../compare/run-picker";
@@ -274,18 +274,16 @@ function ResultOutput({ result }: { result: ResultRow }) {
   );
 }
 
-/** A scorer's value on a result, read from the row the comparison reads, or "—". A scorer
- *  that raised is marked in its own column, its message on hover, even when the case then
- *  failed: a case deadline hit while scoring fails it after a scorer may already have
- *  raised. A task that raised is marked once, in the result's output, so the cells of the
- *  scorers it left unscored only read "—". */
+/** What a scorer recorded on a result, read from the row the comparison reads, whatever
+ *  the task did: a case deadline hit while scoring fails the case after its scorers may
+ *  already have raised or scored. A scorer that raised is marked in its own column, its
+ *  message on hover; a scorer with no row reads "—" (a task that raised is marked once, in
+ *  the result's output). */
 function ResultScore({ result, scorerName }: { result: ResultRow; scorerName: string }) {
   const score = scoreRowsOf(result).get(scorerName);
+  if (!score) return <span className="text-muted-foreground">—</span>;
   if (readScore(score).kind === "error") {
-    return <CellStateLabel state={{ kind: "scorer_error", message: score?.error ?? "" }} marked />;
-  }
-  if (!score || scorerCellState(result, scorerName).kind === "task_error") {
-    return <span className="text-muted-foreground">—</span>;
+    return <CellStateLabel state={{ kind: "scorer_error", message: score.error ?? "" }} marked />;
   }
   return scoreValue(score);
 }
@@ -300,6 +298,8 @@ function ResultsSection({
   openResultId: string | null;
 }) {
   const [keyword, setKeyword] = React.useState("");
+  // The text each row points screen readers to for how to open it.
+  const openHintId = React.useId();
 
   const visible = React.useMemo(() => {
     const q = keyword.trim().toLowerCase();
@@ -343,6 +343,9 @@ function ResultsSection({
       />
 
       {/* An error's message shows on hover or focus, as on the comparison page. */}
+      <p id={openHintId} className="sr-only">
+        Press Enter to open this result.
+      </p>
       <TooltipProvider delayDuration={400}>
         <div className="min-h-0 flex-1 overflow-auto">
           <Table>
@@ -377,6 +380,12 @@ function ResultsSection({
                   <TR
                     key={result.id}
                     interactive
+                    // A table row, not the button `interactive` makes it: a button's
+                    // children are presentational, so the error labels it holds (and their
+                    // messages) would never reach a screen reader. As on the comparison
+                    // page, the row says how to open it instead.
+                    role="row"
+                    aria-describedby={openHintId}
                     selected={result.id === openResultId}
                     // An error's message renders outside the row; a click in it (to
                     // select the message, say) isn't a click on the row.

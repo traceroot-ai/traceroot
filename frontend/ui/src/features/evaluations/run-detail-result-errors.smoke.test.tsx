@@ -243,7 +243,7 @@ describe("RunDetailView — a result row says why it has no output or score", ()
     expect(await screen.findByTestId("trace-panel")).toBeTruthy();
   });
 
-  it("keeps the output a task returned when the case failed after it", async () => {
+  it("keeps the output and a scorer's error when the case failed after its task returned", async () => {
     // A case deadline hit while scoring is reported as the case's task error, with the
     // output the task returned and the errors of the scorers that raised before it.
     await mount([
@@ -251,14 +251,38 @@ describe("RunDetailView — a result row says why it has no output or score", ()
         status: "errored",
         candidateOutput: "refund",
         taskError: "TimeoutError: case exceeded 30s",
-        scores: [score({ error: "judge timed out" })],
+        scores: [score({ scorerName: "a", error: "ValueError: bad judge" })],
       }),
+      // Gives the table a second scorer column, which the timed-out case has no row for.
+      result("Ticket scored", { scores: [score({ scorerName: "b", numericValue: 1 })] }),
     ]);
     const output = cellOf("Ticket timed out", "Output");
     expect(within(output).getByText("Task error")).toBeTruthy();
     expect(within(output).getByText("refund")).toBeTruthy();
     // The judge raised before the deadline: its own error stays in its column.
-    expect(text("Ticket timed out", QUALITY)).toBe("Scorer error");
+    expect(text("Ticket timed out", "a")).toBe("Scorer error");
+    expect(text("Ticket timed out", "b")).toBe("—");
+    fireEvent.focus(within(cellOf("Ticket timed out", "a")).getByText("Scorer error"));
+    expect(
+      within(await screen.findByRole("tooltip")).getByText("ValueError: bad judge"),
+    ).toBeTruthy();
+  });
+
+  it("keeps a score a scorer recorded on a case whose task failed", async () => {
+    await mount([
+      result("Ticket failed but judged", {
+        status: "errored",
+        candidateOutput: null,
+        taskError: "Upstream timeout",
+        scores: [
+          score({ scorerName: "a", passed: true }),
+          score({ scorerName: "b", numericValue: 0.3 }),
+        ],
+      }),
+    ]);
+    expect(text("Ticket failed but judged", "Output")).toBe("Task error");
+    expect(text("Ticket failed but judged", "a")).toBe("pass");
+    expect(text("Ticket failed but judged", "b")).toBe("0.3");
   });
 
   it("doesn't open the result from a click inside an error's message", async () => {
@@ -268,7 +292,7 @@ describe("RunDetailView — a result row says why it has no output or score", ()
     expect(screen.queryByTestId("trace-panel")).toBeNull();
   });
 
-  it("reads the score row the comparison reads: the scorer's highest version", async () => {
+  it("reads the same score row as the comparison when a case has two versions of a scorer", async () => {
     await mount([
       result("Ticket rescored", {
         scores: [
@@ -278,5 +302,36 @@ describe("RunDetailView — a result row says why it has no output or score", ()
       }),
     ]);
     expect(text("Ticket rescored", QUALITY)).toBe("Scorer error");
+  });
+
+  it("keeps each row a table row, so its error labels and messages reach a screen reader", async () => {
+    await mount();
+    const row = screen.getByText("Ticket task error").closest("tr") as HTMLElement;
+    const label = within(cellOf("Ticket task error", "Output")).getByText("Task error");
+    // A button's children are presentational: nothing focusable may sit inside one.
+    for (const button of Array.from(document.querySelectorAll('[role="button"]'))) {
+      expect(button.querySelector("[tabindex], a, button, input, select, textarea")).toBeNull();
+    }
+    expect(label.closest('[role="button"]')).toBeNull();
+    expect(row.getAttribute("role")).toBe("row");
+    // The row says how to open it, and still opens with Enter.
+    const hint = document.getElementById(row.getAttribute("aria-describedby") ?? "");
+    expect(hint?.textContent).toBe("Press Enter to open this result.");
+    // The label's message is its description while it has focus.
+    fireEvent.focus(label);
+    await screen.findByRole("tooltip");
+    const description = document.getElementById(label.getAttribute("aria-describedby") ?? "");
+    expect(description?.textContent).toContain("Upstream timeout");
+    fireEvent.keyDown(row, { key: "Enter" });
+    expect(await screen.findByTestId("trace-panel")).toBeTruthy();
+  });
+
+  it("leaves Enter and Space on a focused error label to the label, as the comparison does", async () => {
+    await mount();
+    const label = within(cellOf("Ticket task error", "Output")).getByText("Task error");
+    label.focus();
+    expect(fireEvent.keyDown(label, { key: "Enter" })).toBe(true);
+    expect(fireEvent.keyDown(label, { key: " " })).toBe(true);
+    expect(screen.queryByTestId("trace-panel")).toBeNull();
   });
 });
