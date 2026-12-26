@@ -2,7 +2,7 @@ import { Type } from "@earendil-works/pi-ai";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { agentInternalSecret } from "../internal-secret.js";
 import { isValidRepo } from "./git-clone.js";
-import { readBody } from "./read-body.js";
+import { MAX_TOKEN_BYTES, discardBody, readBody, readJson } from "./read-body.js";
 import { truncateHead } from "./truncate.js";
 
 const GITHUB_API = "https://api.github.com";
@@ -45,12 +45,10 @@ async function githubGet(
     });
     signal?.throwIfAborted();
     if (!tokenRes.ok) {
-      void tokenRes.body?.cancel().catch(() => {});
+      discardBody(tokenRes);
       return { ok: false, message: "No GitHub App installed for this repository." };
     }
-    const tokenBody = await readBody(tokenRes, 64 * 1024, signal);
-    if (tokenBody.truncated) throw new Error("Oversized token response");
-    const parsed = JSON.parse(tokenBody.body) as { token?: unknown };
+    const parsed = (await readJson(tokenRes, MAX_TOKEN_BYTES, signal)) as { token?: unknown };
     if (typeof parsed.token !== "string" || !parsed.token) throw new Error("Invalid token");
     token = parsed.token;
   } catch {

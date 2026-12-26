@@ -3,7 +3,7 @@ import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { Executor } from "../executors/interface.js";
 import { cloneInWorker } from "./isolated-clone.js";
 import { agentInternalSecret } from "../internal-secret.js";
-import { discardBody, readJson } from "./read-body.js";
+import { MAX_TOKEN_BYTES, discardBody, readJson } from "./read-body.js";
 
 const schema = Type.Object({
   label: Type.String({ description: "Brief description of what you're cloning" }),
@@ -117,7 +117,7 @@ export function createGitCloneTool(
         };
       }
 
-      const { token, github_username } = await readJson(tokenRes, 64 * 1024, signal);
+      const { token, github_username } = await readJson(tokenRes, MAX_TOKEN_BYTES, signal);
 
       // 2. Prepare clone
       const workDir = executor.getWorkspacePath();

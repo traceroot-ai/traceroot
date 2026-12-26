@@ -1,3 +1,6 @@
+/** The most the GitHub token service may send back. */
+export const MAX_TOKEN_BYTES = 64 * 1024;
+
 /** Keep network input bounded before rendering; never parse a partial JSON body. */
 export async function readBody(response: Response, maxBytes: number, signal?: AbortSignal) {
   signal?.throwIfAborted();

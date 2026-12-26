@@ -1,9 +1,8 @@
 import { Type } from "@earendil-works/pi-ai";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { agentInternalSecret } from "../internal-secret.js";
-import { discardBody, readBody, readJson } from "./read-body.js";
+import { MAX_TOKEN_BYTES, discardBody, readBody, readJson } from "./read-body.js";
 
-const MAX_TOKEN_BYTES = 64 * 1024;
 const MAX_REPO_BYTES = 2 * 1024 * 1024;
 const MAX_ERROR_BYTES = 8 * 1024;
 
