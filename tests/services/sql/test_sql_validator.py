@@ -767,9 +767,7 @@ def test_identifier_placeholder_in_table_position_raises_the_domain_error() -> N
     ],
 )
 def test_value_placeholder_in_table_position_raises_the_domain_error(sql: str) -> None:
-    # Value-typed placeholders pass the DataType gate; before the Identifier
-    # guard in the CTE walk, table.name returned an exp.Var and .lower() raised
-    # an unhandled AttributeError (HTTP 500).
+    # A value type passes the placeholder gate, so the table walk has to refuse it.
     with pytest.raises(SqlValidationError) as exc_info:
         validate(sql)
     assert "tbl" not in str(exc_info.value)

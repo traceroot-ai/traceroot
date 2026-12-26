@@ -429,8 +429,7 @@ def validate(sql: str) -> exp.Query:
     #    public schema, in a position no allowlist here can see. Only a data-typed
     #    placeholder is a value; anything else (a bare `{name}`, or the raw
     #    `Identifier` kind, which sqlglot models as a plain string rather than an
-    #    exp.DataType) is rejected. This runs BEFORE the table walk, which would
-    #    otherwise meet a Var where it expects a table name.
+    #    exp.DataType) is rejected.
     for placeholder in tree.find_all(exp.Placeholder):
         if not isinstance(placeholder.args.get("kind"), exp.DataType):
             raise SqlValidationError("Query parameters must be typed as values")
@@ -497,7 +496,7 @@ def validate(sql: str) -> exp.Query:
         if isinstance(node, exp.Table):
             table_this = node.args.get("this")
 
-            # Table functions: table.this is not an exp.Identifier
+            # Table functions and placeholders: table.this is not an exp.Identifier
             # (e.g. url(), s3(), numbers() appear as exp.Anonymous here).
             if not isinstance(table_this, exp.Identifier):
                 raise SqlValidationError("Table-valued functions are not allowed")
