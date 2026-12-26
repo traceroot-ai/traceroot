@@ -182,6 +182,24 @@ class TestRootArrivesInALaterBatch:
         )
         assert traces[0]["environment"] == "staging"
 
+    def test_empty_environment_does_not_mask_a_tagged_child(self):
+        task = _eval_span(TASK_SPAN_ID, "TASK", parent=ROOT_SPAN_ID, environment="")
+        scorer = _eval_span(SCORER_SPAN_ID, "SCORER", parent=TASK_SPAN_ID, environment="staging")
+        for batch in ([task, scorer], [scorer, task]):
+            traces, spans = _transform(batch)
+            assert traces[0]["environment"] == "staging"
+            assert {s["span_id"]: s["environment"] for s in spans} == {
+                TASK_SPAN_ID: "",
+                SCORER_SPAN_ID: "staging",
+            }
+
+    def test_empty_root_environment_falls_back_to_a_tagged_child_in_either_order(self):
+        root = _eval_span(ROOT_SPAN_ID, "EVALUATION", environment="")
+        task = _eval_span(TASK_SPAN_ID, "TASK", parent=ROOT_SPAN_ID, environment="staging")
+        for batch in ([root, task], [task, root]):
+            traces, _ = _transform(batch)
+            assert traces[0]["environment"] == "staging"
+
     def test_root_environment_wins_over_a_child_in_the_same_batch(self):
         traces, _ = _transform(
             [
