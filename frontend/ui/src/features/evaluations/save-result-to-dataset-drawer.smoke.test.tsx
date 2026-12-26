@@ -10,7 +10,7 @@
  * It also surfaces the backend's actionable 409 (circular save) verbatim.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, cleanup, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, cleanup, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ToastProvider } from "@/components/ui/toast";
 
@@ -323,6 +323,30 @@ describe("SaveResultToDatasetDrawer", () => {
       const clear = type("Expected answer", "");
       expect((await saved("update_existing_case", result, clear)).expected).toBeNull();
       expect((await saved("duplicate_as_variant", result, clear)).expected).toBeNull();
+    });
+
+    it("treats clicking into a field and out, with nothing typed, as no edit", async () => {
+      const clickThrough = (label: string) => {
+        const field = screen.getByLabelText(label) as HTMLTextAreaElement;
+        act(() => field.focus());
+        act(() => field.blur());
+      };
+      const both = () => {
+        clickThrough("Input");
+        clickThrough("Expected answer");
+      };
+      for (const text of ["hello\n", "42\n"]) {
+        const result = { ...RESULT, input: text, expectedOutput: text };
+        mount("update_existing_case", () => {}, result);
+        both();
+        expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(
+          true,
+        );
+        cleanup();
+        const body = await saved("duplicate_as_variant", result, both);
+        expect(body).not.toHaveProperty("input");
+        expect(body.expected).toBe(text);
+      }
     });
   });
 

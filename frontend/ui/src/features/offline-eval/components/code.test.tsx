@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, vi, afterEach, beforeAll } from "vitest";
 import * as React from "react";
-import { render, cleanup, screen, fireEvent } from "@testing-library/react";
+import { render, cleanup, screen, fireEvent, act } from "@testing-library/react";
 import {
   LineNumberedTextarea,
   ValueBlock,
@@ -238,6 +238,50 @@ describe("LineNumberedTextarea", () => {
   it("falls back to the label when no aria-label is given", () => {
     const { container } = render(<LineNumberedTextarea value="a" onChange={vi.fn()} />);
     expect(container.querySelector("textarea")).toBeTruthy();
+  });
+
+  describe("focus and blur", () => {
+    /** Controlled by its own state, the way every caller wires the field. */
+    function Controlled({ initial, minRows }: { initial: string; minRows: number }) {
+      const [value, setValue] = React.useState(initial);
+      return (
+        <LineNumberedTextarea
+          value={value}
+          onChange={setValue}
+          minRows={minRows}
+          aria-label="field"
+        />
+      );
+    }
+    const field = () => screen.getByLabelText("field") as HTMLTextAreaElement;
+
+    it("keeps a value's own trailing newlines when nothing is typed", () => {
+      for (const [initial, minRows] of [
+        ["hello\n", 1],
+        ["hello\n", 2],
+        ["42\n", 3],
+        ["a\n\n", 2],
+      ] as const) {
+        render(<Controlled initial={initial} minRows={minRows} />);
+        act(() => field().focus());
+        act(() => field().blur());
+        expect(field().value).toBe(initial);
+        cleanup();
+      }
+    });
+
+    it("still removes the blank lines focus added, and blank lines typed at the end", () => {
+      render(<Controlled initial="a" minRows={3} />);
+      act(() => field().focus());
+      expect(field().value).toBe("a\n\n");
+      act(() => field().blur());
+      expect(field().value).toBe("a");
+
+      act(() => field().focus());
+      fireEvent.change(field(), { target: { value: "ab\n\n\n" } });
+      act(() => field().blur());
+      expect(field().value).toBe("ab");
+    });
   });
 });
 
