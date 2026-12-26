@@ -7,6 +7,7 @@ const envState = vi.hoisted(() => ({
   TRACEROOT_SIGNUP_WEBHOOK_SECRET: undefined as string | undefined,
 }));
 const inviteFindFirst = vi.hoisted(() => vi.fn());
+const accountFindFirst = vi.hoisted(() => vi.fn());
 const userCount = vi.hoisted(() => vi.fn());
 const findPostHogPerson = vi.hoisted(() => vi.fn());
 const notifySignupSlack = vi.hoisted(() => vi.fn());
@@ -24,7 +25,11 @@ vi.mock("@/lib/demo-workspace", () => ({ ensureDemoMembership }));
 vi.mock("@traceroot/core/email", () => ({ ensureContact, isProductMailConfigured }));
 vi.mock("@/lib/email/welcome/send-welcome-email", () => ({ sendWelcomeEmail }));
 vi.mock("@traceroot/core", () => ({
-  prisma: { invite: { findFirst: inviteFindFirst }, user: { count: userCount } },
+  prisma: {
+    account: { findFirst: accountFindFirst },
+    invite: { findFirst: inviteFindFirst },
+    user: { count: userCount },
+  },
 }));
 vi.mock("./posthog-person", () => ({ findPostHogPerson }));
 vi.mock("./notify-slack", () => ({ notifySignupSlack }));
@@ -33,7 +38,12 @@ vi.mock("./signup-webhook", async (importOriginal) => ({
   sendSignupWebhook,
 }));
 
-import { onUserCreated, signupProvider } from "./on-user-created";
+import {
+  ANNOUNCE_ON_VERIFY_MAX_AGE_MS,
+  onEmailVerified,
+  onUserCreated,
+  signupProvider,
+} from "./on-user-created";
 
 const user = {
   id: "u1",
@@ -64,6 +74,7 @@ beforeEach(() => {
   envState.TRACEROOT_SIGNUP_WEBHOOK_URL = undefined;
   envState.TRACEROOT_SIGNUP_WEBHOOK_SECRET = undefined;
   isProductMailConfigured.mockReturnValue(true);
+  accountFindFirst.mockResolvedValue({ id: "password-account" });
   inviteFindFirst.mockResolvedValue({ id: "inv1" });
   findPostHogPerson.mockResolvedValue({ city: "SF", country: "US" });
   userCount.mockResolvedValue(154);
@@ -233,4 +244,78 @@ it("on the cloud service, schedules no welcome for an AgentID or admin-created a
   await onUserCreated(user, { path: "/callback/:id", provider: "agentid" });
   await onUserCreated(user, { path: "/admin/create-user" });
   expect(scheduleWelcome).not.toHaveBeenCalled();
+});
+
+it("holds the welcome and Slack notice while the address is unverified", async () => {
+  await onUserCreated(user, { path: "/sign-up/email" }, { awaitingVerification: true });
+  expect(ensureDemoMembership).toHaveBeenCalledWith("u1");
+  for (const fn of everything) expect(fn).not.toHaveBeenCalled();
+});
+
+it("does not announce an AgentID-only account that verifies its email later", async () => {
+  deployment.cloud = true;
+  enableWebhook();
+  const agent = { ...user, createdAt: new Date() };
+  accountFindFirst.mockResolvedValue(null);
+
+  await onUserCreated(
+    agent,
+    { path: "/callback/:id", provider: "agentid" },
+    { awaitingVerification: true },
+  );
+  await onEmailVerified(agent);
+
+  expect(ensureDemoMembership).toHaveBeenCalledExactlyOnceWith(agent.id);
+  for (const fn of everything) expect(fn).not.toHaveBeenCalled();
+  expect(accountFindFirst).toHaveBeenCalledExactlyOnceWith({
+    where: { userId: agent.id, providerId: "credential" },
+    select: { id: true },
+  });
+});
+
+it("sends the held welcome and Slack notice once the address is verified", async () => {
+  await onEmailVerified({ ...user, createdAt: new Date() });
+  expect(sendWelcomeEmail).toHaveBeenCalledWith({
+    userId: "u1",
+    email: user.email,
+    name: "New User",
+  });
+  expect(notifySignupSlack).toHaveBeenCalledWith(expect.objectContaining({ provider: "email" }));
+  // Demo access was granted at creation; verification does not repeat it.
+  expect(ensureDemoMembership).not.toHaveBeenCalled();
+});
+
+it("does not announce an old account that only now verified", async () => {
+  // e.g. an @traceroot.ai account the grandfather migration left unverified.
+  const now = new Date("2026-11-10T00:00:00Z");
+  const createdAt = new Date(now.getTime() - ANNOUNCE_ON_VERIFY_MAX_AGE_MS - 1);
+  await onEmailVerified({ ...user, createdAt }, now);
+  expect(accountFindFirst).not.toHaveBeenCalled();
+  for (const fn of everything) expect(fn).not.toHaveBeenCalled();
+});
+
+it("keeps the attributed webhook at creation and schedules the cloud welcome only after verification", async () => {
+  enableWebhook();
+  deployment.cloud = true;
+  const pending = { ...user, createdAt: new Date() };
+  await onUserCreated(
+    pending,
+    { path: "/sign-up/email", attribution: { utm_source: "newsletter" } },
+    { awaitingVerification: true },
+  );
+  expect(sendSignupWebhook).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      signup: { provider: "email", via_invite: true, utm: { utm_source: "newsletter" } },
+    }),
+  );
+  expect(ensureContact).not.toHaveBeenCalled();
+  expect(notifySignupSlack).not.toHaveBeenCalled();
+  expect(scheduleWelcome).not.toHaveBeenCalled();
+
+  await onEmailVerified(pending);
+  expect(sendSignupWebhook).toHaveBeenCalledOnce();
+  expect(ensureDemoMembership).toHaveBeenCalledOnce();
+  expect(scheduleWelcome).toHaveBeenCalledWith(user.id);
+  expect(notifySignupSlack).toHaveBeenCalledWith(expect.objectContaining({ provider: "email" }));
+  expect(sendWelcomeEmail).not.toHaveBeenCalled();
 });

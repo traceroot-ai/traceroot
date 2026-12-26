@@ -72,6 +72,13 @@ interface ActiveRun {
   abort?: () => void;
 }
 
+/** What pi-ai throws when a provider ends a reply as failed and gives no message. */
+const PI_AI_NO_REASON = "An unknown error occurred";
+
+export const NO_REASON_ERROR =
+  "The model provider ended this reply without giving a reason. It may have declined the request. " +
+  "Try again, or rephrase your message.";
+
 /** Sessions with a run in flight — one prompt per session at a time. */
 const activeRuns = new Map<string, ActiveRun>();
 
@@ -249,6 +256,7 @@ export async function runAgentStream(
             const last = event.messages.at(-1);
             stopped = last?.role === "assistant" && last.stopReason === "aborted";
           }
+          let outbound = event;
           if (event.type === "message_update") {
             // Log only the very first message_update for debugging
             if (!loggedFirstUpdate) {
@@ -273,14 +281,18 @@ export async function runAgentStream(
             );
             if (msg?.stopReason === "error") {
               console.error(`[Agent] API error:`, msg.errorMessage || "unknown");
-              modelError = publicErrorMessage(new Error(msg.errorMessage || "model call failed"));
+              if (!msg.errorMessage || msg.errorMessage === PI_AI_NO_REASON) {
+                outbound = { ...event, message: { ...msg, errorMessage: NO_REASON_ERROR } };
+              }
+              modelError = publicErrorMessage(
+                new Error((outbound as { message: typeof msg }).message.errorMessage),
+              );
             }
           }
           // A declined proposal's blocked result leaves the loop with empty
           // details (the block path only carries text) — stamp the recorded
           // decline onto the surfaced result so the panel and reloaded
           // history can label the outcome without inference.
-          let outbound = event;
           if (event.type === "tool_execution_end") {
             const declined = decisions.takeDecline(sessionId, event.toolCallId);
             if (declined !== undefined) {
