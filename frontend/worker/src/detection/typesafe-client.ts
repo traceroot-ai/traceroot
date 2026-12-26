@@ -1,4 +1,8 @@
-import { InvalidProviderUrlError, providerFetch } from "@traceroot/core/provider-url";
+import {
+  InvalidProviderUrlError,
+  providerFetch,
+  trimTrailingSlashes,
+} from "@traceroot/core/provider-url";
 /**
  * Minimal fetch client for TypeSafe's System One (`POST {baseUrl}/systemone`).
  *
@@ -77,7 +81,7 @@ export async function callSystemOne<Q extends SystemOneQuestions>(
   opts: CallSystemOneOptions<Q>,
 ): Promise<SystemOneResult<Q>> {
   const { apiKey, baseUrl, model, state, questions, deadlineMs } = opts;
-  const url = `${baseUrl.replace(/\/+$/, "")}/systemone`;
+  const url = `${trimTrailingSlashes(baseUrl)}/systemone`;
   const payload = JSON.stringify({ model, state, questions });
   const startedAt = Date.now();
   const timeoutMessage = `TypeSafe systemone timed out after ${deadlineMs}ms (model=${model})`;

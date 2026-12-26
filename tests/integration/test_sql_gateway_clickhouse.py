@@ -123,6 +123,12 @@ def test_rendered_sql_executes_in_both_scoping_modes(gateway, scoping_mode):
     assert rows == [(len(gateway.seeded.spans[PROJECT_A]),)]
 
 
+def test_a_long_and_chain_executes(gateway):
+    chain = " AND ".join(["span_kind != ''"] * 1_200)
+    rows = _rows(gateway, f"SELECT span_id FROM spans WHERE {chain}", PROJECT_A)
+    assert _values(rows) == gateway.seeded.spans[PROJECT_A]
+
+
 # ---------------------------------------------------------------------------
 # 2. Cross-project isolation, in every structural position
 # ---------------------------------------------------------------------------
@@ -272,6 +278,7 @@ def test_readonly_account_cannot_turn_the_query_cache_on(gateway):
 #: Everything the bootstrap profile holds, as system.settings_profile_elements reports it.
 PROFILE = {
     "readonly": ("1", None),
+    "compatibility": ("26.4", None),
     "max_execution_time": ("30", "CONST"),
     "max_result_rows": (str(PROFILE_MAX_RESULT_ROWS), "CONST"),
     "max_result_bytes": ("536870912", "CONST"),

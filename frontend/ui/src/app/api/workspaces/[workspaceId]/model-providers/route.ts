@@ -20,6 +20,7 @@ import {
 } from "@/lib/auth-helpers";
 import { DEMO_VIEWER_FORBIDDEN, isDemoViewer } from "@/lib/demo-workspace";
 import { auditProviderEndpoint } from "./audit";
+import { baseUrlSchema } from "./base-url";
 import { isPrismaKnownError } from "@/lib/eval/prisma-errors";
 
 const ADAPTER_VALUES = [
@@ -34,6 +35,7 @@ const ADAPTER_VALUES = [
   LLMAdapter.MOONSHOT,
   LLMAdapter.ZAI,
   LLMAdapter.TYPESAFE,
+  LLMAdapter.MISTRAL,
 ] as const;
 
 const createSchema = z.object({
@@ -42,7 +44,7 @@ const createSchema = z.object({
   // Trimmed, so a blank key fails the required check below. Not required for
   // bedrock with default creds.
   apiKey: z.string().trim().optional(),
-  baseUrl: z.string().url().optional(),
+  baseUrl: baseUrlSchema.url().optional(),
   customModels: z.array(z.string().min(1)).default([]),
   withDefaultModels: z.boolean().default(true),
   config: z.record(z.string(), z.unknown()).optional(),

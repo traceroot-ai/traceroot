@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 vi.mock("next/server", () => ({
   NextRequest: class {},
@@ -43,6 +43,7 @@ function accessKeyRow(overrides: Record<string, unknown> = {}) {
     keyHint: "tr-d0a3-57e3",
     scope: "ingest",
     expireTime: null,
+    lastUseTime: null,
     project: {
       id: "proj-123",
       name: "My Project",
@@ -87,8 +88,47 @@ describe("POST /api/internal/validate-api-key", () => {
       ingestionBlocked: false,
       expiresAt: null,
     });
-    // lastUseTime is bumped on every successful validation.
+    // A never-used key (lastUseTime null) gets its "last seen" stamped once.
     expect(updateMock).toHaveBeenCalledTimes(1);
+  });
+
+  describe("lastUseTime debounce", () => {
+    const now = new Date("2026-01-01T00:05:00.000Z");
+
+    beforeEach(() => {
+      vi.useFakeTimers({ now });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it.each([
+      ["older than 5 minutes", "2025-12-31T23:59:59.999Z"],
+      ["exactly 5 minutes old", "2026-01-01T00:00:00.000Z"],
+    ])("refreshes a value %s", async (_label, lastUseTime) => {
+      findUniqueMock.mockResolvedValue(accessKeyRow({ lastUseTime: new Date(lastUseTime) }));
+
+      const res = await POST(makeRequest({ keyHash: "abc123" }));
+
+      expect(res.status).toBe(200);
+      expect(updateMock).toHaveBeenCalledTimes(1);
+      expect(updateMock).toHaveBeenCalledWith({
+        where: { id: "key-1" },
+        data: { lastUseTime: now },
+      });
+    });
+
+    it("skips the write for a value under 5 minutes old", async () => {
+      findUniqueMock.mockResolvedValue(
+        accessKeyRow({ lastUseTime: new Date("2026-01-01T00:00:00.001Z") }),
+      );
+
+      const res = await POST(makeRequest({ keyHash: "abc123" }));
+
+      expect(res.status).toBe(200);
+      expect((await res.json()).valid).toBe(true);
+      expect(updateMock).not.toHaveBeenCalled();
+    });
   });
 
   it("returns keyName null when the access key is unnamed", async () => {
