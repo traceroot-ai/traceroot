@@ -55,6 +55,8 @@ Each item carries `case_id`, `input`, `output`, `expected`, `scores`, `trace_id`
 
 The run also exposes counts (`case_count`, `errored`, `not_scored`), the `candidate_version` it was labelled with, `upload_state` with the run's `dashboard_url`, and `dataset` — the exact dataset version the run measured.
 
+Under `traceroot evals run`, each item and the run also carry `usage`. That takes `traceroot` 0.6.0 or `@traceroot-ai/traceroot` 0.9.0, or later. It holds the LLM calls the case made, with the task's in `task` and the scorers' in `scorers`, and the run's is the sum over its cases. Each token count and the cost is followed by how many calls reported it, as in `llm_calls_with_input_tokens`, so a sum that covers fewer calls than `llm_calls` is a lower bound. A count no call reported is `None` (`null` in TypeScript). `usage` itself is `None` when the run couldn't see its LLM calls, and when you call `evaluate()` yourself. The run file the CLI saves holds the same fields.
+
 <Frame caption="Evaluation run: each case's input, output, expected answer and scores">
   <img src="/images/eval_run_v1.png" alt="Evaluation run results table with each case's input, output, expected value and scorer columns" />
 </Frame>

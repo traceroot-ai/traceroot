@@ -124,6 +124,8 @@ The command runs the cases on the CI machine and compares them with the baseline
 
 By default `traceroot evals run` keeps the run on the machine and runs your evaluation with tracing off. To also send the run and its traces to traceroot, add `--upload`. It takes a project API key, for example from `TRACEROOT_API_KEY`, and publishes the evaluation's cases as a dataset if traceroot doesn't have them yet. Read past runs from the terminal with [`traceroot evals`](/evals/cli).
 
+On your own machine, `--baseline latest` (`traceroot-cli` 0.12.0 or later) compares with the evaluation's latest earlier complete run, so the same command works run after run. Keep a run id in CI, where the comparison has to be repeatable. [Run an evaluation](/evals/cli#run-an-evaluation) shows what the command prints, including each run's LLM calls and tokens.
+
 ## Where to start
 
 <CardGroup cols={2}>

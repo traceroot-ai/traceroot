@@ -1,12 +1,66 @@
 ---
 title: Read AI Agent Evaluations and Datasets from the CLI
 sidebarTitle: From the Terminal
-description: "List datasets, versions, evaluations and runs, read per-scorer means and case counts, and print JSON for scripts or coding agents with the traceroot CLI."
+description: "Run an eval file against an earlier run, list datasets, evaluations and runs, read per-scorer means, token use and cost, and print JSON with the traceroot CLI."
 ---
 
-The [traceroot CLI](/cli/get-started) reads the evaluation data the web app shows — your datasets, the versions you published, and the runs that scored them — without leaving the terminal where the eval ran.
+The [traceroot CLI](/cli/get-started) runs an evaluation file on your machine and checks it against an earlier run. It also reads the evaluation data the web app shows — your datasets, the versions you published, and the runs that scored them — without leaving the terminal where the eval ran.
 
-[Get Started](/cli/get-started#install) covers installing the CLI and signing in. A project API key reads its own project. After a browser login, pass `--project <id>` or set `TRACEROOT_PROJECT_ID`, as in [Choose a project](/cli/authentication#choose-a-project).
+[Get Started](/cli/get-started#install) covers installing the CLI and signing in. Running an evaluation on your machine needs no traceroot credentials. A project API key reads its own project. After a browser login, pass `--project <id>` or set `TRACEROOT_PROJECT_ID`, as in [Choose a project](/cli/authentication#choose-a-project).
+
+## Run an evaluation
+
+`traceroot evals run` runs an evaluation file with the SDK your project already has, and saves the run in `.traceroot/eval/runs/`. Define the evaluation at module level as an `Evaluation`, exported in TypeScript, instead of calling `evaluate()` in the file. This section describes `traceroot-cli` 0.12.0 or later. Run the file once, change your code, then run it again against the earlier run:
+
+```bash
+traceroot evals run evals/triage_eval.py                      # prints the local run id
+traceroot evals run evals/triage_eval.py --baseline latest    # compares with the latest earlier complete run
+traceroot evals run evals/triage_eval.py --baseline <run-id>  # compares with one saved run
+```
+
+```
+support-triage · local run run_01MAQHGMRR855KP16EVTZFRH9D · completed
+  4 cases · 0 errored · mean 32.43 ms per case
+  SCORE   MEAN  SCORED  PASSED  FAILED
+  routed  1     4 of 4  4       0
+  judge   1     4 of 4  —       —
+
+Regression check: passed
+Baseline   run_01MAQHGCC7EH7DJ0YXHJTARRVD · latest earlier run
+Current    run_01MAQHGMRR855KP16EVTZFRH9D
+Compared   4 cases · 8 case/scorer pairs
+Changes    0 newly failing pairs · 0 newly errored cases
+It's the latest complete run named "support-triage" from any file, started 2026-12-25 14:25:28 MST.
+
+The run took 420.81 ms in all.
+LLM USE            TASK  SCORERS
+calls              4     4
+input tokens       480   240
+output tokens      32    8
+total tokens       512   248
+cached input read  256   0
+
+Run file   .traceroot/eval/runs/run_01MAQHGMRR855KP16EVTZFRH9D.json
+Case file  .traceroot/eval/runs/run_01MAQHGMRR855KP16EVTZFRH9D.cases.jsonl
+```
+
+- **The regression check** compares each case and scorer pair with the baseline run. A pair that passed there and doesn't pass now, or a case that ran cleanly there and errors now, is a regression. When the check passes, the table of score means shows only the scores that changed. When it fails, it shows every score, then the pairs that newly fail. `--verbose` shows every score either way.
+- **`--baseline latest`** picks the evaluation's latest earlier complete run saved in `.traceroot/eval/runs/`. It goes by the evaluation's name, so give evaluations in different files different names. A latest run that can't be compared, such as one over another dataset, stops the check instead of falling back to an older run. In CI, give a run id, so the comparison can be repeated.
+- **LLM use** is what the SDK's instrumentation saw: the calls, the input, output and total tokens, and cached input and reasoning tokens when a call reported them. The task's calls are counted apart from the scorers', so an LLM judge's tokens never read as your agent's. A figure no call reported prints `—`, never `0`. A local run has no prices, so a cost row shows only when a call reported a cost. LLM use needs `traceroot` 0.6.0 or `@traceroot-ai/traceroot` 0.9.0 or later, with `initialize()` instrumenting your LLM client.
+- **A local run sends nothing to traceroot,** unless the evaluation file itself calls `initialize()` with an API key and tracing on. The runner gets no API key. If your app sets up its own OpenTelemetry pipeline, the run leaves its LLM calls uncounted, and the summary says LLM use wasn't captured.
+
+Add `--upload` to also send the run and a trace per case to traceroot. It takes a project API key, for example from `TRACEROOT_API_KEY`, and the evaluation's cases have to be a `Dataset`.
+
+`--json` prints one document on stdout whenever the evaluation ran, whatever the exit code. Each run in it carries its `usage`.
+
+| Exit code | Meaning |
+| :-- | :-- |
+| `0` | Nothing newly fails or newly errors, or no baseline was given |
+| `2` | Invalid arguments, or a baseline the new run can't be compared with, for example because the dataset changed. The summary says why |
+| `3`, `5` | `--upload` found no valid project API key (`3`), or couldn't reach traceroot (`5`). Nothing ran |
+| `4` | The baseline run doesn't exist, and nothing ran. Or `--baseline latest` found no earlier complete run, after the new run was saved |
+| `17` | The evaluation couldn't run, or with `--upload`, wasn't uploaded. The message says why |
+| `18` | A case and scorer pair newly fails, or a case newly errors |
 
 ## Find a run
 
@@ -72,7 +126,7 @@ A dataset with nothing published yet has no version to read. The CLI says so ins
 
 ## Scripting
 
-Every evaluation and dataset command takes `--json` and prints the API response verbatim on stdout. Warnings and counts go to stderr, so a redirect stays valid JSON.
+Every evaluation and dataset read takes `--json` and prints the API response verbatim on stdout. Warnings and counts go to stderr, so a redirect stays valid JSON. `evals run --json` prints its own document, as in [Run an evaluation](#run-an-evaluation).
 
 ```bash
 traceroot evals runs get <run-id> --json > run.json
@@ -98,6 +152,7 @@ traceroot evals runs list --status failed --json | jq -r '.runs[].evaluation_run
 | `evals list` | List evaluations with their run count and latest run. `--limit <n>`, `--name <substring>` |
 | `evals runs list` | List runs, newest first. `--limit <n>`, `--evaluation-id <id>`, `--status <status>` |
 | `evals runs get <run-id>` | Show one run: counts, per-scorer means, per-case cost and duration, and its URL. |
+| `evals run <file>` | Run an evaluation file on this machine and save the run. `--baseline <run-id, path or latest>`, `--upload`, `--verbose` |
 
 ## Next steps
 
