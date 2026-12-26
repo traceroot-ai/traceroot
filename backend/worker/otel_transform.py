@@ -834,7 +834,7 @@ def transform_otel_to_clickhouse(
     # unclassified until the root lands — and permanently unclassified if the process
     # dies first, a state nothing reconciles.
     _trace_is_evaluation: set[str] = set()  # any eval-kind span seen for this trace
-    _trace_environment: dict[str, str] = {}  # first non-null environment seen
+    _trace_environment: dict[str, str] = {}  # prefer the first non-empty tag
 
     # camelCase: resourceSpans
     resource_spans = otel_data.get("resourceSpans", [])
@@ -902,8 +902,10 @@ def transform_otel_to_clickhouse(
                 is_evaluation = span_kind in EVALUATION_SPAN_KINDS
                 if is_evaluation:
                     _trace_is_evaluation.add(trace_id)
-                if isinstance(environment, str):
-                    _trace_environment.setdefault(trace_id, environment)
+                # Treat an empty tag as a gap, just like the trace backfill below.
+                # Keep it only when the batch has no non-empty environment.
+                if isinstance(environment, str) and not _trace_environment.get(trace_id):
+                    _trace_environment[trace_id] = environment
                 span_record = {
                     "span_id": span_id,
                     "trace_id": trace_id,
