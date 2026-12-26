@@ -1537,10 +1537,14 @@ function pendingTestCaseModel(step: ToolCallStep): ResourceCardModel {
 /**
  * The expected answer a save would store. A supplied one is quoted, untrimmed
  * and capped, as the tool forwards it unchanged, so a literal "not set" or an
- * answer with edge spaces reads as typed. The unquoted "not set" is for none:
- * absent, or blank, which the save stores as none.
+ * answer with edge spaces reads as typed. The card draws the call's raw args,
+ * and the agent coerces them to the string schema before the tool runs: a
+ * number or a boolean is saved as its text, so it reads as that text (an
+ * object or an array is refused before the call is parked). The unquoted
+ * "not set" is for none: absent, null or blank, which the save stores as none.
  */
-function proposedExpectedRow(value: unknown): ReceiptRow {
+function proposedExpectedRow(raw: unknown): ReceiptRow {
+  const value = typeof raw === "number" || typeof raw === "boolean" ? String(raw) : raw;
   if (typeof value !== "string" || value.trim() === "") {
     return { label: "expected", value: "not set" };
   }
