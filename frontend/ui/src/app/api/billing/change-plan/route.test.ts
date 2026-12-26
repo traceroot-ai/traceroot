@@ -42,6 +42,7 @@ vi.mock("@traceroot/core", async () => {
     ...promo,
     getPlanConfig: plans.getPlanConfig,
     isUpgrade: plans.isUpgrade,
+    isEntitledStatus: plans.isEntitledStatus,
     PlanType: plans.PlanType,
     METERED_PRICE_ENV_VARS: items.METERED_PRICE_ENV_VARS,
     getMeteredPriceIds: items.getMeteredPriceIds,
@@ -154,4 +155,41 @@ describe("POST /api/billing/change-plan discounts", () => {
     expect(phases[0].discounts).toBeUndefined();
     expect(phases[1].discounts).toBeUndefined();
   });
+});
+
+describe("POST /api/billing/change-plan upgrade payment (#4386)", () => {
+  async function upgradeWithStatus(status: string) {
+    workspace("starter");
+    m.subRetrieve.mockResolvedValue(subscription("price_starter", []));
+    m.subUpdate.mockResolvedValue({ id: "sub_1", status, items: { data: [] } });
+    const res = await POST(req({ workspaceId: "ws-1", newPlan: "pro" }));
+    expect(res.status).toBe(200);
+    expect(m.wsUpdate).toHaveBeenCalledTimes(1);
+    return { body: await res.json(), data: m.wsUpdate.mock.calls[0][0].data };
+  }
+
+  it.each(["active", "trialing"])("grants the new plan when the result is %s", async (status) => {
+    const { body, data } = await upgradeWithStatus(status);
+    expect(body.success).toBe(true);
+    expect(data.billingPlan).toBe("pro");
+    expect(data.billingStatus).toBe(status);
+  });
+
+  it("leaves the plan unchanged when the result is past_due", async () => {
+    const { body, data } = await upgradeWithStatus("past_due");
+    expect(body.success).toBe(false);
+    expect(body.message).toMatch(/pending/);
+    expect("billingPlan" in data).toBe(false);
+    expect(data.billingStatus).toBe("past_due");
+  });
+
+  it.each(["unpaid", "canceled", "incomplete", "incomplete_expired", "paused"])(
+    "drops to free when the result is %s",
+    async (status) => {
+      const { body, data } = await upgradeWithStatus(status);
+      expect(body.success).toBe(false);
+      expect(data.billingPlan).toBe("free");
+      expect(data.billingStatus).toBe(status);
+    },
+  );
 });

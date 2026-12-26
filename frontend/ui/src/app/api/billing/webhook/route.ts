@@ -3,7 +3,8 @@ import { headers } from "next/headers";
 import {
   prisma,
   getStripeOrThrow,
-  mapPriceIdToPlan,
+  planForSubscription,
+  isUpgrade,
   findPlanItem,
   PlanType,
 } from "@traceroot/core";
@@ -58,7 +59,11 @@ export async function POST(req: NextRequest) {
         // phase transition recreates the plan item last, so items.data[0] is not
         // reliably the plan. Reading a metered price there maps to the free plan.
         const priceId = findPlanItem(subscription.items.data)?.price.id ?? null;
-        const plan = mapPriceIdToPlan(priceId);
+        const plan = planForSubscription(priceId, subscription.status);
+        // past_due may lower the workspace's plan but must not raise it: when an
+        // upgrade's proration invoice fails, Stripe is already on the new price. The
+        // upgrade is granted by the `active` event once it is paid.
+        const isPastDue = subscription.status === "past_due";
 
         // updateMany rather than update: a workspace that no longer exists must not
         // throw. See the `count === 0` branch below.
@@ -69,7 +74,7 @@ export async function POST(req: NextRequest) {
             billingSubscriptionId: subscription.id,
             billingPriceId: priceId,
             billingStatus: subscription.status, // active, past_due, canceled, etc.
-            billingPlan: plan,
+            ...(isPastDue ? {} : { billingPlan: plan }),
             // Store current billing period dates (updated each month when subscription renews)
             billingPeriodStart: new Date(subscription.current_period_start * 1000),
             billingPeriodEnd: new Date(subscription.current_period_end * 1000),
@@ -83,8 +88,18 @@ export async function POST(req: NextRequest) {
           break;
         }
 
+        if (isPastDue) {
+          // The comparison is in the `where`, not a separate read, so an `active`
+          // event handled at the same time cannot have its upgrade overwritten.
+          const higherPlans = Object.values(PlanType).filter((p) => isUpgrade(plan, p));
+          await prisma.workspace.updateMany({
+            where: { id: workspaceId, billingPlan: { in: higherPlans } },
+            data: { billingPlan: plan },
+          });
+        }
+
         console.log(
-          `Subscription ${event.type} for workspace ${workspaceId}, plan: ${plan}, status: ${subscription.status}, period: ${subscription.current_period_start} - ${subscription.current_period_end}`,
+          `Subscription ${event.type} for workspace ${workspaceId}, subscription plan: ${plan}, status: ${subscription.status}, period: ${subscription.current_period_start} - ${subscription.current_period_end}`,
         );
         break;
       }

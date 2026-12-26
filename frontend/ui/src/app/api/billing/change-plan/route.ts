@@ -6,6 +6,7 @@ import {
   getStripeOrThrow,
   getPlanConfig,
   isUpgrade,
+  isEntitledStatus,
   PlanType,
   METERED_PRICE_ENV_VARS,
   getMeteredPriceIds,
@@ -184,17 +185,30 @@ async function handlePOST(req: NextRequest) {
         currentPriceId: findPlanItem(updatedSub.items.data, meteredPriceIds)?.price.id,
       });
 
-      // Update database immediately for better UX (webhook will also update, but may be delayed)
+      // Update database immediately for better UX (webhook will also update, but may be delayed).
+      // Only grant the new plan once the proration invoice has cleared: `always_invoice`
+      // leaves the subscription `past_due` when that charge fails. That keeps the current
+      // plan, any other unpaid status drops to free, and the webhook grants the new plan
+      // once payment succeeds.
+      const paid = updatedSub.status === "active" || updatedSub.status === "trialing";
+      const keepsCurrentPlan = !paid && isEntitledStatus(updatedSub.status);
       await prisma.workspace.update({
         where: { id: workspaceId },
         data: {
           billingPriceId: newPlanConfig.billingPriceId,
-          billingPlan: newPlan,
+          ...(keepsCurrentPlan ? {} : { billingPlan: paid ? newPlan : PlanType.FREE }),
           billingStatus: updatedSub.status,
         },
       });
 
-      return NextResponse.json({ success: true, message: "Upgraded immediately" });
+      return NextResponse.json(
+        paid
+          ? { success: true, message: "Upgraded immediately" }
+          : {
+              success: false,
+              message: "Upgrade is pending — the payment has not gone through yet.",
+            },
+      );
     } else {
       // DOWNGRADE to lower paid plan: Schedule change at period end
       // First, release any existing schedule (release just detaches, cancel can affect subscription)
