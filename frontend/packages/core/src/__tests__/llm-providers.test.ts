@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
+import standardModels from "../standard-model-prices.json" with { type: "json" };
 import {
   ADAPTER_MODELS,
   SYSTEM_MODELS,
@@ -13,6 +14,7 @@ import {
   DECISION_MODEL_ALIASES,
   isDecisionModelId,
   ADAPTER_CONFIG,
+  type LLMModelDef,
 } from "../llm-providers.ts";
 
 describe("defaultApiProtocol", () => {
@@ -242,6 +244,39 @@ describe("ADAPTER_MODELS", () => {
 
   it("lists grok-4.7 first, so it is the default xAI model", () => {
     expect(ADAPTER_MODELS["xai"]?.[0]?.id).toBe("grok-4.7");
+  });
+});
+
+// A model the picker offers but the price catalogue does not cover still records its
+// tokens, just no cost, so the spend disappears from per-trace and usage reporting.
+// Nothing else reconciles the two lists: adding a model to ADAPTER_MODELS without a
+// price row in standard-model-prices.json silently opens that gap (see #2175).
+describe("ADAPTER_MODELS is fully priced", () => {
+  type PriceRow = { modelName: string; matchPattern: string };
+  const priceRows = standardModels as PriceRow[];
+
+  // lookup.ts strips the PCRE inline flag before compiling, since JS RegExp rejects it.
+  const isPriced = (modelId: string) =>
+    priceRows.some(
+      (row) =>
+        row.modelName === modelId ||
+        new RegExp(row.matchPattern.replace(/^\(\?i\)/, ""), "i").test(modelId),
+    );
+
+  // A detector-only alias is billed under the API model it calls, not under the alias.
+  const billedId = (model: LLMModelDef) => model.decisionModel ?? model.id;
+
+  it("every BYOK model resolves to a price row", () => {
+    const unpriced = Object.entries(ADAPTER_MODELS).flatMap(([adapter, models]) =>
+      (models ?? [])
+        .filter((model) => !isPriced(billedId(model)))
+        .map((model) => `${adapter}/${model.id}`),
+    );
+
+    expect(
+      unpriced,
+      "these BYOK models have no row in standard-model-prices.json, so their spans record no cost",
+    ).toEqual([]);
   });
 });
 
