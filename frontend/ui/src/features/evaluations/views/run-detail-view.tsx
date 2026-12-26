@@ -342,10 +342,10 @@ function ResultsSection({
         }
       />
 
-      {/* An error's message shows on hover or focus, as on the comparison page. */}
       <p id={openHintId} className="sr-only">
         Press Enter to open this result.
       </p>
+      {/* An error's message shows on hover or focus, as on the comparison page. */}
       <TooltipProvider delayDuration={400}>
         <div className="min-h-0 flex-1 overflow-auto">
           <Table>
