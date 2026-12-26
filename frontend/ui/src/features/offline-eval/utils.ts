@@ -89,7 +89,7 @@ from traceroot import Dataset
 # publish it as one immutable server version.
 traceroot.initialize()
 
-ds = Dataset("${datasetName}")
+ds = Dataset(${JSON.stringify(datasetName)})
 ds.add(input="…", expected="…")
 
 ds.push()`;
@@ -111,7 +111,7 @@ from traceroot import pull_dataset
 traceroot.initialize()
 
 # Pull this dataset's CURRENT published version (moves as the dataset is edited).
-dataset = pull_dataset("${datasetId}")
+dataset = pull_dataset(${JSON.stringify(datasetId)})
 
 for case in dataset:
     print(case.id, case.input, case.expected)`;
@@ -126,7 +126,7 @@ import { pullDataset } from "traceroot";
 traceroot.initialize();
 
 // Pull this dataset's CURRENT published version (moves as the dataset is edited).
-const dataset = await pullDataset("${datasetId}");
+const dataset = await pullDataset(${JSON.stringify(datasetId)});
 
 for (const testCase of dataset) {
   console.log(testCase.id, testCase.input, testCase.expected);
@@ -141,7 +141,7 @@ from traceroot import pull_dataset_version
 traceroot.initialize()
 
 # Pull this EXACT version (an immutable snapshot — never changes).
-dataset = pull_dataset_version("${versionId}")
+dataset = pull_dataset_version(${JSON.stringify(versionId)})
 
 for case in dataset:
     print(case.id, case.input, case.expected)`;
@@ -155,7 +155,7 @@ import { pullDatasetVersion } from "traceroot";
 traceroot.initialize();
 
 // Pull this EXACT version (an immutable snapshot — never changes).
-const dataset = await pullDatasetVersion("${versionId}");
+const dataset = await pullDatasetVersion(${JSON.stringify(versionId)});
 
 for (const testCase of dataset) {
   console.log(testCase.id, testCase.input, testCase.expected);
@@ -174,7 +174,7 @@ from traceroot import evaluate, pull_dataset_version
 traceroot.initialize()
 
 # The EXACT cases this run scored — pin them so a new candidate is comparable.
-dataset = pull_dataset_version("${versionId}")
+dataset = pull_dataset_version(${JSON.stringify(versionId)})
 
 # Point task at your candidate; report baseline=this run to get the comparison.
 # result = evaluate(
@@ -199,7 +199,7 @@ import { evaluate, pullDatasetVersion } from "traceroot";
 traceroot.initialize();
 
 // The EXACT cases this run scored — pin them so a new candidate is comparable.
-const dataset = await pullDatasetVersion("${versionId}");
+const dataset = await pullDatasetVersion(${JSON.stringify(versionId)});
 
 // Point task at your candidate; report baseline=this run to get the comparison.
 // const result = await evaluate({
@@ -216,7 +216,7 @@ const dataset = await pullDatasetVersion("${versionId}");
 export function datasetInitCodeTs(datasetName: string): string {
   return `import { dataset } from "traceroot";
 
-const ds = dataset("${datasetName}");
+const ds = dataset(${JSON.stringify(datasetName)});
 
 ds.add({
   input: "…",
