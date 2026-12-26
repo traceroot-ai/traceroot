@@ -58,7 +58,20 @@ export async function POST(req: NextRequest) {
         // phase transition recreates the plan item last, so items.data[0] is not
         // reliably the plan. Reading a metered price there maps to the free plan.
         const priceId = findPlanItem(subscription.items.data)?.price.id ?? null;
-        const plan = mapPriceIdToPlan(priceId);
+        // A subscription nobody is paying for grants no paid entitlements,
+        // whatever price it still carries: unpaid and incomplete_expired mean
+        // payment never completed, and canceled means it has ended (the
+        // deleted event is not guaranteed to follow). past_due deliberately
+        // keeps the plan: Stripe is still dunning, so access continues for
+        // the grace window and a successful retry restores active.
+        const NON_PAYING_STATUSES: Stripe.Subscription.Status[] = [
+          "unpaid",
+          "incomplete_expired",
+          "canceled",
+        ];
+        const plan = NON_PAYING_STATUSES.includes(subscription.status)
+          ? PlanType.FREE
+          : mapPriceIdToPlan(priceId);
 
         // updateMany rather than update: a workspace that no longer exists must not
         // throw. See the `count === 0` branch below.
