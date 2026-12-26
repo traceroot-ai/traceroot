@@ -509,6 +509,43 @@ describe("runAgentStream — what the run resolves with", () => {
     );
   });
 
+  it("estimates the output of a reply cut short, live and on reload", async () => {
+    const message = {
+      model: "m1",
+      provider: "p",
+      stopReason: "aborted",
+      content: [
+        { type: "thinking", thinking: "t".repeat(100) },
+        { type: "text", text: "x".repeat(300) },
+      ],
+      usage: {
+        input: 4,
+        output: 2,
+        cacheRead: 1000,
+        cacheWrite: 0,
+        totalTokens: 1006,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.5 },
+      },
+    };
+    mockedRunAgent.mockImplementation(async (_agent, _msg, handler: AgentEventHandler) => {
+      handler.onEvent({ type: "message_end", message } as unknown as AgentEvent);
+      handler.onDone();
+    });
+    const stream = fakeStream();
+    const cost = { input: 1, output: 10, cacheRead: 0, cacheWrite: 0 };
+    const run = {
+      ...options("rs-result-cut", new PendingDecisions()),
+      agent: { state: { model: { cost } } } as never,
+    };
+    const result = await runAgentStream(stream, run);
+    const frame = JSON.parse(stream.events.find((e) => e.event === "message_end")!.data);
+    expect(frame.message.usage).toMatchObject({ input: 4, output: 100, totalTokens: 1104 });
+    expect(result.usage).toMatchObject({ inputTokens: 4, outputTokens: 100, totalTokens: 1104 });
+    expect(result.usage?.cost).toBeCloseTo(0.001004, 9);
+    // The agent keeps this message in its context, so it must not change.
+    expect(message.usage.output).toBe(2);
+  });
+
   it("resolves with the run's own error, sanitised as the SSE frame carries it", async () => {
     mockedRunAgent.mockImplementation(async (_agent, _msg, handler: AgentEventHandler) => {
       handler.onError(new Error("provider unavailable"));
