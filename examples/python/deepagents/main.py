@@ -42,7 +42,7 @@ def web_search(query: str) -> str:
     return f"""[Mock search results for: "{query}"]
 
 1. LangGraph 0.4 (LangChain, 2025) — Stateful multi-agent orchestration with persistent checkpoints and streaming.
-   Source: https://blog.langchain.dev/langgraph-0-4/
+   Source: https://www.langchain.com/langgraph
 
 2. Claude Agent SDK (Anthropic, 2025) — High-level SDK for Claude-powered agents with tool use and computer use capabilities.
    Source: https://docs.anthropic.com/agent-sdk
