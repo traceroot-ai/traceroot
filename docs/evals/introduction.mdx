@@ -122,7 +122,7 @@ traceroot evals run evals/checkout.py --baseline evals/baselines/<run-id>.json
 
 The command runs the cases on the CI machine and compares them with the baseline run. It exits `18` when a case that passed in the baseline now fails or errors, and `0` when nothing regressed. It needs `traceroot-cli` 0.8.0 or later. To require that every check passes, with the same checks and scorers as a reviewed baseline, add `--gate`, as in [Evaluations in CI](/evals/ci).
 
-By default `traceroot evals run` keeps the run on the machine and runs your evaluation with tracing off. To also send the run and its traces to traceroot, add `--upload`. It takes a project API key, for example from `TRACEROOT_API_KEY`, and publishes the evaluation's cases to the project's dataset with the same key, as its new current version when they changed. Read past runs from the terminal with [`traceroot evals`](/evals/cli).
+By default `traceroot evals run` keeps the run on the machine and runs your evaluation with tracing off. To also send the run and its traces to traceroot, add `--upload`. It takes a project API key, for example from `TRACEROOT_API_KEY`, and publishes the evaluation's new and changed cases to the project's dataset with the same key, as its new current version. A case removed from the file stays in the dataset. Read past runs from the terminal with [`traceroot evals`](/evals/cli).
 
 ## Where to start
 
