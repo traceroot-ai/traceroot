@@ -69,6 +69,8 @@ traceroot traces get <trace-id> --json 2>&1 >/dev/null | jq -Rr 'fromjson? | .er
 | 15 | This deployment doesn't support a step |
 | 16 | It would overwrite something unsafely, or couldn't verify an existing key |
 
+`evals run` exits `17` when the evaluation couldn't run and `18` when a case regressed against the baseline. It also exits `4` when `--baseline latest` finds no earlier complete run. [Run an evaluation](/evals/cli#run-an-evaluation) lists its codes.
+
 ## Send a JSON body
 
 Commands that change something take their fields as one JSON document, named like the flags with underscores. `-` reads stdin. Flags override the file.
