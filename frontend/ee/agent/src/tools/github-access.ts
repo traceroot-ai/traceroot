@@ -1,7 +1,7 @@
 import { Type } from "@earendil-works/pi-ai";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { agentInternalSecret } from "../internal-secret.js";
-import { readBody } from "./read-body.js";
+import { discardBody, readBody, readJson } from "./read-body.js";
 
 const MAX_TOKEN_BYTES = 64 * 1024;
 const MAX_REPO_BYTES = 2 * 1024 * 1024;
@@ -35,6 +35,7 @@ export function createCheckGitHubAccessTool(
       );
 
       if (!tokenRes.ok) {
+        discardBody(tokenRes);
         return {
           content: [
             {
@@ -46,7 +47,7 @@ export function createCheckGitHubAccessTool(
         };
       }
 
-      const { token } = JSON.parse((await readBody(tokenRes, MAX_TOKEN_BYTES, signal)).body);
+      const { token } = await readJson(tokenRes, MAX_TOKEN_BYTES, signal);
 
       // 2. Check if installation has access to this repo
       const repoRes = await fetch(`https://api.github.com/repos/${params.repo}`, {
@@ -59,7 +60,7 @@ export function createCheckGitHubAccessTool(
       });
 
       if (repoRes.ok) {
-        const repoData = JSON.parse((await readBody(repoRes, MAX_REPO_BYTES, signal)).body);
+        const repoData = await readJson(repoRes, MAX_REPO_BYTES, signal);
         return {
           content: [
             {
@@ -70,6 +71,7 @@ export function createCheckGitHubAccessTool(
           details: undefined,
         };
       } else if (repoRes.status === 404) {
+        discardBody(repoRes);
         return {
           content: [
             {

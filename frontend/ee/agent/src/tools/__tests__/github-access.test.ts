@@ -66,16 +66,53 @@ describe("check_github_access", () => {
   });
 
   it("reads only the start of a large error response", async () => {
+    let pulls = 0;
+    const cancel = vi.fn();
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        // Bounded, so a reader without a limit fails the test instead of hanging it.
+        if (++pulls > 1000) controller.close();
+        else controller.enqueue(new TextEncoder().encode("x".repeat(1024)));
+      },
+      cancel,
+    });
     vi.stubGlobal(
       "fetch",
       vi
         .fn()
         .mockResolvedValueOnce(tokenResponse())
-        .mockResolvedValueOnce(new Response("x".repeat(1024 * 1024), { status: 500 })),
+        .mockResolvedValueOnce(new Response(endless, { status: 500 })),
     );
     const text = textOf(await check());
     expect(text).toContain("GitHub API error: 500");
     expect(text.length).toBeLessThan(10 * 1024);
+    expect(pulls).toBeLessThan(20);
+    expect(cancel).toHaveBeenCalled();
+  });
+
+  it.each([
+    ["token", [404]],
+    ["repository", [200, 404]],
+  ])("closes an unread %s error response", async (_name, statuses) => {
+    const cancel = vi.fn();
+    const fetchMock = vi.fn();
+    for (const status of statuses) {
+      fetchMock.mockResolvedValueOnce(
+        status === 200 ? tokenResponse() : new Response(new ReadableStream({ cancel }), { status }),
+      );
+    }
+    vi.stubGlobal("fetch", fetchMock);
+    await check();
+    expect(cancel).toHaveBeenCalled();
+  });
+
+  it("rejects an oversized token response", async () => {
+    const fetchMock = vi.fn(
+      async () => new Response(JSON.stringify({ token: "x".repeat(65 * 1024) })),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(check()).rejects.toThrow("size limit");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("confirms access and reports the default branch", async () => {

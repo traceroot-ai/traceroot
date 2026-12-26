@@ -34,3 +34,15 @@ export async function readBody(response: Response, maxBytes: number, signal?: Ab
     reader.releaseLock();
   }
 }
+
+/** Parse a JSON response, refusing one larger than the limit. */
+export async function readJson(response: Response, maxBytes: number, signal?: AbortSignal) {
+  const { body, truncated } = await readBody(response, maxBytes, signal);
+  if (truncated) throw new Error("Response exceeded the size limit");
+  return JSON.parse(body);
+}
+
+/** Close a response whose body nobody will read, so its connection is freed. */
+export function discardBody(response: Response): void {
+  void response.body?.cancel().catch(() => {});
+}
