@@ -12,10 +12,7 @@ import { claimRun, releaseRun, runAgentStream, stopRun } from "../run-stream.js"
 import { stopRoute } from "../stop-route.js";
 import { createWritePolicyHook } from "../tools/write-policy.js";
 
-const live = vi.hoisted(() => ({ agent: undefined as { abort(): void } | undefined }));
-
 vi.mock("../agent.js", () => ({
-  abortSessionRun: () => live.agent?.abort(),
   runAgent: async (agent: Agent, message: string, handler: AgentEventHandler) => {
     const unsubscribe = agent.subscribe((event) => handler.onEvent(event));
     await agent.prompt(message);
@@ -26,6 +23,7 @@ vi.mock("../agent.js", () => ({
 vi.mock("../session.js", () => ({ getSession: vi.fn(), stampTraceStatus: vi.fn() }));
 vi.spyOn(console, "log").mockImplementation(() => {});
 
+const OWNER = { userId: "u1", turnId: "t1" };
 const USAGE = {
   input: 1,
   output: 1,
@@ -92,7 +90,6 @@ function setup() {
       return done;
     }),
   ];
-  live.agent = agent;
   const run = () =>
     runAgentStream(
       { writeSSE: async () => {}, write: async () => {}, onAbort: () => {} },
@@ -112,7 +109,8 @@ function setup() {
 const post = (userId = "u1") =>
   stopRoute.request("/api/v1/projects/p1/sessions/s1/stop", {
     method: "POST",
-    headers: { ...AUTH, "x-user-id": userId },
+    headers: { ...AUTH, "x-user-id": userId, "content-type": "application/json" },
+    body: JSON.stringify({ turnId: OWNER.turnId }),
   });
 
 beforeEach(() => {
@@ -123,7 +121,7 @@ beforeEach(() => {
 describe("stopping a run", () => {
   it("aborts the running tool and starts no other tool or model call", async () => {
     const turn = setup();
-    claimRun("s1", "u1");
+    claimRun("s1", OWNER);
     const finished = turn.run();
     await turn.firstToolRunning;
 
@@ -133,17 +131,17 @@ describe("stopping a run", () => {
     await finished;
     expect(turn.ran).toEqual(["slow aborted"]);
     expect(turn.modelCalls()).toBe(1);
-    expect(claimRun("s1", "u1")).toBe(true);
+    expect(claimRun("s1", OWNER)).toBe(true);
   });
 
   it("stops a run that hasn't reached the model yet, and only that run", async () => {
     const turn = setup();
-    claimRun("s1", "u1");
-    expect(stopRun("s1", "u1")).toBe(true);
+    claimRun("s1", OWNER);
+    expect(stopRun("s1", OWNER)).toBe(true);
     await turn.run();
     expect(turn.modelCalls()).toBe(0);
 
-    claimRun("s1", "u1");
+    claimRun("s1", OWNER);
     await turn.run();
     expect(turn.modelCalls()).toBe(2);
   });
@@ -153,7 +151,7 @@ describe("stopping a run", () => {
   });
 
   it.each([
-    ["another user's run", "u1"],
+    ["another user's run", OWNER],
     ["a run no user started", undefined],
   ])("leaves %s alone", async (_name, owner) => {
     const turn = setup();
@@ -167,8 +165,8 @@ describe("stopping a run", () => {
 
   it("refuses a session the caller can't see", async () => {
     vi.mocked(getSession).mockResolvedValue(null as never);
-    claimRun("s1", "u1");
+    claimRun("s1", OWNER);
     expect((await post()).status).toBe(404);
-    expect(claimRun("s1", "u1")).toBe(false);
+    expect(claimRun("s1", OWNER)).toBe(false);
   });
 });

@@ -1,7 +1,11 @@
 import { AUTH } from "./internal-auth-support.js";
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import { app } from "../index.js";
-import { pendingDecisions, SESSION_DELETED_SKIP_REASON } from "../pending-decisions.js";
+import {
+  pendingDecisions,
+  RUN_STOPPED_SKIP_REASON,
+  SESSION_DELETED_SKIP_REASON,
+} from "../pending-decisions.js";
 import { deleteSession, getSession } from "../session.js";
 import { getOrCreateAgent, removeAgent, runAgent, type AgentEventHandler } from "../agent.js";
 import { createExecutor } from "../executors/index.js";
@@ -639,5 +643,73 @@ describe("POST messages — page window", () => {
     });
     await (await post({ message: "x" })).text();
     expect(vi.mocked(createTools).mock.calls[1][0].window).toBeUndefined();
+  });
+});
+
+describe("POST stop", () => {
+  const session = { id: "stop-r", userId: "u1", projectId: "p1", workspaceId: "w1", title: "t" };
+  const post = (path: string, body: unknown, user = "u1") =>
+    app.request(`/api/v1/projects/p1/sessions/stop-r/${path}`, {
+      method: "POST",
+      headers: { ...AUTH, "content-type": "application/json", "x-user-id": user },
+      body: JSON.stringify(body),
+    });
+
+  it("stops the caller's turn, releases its parked decision, and frees the session", async () => {
+    mockedGetSession.mockResolvedValue(session as never);
+    let parked!: ReturnType<typeof park>["outcome"];
+    const abort = vi.fn();
+    vi.mocked(getOrCreateAgent).mockResolvedValueOnce({
+      agent: { abort },
+      sessionManager: { appendMessage: vi.fn(async () => ({})) },
+    } as never);
+    mockedRunAgent.mockImplementation(async (_agent, _msg, handler: AgentEventHandler) => {
+      parked = park("stop-r").outcome;
+      await parked;
+      handler.onDone();
+    });
+    const turn = await post("messages", { message: "hello", turnId: "t1" });
+    const text = turn.text();
+
+    const stopped = await post("stop", { turnId: "t1" });
+    expect(stopped.status).toBe(200);
+    expect(await stopped.json()).toEqual({ stopped: true, settled: true });
+    expect(abort).toHaveBeenCalled();
+    await expect(parked).resolves.toEqual({ action: "skip", reason: RUN_STOPPED_SKIP_REASON });
+    await text;
+
+    // Repeating it is harmless, and the chat and its sandbox are kept.
+    expect(await (await post("stop", { turnId: "t1" })).json()).toEqual({
+      stopped: false,
+      settled: true,
+    });
+    expect(mockedDeleteSession).not.toHaveBeenCalled();
+    expect(vi.mocked(removeAgent)).not.toHaveBeenCalled();
+  });
+
+  it("leaves another member's turn in a shared session alone", async () => {
+    mockedGetSession.mockResolvedValue({ ...session, userId: null } as never);
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    mockedRunAgent.mockImplementation(async (_agent, _msg, handler: AgentEventHandler) => {
+      park("stop-r");
+      await gate;
+      handler.onDone();
+    });
+    const turn = await post("messages", { message: "hello", turnId: "t1" });
+
+    const res = await post("stop", { turnId: "t1" }, "u2");
+    expect(await res.json()).toMatchObject({ stopped: false });
+    expect(pendingDecisions.pendingCount("stop-r")).toBe(1);
+    finish();
+    await turn.text();
+  });
+
+  it("refuses a session the caller cannot see, and a request without a turn", async () => {
+    mockedGetSession.mockResolvedValue(null as never);
+    expect((await post("stop", { turnId: "t1" })).status).toBe(404);
+    expect((await post("stop", {})).status).toBe(400);
   });
 });

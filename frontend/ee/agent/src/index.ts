@@ -248,6 +248,8 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
   const userId = caller.userId;
   const body = await c.req.json<{
     message: string;
+    /** The client's id for this turn; a stop names it. */
+    turnId?: string;
     model?: string;
     traceId?: string;
     traceSessionId?: string;
@@ -318,7 +320,11 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
   // One run per session at a time. Claimed before the user row lands and
   // before the cached agent's tools/prompt are refreshed under a live run;
   // runAgentStream releases the claim when the run settles.
-  if (!claimRun(sessionId, userId)) {
+  const owner =
+    userId && typeof body.turnId === "string" && body.turnId
+      ? { userId, turnId: body.turnId }
+      : undefined;
+  if (!claimRun(sessionId, owner)) {
     return c.json({ error: "a run is already in progress for this session" }, 409);
   }
 

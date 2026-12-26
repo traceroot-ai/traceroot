@@ -1,12 +1,11 @@
 import type { Agent } from "@earendil-works/pi-agent-core";
-import { abortSessionRun, runAgent, type AgentEventHandler } from "./agent.js";
+import { runAgent, type AgentEventHandler } from "./agent.js";
 import { clearSessionDeleted } from "./executors/deleted-session-fence.js";
 import {
   CLIENT_DISCONNECTED_SKIP_REASON,
   pendingDecisions,
   RUN_ENDED_SKIP_REASON,
   RUN_ERROR_SKIP_REASON,
-  RUN_STOPPED_SKIP_REASON,
   type PendingDecisions,
 } from "./pending-decisions.js";
 import { StreamPersister } from "./stream-persister.js";
@@ -60,10 +59,17 @@ export interface RunStreamResult {
   usage?: TokenUsageData;
 }
 
+/** Who started a turn, and the id their client gave it: what a stop must name. */
+export interface RunOwner {
+  userId: string;
+  turnId: string;
+}
+
 interface ActiveRun {
-  /** Who sent the message; unset for a run no user started. */
-  userId?: string;
+  owner?: RunOwner;
   stopRequested: boolean;
+  /** Set once the run has an agent to abort. */
+  abort?: () => void;
 }
 
 /** Sessions with a run in flight — one prompt per session at a time. */
@@ -77,28 +83,39 @@ const activeRuns = new Map<string, ActiveRun>();
  * pi rejects the overlapping prompt, release the first run's healthy
  * proposal on its error path.
  */
-export function claimRun(sessionId: string, userId?: string): boolean {
+export function claimRun(sessionId: string, owner?: RunOwner): boolean {
   if (activeRuns.has(sessionId)) return false;
-  activeRuns.set(sessionId, { userId, stopRequested: false });
+  activeRuns.set(sessionId, { owner, stopRequested: false });
   return true;
 }
 
 /**
- * Stop the run this user started in the session; false when there is none.
- * The session, its history and its sandbox stay. A run that hasn't reached
- * the model yet has nothing to abort, so the request is also recorded for
- * runAgentStream to check.
+ * The SDK leaves an aborted reply out of later requests. Keep its text, which
+ * the user still sees and may refer to, and close the turn if it had none.
  */
-export function stopRun(
-  sessionId: string,
-  userId: string,
-  decisions: PendingDecisions = pendingDecisions,
-): boolean {
+function keepStoppedReply(agent: Agent): void {
+  const last = agent.state.messages.at(-1);
+  if (last?.role !== "assistant" || last.stopReason !== "aborted") return;
+  const text = last.content.filter((part) => part.type === "text" && part.text);
+  agent.state.messages = [
+    ...agent.state.messages.slice(0, -1),
+    {
+      ...last,
+      stopReason: "stop",
+      content: text.length > 0 ? text : [{ type: "text", text: "[Stopped by the user]" }],
+    },
+  ];
+}
+
+/**
+ * Stop the session's run if it is this person's turn; false when it is not, or
+ * is already over. Naming the turn keeps a late stop from ending the next one.
+ */
+export function stopRun(sessionId: string, { userId, turnId }: RunOwner): boolean {
   const run = activeRuns.get(sessionId);
-  if (!run || run.userId !== userId) return false;
+  if (!run?.owner || run.owner.userId !== userId || run.owner.turnId !== turnId) return false;
   run.stopRequested = true;
-  abortSessionRun(sessionId);
-  decisions.releaseSession(sessionId, RUN_STOPPED_SKIP_REASON);
+  run.abort?.();
   return true;
 }
 
@@ -184,6 +201,9 @@ export async function runAgentStream(
   const usageAccumulator = new UsageAccumulator();
   let loggedFirstUpdate = false;
   let modelError: string | null = null;
+  const activeRun = activeRuns.get(sessionId);
+  if (activeRun) activeRun.abort = () => agent.abort();
+  let stopped = false;
   let usage: TokenUsageData | undefined;
 
   // The write-policy hook parks confirm-class calls against this channel:
@@ -218,12 +238,17 @@ export async function runAgentStream(
   const run = () =>
     new Promise<{ persister: StreamPersister; error?: Error }>((resolve) => {
       const persister = new StreamPersister(append, { toolSpanIds: currentToolSpanIds });
-      if (activeRuns.get(sessionId)?.stopRequested) {
-        resolve({ persister });
-        return;
-      }
       const handler: AgentEventHandler = {
         onEvent: (event) => {
+          // An abort before the prompt started had nothing to stop, so the
+          // run's first event stops it.
+          if (activeRun?.stopRequested) agent.abort();
+          // Only a turn the stop actually cut short counts as stopped, not one
+          // that finished before the stop arrived.
+          if (event.type === "agent_end" && activeRun?.stopRequested) {
+            const last = event.messages.at(-1);
+            stopped = last?.role === "assistant" && last.stopReason === "aborted";
+          }
           if (event.type === "message_update") {
             // Log only the very first message_update for debugging
             if (!loggedFirstUpdate) {
@@ -349,6 +374,10 @@ export async function runAgentStream(
     try {
       const tokenUsage = await usageAccumulator.toTokenUsage(options.isByok);
       usage = tokenUsage;
+      if (stopped) {
+        persister.recordStopped();
+        keepStoppedReply(agent);
+      }
       // When tracing is off, pass no trace argument at all: finish()'s
       // `!trace` gate must see undefined, not a present-but-inert object, or a
       // tool-only turn with the flag off would gain an extra empty assistant
@@ -370,6 +399,7 @@ export async function runAgentStream(
           data: JSON.stringify({ status: outcome.trace, traceId: options.trace.traceId }),
         });
       }
+      if (stopped) await stream.writeSSE({ event: "stopped", data: "{}" });
       if (!error) {
         console.log(`[Agent] Done. Run persisted for session ${sessionId}`);
         // Awaited so the terminal event is flushed before the stream closes.

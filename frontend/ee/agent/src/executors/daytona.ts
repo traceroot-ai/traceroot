@@ -1,6 +1,12 @@
+import { randomUUID } from "node:crypto";
 import { Daytona } from "@daytonaio/sdk";
 import type { Sandbox } from "@daytonaio/sdk";
 import type { Executor, ExecResult, ExecOptions } from "./interface.js";
+
+/** Marks a command's processes, so an abort can find them in the sandbox. */
+const COMMAND_ID_ENV = "TRACEROOT_COMMAND_ID";
+const KILL_ATTEMPTS = 5;
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export class DaytonaExecutor implements Executor {
   private daytona: Daytona | null = null;
@@ -50,18 +56,61 @@ export class DaytonaExecutor implements Executor {
   async exec(command: string, options?: ExecOptions): Promise<ExecResult> {
     if (!this.sandbox) throw new Error("Sandbox not initialized");
 
-    const result = await this.sandbox.process.executeCommand(
+    const signal = options?.signal;
+    signal?.throwIfAborted();
+    const commandId = signal ? randomUUID() : undefined;
+    const running = this.sandbox.process.executeCommand(
       command,
       undefined,
-      options?.env,
+      commandId ? { ...options?.env, [COMMAND_ID_ENV]: commandId } : options?.env,
       options?.timeout,
     );
+    const result =
+      signal && commandId ? await this.killOnAbort(running, commandId, signal) : await running;
 
     return {
       stdout: result.result ?? "",
       stderr: result.exitCode !== 0 ? (result.result ?? "") : "",
       code: result.exitCode ?? 1,
     };
+  }
+
+  /**
+   * The SDK call cannot be cancelled, so an abort kills the command's processes
+   * inside the sandbox. It retries because the command may not have started yet.
+   */
+  private async killOnAbort<T>(
+    running: Promise<T>,
+    commandId: string,
+    signal: AbortSignal,
+  ): Promise<T> {
+    let settled = false;
+    const ended = running.then(
+      () => void (settled = true),
+      () => void (settled = true),
+    );
+    let onAbort!: () => void;
+    const aborted = new Promise<void>((resolve) => {
+      onAbort = resolve;
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+    await Promise.race([ended, aborted]);
+    signal.removeEventListener("abort", onAbort);
+    if (settled) return running;
+
+    const kill =
+      `for f in /proc/[0-9]*/environ; do ` +
+      `if tr '\\0' '\\n' < "$f" 2>/dev/null | grep -qx '${COMMAND_ID_ENV}=${commandId}'; then ` +
+      `p=\${f#/proc/}; kill -KILL "\${p%/environ}" 2>/dev/null; fi; done; true`;
+    for (let attempt = 0; attempt < KILL_ATTEMPTS && !settled; attempt++) {
+      const killed = this.sandbox?.process
+        .executeCommand(kill, undefined, undefined, 5)
+        .catch((error: unknown) => console.error("[DaytonaExecutor] Kill failed:", error));
+      // The timeout above is the sandbox's own; it does not end a lost request.
+      await Promise.race([killed, ended, sleep(5_000)]);
+      await Promise.race([ended, sleep(500)]);
+    }
+    throw signal.reason;
   }
 
   getWorkspacePath(): string {

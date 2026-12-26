@@ -101,7 +101,8 @@ export function useAiChat({
     sessionWriteEpoch,
     appendUserMessage,
     resolvePendingDecision,
-    abortSession,
+    stopSession,
+    stopBySession,
     abortAll,
     clearAll,
     removeSession,
@@ -113,16 +114,14 @@ export function useAiChat({
   // decision without re-binding on every stream delta.
   const messagesBySessionRef = useRef(messagesBySession);
   messagesBySessionRef.current = messagesBySession;
+  const stopBySessionRef = useRef(stopBySession);
+  stopBySessionRef.current = stopBySession;
   // Parked calls with a decision POST in flight (toolCallId → sessionId). A
   // step stays `pending` until the server accepts the decision, so without
   // this mark a second reply (or a card click racing a typed one) would
   // re-target the same call — and its 409 would fall through to a plain send
   // that aborts the very run executing the first decision.
   const decidingRef = useRef<Map<string, string>>(new Map());
-
-  // Stop requests still on their way (by session). The service admits one run
-  // per session, so the next message waits for the stopped one to end.
-  const stoppingRef = useRef<Map<string, Promise<void>>>(new Map());
 
   // Set so concurrent ensureSession calls don't cancel each other; handleClose
   // aborts all in-flight POST /sessions to prevent post-close resurrection.
@@ -398,6 +397,10 @@ export function useAiChat({
     async (message: string, modelSelection: ModelSelection) => {
       if (demoReadOnly || getDemoExample(activeSessionIdRef.current)) return false;
       if (!projectId) return;
+      // The service refuses a message until the turn being stopped is over, so
+      // the composer keeps the text.
+      const current = activeSessionIdRef.current;
+      if (current && stopBySessionRef.current[current] === "stopping") return false;
       setActiveSends((n) => n + 1);
       try {
         // Revision by chat: while the active session has a write parked on a
@@ -446,11 +449,6 @@ export function useAiChat({
           // the send entirely — a closed panel or an abandoned project must
           // not start a new run.
           if (hardEpoch !== hardBoundaryEpochRef.current) return;
-        }
-        const stopping = stoppingRef.current.get(sessionId);
-        if (stopping) {
-          await stopping;
-          if (hardEpoch !== hardBoundaryEpochRef.current) return false;
         }
         // Commit to the ref synchronously so a second send arriving before
         // the next render sees the session and doesn't create a duplicate —
@@ -650,27 +648,12 @@ export function useAiChat({
     [projectId, resolvePendingDecision],
   );
 
-  // Aborting cuts the active session's turn short, here and on the server
-  // (closing the stream alone leaves it running); other sessions' runs are
-  // untouched.
+  // Stops the active session's turn; other sessions' runs are untouched.
   const handleAbort = useCallback(() => {
     const sessionId = activeSessionIdRef.current;
-    if (!sessionId) return;
-    const running = isSessionStreaming(sessionId);
-    abortSession(sessionId);
-    if (!projectId || !running) return;
-    const stopping = fetch(`/api/projects/${projectId}/ai/sessions/${sessionId}/stop`, {
-      method: "POST",
-    })
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      })
-      .catch((err) => console.error("[AI Chat] Failed to stop the reply:", err))
-      .finally(() => {
-        if (stoppingRef.current.get(sessionId) === stopping) stoppingRef.current.delete(sessionId);
-      });
-    stoppingRef.current.set(sessionId, stopping);
-  }, [projectId, abortSession, isSessionStreaming]);
+    if (!projectId || !sessionId) return;
+    void stopSession(projectId, sessionId);
+  }, [projectId, stopSession]);
 
   const example = demoReadOnly ? getDemoExample(activeSessionId) : undefined;
   const messages: AIMessage[] = example
@@ -735,6 +718,7 @@ export function useAiChat({
     handleSend,
     handleDecision,
     handleAbort,
+    stopState: activeSessionId ? stopBySession[activeSessionId] : undefined,
     handleNewSession,
     handleClose,
     handleOpenHistory,

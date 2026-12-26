@@ -172,36 +172,103 @@ describe("useAIStream per-session isolation", () => {
     ).toBeLessThanOrEqual(1);
   });
 
-  it("abortSession stops only that session's stream", async () => {
+  it("stopSession asks the service to stop that turn and keeps reading until it ends", async () => {
     const sseA = createSSE();
     const sseB = createSSE();
     fetchMock.mockResolvedValueOnce(sseA.response).mockResolvedValueOnce(sseB.response);
     const { result } = renderHook(() => useAIStream());
-
     await send(result, "A");
     await send(result, "B");
-    await waitFor(() => {
-      expect(result.current.streamingSessions["A"]).toBe(true);
-      expect(result.current.streamingSessions["B"]).toBe(true);
-    });
-
-    act(() => {
-      result.current.abortSession("A");
-    });
-    await waitFor(() => expect(result.current.streamingSessions["A"]).toBeFalsy());
-    expect(result.current.streamingSessions["B"]).toBe(true);
-
-    // aborted stream's late chunks are dropped; B still receives
-    sseA.emit(textDelta("ghost"));
-    sseB.emit(textDelta("alive"));
+    const usage = (total: number) => ({ input: total, output: 0, totalTokens: total });
+    sseA.emit(textDelta("partial"));
+    sseA.emit({ type: "message_end", message: { stopReason: "toolUse", usage: usage(15) } });
     await waitFor(() =>
-      expect(result.current.messagesBySession["B"]?.some((m) => m.content === "alive")).toBe(true),
+      expect(result.current.messagesBySession["A"]?.at(-1)?.totalTokens).toBe(15),
     );
-    expect(
-      result.current.messagesBySession["A"]?.some((m) => m.content.includes("ghost")),
-    ).toBeFalsy();
-    // no bubble left permanently streaming in the aborted session
-    expect(result.current.messagesBySession["A"]?.some((m) => m.isStreaming)).toBeFalsy();
+    const { turnId } = JSON.parse(String((fetchMock.mock.calls[0][1] as RequestInit).body));
+
+    fetchMock.mockResolvedValueOnce(new Response("{}", { status: 200 }));
+    await act(async () => {
+      await result.current.stopSession("p1", "A");
+    });
+    const [url, init] = fetchMock.mock.calls[2] as [string, RequestInit];
+    expect(url).toBe("/api/projects/p1/ai/sessions/A/stop");
+    expect(JSON.parse(String(init.body))).toEqual({ turnId });
+    // Still busy: the service has accepted the stop but the turn has not ended.
+    expect(result.current.stopBySession["A"]).toBe("stopping");
+    expect(result.current.isSessionStreaming("A")).toBe(true);
+
+    // The model call the abort cut off reports nothing; it must not erase the usage.
+    sseA.emit({ type: "message_end", message: { stopReason: "aborted", usage: usage(0) } });
+    sseA.emitNamed("stopped", {});
+    sseA.close();
+    await waitFor(() => expect(result.current.streamingSessions["A"]).toBeFalsy());
+    expect(result.current.stopBySession["A"]).toBeUndefined();
+    expect(result.current.messagesBySession["A"]?.at(-1)).toMatchObject({
+      content: "partial",
+      totalTokens: 15,
+      stopped: true,
+      isStreaming: false,
+    });
+    expect(result.current.streamingSessions["B"]).toBe(true);
+  });
+
+  it("stopSession waits for the turn to be accepted before asking to stop it", async () => {
+    let respond!: (r: Response) => void;
+    fetchMock.mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        respond = resolve;
+      }),
+    );
+    const { result } = renderHook(() => useAIStream());
+    await send(result, "A");
+    let stopping!: Promise<void>;
+    act(() => {
+      stopping = result.current.stopSession("p1", "A");
+    });
+    expect(result.current.stopBySession["A"]).toBe("stopping");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    fetchMock.mockResolvedValueOnce(new Response("{}", { status: 200 }));
+    await act(async () => {
+      respond(createSSE().response);
+      await stopping;
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("stopSession reports a stop that did not go through, and can be retried", async () => {
+    fetchMock.mockResolvedValueOnce(createSSE().response);
+    const { result } = renderHook(() => useAIStream());
+    await send(result, "A");
+
+    fetchMock.mockRejectedValueOnce(new TypeError("network down"));
+    await act(async () => {
+      await result.current.stopSession("p1", "A");
+    });
+    expect(result.current.stopBySession["A"]).toBe("failed");
+    expect(result.current.isSessionStreaming("A")).toBe(true);
+
+    fetchMock.mockResolvedValueOnce(new Response("{}", { status: 200 }));
+    await act(async () => {
+      await result.current.stopSession("p1", "A");
+    });
+    expect(result.current.stopBySession["A"]).toBe("stopping");
+  });
+
+  it("marks a turn stopped before it said anything", async () => {
+    const sse = createSSE();
+    fetchMock.mockResolvedValueOnce(sse.response);
+    const { result } = renderHook(() => useAIStream());
+    await send(result, "A");
+    sse.emitNamed("stopped", {});
+    sse.close();
+    await waitFor(() => expect(result.current.streamingSessions["A"]).toBeFalsy());
+    expect(result.current.messagesBySession["A"]?.at(-1)).toMatchObject({
+      role: "assistant",
+      content: "",
+      stopped: true,
+    });
   });
 
   it("abortAll stops every stream and clearAll drops every bucket", async () => {
@@ -241,7 +308,7 @@ describe("useAIStream per-session isolation", () => {
     sse.emit(textDelta("late"));
     for (let i = 0; i < 20; i++) await Promise.resolve();
     act(() => {
-      result.current.abortSession("A");
+      result.current.abortAll();
     });
 
     const bucket = result.current.messagesBySession["A"] ?? [];
@@ -359,7 +426,7 @@ describe("useAIStream per-session isolation", () => {
 
     // Once the run is over, history may replace the bucket again.
     act(() => {
-      result.current.abortSession("A");
+      result.current.abortAll();
     });
     act(() => {
       result.current.setSessionMessages(
@@ -930,18 +997,6 @@ describe("useAIStream releases parked steps when their run ends", () => {
     expect(findStep(result)?.status).toBe("done");
   };
 
-  it("abortSession releases the session's parked step as skipped", async () => {
-    const sse = createSSE();
-    const { result } = renderHook(() => useAIStream());
-    await parkCall(result, sse);
-
-    act(() => {
-      result.current.abortSession("s1");
-    });
-
-    expectReleased(result);
-  });
-
   it("abortAll releases parked steps in every session", async () => {
     const sse = createSSE();
     const { result } = renderHook(() => useAIStream());
@@ -1054,7 +1109,7 @@ describe("useAIStream runSettled", () => {
     expect(await resolvedSoon(settled)).toBe(false);
 
     act(() => {
-      result.current.abortSession("s1");
+      result.current.abortAll();
     });
     expect(await resolvedSoon(settled)).toBe(true);
   });

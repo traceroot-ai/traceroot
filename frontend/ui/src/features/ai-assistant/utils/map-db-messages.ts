@@ -44,6 +44,8 @@ interface AssistantMetadata {
   thinking?: string;
   totalTokens?: number;
   runError?: string;
+  /** The user stopped the turn. */
+  stopped?: boolean;
   /** The turn's self-trace, stamped on the final segment when the run was traced. */
   traceId?: string;
   traceStatus?: TraceStatus;
@@ -93,6 +95,7 @@ export function mapDbMessages(rows: DbAiMessageRow[]): AIMessage[] {
       ...(m.outputTokens != null ? { outputTokens: m.outputTokens } : {}),
       ...(md?.totalTokens != null ? { totalTokens: md.totalTokens } : {}),
       ...(m.cost != null ? { costUsd: Number(m.cost) } : {}),
+      ...(md?.stopped ? { stopped: true } : {}),
       ...(md?.traceId != null ? { traceId: md.traceId } : {}),
       ...(md?.traceStatus != null ? { traceStatus: md.traceStatus } : {}),
     };

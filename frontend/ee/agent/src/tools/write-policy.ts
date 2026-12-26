@@ -4,7 +4,6 @@ import {
   ParkRefusedError,
   pendingDecisions,
   revisionReason,
-  RUN_STOPPED_SKIP_REASON,
   userSkipReason,
   type ParkApprovalClass,
   type PendingDecisions,
@@ -64,8 +63,11 @@ export function createWritePolicyHook(
   );
 
   return async (context, signal) => {
-    // The loop still starts the rest of a batch after an abort.
-    if (signal?.aborted) return { block: true, reason: RUN_STOPPED_SKIP_REASON };
+    // The loop still starts the rest of a batch after an abort, which can come
+    // from a deadline or budget as well as the user.
+    if (signal?.aborted) {
+      return { block: true, reason: "The run was stopped. The call was not performed." };
+    }
     const policy = policies.get(context.toolCall.name);
     if (policy === undefined || policy.approvalClass === "none") {
       return undefined;

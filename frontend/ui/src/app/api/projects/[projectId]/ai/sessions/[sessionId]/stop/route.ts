@@ -9,9 +9,9 @@ const AGENT_SERVICE_URL = process.env.AGENT_SERVICE_URL || "http://localhost:810
 
 type RouteParams = { params: Promise<{ projectId: string; sessionId: string }> };
 
-// POST /api/projects/[projectId]/ai/sessions/[sessionId]/stop — end the reply
-// the caller has in progress, on the agent service and not just in the browser.
-async function handlePOST(_request: NextRequest, { params }: RouteParams) {
+// POST /api/projects/[projectId]/ai/sessions/[sessionId]/stop — stop the caller's
+// own turn. The agent service decides whose turn it is.
+async function handlePOST(request: NextRequest, { params }: RouteParams) {
   const authResult = await requireAuth();
   if (authResult.error) return authResult.error;
   const { user } = authResult;
@@ -31,9 +31,24 @@ async function handlePOST(_request: NextRequest, { params }: RouteParams) {
     return Response.json({ error: "Invalid session ID" }, { status: 400 });
   }
 
+  const body = await request.json().catch(() => null);
+  if (body === null || typeof body !== "object") {
+    return new Response(JSON.stringify({ error: "Invalid JSON body" }), {
+      status: 400,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+
   const res = await fetch(
     `${AGENT_SERVICE_URL}/api/v1/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}/stop`,
-    { method: "POST", headers: agentRequestHeaders({ userId: user.id }) },
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...agentRequestHeaders({ userId: user.id }),
+      },
+      body: JSON.stringify({ turnId: body.turnId }),
+    },
   );
 
   return new Response(await res.text(), {
