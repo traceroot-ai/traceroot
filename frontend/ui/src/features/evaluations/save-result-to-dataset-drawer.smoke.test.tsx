@@ -352,6 +352,18 @@ describe("SaveResultToDatasetDrawer", () => {
       }
     });
 
+    it("keeps what was typed into the expected answer when the candidate goes on and off", async () => {
+      const body = await saved("duplicate_as_variant", { ...RESULT, expectedOutput: "123" }, () => {
+        type("Expected answer", "[1,2]")();
+        fireEvent.click(screen.getByRole("switch"));
+        fireEvent.click(screen.getByRole("switch"));
+        expect((screen.getByLabelText("Expected answer") as HTMLTextAreaElement).value).toBe(
+          "[1,2]",
+        );
+      });
+      expect(body.expected).toBe("[1,2]");
+    });
+
     it("opens JSON wrapped in a BOM or no-break space as it was recorded", async () => {
       for (const text of ['\uFEFF{"a":1}', "\u00A0[1]"]) {
         const result = { ...RESULT, input: text, expectedOutput: text };

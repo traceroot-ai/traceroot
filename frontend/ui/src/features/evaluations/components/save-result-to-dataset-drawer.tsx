@@ -309,6 +309,9 @@ export function SaveResultToDatasetDrawer({
               />
             </label>
 
+            {/* Both branches are one EditableValueBlock in one place, so the switch hands the
+                Expected field's instance back and forth. They share its `collapseResetKey`, or
+                switching back would lay out what was typed into the field again. */}
             {useCandidateAsExpected ? (
               <EditableValueBlock
                 label="Expected (from candidate output)"
@@ -319,6 +322,7 @@ export function SaveResultToDatasetDrawer({
                 copyable
                 seedJson="expanded"
                 minRows={2}
+                collapseResetKey={String(seedGeneration)}
               />
             ) : (
               <EditableValueBlock
