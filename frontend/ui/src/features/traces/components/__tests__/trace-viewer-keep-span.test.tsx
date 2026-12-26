@@ -264,6 +264,19 @@ describe("TraceViewerPanel moving to another trace", () => {
     expect(selected()).toBe("b1");
   });
 
+  it("keeps the span between reconstructed results, whose roots are named per case", () => {
+    const result = (n: number) =>
+      traceOf(`eval-res${n}`, [
+        [`r${n}-root`, null, `support-bot · case-${n}`, SpanKind.EVALUATION],
+        [`r${n}-task`, `r${n}-root`, "task", SpanKind.TASK],
+        [`r${n}-score`, `r${n}-root`, "accuracy", SpanKind.SCORER],
+      ]);
+    const { rerender } = render(panel({ traceId: "eval-res1", traceOverride: result(1) }));
+    pickSpan("r1-score");
+    rerender(panel({ traceId: "eval-res2", traceOverride: result(2) }));
+    expect(selected()).toBe("r2-score");
+  });
+
   it("keeps the span past an item with no trace to show", () => {
     const { rerender } = render(panel({ traceId: "trace-a" }));
     pickSpan("a2");

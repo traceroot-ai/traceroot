@@ -158,17 +158,47 @@ describe("matchingSpan", () => {
     expect(pick(from, "a2", to)).toBeNull();
   });
 
-  it("finds nothing in a trace of another operation, even a step of the same name", () => {
+  it("pairs the two roots even when they are named differently, as diff mode does", () => {
+    // A reconstructed result's root is named after its case.
+    const from = trace("eval-res1", [
+      ["r1-root", null, "support-bot · case-1", SpanKind.EVALUATION],
+      ["r1-task", "r1-root", "task", SpanKind.TASK],
+      ["r1-score", "r1-root", "accuracy", SpanKind.SCORER],
+    ]);
+    const to = trace("eval-res2", [
+      ["r2-root", null, "support-bot · case-2", SpanKind.EVALUATION],
+      ["r2-task", "r2-root", "task", SpanKind.TASK],
+      ["r2-score", "r2-root", "accuracy", SpanKind.SCORER],
+    ]);
+    expect(pick(from, "r1-root", to)).toBe("r2-root");
+    expect(pick(from, "r1-task", to)).toBe("r2-task");
+    expect(pick(from, "r1-score", to)).toBe("r2-score");
+  });
+
+  it("finds nothing for a step that hasn't arrived in the next trace, only its placeholder", () => {
     const from = trace("a", [
-      ["a0", null, "chat", AGENT],
-      ["a1", "a0", "llm", LLM],
+      ["a0", null, "agent", AGENT],
+      ["a1", "a0", "search", TOOL],
+      ["a2", "a1", "http", SpanKind.SPAN],
     ]);
+    // Still running: only the search's child is in, carrying the path to its parent.
     const to = trace("b", [
-      ["b0", null, "ingest", AGENT],
-      ["b1", "b0", "llm", LLM],
+      ["b0", null, "agent", AGENT],
+      [
+        "b2",
+        "b1",
+        "http",
+        SpanKind.SPAN,
+        {
+          metadata: JSON.stringify({
+            "traceroot.span.ids_path": ["b0", "b1"],
+            "traceroot.span.path": ["agent", "search", "http"],
+          }),
+        },
+      ],
     ]);
-    expect(pick(from, "a0", to)).toBeNull();
     expect(pick(from, "a1", to)).toBeNull();
+    expect(pick(from, "a2", to)).toBe("b2");
   });
 
   it("finds the root span of a trace of the same operation", () => {
