@@ -42,6 +42,7 @@ vi.mock("@traceroot/core", async () => {
     ...promo,
     getPlanConfig: plans.getPlanConfig,
     isUpgrade: plans.isUpgrade,
+    isEntitledStatus: plans.isEntitledStatus,
     PlanType: plans.PlanType,
     METERED_PRICE_ENV_VARS: items.METERED_PRICE_ENV_VARS,
     getMeteredPriceIds: items.getMeteredPriceIds,
@@ -174,13 +175,20 @@ describe("POST /api/billing/change-plan upgrade payment (#4386)", () => {
     expect(data.billingStatus).toBe(status);
   });
 
-  it.each(["past_due", "unpaid", "incomplete"])(
-    "leaves the plan unchanged when the result is %s",
+  it("leaves the plan unchanged when the result is past_due", async () => {
+    const { body, data } = await upgradeWithStatus("past_due");
+    expect(body.success).toBe(false);
+    expect(body.message).toMatch(/pending/);
+    expect("billingPlan" in data).toBe(false);
+    expect(data.billingStatus).toBe("past_due");
+  });
+
+  it.each(["unpaid", "canceled", "incomplete", "incomplete_expired", "paused"])(
+    "drops to free when the result is %s",
     async (status) => {
       const { body, data } = await upgradeWithStatus(status);
       expect(body.success).toBe(false);
-      expect(body.message).toMatch(/pending/);
-      expect("billingPlan" in data).toBe(false);
+      expect(data.billingPlan).toBe("free");
       expect(data.billingStatus).toBe(status);
     },
   );

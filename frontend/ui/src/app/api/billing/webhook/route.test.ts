@@ -22,7 +22,6 @@ vi.hoisted(() => {
 
 const workspaceUpdateMock = vi.fn();
 const workspaceUpdateManyMock = vi.fn();
-const workspaceFindUniqueMock = vi.fn();
 const constructEventMock = vi.fn();
 const subscriptionRetrieveMock = vi.fn();
 
@@ -37,7 +36,6 @@ vi.mock("@traceroot/core", async () => ({
   ).findPlanItem,
   prisma: {
     workspace: {
-      findUnique: (...args: unknown[]) => workspaceFindUniqueMock(...args),
       update: (...args: unknown[]) => workspaceUpdateMock(...args),
       updateMany: (...args: unknown[]) => workspaceUpdateManyMock(...args),
     },
@@ -89,7 +87,6 @@ function makeRequest() {
 beforeEach(() => {
   workspaceUpdateMock.mockReset();
   workspaceUpdateManyMock.mockReset();
-  workspaceFindUniqueMock.mockReset();
   constructEventMock.mockReset();
   subscriptionRetrieveMock.mockReset();
   signatureHeader.value = "t=1,v1=sig";
@@ -97,7 +94,6 @@ beforeEach(() => {
   // Default: the workspace exists.
   workspaceUpdateMock.mockResolvedValue({ id: "ws-1" });
   workspaceUpdateManyMock.mockResolvedValue({ count: 1 });
-  workspaceFindUniqueMock.mockResolvedValue({ billingPlan: "pro" });
 });
 
 describe("POST /api/billing/webhook — unknown workspace", () => {
@@ -197,47 +193,75 @@ describe("POST /api/billing/webhook — healthy path", () => {
 });
 
 describe("POST /api/billing/webhook — payment status decides the plan (#4386)", () => {
-  async function planWrittenFor(status: string, priceId = "price_pro") {
+  type Row = { billingPlan: string; billingStatus?: string };
+  type Update = { where: { billingPlan?: { in: string[] } }; data: Partial<Row> };
+
+  /** Handles one event against a stored workspace and returns the row it leaves behind. */
+  async function rowAfter(
+    status: string,
+    { stored = "pro", priceId = "price_pro", beforeWrite = (_row: Row) => {} } = {},
+  ) {
+    const row: Row = { billingPlan: stored };
+    workspaceUpdateManyMock.mockImplementationOnce(async (args: Update) => {
+      beforeWrite(row);
+      return applyUpdate(row, args);
+    });
+    workspaceUpdateManyMock.mockImplementation(async (args: Update) => applyUpdate(row, args));
     constructEventMock.mockReturnValue(
       subscriptionEvent("customer.subscription.updated", "ws-live", [priceId], status),
     );
     const res = await POST(makeRequest());
     expect(res.status).toBe(200);
-    const { data } = workspaceUpdateManyMock.mock.calls[0][0];
-    expect(data.billingStatus).toBe(status);
-    return data.billingPlan;
+    expect(row.billingStatus).toBe(status);
+    return row;
+  }
+
+  function applyUpdate(row: Row, { where, data }: Update) {
+    if (where.billingPlan && !where.billingPlan.in.includes(row.billingPlan)) return { count: 0 };
+    Object.assign(row, data);
+    return { count: 1 };
   }
 
   it.each(["unpaid", "canceled", "incomplete", "incomplete_expired", "paused"])(
     "drops the workspace to free when the subscription is %s",
     async (status) => {
-      expect(await planWrittenFor(status)).toBe("free");
+      expect((await rowAfter(status)).billingPlan).toBe("free");
     },
   );
 
   it("keeps the paid plan while past_due (dunning grace window)", async () => {
-    expect(await planWrittenFor("past_due")).toBe("pro");
+    expect((await rowAfter("past_due")).billingPlan).toBe("pro");
   });
 
   it("does not grant an upgrade whose payment failed", async () => {
     // Stripe is already on the Pro price, but the workspace only paid for Starter.
-    workspaceFindUniqueMock.mockResolvedValue({ billingPlan: "starter" });
-    expect(await planWrittenFor("past_due")).toBe("starter");
+    expect((await rowAfter("past_due", { stored: "starter" })).billingPlan).toBe("starter");
+  });
+
+  it("does not undo an upgrade granted while the past_due event is being handled", async () => {
+    const row = await rowAfter("past_due", {
+      stored: "starter",
+      beforeWrite: (r) => {
+        r.billingPlan = "pro"; // an overlapping `active` event lands first
+      },
+    });
+    expect(row.billingPlan).toBe("pro");
   });
 
   it("grants the upgrade once its payment succeeds", async () => {
-    workspaceFindUniqueMock.mockResolvedValue({ billingPlan: "starter" });
-    expect(await planWrittenFor("active")).toBe("pro");
+    expect((await rowAfter("active", { stored: "starter" })).billingPlan).toBe("pro");
   });
 
   it("still applies a downgrade while past_due", async () => {
-    expect(await planWrittenFor("past_due", "price_starter")).toBe("starter");
+    expect((await rowAfter("past_due", { priceId: "price_starter" })).billingPlan).toBe("starter");
   });
 
   it("acknowledges a past_due event whose workspace no longer exists", async () => {
-    workspaceFindUniqueMock.mockResolvedValue(null);
     workspaceUpdateManyMock.mockResolvedValue({ count: 0 });
-    await planWrittenFor("past_due");
+    constructEventMock.mockReturnValue(
+      subscriptionEvent("customer.subscription.updated", "ws-gone", ["price_pro"], "past_due"),
+    );
+    expect((await POST(makeRequest())).status).toBe(200);
   });
 });
 

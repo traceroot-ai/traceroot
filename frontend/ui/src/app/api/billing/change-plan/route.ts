@@ -6,6 +6,7 @@ import {
   getStripeOrThrow,
   getPlanConfig,
   isUpgrade,
+  isEntitledStatus,
   PlanType,
   METERED_PRICE_ENV_VARS,
   getMeteredPriceIds,
@@ -186,14 +187,16 @@ async function handlePOST(req: NextRequest) {
 
       // Update database immediately for better UX (webhook will also update, but may be delayed).
       // Only grant the new plan once the proration invoice has cleared: `always_invoice`
-      // leaves the subscription `past_due` when that charge fails. The webhook grants the
-      // plan once payment succeeds.
+      // leaves the subscription `past_due` when that charge fails. That keeps the current
+      // plan, any other unpaid status drops to free, and the webhook grants the new plan
+      // once payment succeeds.
       const paid = updatedSub.status === "active" || updatedSub.status === "trialing";
+      const keepsCurrentPlan = !paid && isEntitledStatus(updatedSub.status);
       await prisma.workspace.update({
         where: { id: workspaceId },
         data: {
           billingPriceId: newPlanConfig.billingPriceId,
-          ...(paid ? { billingPlan: newPlan } : {}),
+          ...(keepsCurrentPlan ? {} : { billingPlan: paid ? newPlan : PlanType.FREE }),
           billingStatus: updatedSub.status,
         },
       });
