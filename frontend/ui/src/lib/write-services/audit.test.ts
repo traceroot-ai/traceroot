@@ -52,6 +52,7 @@ describe("writeAudit", () => {
       resourceId: "d1",
       summary: {},
       transport: "public-api",
+      oauthClientId: "client-1",
     });
     expect(create.mock.calls[0][0].data).not.toHaveProperty("oauthClientId");
   });
