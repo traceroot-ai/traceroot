@@ -380,7 +380,7 @@ export const REGISTRY: readonly RegistryEntry[] = [
           maxLength: 1000000,
           type: "string",
           description:
-            "The correct answer, only when the user gives it; omit it otherwise. The trace's observed output is never the expected answer.",
+            "The correct answer, if you know it; omit it otherwise. The trace's observed output is never the expected answer.",
         },
         metadata: {
           additionalProperties: true,
