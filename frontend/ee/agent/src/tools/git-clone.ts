@@ -157,11 +157,16 @@ export function createGitCloneTool(
       }
 
       // The checkout is in place from here on, so a failing step below is a
-      // warning. Reporting it as a failure would send the agent to clone again.
+      // warning. Reporting it as a failure would send the agent to clone again,
+      // which is only right when the sandbox itself is gone.
+      const warnUnlessGone = (error: unknown) => {
+        if (!executor.isReady()) throw error;
+        return null;
+      };
       // 5. Get commit info
       const commitInfo = await executor
         .exec(`cd "${clonePath}" && git log -1 --format="%h %s"`)
-        .catch(() => null);
+        .catch(warnUnlessGone);
       const commit = commitInfo?.code === 0 ? commitInfo.stdout.trim() : "";
       if (!commit) warnings.push("the commit could not be read");
 
@@ -176,7 +181,7 @@ export function createGitCloneTool(
           `git config --global user.name "$GIT_NAME" && git config --global user.email "$GIT_EMAIL"`,
           { env: { GIT_NAME: name, GIT_EMAIL: email } },
         )
-        .catch(() => null);
+        .catch(warnUnlessGone);
       if (identity?.code !== 0) warnings.push("the git identity could not be set");
 
       return {
