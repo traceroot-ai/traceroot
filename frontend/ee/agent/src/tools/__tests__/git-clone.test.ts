@@ -479,20 +479,15 @@ describe("git_clone tool", () => {
     ).rejects.toThrow("The sandbox and its files are gone");
   });
 
-  it.each([
-    ["statusCode", "git log"],
-    ["statusCode", "test -d"],
-    ["status", "git log"],
-  ])("fails the call on a sandbox-not-found error (%s, %s)", async (field, failing) => {
+  it.each(["statusCode", "status"])("fails the call on a deleted sandbox (%s)", async (field) => {
     // These executors stay "ready" after the provider deletes their sandbox.
     const { executor } = stubExecutor();
     const exec = vi.mocked(executor.exec).getMockImplementation()!;
+    let deleted = false;
     vi.mocked(executor.exec).mockImplementation(async (command, options) => {
-      if (command.includes(failing)) {
-        throw Object.assign(new Error("sandbox sbx-1 not found"), { [field]: 404 });
-      }
-      if (command.includes("git config")) return { stdout: "", stderr: "", code: 1 };
-      return exec(command, options);
+      if (command.includes("git log")) deleted = true;
+      if (!deleted) return exec(command, options);
+      throw Object.assign(new Error("sandbox sbx-1 not found"), { [field]: 404 });
     });
     stubTokenFetch();
     await expect(
@@ -504,6 +499,28 @@ describe("git_clone tool", () => {
       ).execute("call", { label: "x", repo: "org/repo" }),
     ).rejects.toThrow("sandbox sbx-1 not found");
   });
+
+  it.each(["git log", "git config"])(
+    "keeps the clone when the provider has only forgotten %s",
+    async (forgotten) => {
+      const { executor } = stubExecutor();
+      const exec = vi.mocked(executor.exec).getMockImplementation()!;
+      vi.mocked(executor.exec).mockImplementation(async (command, options) => {
+        if (!command.includes(forgotten)) return exec(command, options);
+        throw Object.assign(new Error("exec not found"), { status: 404, code: "NOT_FOUND" });
+      });
+      stubTokenFetch();
+      const result = await createGitCloneTool(
+        "ws_1",
+        "http://ui.test",
+        executor,
+        () => cloneWorkers.get(executor)!,
+      ).execute("call", { label: "x", repo: "org/repo" });
+      const text = result.content.map((c) => ("text" in c ? c.text : "")).join("\n");
+      expect(text).toContain("Cloned org/repo");
+      expect(text).toContain("The checkout is available; do not retry the clone.");
+    },
+  );
 
   it("gives every step after the clone a time limit and the turn's signal", async () => {
     const { executor } = stubExecutor();

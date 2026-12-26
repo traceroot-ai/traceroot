@@ -55,8 +55,8 @@ const FOLLOW_UP_TIMEOUT = 30;
 
 /**
  * Whether the provider says the sandbox does not exist. Not every executor
- * notices, so isReady() can still be true. A missing process or file is also a
- * 404, but those errors carry a code of their own.
+ * notices, so isReady() can still be true. A provider can also answer 404 for a
+ * single command it has forgotten, so trust this only for the checkout check.
  */
 function isSandboxNotFound(error: unknown): boolean {
   const { statusCode, status, code } = (error ?? {}) as Record<string, unknown>;
@@ -175,13 +175,21 @@ export function createGitCloneTool(
       // The checkout is in place from here on, so a failing step below is a
       // warning. Reporting it as a failure would send the agent to clone again,
       // which is only right when the sandbox itself is gone.
-      const followUp = async (command: string, env?: Record<string, string>) => {
+      const followUp = async (
+        command: string,
+        options: { env?: Record<string, string>; isCheckoutCheck?: boolean } = {},
+      ) => {
         let result: ExecResult;
         try {
-          result = await executor.exec(command, { env, timeout: FOLLOW_UP_TIMEOUT, signal });
+          result = await executor.exec(command, {
+            env: options.env,
+            timeout: FOLLOW_UP_TIMEOUT,
+            signal,
+          });
         } catch (error) {
           signal?.throwIfAborted();
-          if (!executor.isReady() || isSandboxNotFound(error)) throw error;
+          if (!executor.isReady()) throw error;
+          if (options.isCheckoutCheck && isSandboxNotFound(error)) throw error;
           const stderr = error instanceof Error ? error.message : String(error);
           return { stdout: "", stderr, code: 1 };
         }
@@ -201,7 +209,7 @@ export function createGitCloneTool(
         : "agent@traceroot.ai";
       const identity = await followUp(
         `git config --global user.name "$GIT_NAME" && git config --global user.email "$GIT_EMAIL"`,
-        { GIT_NAME: name, GIT_EMAIL: email },
+        { env: { GIT_NAME: name, GIT_EMAIL: email } },
       );
       if (identity.code !== 0) warnings.push("the git identity could not be set");
 
@@ -213,6 +221,7 @@ export function createGitCloneTool(
       if (!commit || identity.code !== 0) {
         const check = await followUp(
           `if test -d "${clonePath}"; then echo present; else echo missing; fi`,
+          { isCheckoutCheck: true },
         );
         const found = check.code === 0 ? check.stdout.trim() : "";
         if (found === "missing" || (check.code !== 0 && CONTAINER_GONE.test(check.stderr))) {
