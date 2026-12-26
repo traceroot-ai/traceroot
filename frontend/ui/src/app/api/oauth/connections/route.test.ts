@@ -161,9 +161,11 @@ describe("GET /api/oauth/connections", () => {
         { id: "viewer", canWrite: false },
         { id: "deleted-project", canWrite: false },
       ]);
-      expect(memberFindMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { userId: "u1", workspaceId: { in: ["w1", "w2"] } } }),
-      );
+      // The mock answers whatever is asked, so the selection is pinned here.
+      expect(memberFindMany).toHaveBeenCalledWith({
+        where: { userId: "u1", workspaceId: { in: ["w1", "w2"] } },
+        select: { workspaceId: true, role: true },
+      });
     });
 
     it("is read-only for every consent of an assistant and project when one lacks mcp:write", async () => {

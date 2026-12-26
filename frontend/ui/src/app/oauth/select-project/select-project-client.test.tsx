@@ -90,7 +90,7 @@ describe("SelectProjectClient", () => {
     // Whether it can also make changes is asked on the next page.
     expect(
       screen.getByText(/Claude will get access to this project and no other\./).textContent,
-    ).not.toMatch(/read/);
+    ).not.toMatch(/read/i);
   });
 
   it("marks the selected project and records it before continuing", async () => {

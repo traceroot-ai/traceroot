@@ -66,8 +66,9 @@ export function ConsentClient({
   const changesRequested = requested.includes(MCP_WRITE_SCOPE);
   const canAllowChanges = selection !== null && hasMinRole(selection.role, Role.MEMBER);
   const changing = changesRequested && canAllowChanges && allowChanges;
-  // Allow always names what it grants: without it the provider grants every
-  // requested scope, mcp:write included.
+  // Allow always names what it grants, leaving mcp:write out while changes are
+  // off: a consent that names no scope gets every requested scope, mcp:write
+  // included.
   const granted = requested.filter((scope) => scope !== MCP_WRITE_SCOPE || changing);
   // A connection needs a scope that reaches project data. One that asked only to
   // make changes, with or without offline_access, can't connect while changes
