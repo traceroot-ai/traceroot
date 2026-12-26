@@ -50,6 +50,8 @@ vi.mock("../prompts/system.js", () => ({ getSystemPrompt: vi.fn(() => "") }));
 import { app } from "../index.js";
 import type { AgentEventHandler, AgentRunnerConfig } from "../agent.js";
 import { TIMED_OUT_ERROR } from "../loop-run-route.js";
+import { loopWindow } from "../tools/loop/index.js";
+import { describeLoopWindow } from "../tools/query-window.js";
 
 const URL_ = "/api/v1/projects/p1/loop-runs/run-1";
 const SYSTEM = { ...AUTH, "content-type": "application/json", "x-agent-system-call": "1" };
@@ -181,6 +183,31 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const ATTEMPT = {
+  owner: "owner",
+  runId: "run-1",
+  loopId: "loop-1",
+  projectId: "p1",
+  sessionId: "sess-1",
+  deadline: new Date(Date.now() + 60_000),
+  model: null,
+  provider: null,
+  source: null,
+};
+
+describe("durable turn", () => {
+  it("reads the window the run started with, however long it waited for an agent", async () => {
+    const startedAt = new Date(Date.now() - 45 * 60_000);
+    mocks.findRun.mockResolvedValue({ ...RUN, startedAt });
+    mocks.runAgent.mockImplementation(async (_agent, _message, handler) => handler.onDone());
+    const { executeDurableLoopTurn } = await import("../loop-run-route.js");
+    await executeDurableLoopTurn(ATTEMPT, new AbortController().signal);
+    expect(mocks.runAgent.mock.calls[0]![1]).toContain(
+      describeLoopWindow(loopWindow({ lookbackHours: RUN.loop.lookbackHours, now: startedAt })),
+    );
+  });
+});
+
 describe("durable turn tracing", () => {
   it("attributes the historical trace to the run project and session", async () => {
     const selfTrace = await import("../self-trace.js");
@@ -189,20 +216,7 @@ describe("durable turn tracing", () => {
       .mockImplementation(async (_meta, fn) => ({ value: await fn(), trace: "disabled" }));
     mocks.runAgent.mockImplementation(async (_agent, _message, handler) => handler.onDone());
     const { executeDurableLoopTurn } = await import("../loop-run-route.js");
-    await executeDurableLoopTurn(
-      {
-        owner: "owner",
-        runId: "run-1",
-        loopId: "loop-1",
-        projectId: "p1",
-        sessionId: "sess-1",
-        deadline: new Date(Date.now() + 60_000),
-        model: null,
-        provider: null,
-        source: null,
-      },
-      new AbortController().signal,
-    );
+    await executeDurableLoopTurn(ATTEMPT, new AbortController().signal);
     expect(traced).toHaveBeenCalledWith(
       expect.objectContaining({
         projectId: "p1",

@@ -220,6 +220,7 @@ async function readLoopRun(runId: string) {
       trigger: true,
       status: true,
       sessionId: true,
+      startedAt: true,
       loop: {
         select: {
           name: true,
@@ -261,6 +262,8 @@ export async function executeDurableLoopTurn(
     requestStart,
     signal,
     persist: attemptPersist(job.owner),
+    // The run's own window, however long it waited for an agent.
+    now: run.startedAt ?? undefined,
   });
 }
 
@@ -273,6 +276,7 @@ async function executeLoopTurn({
   requestStart,
   signal,
   persist,
+  now = new Date(),
 }: {
   run: LoopRun;
   session: NonNullable<Awaited<ReturnType<typeof getSession>>>;
@@ -282,6 +286,7 @@ async function executeLoopTurn({
   requestStart: number;
   signal: AbortSignal;
   persist: Persist;
+  now?: Date;
 }): Promise<LoopAgentResult> {
   let loopSignals: ExistingLoopSignal[];
   let recordedKeys: string[];
@@ -297,7 +302,6 @@ async function executeLoopTurn({
   }
   const findingKeys = [...new Set([...loopSignals.map((s) => s.key), ...recordedKeys])];
 
-  const now = new Date();
   const window = loopWindow({ lookbackHours: run.loop.lookbackHours, now });
   const trigger = parseLoopRunTrigger(run.trigger);
   const { maxNewFindingKeys } = LOOP_RUN_TRIGGER_POLICY[trigger];
