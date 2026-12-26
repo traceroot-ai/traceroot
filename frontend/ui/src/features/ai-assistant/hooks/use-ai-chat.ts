@@ -123,6 +123,8 @@ export function useAiChat({
   // Set so concurrent ensureSession calls don't cancel each other; handleClose
   // aborts all in-flight POST /sessions to prevent post-close resurrection.
   const ensureSessionAbortersRef = useRef<Set<AbortController>>(new Set());
+  const historyAbortRef = useRef<AbortController | null>(null);
+  const historyRequestEpochRef = useRef(0);
   // The in-flight session creation, shared so sends arriving before the first
   // one resolves await the same promise instead of creating duplicate sessions.
   const pendingSessionRef = useRef<Promise<string | null> | null>(null);
@@ -138,7 +140,24 @@ export function useAiChat({
   // background — a send crossing a hard boundary must not start a run at all.
   const hardBoundaryEpochRef = useRef(0);
   const [sessions, setSessions] = useState<AISession[]>([]);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyOpen, setHistoryOpenState] = useState(false);
+
+  const cancelHistoryRequest = useCallback(() => {
+    historyRequestEpochRef.current++;
+    historyAbortRef.current?.abort();
+    historyAbortRef.current = null;
+  }, []);
+
+  const setHistoryOpen = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      setHistoryOpenState((prev) => {
+        const open = typeof next === "function" ? next(prev) : next;
+        if (!open) cancelHistoryRequest();
+        return open;
+      });
+    },
+    [cancelHistoryRequest],
+  );
   // activeSends covers the gap between user hitting send and isStreaming
   // becoming true (session creation + first network round-trip). Without this,
   // React 19 can batch setIsStreaming(true) and setIsStreaming(false) into a
@@ -177,6 +196,14 @@ export function useAiChat({
     abortAll();
     clearAll();
   }, [projectId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Clear cached history and abort any in-flight list fetch on project switch
+  // or unmount (runs even when initialSessionId is set).
+  useEffect(() => {
+    setSessions((prev) => (prev.length === 0 ? prev : []));
+    setHistoryOpenState(false);
+    return cancelHistoryRequest;
+  }, [projectId, cancelHistoryRequest]);
 
   // When initialSessionId is provided, load that session's messages on mount /
   // change — unless it is currently streaming, in which case its live bucket
@@ -510,6 +537,8 @@ export function useAiChat({
     hardBoundaryEpochRef.current++;
     for (const ac of ensureSessionAbortersRef.current) ac.abort();
     ensureSessionAbortersRef.current.clear();
+    cancelHistoryRequest();
+    setHistoryOpenState(false);
     // Don't wait for the aborted creation to settle and self-clear: if its
     // response is already on the wire, a send after reopen would ride the
     // pre-close creation (and its stale trace context). The self-clear's
@@ -521,26 +550,38 @@ export function useAiChat({
     // fresh session instead of reusing the closed one.
     activeSessionIdRef.current = null;
     setActiveSessionId(null);
-  }, [abortAll, clearAll]);
+  }, [abortAll, cancelHistoryRequest, clearAll]);
 
   const handleOpenHistory = useCallback(async () => {
     if (!projectId) return;
+    const epoch = ++historyRequestEpochRef.current;
+    historyAbortRef.current?.abort();
+    const ac = new AbortController();
+    historyAbortRef.current = ac;
+
     // A demo visitor's History leads with the bundled examples, which need no
     // request, so it opens at once, even if the list request fails. The list
     // is cleared first: the last one can belong to another project. Everyone
     // else sees History only when this project's list has arrived.
     if (demoReadOnly) {
       setSessions([]);
-      setHistoryOpen(true);
+      setHistoryOpenState(true);
     }
     try {
-      const res = await fetch(`/api/projects/${projectId}/ai/sessions`);
+      const res = await fetch(`/api/projects/${projectId}/ai/sessions`, {
+        signal: ac.signal,
+      });
+      if (!res.ok) throw new Error(`Failed to load sessions: ${res.status}`);
       const data = await res.json();
+      if (historyRequestEpochRef.current !== epoch) return;
       setSessions(data.sessions || []);
       // A demo visitor may have closed History or picked an example meanwhile.
-      if (!demoReadOnly) setHistoryOpen(true);
+      if (!demoReadOnly) setHistoryOpenState(true);
     } catch (err) {
-      console.error(err);
+      if (historyRequestEpochRef.current !== epoch) return;
+      if ((err as Error)?.name !== "AbortError") console.error(err);
+    } finally {
+      if (historyAbortRef.current === ac) historyAbortRef.current = null;
     }
   }, [projectId, demoReadOnly]);
 
@@ -550,7 +591,8 @@ export function useAiChat({
       sessionEpochRef.current++;
       activeSessionIdRef.current = session.id;
       setActiveSessionId(session.id);
-      setHistoryOpen(false);
+      cancelHistoryRequest();
+      setHistoryOpenState(false);
 
       if (getDemoExample(session.id)) return;
       if (!projectId) return;
@@ -570,7 +612,14 @@ export function useAiChat({
         console.error("[AI Chat] Failed to load session messages:", err);
       }
     },
-    [projectId, demoReadOnly, setSessionMessages, sessionWriteEpoch, isSessionStreaming],
+    [
+      projectId,
+      demoReadOnly,
+      cancelHistoryRequest,
+      setSessionMessages,
+      sessionWriteEpoch,
+      isSessionStreaming,
+    ],
   );
 
   const handleDeleteSession = useCallback(
