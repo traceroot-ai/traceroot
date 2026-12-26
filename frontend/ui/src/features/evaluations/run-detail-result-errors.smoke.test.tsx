@@ -243,6 +243,23 @@ describe("RunDetailView — a result row says why it has no output or score", ()
     expect(await screen.findByTestId("trace-panel")).toBeTruthy();
   });
 
+  it("keeps the output a task returned when the case failed after it", async () => {
+    // A case deadline hit while scoring is reported as the case's task error, with the
+    // output the task returned and the scorer errors recorded before it.
+    await mount([
+      result("Ticket timed out", {
+        status: "errored",
+        candidateOutput: "refund",
+        taskError: "TimeoutError: case exceeded 30s",
+        scores: [score({ error: "judge timed out" })],
+      }),
+    ]);
+    const output = cellOf("Ticket timed out", "Output");
+    expect(within(output).getByText("Task error")).toBeTruthy();
+    expect(within(output).getByText("refund")).toBeTruthy();
+    expect(text("Ticket timed out", QUALITY)).toBe("—");
+  });
+
   it("reads the score row the comparison reads: the scorer's highest version", async () => {
     await mount([
       result("Ticket rescored", {

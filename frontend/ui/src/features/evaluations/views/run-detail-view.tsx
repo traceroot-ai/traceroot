@@ -257,13 +257,19 @@ export function RunDetailView({ projectId, runId }: { projectId: string; runId: 
 }
 
 /** A result's output, or why it has none: a task that raised (marked, its message on
- *  hover), or a task that returned nothing. */
+ *  hover), or a task that returned nothing. A case can fail after its task returned (a
+ *  case deadline hit while scoring), so the output it returned stays beside the mark. */
 function ResultOutput({ result }: { result: ResultRow }) {
   const taskError = taskErrorOf(result);
-  if (taskError !== null) {
-    return <CellStateLabel state={{ kind: "task_error", message: taskError }} marked />;
+  if (taskError === null) {
+    return result.candidateOutput ?? <span className="text-muted-foreground">No output</span>;
   }
-  return result.candidateOutput ?? <span className="text-muted-foreground">No output</span>;
+  return (
+    <>
+      <CellStateLabel state={{ kind: "task_error", message: taskError }} marked />
+      {result.candidateOutput && <span className="ml-1.5">{result.candidateOutput}</span>}
+    </>
+  );
 }
 
 /** A scorer's value on a result, read from the row the comparison reads, or "—". A scorer
