@@ -217,7 +217,7 @@ what went wrong. The case starts as needs_review. A result that says the case wa
 wrote nothing new: say so, never that a new case was added.
 After a save, explain the next steps from the receipt: pin its version ID (not the version number)
 in the evaluation file with pull_dataset_version (Python) or pullDatasetVersion (TypeScript).
-Run before the fix and check the new case fails under the user's scorers, then fix and compare
+Run before the fix and check the case fails under the user's scorers, then fix and compare
 with traceroot evals run <file> --baseline <that run>. A baseline from before the save uses a
 different dataset revision and is refused with exit 2. There is no dataset version flag on evals run.
 

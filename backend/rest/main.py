@@ -92,6 +92,7 @@ app.add_middleware(
     SqlBodyLimitMiddleware,
     path=re.compile(rf"^{PUBLIC_PREFIX}datasets/[^/]+/test-cases$"),
     max_bytes=TEST_CASE_REQUEST_MAX_BYTES,
+    detail="Request body too large",
 )
 
 # Rate limiting. Enforcement + X-RateLimit-* headers are handled by the

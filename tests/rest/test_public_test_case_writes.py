@@ -390,13 +390,29 @@ def test_bad_bodies_are_a_422_naming_the_field(override, field):
 
 
 @respx.mock
-def test_oversized_metadata_is_refused_before_forwarding():
+def test_metadata_size_refusal_passes_through_from_the_canonical_service():
+    _mock_account_auth()
+    message = "metadata must serialize to at most 64000 characters"
+    write = _mock_write(WRITE_URL, {"error": message}, 400)
+    metadata = {"x": "a" * 64_000}
+    resp = _client().post(PATH, json={**BODY, "metadata": metadata}, headers=USER_HEADER)
+    assert resp.status_code == 400
+    assert resp.json() == {"detail": message}
+    assert _sent(write)["metadata"] == metadata
+
+
+@respx.mock
+def test_metadata_at_the_javascript_limit_is_not_rejected_using_python_number_formatting():
     _mock_account_auth()
     write = _mock_write(WRITE_URL, SAVED)
-    resp = _client().post(PATH, json={**BODY, "metadata": {"x": "a" * 64_000}}, headers=USER_HEADER)
-    assert resp.status_code == 422
-    assert "metadata must serialize" in resp.json()["detail"]
-    assert write.call_count == 0
+    # JSON.stringify emits 1 for 1.0, so this is exactly 64000 characters in
+    # the writer, although Python's compact JSON serialization is two longer.
+    skeleton = json.dumps({"x": "", "n": 1}, separators=(",", ":"))
+    metadata = {"x": "a" * (64_000 - len(skeleton)), "n": 1.0}
+    assert len(json.dumps(metadata, separators=(",", ":"))) > 64_000
+    resp = _client().post(PATH, json={**BODY, "metadata": metadata}, headers=USER_HEADER)
+    assert resp.status_code == 200
+    assert _sent(write)["metadata"] == metadata
 
 
 @respx.mock
@@ -408,6 +424,7 @@ def test_oversized_body_is_refused_before_parsing_or_forwarding():
         headers={**USER_HEADER, "Content-Type": "application/json"},
     )
     assert resp.status_code == 413
+    assert resp.json() == {"detail": "Request body too large"}
     assert write.call_count == 0
 
 

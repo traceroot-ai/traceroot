@@ -84,6 +84,7 @@ TEST_CASE_REQUEST_MAX_BYTES = 12 * (EVAL_PAYLOAD_TEXT_MAX + EVAL_METADATA_MAX) +
                 "dataset kept changing during the save"
             ),
         },
+        413: {"model": ErrorResponse, "description": "Request body too large"},
     },
     summary="Save a trace as a test case",
 )

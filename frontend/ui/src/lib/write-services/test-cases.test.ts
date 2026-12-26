@@ -442,6 +442,20 @@ describe("saveTraceAsTestCase: refusals", () => {
     expect(await save({ metadata: ["a"] })).toMatchObject({ ok: false, status: 400 });
   });
 
+  it.each([1.0, -0, 1e-7, 1e-6, 1e20, 1e21, Number.MAX_SAFE_INTEGER])(
+    "owns the exact JSON.stringify metadata limit for numeric value %s",
+    async (score) => {
+      const metadata = { padding: "", score };
+      metadata.padding = "x".repeat(64_000 - JSON.stringify(metadata).length);
+      expect(await save({ metadata })).toMatchObject({ ok: true, created: true });
+      expect(await save({ metadata: { ...metadata, padding: metadata.padding + "x" } })).toEqual({
+        ok: false,
+        status: 400,
+        error: "metadata must serialize to at most 64000 characters",
+      });
+    },
+  );
+
   it("refuses an input no case ID can be derived from", async () => {
     store.io.sp_root.input = "bad \ud800 text";
     expect(await save()).toEqual({

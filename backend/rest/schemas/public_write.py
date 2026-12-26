@@ -35,7 +35,7 @@ from pydantic.experimental.missing_sentinel import MISSING
 from pydantic.json_schema import SkipJsonSchema
 
 from rest.schemas.dashboards import WidgetSpec
-from rest.schemas.eval import EVAL_METADATA_MAX, EVAL_PAYLOAD_TEXT_MAX, JsonBool, JsonInt
+from rest.schemas.eval import EVAL_PAYLOAD_TEXT_MAX, JsonBool, JsonInt
 from rest.schemas.public import (
     AlertChannels,
     AlertDetail,
@@ -955,16 +955,11 @@ CaseReview = Literal["needs_review", "ready"]
 CaseCaptureReason = Literal["manual", "error", "failed_tool", "negative_feedback"]
 
 
-def _require_case_metadata(value: dict[str, Any]) -> dict[str, Any]:
-    """Bound metadata before proxying, using the case contract's UTF-16 character count."""
-    _require_finite_json(value)
-    serialized = json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
-    if len(serialized.encode("utf-16-le", errors="surrogatepass")) // 2 > EVAL_METADATA_MAX:
-        raise ValueError(f"metadata must serialize to at most {EVAL_METADATA_MAX} characters")
-    return value
-
-
-FiniteJsonDict = Annotated[dict[str, Any], AfterValidator(_require_case_metadata)]
+# The raw request is byte-capped before parsing. Keep the exact metadata size
+# decision in the writer, which uses JSON.stringify: Python formats numbers
+# differently and can otherwise reject valid cases at the boundary. Finiteness
+# is checked here because the proxy must encode the request as strict JSON.
+FiniteJsonDict = Annotated[dict[str, Any], AfterValidator(_require_finite_json)]
 
 
 class CreateTestCaseFromTraceRequest(BaseModel):

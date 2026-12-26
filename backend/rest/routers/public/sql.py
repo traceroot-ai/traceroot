@@ -90,11 +90,17 @@ class SqlBodyLimitMiddleware:
     """
 
     def __init__(
-        self, app: Any, path: re.Pattern[str], max_bytes: int = SQL_REQUEST_MAX_BYTES
+        self,
+        app: Any,
+        path: re.Pattern[str],
+        max_bytes: int = SQL_REQUEST_MAX_BYTES,
+        *,
+        detail: str = _TOO_LARGE,
     ) -> None:
         self.app = app
         self.path = path
         self.max_bytes = max_bytes
+        self.detail = detail
 
     async def __call__(
         self,
@@ -120,7 +126,7 @@ class SqlBodyLimitMiddleware:
                 return
             body.extend(message.get("body", b""))
             if len(body) > self.max_bytes:
-                await _reject(send)
+                await _reject(send, self.detail)
                 return
             more_body = bool(message.get("more_body", False))
 
@@ -141,8 +147,10 @@ def _replay(
     return receive
 
 
-async def _reject(send: Callable[[MutableMapping[str, Any]], Awaitable[None]]) -> None:
-    payload = json.dumps({"detail": _TOO_LARGE}).encode()
+async def _reject(
+    send: Callable[[MutableMapping[str, Any]], Awaitable[None]], detail: str = _TOO_LARGE
+) -> None:
+    payload = json.dumps({"detail": detail}).encode()
     await send(
         {
             "type": "http.response.start",

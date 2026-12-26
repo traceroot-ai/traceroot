@@ -365,6 +365,15 @@ def test_read_run_publishes_the_run_summary_only():
     assert "categorical" in item["properties"]["value"]["description"]
 
 
+def test_save_trace_as_test_case_documents_the_body_limit_response():
+    operation = _schema()["paths"]["/api/v1/public/datasets/{dataset_id}/test-cases"]["post"]
+    response = operation["responses"]["413"]
+    assert response["description"] == "Request body too large"
+    assert response["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/ErrorResponse"
+    }
+
+
 def test_eval_reads_document_the_errors_a_read_can_return():
     """A read can be refused for a project the caller can't see (403) or rate-limited
     (429). It takes no body, so a 413 would be a false promise."""

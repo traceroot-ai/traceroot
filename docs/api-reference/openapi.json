@@ -11659,6 +11659,16 @@
             },
             "description": "The span is already saved with a different expected answer, or the dataset kept changing during the save"
           },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request body too large"
+          },
           "422": {
             "content": {
               "application/json": {

@@ -771,7 +771,7 @@ describe("create_alert", () => {
 describe("create_test_case_from_trace", () => {
   const nextSteps = (versionNumber: number) =>
     ` Next: pin version ${versionNumber} in the evaluation file with ` +
-    'pull_dataset_version("dv3"), run before the fix and check that the new case fails under ' +
+    'pull_dataset_version("dv3"), run before the fix and check that the case fails under ' +
     "your scorers, then fix and run traceroot evals run <file> --baseline <that run>.";
   const saveTool = (client: ApiClient = stubClient().client) =>
     makeTools(client).find((t) => t.name === "create_test_case_from_trace")!;

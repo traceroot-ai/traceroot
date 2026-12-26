@@ -573,7 +573,7 @@ function buildTestCaseSuccess(
     text:
       `${receipt} Next: pin version ${versionNumber} in the evaluation file with ` +
       `pull_dataset_version(${JSON.stringify(datasetVersionId)}), run before the fix and check ` +
-      "that the new case fails under your scorers, then fix and run " +
+      "that the case fails under your scorers, then fix and run " +
       "traceroot evals run <file> --baseline <that run>.",
     details,
   };

@@ -86,15 +86,14 @@ def test_missing_trace_is_refused():
 
 
 @pytest.mark.parametrize("char", ["a", "界", "😀"])
-def test_metadata_serialized_size_is_bounded_like_the_case_contract(char):
-    units = len(char.encode("utf-16-le")) // 2
-    # {"x":""} takes eight UTF-16 units in compact JSON.
-    metadata = {"x": char * ((EVAL_METADATA_MAX - 8) // units)}
-    assert CreateTestCaseFromTraceRequest.model_validate({**BODY, "metadata": metadata}).metadata
-    with pytest.raises(ValidationError, match="metadata must serialize"):
-        CreateTestCaseFromTraceRequest.model_validate(
-            {**BODY, "metadata": {"x": metadata["x"] + char}}
-        )
+def test_metadata_size_is_left_to_the_canonical_writer(char):
+    # The raw body is capped before parsing. The service owns the exact
+    # JSON.stringify size limit and returns its canonical 400 when exceeded.
+    metadata = {"x": char * EVAL_METADATA_MAX}
+    assert (
+        CreateTestCaseFromTraceRequest.model_validate({**BODY, "metadata": metadata}).metadata
+        == metadata
+    )
 
 
 def test_expected_at_the_cap_and_explicit_nulls_pass():
