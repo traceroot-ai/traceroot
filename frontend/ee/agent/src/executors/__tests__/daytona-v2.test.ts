@@ -108,6 +108,12 @@ describe("DaytonaV2Executor", () => {
       );
     });
 
+    it("creates every sandbox, clone workers included, in the United States", async () => {
+      await new DaytonaV2Executor({ sessionId: "sess-1" }).init();
+      await new DaytonaV2Executor({ sessionId: "clone-1" }).init();
+      expect(mockV2.create.mock.calls.map(([, options]) => options.region)).toEqual(["us", "us"]);
+    });
+
     it("shares one creation between concurrent callers", async () => {
       const executor = new DaytonaV2Executor();
       await Promise.all([executor.init(), executor.init(), executor.init()]);
