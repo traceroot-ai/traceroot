@@ -141,6 +141,7 @@ export function useAiChat({
   const hardBoundaryEpochRef = useRef(0);
   const [sessions, setSessions] = useState<AISession[]>([]);
   const [historyOpen, setHistoryOpenState] = useState(false);
+  const historyOpenRef = useRef(false);
 
   const cancelHistoryRequest = useCallback(() => {
     historyRequestEpochRef.current++;
@@ -148,15 +149,18 @@ export function useAiChat({
     historyAbortRef.current = null;
   }, []);
 
+  const updateHistoryOpen = useCallback((open: boolean) => {
+    historyOpenRef.current = open;
+    setHistoryOpenState(open);
+  }, []);
+
   const setHistoryOpen = useCallback(
     (next: boolean | ((prev: boolean) => boolean)) => {
-      setHistoryOpenState((prev) => {
-        const open = typeof next === "function" ? next(prev) : next;
-        if (!open) cancelHistoryRequest();
-        return open;
-      });
+      const open = typeof next === "function" ? next(historyOpenRef.current) : next;
+      if (!open) cancelHistoryRequest();
+      updateHistoryOpen(open);
     },
-    [cancelHistoryRequest],
+    [cancelHistoryRequest, updateHistoryOpen],
   );
   // activeSends covers the gap between user hitting send and isStreaming
   // becoming true (session creation + first network round-trip). Without this,
@@ -201,9 +205,9 @@ export function useAiChat({
   // or unmount (runs even when initialSessionId is set).
   useEffect(() => {
     setSessions((prev) => (prev.length === 0 ? prev : []));
-    setHistoryOpenState(false);
+    updateHistoryOpen(false);
     return cancelHistoryRequest;
-  }, [projectId, cancelHistoryRequest]);
+  }, [projectId, cancelHistoryRequest, updateHistoryOpen]);
 
   // When initialSessionId is provided, load that session's messages on mount /
   // change — unless it is currently streaming, in which case its live bucket
@@ -538,7 +542,7 @@ export function useAiChat({
     for (const ac of ensureSessionAbortersRef.current) ac.abort();
     ensureSessionAbortersRef.current.clear();
     cancelHistoryRequest();
-    setHistoryOpenState(false);
+    updateHistoryOpen(false);
     // Don't wait for the aborted creation to settle and self-clear: if its
     // response is already on the wire, a send after reopen would ride the
     // pre-close creation (and its stale trace context). The self-clear's
@@ -550,7 +554,7 @@ export function useAiChat({
     // fresh session instead of reusing the closed one.
     activeSessionIdRef.current = null;
     setActiveSessionId(null);
-  }, [abortAll, cancelHistoryRequest, clearAll]);
+  }, [abortAll, cancelHistoryRequest, clearAll, updateHistoryOpen]);
 
   const handleOpenHistory = useCallback(async () => {
     if (!projectId) return;
@@ -565,7 +569,7 @@ export function useAiChat({
     // else sees History only when this project's list has arrived.
     if (demoReadOnly) {
       setSessions([]);
-      setHistoryOpenState(true);
+      updateHistoryOpen(true);
     }
     try {
       const res = await fetch(`/api/projects/${projectId}/ai/sessions`, {
@@ -576,14 +580,14 @@ export function useAiChat({
       if (historyRequestEpochRef.current !== epoch) return;
       setSessions(data.sessions || []);
       // A demo visitor may have closed History or picked an example meanwhile.
-      if (!demoReadOnly) setHistoryOpenState(true);
+      if (!demoReadOnly) updateHistoryOpen(true);
     } catch (err) {
       if (historyRequestEpochRef.current !== epoch) return;
       if ((err as Error)?.name !== "AbortError") console.error(err);
     } finally {
       if (historyAbortRef.current === ac) historyAbortRef.current = null;
     }
-  }, [projectId, demoReadOnly]);
+  }, [projectId, demoReadOnly, updateHistoryOpen]);
 
   const handleSelectSession = useCallback(
     async (session: AISession) => {
@@ -592,7 +596,7 @@ export function useAiChat({
       activeSessionIdRef.current = session.id;
       setActiveSessionId(session.id);
       cancelHistoryRequest();
-      setHistoryOpenState(false);
+      updateHistoryOpen(false);
 
       if (getDemoExample(session.id)) return;
       if (!projectId) return;
@@ -616,6 +620,7 @@ export function useAiChat({
       projectId,
       demoReadOnly,
       cancelHistoryRequest,
+      updateHistoryOpen,
       setSessionMessages,
       sessionWriteEpoch,
       isSessionStreaming,
