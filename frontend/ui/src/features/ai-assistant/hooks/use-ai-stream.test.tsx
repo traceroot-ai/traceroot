@@ -476,6 +476,82 @@ describe("final trace event annotation", () => {
     expect(assistant?.content).toBe("first second");
     expect(assistant?.traceId).toBeUndefined();
   });
+
+  it("flushes a trailing trace event delivered without a terminating newline", async () => {
+    const sse = createSSE();
+    fetchMock.mockResolvedValueOnce(sse.response);
+    const { result } = renderHook(() => useAIStream());
+    act(() => {
+      void result.current.sendMessage({ sessionId: "T4", message: "hi", projectId: "p1" });
+    });
+
+    sse.emit(textDelta("answer"));
+    sse.emitRaw(`event: trace\ndata: {"status":"available","traceId":"abc123"}`);
+    sse.close();
+
+    await waitFor(() => {
+      expect(result.current.streamingSessions["T4"]).toBeFalsy();
+    });
+    const assistant = result.current.messagesBySession["T4"]!.find((m) => m.role === "assistant");
+    expect(assistant?.content).toBe("answer");
+    expect(assistant?.traceId).toBe("abc123");
+    expect(assistant?.traceStatus).toBe("available");
+  });
+
+  it("flushes a trailing text_delta without a newline and ignores truncated JSON at EOF", async () => {
+    const sse = createSSE();
+    fetchMock.mockResolvedValueOnce(sse.response);
+    const { result } = renderHook(() => useAIStream());
+    act(() => {
+      void result.current.sendMessage({ sessionId: "T5", message: "hi", projectId: "p1" });
+    });
+
+    sse.emitRaw(`data: ${JSON.stringify(textDelta("tail"))}`);
+    sse.close();
+
+    await waitFor(() => {
+      expect(result.current.streamingSessions["T5"]).toBeFalsy();
+    });
+    expect(
+      result.current.messagesBySession["T5"]!.find((m) => m.role === "assistant")?.content,
+    ).toBe("tail");
+
+    const sse2 = createSSE();
+    fetchMock.mockResolvedValueOnce(sse2.response);
+    act(() => {
+      void result.current.sendMessage({ sessionId: "T6", message: "hi", projectId: "p1" });
+    });
+
+    sse2.emit(textDelta("ok"));
+    sse2.emitRaw(`event: trace\ndata: {"status":"avail`);
+    sse2.close();
+
+    await waitFor(() => {
+      expect(result.current.streamingSessions["T6"]).toBeFalsy();
+    });
+    const assistant = result.current.messagesBySession["T6"]!.find((m) => m.role === "assistant");
+    expect(assistant?.content).toBe("ok");
+    expect(assistant?.traceId).toBeUndefined();
+  });
+
+  it("strips trailing CR in CRLF streams so blank lines reset the event name", async () => {
+    const sse = createSSE();
+    fetchMock.mockResolvedValueOnce(sse.response);
+    const { result } = renderHook(() => useAIStream());
+    act(() => {
+      void result.current.sendMessage({ sessionId: "T7", message: "hi", projectId: "p1" });
+    });
+
+    sse.emitRaw(`event: trace\r\n\r\ndata: ${JSON.stringify(textDelta("after crlf"))}\r\n\r\n`);
+    sse.close();
+
+    await waitFor(() => {
+      expect(result.current.streamingSessions["T7"]).toBeFalsy();
+    });
+    const assistant = result.current.messagesBySession["T7"]!.find((m) => m.role === "assistant");
+    expect(assistant?.content).toBe("after crlf");
+    expect(assistant?.traceId).toBeUndefined();
+  });
 });
 
 const toolEndEvent = {

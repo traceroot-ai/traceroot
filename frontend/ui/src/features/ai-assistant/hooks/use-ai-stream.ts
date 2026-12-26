@@ -408,6 +408,217 @@ export function useAIStream(options?: UseAIStreamOptions) {
         // and the live turn's steps would never grow their "Open span" links.
         let namedEvent = "";
 
+        const processLine = (rawLine: string) => {
+          const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+          // A blank line ends the SSE event: a name with no data line of
+          // its own must not leak onto the next event's data.
+          if (line === "") {
+            namedEvent = "";
+            return;
+          }
+          if (line.startsWith("event: ")) {
+            namedEvent = line.slice(7).trim();
+            return;
+          }
+          if (line.startsWith("data: ")) {
+            // The name is consumed by this data line whether or not it
+            // parses (`event: error` can carry a raw string).
+            const eventName = namedEvent;
+            namedEvent = "";
+            try {
+              const eventData = JSON.parse(line.slice(6));
+
+              if (eventName === "trace") {
+                // {status, traceId} — same fields the persisted row carries,
+                // so the reloaded session renders the identical footer link.
+                if (eventData.traceId && eventData.status !== "disabled") {
+                  const lastId = currentTextId ?? lastFrozenId;
+                  if (lastId) {
+                    safeUpdate((prev) =>
+                      prev.map((m) =>
+                        m.id === lastId
+                          ? { ...m, traceId: eventData.traceId, traceStatus: eventData.status }
+                          : m,
+                      ),
+                    );
+                  }
+                }
+                return;
+              }
+
+              if (eventData.type === "message_update") {
+                const delta = eventData.assistantMessageEvent;
+
+                if (delta?.type === "text_delta" && delta.delta) {
+                  // Open a new bubble if there isn't one (first text, or post-tool text)
+                  if (!currentTextId) openTextBubble();
+                  const targetId = currentTextId!;
+                  safeUpdate((prev) =>
+                    prev.map((msg) =>
+                      msg.id === targetId ? { ...msg, content: msg.content + delta.delta } : msg,
+                    ),
+                  );
+                }
+
+                if (delta?.type === "thinking_delta" && delta.delta) {
+                  if (!currentTextId) openTextBubble();
+                  const targetId = currentTextId!;
+                  safeUpdate((prev) =>
+                    prev.map((msg) =>
+                      msg.id === targetId
+                        ? { ...msg, thinking: (msg.thinking ?? "") + delta.delta }
+                        : msg,
+                    ),
+                  );
+                }
+              }
+
+              // Capture usage stats on the last text bubble
+              if (eventData.type === "message_end") {
+                const msg = eventData.message;
+
+                if (msg?.stopReason === "error" && msg.errorMessage) {
+                  showError(msg.errorMessage);
+                }
+
+                if (msg?.usage) {
+                  const lastId = currentTextId ?? lastFrozenId;
+                  if (lastId) {
+                    safeUpdate((prev) =>
+                      prev.map((m) =>
+                        m.id === lastId
+                          ? {
+                              ...m,
+                              inputTokens: msg.usage.input,
+                              outputTokens: msg.usage.output,
+                              totalTokens: msg.usage.totalTokens,
+                              costUsd: msg.usage.cost?.total,
+                            }
+                          : m,
+                      ),
+                    );
+                  }
+                }
+              }
+
+              // Tool call starts: freeze current text bubble, then append the tool step
+              if (eventData.type === "tool_execution_start") {
+                freezeCurrentBubble();
+
+                const toolStepMsg: AIMessage = {
+                  id: eventData.toolCallId,
+                  role: "tool_step",
+                  content: "",
+                  timestamp: new Date().toISOString(),
+                  toolStep: {
+                    toolCallId: eventData.toolCallId,
+                    toolName: eventData.toolName,
+                    args: eventData.args ?? {},
+                    status: "running",
+                  },
+                };
+                safeUpdate((prev) => [...prev, toolStepMsg]);
+              }
+
+              // A confirm- or approval-class write was parked: mark its tool
+              // step pending so the panel can offer the decision. The step normally exists
+              // already (tool_execution_start precedes the park); if the
+              // start event was missed, the entry is appended whole. Keyed by
+              // toolCallId, a superseding event replaces the pending entry in
+              // place — one call can never show two pending cards.
+              if (eventData.type === "confirmation_pending") {
+                // The class decides the card and what a reply does; only
+                // the two known values are carried, so a future one cannot
+                // reach the composer as a string it never checks.
+                const approvalClass = eventData.approvalClass;
+                const pending: PendingConfirmation = {
+                  decisionId: eventData.decisionId,
+                  ...(approvalClass === "confirm" || approvalClass === "approval"
+                    ? { approvalClass }
+                    : {}),
+                };
+                safeUpdate((prev) => {
+                  if (prev.some((m) => m.id === eventData.toolCallId)) {
+                    return prev.map((m) =>
+                      m.id === eventData.toolCallId
+                        ? { ...m, toolStep: { ...m.toolStep!, pending } }
+                        : m,
+                    );
+                  }
+                  return [
+                    ...prev,
+                    {
+                      id: eventData.toolCallId,
+                      role: "tool_step" as const,
+                      content: "",
+                      timestamp: new Date().toISOString(),
+                      toolStep: {
+                        toolCallId: eventData.toolCallId,
+                        toolName: eventData.toolName,
+                        args: eventData.args ?? {},
+                        status: "running" as const,
+                        pending,
+                      },
+                    },
+                  ];
+                });
+              }
+
+              if (eventData.type === "tool_execution_end") {
+                if (!run.stopped) {
+                  onToolResultRef.current?.({ result: eventData.result });
+                }
+                // A declined proposal's result names its outcome in its
+                // structured details — authoritative when present (it can
+                // correct the provisional skip mark the chat-revise path
+                // set locally). Every decline the server sends carries
+                // them, so an error WITHOUT details is a real failure even
+                // if it lands on a step still marked pending: a confirmed
+                // write that fails fast delivers its result before the
+                // create decision's response clears `pending` locally, and
+                // must not read as "skipped". A step no longer pending
+                // keeps the skipped mark from the local skip that cleared it.
+                const declined = proposalDeclined(eventData.result);
+                safeUpdate((prev) =>
+                  prev.map((m) =>
+                    m.id === eventData.toolCallId
+                      ? {
+                          ...m,
+                          toolStep: {
+                            ...m.toolStep!,
+                            result: eventData.result,
+                            isError: eventData.isError,
+                            status: eventData.isError ? ("error" as const) : ("done" as const),
+                            // The result resolves the parked decision.
+                            pending: undefined,
+                            skipped: declined
+                              ? declined.outcome === "skipped" || undefined
+                              : m.toolStep!.skipped || undefined,
+                            revisedText:
+                              declined?.outcome === "revised"
+                                ? (declined.text ?? "")
+                                : m.toolStep!.revisedText,
+                          },
+                        }
+                      : m,
+                  ),
+                );
+              }
+
+              if (eventData.type === "error") {
+                const errorMsg =
+                  eventData.message || eventData.error?.errorMessage || "Unknown error";
+                showError(errorMsg);
+                // The run is dead: the server released its parked call as
+                // a skip before sending this, so the card goes with it.
+                safeUpdate(frozen);
+              }
+            } catch {
+              // Skip unparseable lines
+            }
+          }
+        };
+
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
@@ -417,213 +628,16 @@ export function useAIStream(options?: UseAIStreamOptions) {
           buffer = lines.pop() || "";
 
           for (const line of lines) {
-            // A blank line ends the SSE event: a name with no data line of
-            // its own must not leak onto the next event's data.
-            if (line === "") {
-              namedEvent = "";
-              continue;
-            }
-            if (line.startsWith("event: ")) {
-              namedEvent = line.slice(7).trim();
-              continue;
-            }
-            if (line.startsWith("data: ")) {
-              // The name is consumed by this data line whether or not it
-              // parses (`event: error` can carry a raw string).
-              const eventName = namedEvent;
-              namedEvent = "";
-              try {
-                const eventData = JSON.parse(line.slice(6));
+            processLine(line);
+          }
+        }
 
-                if (eventName === "trace") {
-                  // {status, traceId} — same fields the persisted row carries,
-                  // so the reloaded session renders the identical footer link.
-                  if (eventData.traceId && eventData.status !== "disabled") {
-                    const lastId = currentTextId ?? lastFrozenId;
-                    if (lastId) {
-                      safeUpdate((prev) =>
-                        prev.map((m) =>
-                          m.id === lastId
-                            ? { ...m, traceId: eventData.traceId, traceStatus: eventData.status }
-                            : m,
-                        ),
-                      );
-                    }
-                  }
-                  continue;
-                }
-
-                if (eventData.type === "message_update") {
-                  const delta = eventData.assistantMessageEvent;
-
-                  if (delta?.type === "text_delta" && delta.delta) {
-                    // Open a new bubble if there isn't one (first text, or post-tool text)
-                    if (!currentTextId) openTextBubble();
-                    const targetId = currentTextId!;
-                    safeUpdate((prev) =>
-                      prev.map((msg) =>
-                        msg.id === targetId ? { ...msg, content: msg.content + delta.delta } : msg,
-                      ),
-                    );
-                  }
-
-                  if (delta?.type === "thinking_delta" && delta.delta) {
-                    if (!currentTextId) openTextBubble();
-                    const targetId = currentTextId!;
-                    safeUpdate((prev) =>
-                      prev.map((msg) =>
-                        msg.id === targetId
-                          ? { ...msg, thinking: (msg.thinking ?? "") + delta.delta }
-                          : msg,
-                      ),
-                    );
-                  }
-                }
-
-                // Capture usage stats on the last text bubble
-                if (eventData.type === "message_end") {
-                  const msg = eventData.message;
-
-                  if (msg?.stopReason === "error" && msg.errorMessage) {
-                    showError(msg.errorMessage);
-                  }
-
-                  if (msg?.usage) {
-                    const lastId = currentTextId ?? lastFrozenId;
-                    if (lastId) {
-                      safeUpdate((prev) =>
-                        prev.map((m) =>
-                          m.id === lastId
-                            ? {
-                                ...m,
-                                inputTokens: msg.usage.input,
-                                outputTokens: msg.usage.output,
-                                totalTokens: msg.usage.totalTokens,
-                                costUsd: msg.usage.cost?.total,
-                              }
-                            : m,
-                        ),
-                      );
-                    }
-                  }
-                }
-
-                // Tool call starts: freeze current text bubble, then append the tool step
-                if (eventData.type === "tool_execution_start") {
-                  freezeCurrentBubble();
-
-                  const toolStepMsg: AIMessage = {
-                    id: eventData.toolCallId,
-                    role: "tool_step",
-                    content: "",
-                    timestamp: new Date().toISOString(),
-                    toolStep: {
-                      toolCallId: eventData.toolCallId,
-                      toolName: eventData.toolName,
-                      args: eventData.args ?? {},
-                      status: "running",
-                    },
-                  };
-                  safeUpdate((prev) => [...prev, toolStepMsg]);
-                }
-
-                // A confirm- or approval-class write was parked: mark its tool
-                // step pending so the panel can offer the decision. The step normally exists
-                // already (tool_execution_start precedes the park); if the
-                // start event was missed, the entry is appended whole. Keyed by
-                // toolCallId, a superseding event replaces the pending entry in
-                // place — one call can never show two pending cards.
-                if (eventData.type === "confirmation_pending") {
-                  // The class decides the card and what a reply does; only
-                  // the two known values are carried, so a future one cannot
-                  // reach the composer as a string it never checks.
-                  const approvalClass = eventData.approvalClass;
-                  const pending: PendingConfirmation = {
-                    decisionId: eventData.decisionId,
-                    ...(approvalClass === "confirm" || approvalClass === "approval"
-                      ? { approvalClass }
-                      : {}),
-                  };
-                  safeUpdate((prev) => {
-                    if (prev.some((m) => m.id === eventData.toolCallId)) {
-                      return prev.map((m) =>
-                        m.id === eventData.toolCallId
-                          ? { ...m, toolStep: { ...m.toolStep!, pending } }
-                          : m,
-                      );
-                    }
-                    return [
-                      ...prev,
-                      {
-                        id: eventData.toolCallId,
-                        role: "tool_step" as const,
-                        content: "",
-                        timestamp: new Date().toISOString(),
-                        toolStep: {
-                          toolCallId: eventData.toolCallId,
-                          toolName: eventData.toolName,
-                          args: eventData.args ?? {},
-                          status: "running" as const,
-                          pending,
-                        },
-                      },
-                    ];
-                  });
-                }
-
-                if (eventData.type === "tool_execution_end") {
-                  if (!run.stopped) {
-                    onToolResultRef.current?.({ result: eventData.result });
-                  }
-                  // A declined proposal's result names its outcome in its
-                  // structured details — authoritative when present (it can
-                  // correct the provisional skip mark the chat-revise path
-                  // set locally). Every decline the server sends carries
-                  // them, so an error WITHOUT details is a real failure even
-                  // if it lands on a step still marked pending: a confirmed
-                  // write that fails fast delivers its result before the
-                  // create decision's response clears `pending` locally, and
-                  // must not read as "skipped". A step no longer pending
-                  // keeps the skipped mark from the local skip that cleared it.
-                  const declined = proposalDeclined(eventData.result);
-                  safeUpdate((prev) =>
-                    prev.map((m) =>
-                      m.id === eventData.toolCallId
-                        ? {
-                            ...m,
-                            toolStep: {
-                              ...m.toolStep!,
-                              result: eventData.result,
-                              isError: eventData.isError,
-                              status: eventData.isError ? ("error" as const) : ("done" as const),
-                              // The result resolves the parked decision.
-                              pending: undefined,
-                              skipped: declined
-                                ? declined.outcome === "skipped" || undefined
-                                : m.toolStep!.skipped || undefined,
-                              revisedText:
-                                declined?.outcome === "revised"
-                                  ? (declined.text ?? "")
-                                  : m.toolStep!.revisedText,
-                            },
-                          }
-                        : m,
-                    ),
-                  );
-                }
-
-                if (eventData.type === "error") {
-                  const errorMsg =
-                    eventData.message || eventData.error?.errorMessage || "Unknown error";
-                  showError(errorMsg);
-                  // The run is dead: the server released its parked call as
-                  // a skip before sending this, so the card goes with it.
-                  safeUpdate(frozen);
-                }
-              } catch {
-                // Skip unparseable lines
-              }
-            }
+        // Flush any trailing multi-byte sequence and final line sent without a
+        // terminating newline (e.g. a stream cut right after the last `data:` line).
+        const tail = buffer + decoder.decode();
+        if (tail) {
+          for (const line of tail.split("\n")) {
+            processLine(line);
           }
         }
       } catch (error) {
