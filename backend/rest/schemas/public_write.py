@@ -40,7 +40,6 @@ from rest.schemas.eval import (
     EVAL_PAYLOAD_TEXT_MAX,
     JsonBool,
     JsonInt,
-    _check_json_size,
 )
 from rest.schemas.public import (
     AlertChannels,
@@ -960,15 +959,40 @@ class SignalStatusResponse(BaseModel):
 CaseReview = Literal["needs_review", "ready"]
 CaseCaptureReason = Literal["manual", "error", "failed_tool", "negative_feedback"]
 
+
+def _within_service_metadata_cap(value: dict[str, Any]) -> dict[str, Any]:
+    """Bound case metadata as the write service does, with the service's message.
+
+    The service measures ``JSON.stringify(value).length``: compact, non-ASCII
+    written as is, and counted in UTF-16 code units. That is the encoding below.
+    Some numbers still measure differently, as the two languages write them
+    differently. Python's ``1.0`` and ``1e-07`` are JavaScript's ``1`` and
+    ``1e-7``, so an object can be refused a few characters early. Python's
+    ``1e+16`` is JavaScript's ``10000000000000000``, so an object forwarded
+    here can still get the service's own 400.
+
+    Args:
+        value (dict[str, Any]): The finite metadata object.
+
+    Returns:
+        dict[str, Any]: ``value`` unchanged when it is within the cap.
+
+    Raises:
+        ValueError: When it measures over ``EVAL_METADATA_MAX``.
+    """
+    encoded = json.dumps(value, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    if len(encoded.encode("utf-16-le")) // 2 > EVAL_METADATA_MAX:
+        raise ValueError(f"metadata must serialize to at most {EVAL_METADATA_MAX} characters")
+    return value
+
+
 # Free-form like the other JSON payload fields, but bounded by the eval
 # contract's EVAL_METADATA_MAX, the write service's own cap on case metadata,
-# rather than MAX_JSON_PAYLOAD_BYTES. It is measured by the same mirror the eval
-# routes' metadata uses, so REST refuses an oversized object instead of
-# forwarding it.
+# rather than MAX_JSON_PAYLOAD_BYTES.
 CaseMetadata = Annotated[
     dict[str, Any],
     AfterValidator(_require_finite_json),
-    AfterValidator(lambda v: _check_json_size(v, EVAL_METADATA_MAX, "metadata")),
+    AfterValidator(_within_service_metadata_cap),
 ]
 
 
@@ -1008,7 +1032,7 @@ class SavedTestCase(BaseModel):
     test_case_id: str
     dataset_id: str = Field(description="The dataset's id, as list_datasets reports it")
     review: CaseReview
-    expected_set: bool = Field(description="Whether the case has an expected answer")
+    expected_set: JsonBool = Field(description="Whether the case has an expected answer")
     capture_reason: CaseCaptureReason
     source_trace_id: str
     source_span_id: str
@@ -1024,8 +1048,8 @@ class CreateTestCaseFromTraceResponse(BaseModel):
     answer then names the existing case and the dataset's current version.
     """
 
-    created: bool
+    created: JsonBool
     test_case: SavedTestCase
     dataset_version_id: str
-    version_number: int
+    version_number: JsonInt
     url: str = Field(description="The dataset's page in the web app")

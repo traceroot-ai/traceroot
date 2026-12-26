@@ -11,7 +11,7 @@ import {
   resourceCardModel,
   suppressedWidgetStepIds,
 } from "./resource-card";
-import type { KnownResource, PreviewTile, ResourceCardModel } from "./resource-card";
+import type { KnownResource, PreviewTile, ReceiptRow, ResourceCardModel } from "./resource-card";
 import type { AIMessage, ToolCallStep } from "../types";
 
 function step(overrides: {
@@ -2879,9 +2879,34 @@ describe("test case cards", () => {
         rows: [
           { label: "trace", value: "t1" },
           { label: "span", value: "s1" },
-          { label: "expected", value: "Refund issued to the original card" },
+          { label: "expected", value: "“Refund issued to the original card”", verbatim: true },
         ],
       },
+    });
+  });
+
+  it("quotes a supplied expected answer, so a literal “not set” never reads as no answer", () => {
+    const expectedRow = (args: Record<string, unknown>) =>
+      (pendingCardModel(parked(args), "p1")?.body as { rows: ReceiptRow[] }).rows.find(
+        (row) => row.label === "expected",
+      );
+    const literal = expectedRow({ ...SAVE_ARGS, expected: "not set" });
+    const absent = expectedRow(SAVE_ARGS);
+
+    expect(literal).toEqual({ label: "expected", value: "“not set”", verbatim: true });
+    expect(absent).toEqual({ label: "expected", value: "not set" });
+    // A blank answer is stored as none, so it reads as none.
+    expect(expectedRow({ ...SAVE_ARGS, expected: "   " })).toEqual(absent);
+    expect(expectedRow({ ...SAVE_ARGS, expected: null })).toEqual(absent);
+  });
+
+  it("keeps a supplied expected answer's leading and trailing spaces, as the tool sends it", () => {
+    const model = pendingCardModel(parked({ ...SAVE_ARGS, expected: "  Refund issued " }), "p1");
+    const rows = (model?.body as { rows: ReceiptRow[] }).rows;
+    expect(rows.find((row) => row.label === "expected")).toEqual({
+      label: "expected",
+      value: "“  Refund issued ”",
+      verbatim: true,
     });
   });
 
@@ -2901,7 +2926,7 @@ describe("test case cards", () => {
     const model = pendingCardModel(parked({ trace_id: "t1", expected: "x".repeat(500) }), "p1");
     expect(model?.title).toBe("Test case");
     const rows = (model?.body as { rows: { label: string; value: string }[] }).rows;
-    expect(rows.find((row) => row.label === "expected")?.value).toBe(`${"x".repeat(200)}…`);
+    expect(rows.find((row) => row.label === "expected")?.value).toBe(`“${"x".repeat(200)}…”`);
   });
 
   it("builds the receipt: saved, the dataset and its version, the review state and the dataset link", () => {

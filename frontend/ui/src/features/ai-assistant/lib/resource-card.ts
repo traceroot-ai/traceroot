@@ -92,6 +92,8 @@ export function resourceTypeWords(resourceType: string): string {
 export interface ReceiptRow {
   label: string;
   value: string;
+  /** Drawn with its spaces as given: a value quoted as the call sends it. */
+  verbatim?: boolean;
 }
 
 /**
@@ -1515,7 +1517,6 @@ export function pendingCardModel(
  */
 function pendingTestCaseModel(step: ToolCallStep): ResourceCardModel {
   const args = plainObject(step.args);
-  const expected = args === null ? null : str(args.expected, MAX_DESCRIPTION_CHARS);
   return {
     resourceType: "test_case",
     resourceId: step.toolCallId,
@@ -1528,9 +1529,24 @@ function pendingTestCaseModel(step: ToolCallStep): ResourceCardModel {
     href: null,
     body: {
       kind: "receipt",
-      rows: [...testCaseSourceRows(args), { label: "expected", value: expected ?? "not set" }],
+      rows: [...testCaseSourceRows(args), proposedExpectedRow(args?.expected)],
     },
   };
+}
+
+/**
+ * The expected answer a save would store. A supplied one is quoted, untrimmed
+ * and capped, as the tool forwards it unchanged, so a literal "not set" or an
+ * answer with edge spaces reads as typed. The unquoted "not set" is for none:
+ * absent, or blank, which the save stores as none.
+ */
+function proposedExpectedRow(value: unknown): ReceiptRow {
+  if (typeof value !== "string" || value.trim() === "") {
+    return { label: "expected", value: "not set" };
+  }
+  const shown =
+    value.length > MAX_DESCRIPTION_CHARS ? `${value.slice(0, MAX_DESCRIPTION_CHARS)}…` : value;
+  return { label: "expected", value: `“${shown}”`, verbatim: true };
 }
 
 /** The proposal card for an update or a delete (see pendingCardModel). */

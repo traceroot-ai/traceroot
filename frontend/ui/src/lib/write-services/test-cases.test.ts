@@ -85,6 +85,14 @@ async function fakeFetch(url: string | URL) {
   return json(404, { detail: "Not Found" });
 }
 
+/** The store answers `body` verbatim with a 200 for one read; the other read is as usual. */
+function storeAnswers(read: "trace" | "io", body: unknown) {
+  fetchMock.mockImplementation(async (url: string | URL) => {
+    const isIo = new URL(String(url)).pathname.endsWith("/io");
+    return isIo === (read === "io") ? json(200, body) : fakeFetch(url);
+  });
+}
+
 const provenance = { transport: "public-api" as const };
 const base = {
   actorUserId: "u1",
@@ -428,6 +436,13 @@ describe("saveTraceAsTestCase: refusals", () => {
     expect(fakePrisma.datasetVersion.rows).toHaveLength(1);
   });
 
+  it("refuses a span whose I/O answer carries no input field", async () => {
+    storeAnswers("io", { span_id: "sp_root", trace_id: "tr_1", output: OBSERVED_OUTPUT });
+    const result = await save();
+    expect(result).toMatchObject({ ok: false, status: 400 });
+    expect(!result.ok && result.error).toMatch(/no input/i);
+  });
+
   it("refuses a span input over 1,000,000 characters", async () => {
     store.io.sp_root.input = "x".repeat(1_000_001);
     const result = await save();
@@ -469,6 +484,77 @@ describe("saveTraceAsTestCase: refusals", () => {
     fetchMock.mockRejectedValue(new TypeError("fetch failed"));
     await expect(save()).rejects.toBeInstanceOf(TraceStoreUnavailable);
     expect(fakePrisma.datasetVersion.rows).toHaveLength(1);
+  });
+});
+
+/**
+ * A 200 from the trace store in a shape it never answers is the store's fault: the
+ * save throws TraceStoreUnavailable, which the internal route answers as a
+ * retryable 503, and publishes nothing.
+ */
+describe("saveTraceAsTestCase: a malformed trace store answer", () => {
+  const root = { span_id: "sp_root", parent_span_id: null, name: "agent", span_kind: "AGENT" };
+  const traceWith = (spans: unknown) => ({ trace_start_time: store.traceStart, spans });
+  const ioWith = (input: unknown) => ({ span_id: "sp_root", trace_id: "tr_1", input });
+
+  async function expectUnavailable() {
+    await expect(save()).rejects.toBeInstanceOf(TraceStoreUnavailable);
+    expect(fakePrisma.datasetVersion.rows).toHaveLength(1);
+    expect(fakePrisma.testCase.rows).toHaveLength(1);
+    expect(db.auditLog.create).not.toHaveBeenCalled();
+  }
+
+  it("treats a null span element as unavailable", async () => {
+    storeAnswers("trace", traceWith([null, root]));
+    await expectUnavailable();
+  });
+
+  it("treats a span element with no span_id as unavailable, even beside a good root", async () => {
+    const noId = { parent_span_id: "sp_root", name: "x", span_kind: "LLM" };
+    storeAnswers("trace", traceWith([root, noId]));
+    await expectUnavailable();
+  });
+
+  it.each([
+    ["a number element", 7],
+    ["an array element", [root]],
+    ["a numeric span_id", { ...root, span_id: 1 }],
+    ["a numeric parent_span_id", { ...root, parent_span_id: 0 }],
+    ["an absent parent_span_id", { span_id: "sp_root", name: "agent", span_kind: "AGENT" }],
+    ["an absent name", { span_id: "sp_root", parent_span_id: null, span_kind: "AGENT" }],
+    ["a numeric span_kind", { ...root, span_kind: 3 }],
+  ])("treats %s in the spans as unavailable", async (_label, element) => {
+    storeAnswers("trace", traceWith([element]));
+    await expectUnavailable();
+  });
+
+  it("treats a numeric span input as unavailable, not as a span with no input", async () => {
+    storeAnswers("io", ioWith(5));
+    await expectUnavailable();
+  });
+
+  it.each([
+    ["a boolean", true],
+    ["an object", { text: "Where is my refund?" }],
+    ["an array", ["Where is my refund?"]],
+  ])("treats %s span input as unavailable", async (_label, input) => {
+    storeAnswers("io", ioWith(input));
+    await expectUnavailable();
+  });
+
+  it.each([
+    ["null", null],
+    ["an array", []],
+    ["a number", 5],
+    ["a string", "Where is my refund?"],
+  ])("treats an I/O answer that is %s as unavailable", async (_label, body) => {
+    storeAnswers("io", body);
+    await expectUnavailable();
+  });
+
+  it("treats a trace answer that is null as unavailable, not as a missing trace", async () => {
+    storeAnswers("trace", null);
+    await expectUnavailable();
   });
 });
 
