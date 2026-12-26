@@ -127,7 +127,7 @@ export function createGitCloneTool(
       // 4. Authenticate only in a new private worker. The conversation sandbox
       // receives a validated repository archive, including its Git metadata;
       // no installation token is passed to any session executor operation.
-      let cleanupWarning: string | undefined;
+      const warnings: string[] = [];
       try {
         if (!createCloneExecutor) throw new Error("Isolated clone worker is unavailable");
         const cloneResult = await cloneInWorker(
@@ -142,7 +142,7 @@ export function createGitCloneTool(
           },
           signal,
         );
-        cleanupWarning = cloneResult.cleanupWarning;
+        if (cloneResult.cleanupWarning) warnings.push(cloneResult.cleanupWarning);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         return {
@@ -156,8 +156,14 @@ export function createGitCloneTool(
         };
       }
 
+      // The checkout is in place from here on, so a failing step below is a
+      // warning. Reporting it as a failure would send the agent to clone again.
       // 5. Get commit info
-      const commitInfo = await executor.exec(`cd "${clonePath}" && git log -1 --format="%h %s"`);
+      const commitInfo = await executor
+        .exec(`cd "${clonePath}" && git log -1 --format="%h %s"`)
+        .catch(() => null);
+      const commit = commitInfo?.code === 0 ? commitInfo.stdout.trim() : "";
+      if (!commit) warnings.push("the commit could not be read");
 
       // 6. Commit identity for any local commits. No credential is stored in
       // the sandbox: GitHub reads go through the host-side github_* tools.
@@ -165,16 +171,19 @@ export function createGitCloneTool(
       const email = github_username
         ? `${github_username}@users.noreply.github.com`
         : "agent@traceroot.ai";
-      await executor.exec(
-        `git config --global user.name "$GIT_NAME" && git config --global user.email "$GIT_EMAIL"`,
-        { env: { GIT_NAME: name, GIT_EMAIL: email } },
-      );
+      const identity = await executor
+        .exec(
+          `git config --global user.name "$GIT_NAME" && git config --global user.email "$GIT_EMAIL"`,
+          { env: { GIT_NAME: name, GIT_EMAIL: email } },
+        )
+        .catch(() => null);
+      if (identity?.code !== 0) warnings.push("the git identity could not be set");
 
       return {
         content: [
           {
             type: "text",
-            text: `Cloned ${params.repo} to ${clonePath}\n\nCommit: ${commitInfo.stdout.trim()}\n${params.ref ? `Ref: ${params.ref}` : "(default branch)"}${cleanupWarning ? `\n\nWarning: ${cleanupWarning}. The checkout is available; do not retry the clone.` : ""}\n\nYou can now explore the code:\n  bash: ls ${clonePath}\n  bash: cat ${clonePath}/README.md\n  bash: git -C ${clonePath} log --oneline -10\n  github_pulls: repo ${params.repo}, state closed`,
+            text: `Cloned ${params.repo} to ${clonePath}\n\nCommit: ${commit || "unknown"}\n${params.ref ? `Ref: ${params.ref}` : "(default branch)"}${warnings.length ? `\n\nWarning: ${warnings.join("; ")}. The checkout is available; do not retry the clone.` : ""}\n\nYou can now explore the code:\n  bash: ls ${clonePath}\n  bash: cat ${clonePath}/README.md\n  bash: git -C ${clonePath} log --oneline -10\n  github_pulls: repo ${params.repo}, state closed`,
           },
         ],
         details: undefined,

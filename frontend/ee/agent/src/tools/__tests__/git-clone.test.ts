@@ -263,6 +263,46 @@ describe("git_clone tool", () => {
     expect(text).not.toContain(TOKEN);
   });
 
+  it.each([
+    ["git log", "the commit could not be read"],
+    ["git config", "the git identity could not be set"],
+  ])("keeps a finished clone when %s fails afterwards", async (failing, warning) => {
+    for (const fail of [
+      async () => ({ stdout: "", stderr: "boom", code: 1 }),
+      async () => {
+        throw new Error("sandbox connection lost");
+      },
+    ]) {
+      const { executor } = stubExecutor();
+      const exec = vi.mocked(executor.exec).getMockImplementation()!;
+      vi.mocked(executor.exec).mockImplementation((command, options) =>
+        command.includes(failing) ? fail() : exec(command, options),
+      );
+      stubTokenFetch();
+      const result = await createGitCloneTool(
+        "ws_1",
+        "http://ui.test",
+        executor,
+        () => cloneWorkers.get(executor)!,
+      ).execute("call", { label: "x", repo: "org/repo" });
+      const text = result.content.map((c) => ("text" in c ? c.text : "")).join("\n");
+
+      expect(text).toContain("Cloned org/repo to /workspace/repos/org_repo");
+      expect(text).toContain(`Warning: ${warning}. The checkout is available`);
+      // One failing step must not skip the other.
+      expect(executor.exec).toHaveBeenCalledWith(
+        expect.stringContaining("git config"),
+        expect.anything(),
+      );
+    }
+  });
+
+  it("does not warn about a clone whose follow-up steps succeed", async () => {
+    const { text } = await run({ label: "x", repo: "org/repo" });
+    expect(text).toContain("Commit: abc1234 initial commit");
+    expect(text).not.toContain("Warning");
+  });
+
   it("returns a clear message when no GitHub App is installed", async () => {
     const { executor, clones } = stubExecutor();
     vi.stubGlobal(
