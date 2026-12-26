@@ -62,13 +62,14 @@ Pricing entries currently cover these model families:
 - OpenAI
 - Anthropic, including supported model IDs routed through Amazon Bedrock and Claude model IDs on Google Vertex AI
 - Google Gemini
+- Mistral
 - xAI
 - DeepSeek
 - Moonshot (Kimi)
 - Z.AI (GLM)
 - TypeSafe AI (JEV)
 
-Coverage is based on model-ID patterns, not merely the provider or integration name. Notable model families without pricing entries include Mistral, Groq-hosted models, Amazon Nova and Titan, and Meta Llama. Routed models, such as models called through OpenRouter or Bedrock, are priced only when the routed model ID matches a pricing entry. If you call these through your own instrumented code, you can [report the cost directly](#report-cost-directly).
+Coverage is based on model-ID patterns, not merely the provider or integration name. Notable model families without pricing entries include Groq-hosted models, Amazon Nova and Titan, and Meta Llama. Routed models, such as models called through OpenRouter or Bedrock, are priced only when the routed model ID matches a pricing entry. If you call these through your own instrumented code, you can [report the cost directly](#report-cost-directly).
 
 ## What Gets Tracked
 

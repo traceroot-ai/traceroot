@@ -150,7 +150,11 @@ describe("result → dataset: save_new_case", () => {
   it("refuses a save back into the originating dataset (circular) with an actionable 409", async () => {
     const res = await POST(req({ action: "save_new_case", dataset_id: "ds1" }), params("res1"));
     expect(res.status).toBe(409);
-    expect((await readJson(res)).error).toMatch(/update_existing_case/);
+    // In the save menu's own words, which is where the message shows.
+    expect((await readJson(res)).error).toBe(
+      "This result already has a case in this dataset. Use “Update source case” to change it, " +
+        "or “Duplicate as a variant” to add a second one.",
+    );
     // No new version was published on ds1.
     expect(currentVersionId("ds1")).toBe("dv1");
   });
