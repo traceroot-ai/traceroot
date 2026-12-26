@@ -46,7 +46,7 @@ Case file  .traceroot/eval/runs/run_01MAQHGMRR855KP16EVTZFRH9D.cases.jsonl
 
 - **The regression check** compares each case and scorer pair with the baseline run. A pair that passed there and doesn't pass now, or a case that ran cleanly there and errors now, is a regression. When the check passes, the table of score means shows only the scores that changed. When it fails, it shows every score, then the pairs that newly fail. `--verbose` shows every score either way.
 - **`--baseline latest`** picks the evaluation's latest earlier complete run saved in `.traceroot/eval/runs/`. It goes by the evaluation's name, so give evaluations in different files different names. A latest run that can't be compared, such as one over another dataset, stops the check instead of falling back to an older run. In CI, give a run id, so the comparison can be repeated.
-- **LLM use** is what the SDK's instrumentation saw: the calls, the input, output and total tokens, and cached input and reasoning tokens when a call reported them. The task's calls are counted apart from the scorers', so an LLM judge's tokens never read as your agent's. A figure no call reported prints `—`, never `0`. A local run has no prices, so a cost row shows only when a call reported a cost. LLM use needs `traceroot` 0.6.0 or `@traceroot-ai/traceroot` 0.9.0 or later, with `initialize()` instrumenting your LLM client.
+- **LLM use** is what the SDK's instrumentation saw: the calls, the input, output and total tokens, and cached input and reasoning tokens when a call reported them. The task's calls are counted apart from the scorers', so an LLM judge's tokens never read as your agent's. A figure no call reported prints `—`, and a `0` means the calls reported zero. A local run has no prices, so a cost row shows only when a call reported a cost. LLM use needs `traceroot` 0.6.0 or `@traceroot-ai/traceroot` 0.9.0 or later, with `initialize()` instrumenting your LLM client.
 - **A local run sends nothing to traceroot,** unless the evaluation file itself calls `initialize()` with an API key and tracing on. The runner gets no API key. If your app sets up its own OpenTelemetry pipeline, the run leaves its LLM calls uncounted, and the summary says LLM use wasn't captured.
 
 Add `--upload` to also send the run and a trace per case to traceroot. It takes a project API key, for example from `TRACEROOT_API_KEY`, and the evaluation's cases have to be a `Dataset`. Once the run ends, the CLI waits up to 3 seconds for the cost traceroot has priced so far and adds it to the LLM use table as an `estimated cost` row. A cost traceroot is still pricing reads `pending`. [`evals runs get`](#read-a-run) shows the latest cost.
@@ -56,11 +56,14 @@ Add `--upload` to also send the run and a trace per case to traceroot. It takes 
 | Exit code | Meaning |
 | :-- | :-- |
 | `0` | Nothing newly fails or newly errors, or no baseline was given |
-| `2` | Invalid arguments, or a baseline the new run can't be compared with, for example because the dataset changed. The summary says why |
+| `2` | Invalid arguments, a baseline the new run can't be compared with, for example because the dataset changed, or `--baseline latest` after several evaluations finished. The summary says why |
 | `3`, `5` | `--upload` found no valid project API key (`3`), or couldn't reach traceroot (`5`). Nothing ran |
 | `4` | The baseline run doesn't exist, and nothing ran. Or `--baseline latest` found no earlier complete run, after the new run was saved |
 | `17` | The evaluation couldn't run, or with `--upload`, wasn't uploaded. The message says why |
 | `18` | A case and scorer pair newly fails, or a case newly errors |
+| `130`, `143`, `129` | The run was interrupted by Ctrl+C (`130`), SIGTERM (`143`) or SIGHUP (`129`) |
+
+With `--upload`, a key check that fails another way exits with the shared code for its HTTP status, such as `4` for a 404 or `1` for a server error. Nothing runs either way.
 
 ## Find a run
 
