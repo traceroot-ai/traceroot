@@ -23,13 +23,19 @@ export function canonicalTimeZone(name: unknown): string | null {
   return new Intl.DateTimeFormat("en-US", { timeZone: name }).resolvedOptions().timeZone;
 }
 
-/**
- * `tz`'s UTC offset at `date`, in minutes east of UTC (negative west). Computed by
- * reading the zone's wall clock at this instant and comparing it to the instant
- * itself, so a DST change elsewhere in the year has no bearing on the answer.
- */
-export function tzOffsetMinutes(date: Date, tz: string): number {
-  const format = new Intl.DateTimeFormat("en-US", {
+// Scheduling repeatedly queries the same zones. Keep a bounded formatter cache.
+const OFFSET_FORMATTER_LIMIT = 64;
+const offsetFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function offsetFormatter(tz: string): Intl.DateTimeFormat {
+  const cached = offsetFormatters.get(tz);
+  if (cached) {
+    // Refresh insertion order so frequently used zones remain cached.
+    offsetFormatters.delete(tz);
+    offsetFormatters.set(tz, cached);
+    return cached;
+  }
+  const formatter = new Intl.DateTimeFormat("en-US", {
     timeZone: tz,
     hourCycle: "h23",
     year: "numeric",
@@ -39,6 +45,21 @@ export function tzOffsetMinutes(date: Date, tz: string): number {
     minute: "2-digit",
     second: "2-digit",
   });
+  if (offsetFormatters.size >= OFFSET_FORMATTER_LIMIT) {
+    const oldest = offsetFormatters.keys().next().value;
+    if (oldest !== undefined) offsetFormatters.delete(oldest);
+  }
+  offsetFormatters.set(tz, formatter);
+  return formatter;
+}
+
+/**
+ * `tz`'s UTC offset at `date`, in minutes east of UTC (negative west). Computed by
+ * reading the zone's wall clock at this instant and comparing it to the instant
+ * itself, so a DST change elsewhere in the year has no bearing on the answer.
+ */
+export function tzOffsetMinutes(date: Date, tz: string): number {
+  const format = offsetFormatter(tz);
   const part = Object.fromEntries(format.formatToParts(date).map((p) => [p.type, p.value]));
   const asIfUtc = Date.UTC(
     Number(part.year),
