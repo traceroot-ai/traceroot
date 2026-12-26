@@ -1119,9 +1119,9 @@ def transform_otel_to_clickhouse(
                             "anthropic.usage.cache_creation.ephemeral_1h_input_tokens",
                         ],
                     )
-                    # Reasoning tokens (o-series / GPT-5): a SUBSET of output
-                    # tokens, already priced at the output rate, so this is
-                    # display-only and must NOT feed the cost buckets.
+                    # Reasoning tokens: a SUBSET of output tokens, already priced at
+                    # the output rate, so this is display-only and must NOT feed the
+                    # cost buckets.
                     api_reasoning_tokens = first_present_number(
                         span_attrs,
                         [
@@ -1134,6 +1134,9 @@ def transform_otel_to_clickhouse(
                             # Vercel AI SDK raw attrs (aliases of the same value):
                             "ai.usage.outputTokenDetails.reasoningTokens",
                             "ai.usage.reasoningTokens",
+                            # pydantic-ai provider field names (Gemini, Anthropic):
+                            "gen_ai.usage.details.thoughts_tokens",
+                            "gen_ai.usage.details.thinking_tokens",
                         ],
                     )
 
