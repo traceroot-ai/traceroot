@@ -419,6 +419,12 @@ BAD_LITERALS = [
         "a timestamp with fractional seconds",
         "SELECT toDateTime('2026-09-01 00:00:00.000') FROM spans LIMIT 1",
     ),
+    # 26.5 and later read this as 9 October unless the gateway pins the older parsing.
+    ("a month-first date", "SELECT toDateTime('09/10/2026') FROM spans LIMIT 1"),
+    (
+        "a month-first date as a time bound",
+        "SELECT count() FROM spans WHERE span_start_time >= '09/10/2026'",
+    ),
     ("a date that is not one", "SELECT toDate('nonsense') FROM spans LIMIT 1"),
     ("a number that is not one", "SELECT count() FROM spans WHERE duration_ms > toInt64('abc')"),
 ]

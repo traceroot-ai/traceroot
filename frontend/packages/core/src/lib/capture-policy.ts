@@ -155,10 +155,13 @@ const PATTERNS: Array<[RegExp, Replacer]> = [
     () => `tr-${REDACTED}`,
   ],
   [token(String.raw`AIza[0-9A-Za-z_-]{35}`), () => REDACTED],
-  // A JWT outside a bearer header.
+  // A JWT outside a bearer header. The part after the header is optional, so a
+  // run that is not a JWT is matched once and kept, not retried at each `-eyJ`
+  // inside it (`-` ends a word but continues a segment, and each retry would
+  // read to the end of the run).
   [
-    token(String.raw`eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`),
-    () => REDACTED,
+    token(String.raw`eyJ[A-Za-z0-9_-]{8,}(\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})?`),
+    (match, rest) => (rest ? REDACTED : match),
   ],
   [
     new RegExp(`([?&](?:${SECRET_QUERY_PARAM})=)([^&#\\s"'<>]+)`, "gi"),
