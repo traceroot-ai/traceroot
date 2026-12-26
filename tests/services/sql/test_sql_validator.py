@@ -759,6 +759,25 @@ def test_identifier_placeholder_in_table_position_raises_the_domain_error() -> N
 @pytest.mark.parametrize(
     "sql",
     [
+        pytest.param("SELECT * FROM {tbl:String}", id="bare"),
+        pytest.param("SELECT * FROM (SELECT * FROM {tbl:Int64})", id="subquery"),
+        pytest.param("WITH cte AS (SELECT 1) SELECT * FROM {tbl:String}", id="with-cte"),
+        pytest.param("SELECT * FROM db.{tbl:String}", id="qualified"),
+        pytest.param("SELECT * FROM {tbl:Array(String)} AS t", id="aliased-array"),
+    ],
+)
+def test_value_placeholder_in_table_position_raises_the_domain_error(sql: str) -> None:
+    # Value-typed placeholders pass the DataType gate; before the Identifier
+    # guard in the CTE walk, table.name returned an exp.Var and .lower() raised
+    # an unhandled AttributeError (HTTP 500).
+    with pytest.raises(SqlValidationError) as exc_info:
+        validate(sql)
+    assert "tbl" not in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
         pytest.param("SELECT count() FROM spans WHERE span_id = {v:String}", id="string"),
         pytest.param("SELECT * FROM spans WHERE cost > {c:Float64}", id="float"),
     ],

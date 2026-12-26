@@ -471,7 +471,7 @@ def validate(sql: str) -> exp.Query:
     for scope in root_scope.traverse():
         visible_cte_names = {name.lower() for name in scope.cte_sources}
         for table in scope.tables:
-            if table.name.lower() in visible_cte_names:
+            if isinstance(table.this, exp.Identifier) and table.name.lower() in visible_cte_names:
                 cte_ref_ids.add(id(table))
 
     # Walk the full AST (including subqueries, CTEs, window bodies) for all
