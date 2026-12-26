@@ -49,9 +49,9 @@ Case file  .traceroot/eval/runs/run_01MAQHGMRR855KP16EVTZFRH9D.cases.jsonl
 - **LLM use** is what the SDK's instrumentation saw: the calls, the input, output and total tokens, and cached input and reasoning tokens when a call reported them. The task's calls are counted apart from the scorers', so an LLM judge's tokens never read as your agent's. A figure no call reported prints `—`, never `0`. A local run has no prices, so a cost row shows only when a call reported a cost. LLM use needs `traceroot` 0.6.0 or `@traceroot-ai/traceroot` 0.9.0 or later, with `initialize()` instrumenting your LLM client.
 - **A local run sends nothing to traceroot,** unless the evaluation file itself calls `initialize()` with an API key and tracing on. The runner gets no API key. If your app sets up its own OpenTelemetry pipeline, the run leaves its LLM calls uncounted, and the summary says LLM use wasn't captured.
 
-Add `--upload` to also send the run and a trace per case to traceroot. It takes a project API key, for example from `TRACEROOT_API_KEY`, and the evaluation's cases have to be a `Dataset`.
+Add `--upload` to also send the run and a trace per case to traceroot. It takes a project API key, for example from `TRACEROOT_API_KEY`, and the evaluation's cases have to be a `Dataset`. Once the run ends, the CLI waits up to 3 seconds for the cost traceroot has priced so far and adds it to the LLM use table as an `estimated cost` row. A cost traceroot is still pricing reads `pending`. [`evals runs get`](#read-a-run) shows the latest cost.
 
-`--json` prints one document on stdout whenever the evaluation ran, whatever the exit code. Each run in it carries its `usage`.
+`--json` prints one document on stdout whenever the evaluation ran, whatever the exit code. Each run in it carries its `usage`, and an uploaded run the `priced_usage` traceroot returned.
 
 | Exit code | Meaning |
 | :-- | :-- |
@@ -89,25 +89,37 @@ traceroot evals runs get <run-id>
 
 ```
 support-triage · run #12 · completed
-candidate: git:9f2a1c        environment: ci
-dataset:   ds_2a97c1e04b6d8f3a5c7e9b1d20  @ 7345120984467456
+Candidate:    git:9f2a1c
+Environment:  ci
+Dataset ID:   ds_2a97c1e04b6d8f3a5c7e9b1d20
+Version ID:   7345120984467456
+Results:      26 reported · 25 scored · 1 task error · 0 scorer errors · 1 errored
+Cost:         task $0.32, scorers $0.0414, total $0.361
 
-results    26 reported · 25 scored · 1 task error · 0 scorer errors · 1 errored · 0 not scored
-
-METRIC    VALUE   UNIT  CASES
-accuracy  0.84    —     25
-duration  1,205   ms    25     (mean per case)
-cost      0.0123  $     25     (mean per case)
+METRIC             VALUE   UNIT   CASES
+accuracy           0.84    —      25
+duration           1,205   ms     25     (mean per case)
+cost               0.0123  $      25     (mean per case)
+prompt_tokens      1,840   tok    25     (mean per case)
+completion_tokens  212     tok    25     (mean per case)
+total_tokens       2,052   tok    25     (mean per case)
+llm_calls          2       count  25     (mean per case)
+llm_duration       980     ms     25     (mean per case)
 
 https://app.traceroot.ai/projects/…/evaluations/…
 ```
 
-Each score is a **mean over the results that carried it**, not a headline number for the run:
+The `Cost` line is the run's total, as traceroot priced it from the run's traces: the task, your scorers, and both together. It includes what paid tools reported. A part whose calls weren't all priced says how many were, as in `task $0.32 (48 of 52 calls priced)`, and a part with no priced call reads `unknown`, never `$0`. While traceroot is still processing some of the run's traces, the line says so instead. Run the command again for the full cost.
+
+Each score and metric in the table is a **mean over the results that carried it**, not a headline number for the run:
 
 - A **numeric** score's value is its mean, and `CASES` is how many results it was taken over.
 - A **boolean** score's value is the share that came back true, marked `(share true)`.
 - A **categorical** score has no mean. It prints `categorical` rather than a number — a label has no average.
-- **Cost** and **duration** are labelled `(mean per case)`. A run's total cost is a different, and usually much larger, number.
+- **Metrics** are labelled `(mean per case)`. `duration` covers the whole case. `cost` is the task's cost, without your scorers'. The token counts, `llm_calls` and `llm_duration`, the time spent inside model calls, count the task's LLM calls, embeddings included.
+- Each metric is averaged over the cases that reported it, so `llm_calls` and the token rows can show different `CASES` counts. A case that made no LLM call is left out of them. A call that reported no token counts usually carries an estimate traceroot made from its text.
+
+A self-hosted server from before these totals prints no `Cost` line and only the `duration` and `cost` metrics.
 
 ## Read a dataset
 
@@ -130,6 +142,7 @@ Every evaluation and dataset read takes `--json` and prints the API response ver
 
 ```bash
 traceroot evals runs get <run-id> --json > run.json
+traceroot evals runs get <run-id> --json | jq '.usage.combined'   # the run's total cost and LLM calls
 traceroot evals runs list --status failed --json | jq -r '.runs[].evaluation_run_id'
 ```
 
@@ -151,7 +164,7 @@ traceroot evals runs list --status failed --json | jq -r '.runs[].evaluation_run
 | `datasets versions get <version-id>` | Show one version and a page of its cases. `--limit <n>` (200 by default, up to 1000) |
 | `evals list` | List evaluations with their run count and latest run. `--limit <n>`, `--name <substring>` |
 | `evals runs list` | List runs, newest first. `--limit <n>`, `--evaluation-id <id>`, `--status <status>` |
-| `evals runs get <run-id>` | Show one run: counts, per-scorer means, per-case cost and duration, and its URL. |
+| `evals runs get <run-id>` | Show one run: counts, per-scorer means, per-case means of duration, cost, tokens and LLM calls, the run's task, scorer and total cost, and its URL. |
 | `evals run <file>` | Run an evaluation file on this machine and save the run. `--baseline <run-id, path or latest>`, `--upload`, `--verbose` |
 
 ## Next steps
