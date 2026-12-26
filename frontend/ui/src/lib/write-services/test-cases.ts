@@ -19,6 +19,7 @@ import {
   CreateTestCaseRequestSchema,
   prisma,
 } from "@traceroot/core";
+import { z } from "zod";
 import { env } from "@/env";
 import {
   appendTestCase,
@@ -284,12 +285,18 @@ function isDotSegment(id: string): boolean {
 }
 
 /** A span skeleton as the trace read answers it: the fields the save uses. */
-type SkeletonSpan = {
-  span_id: string;
-  parent_span_id: string | null;
-  name: string;
-  span_kind: string;
-};
+const skeletonSpanSchema = z.object({
+  span_id: z.string().min(1),
+  parent_span_id: z.string().nullable(),
+  name: z.string(),
+  span_kind: z.string(),
+});
+type SkeletonSpan = z.infer<typeof skeletonSpanSchema>;
+const traceSchema = z.object({
+  trace_start_time: z.string(),
+  spans: z.array(skeletonSpanSchema),
+});
+const spanInputSchema = z.object({ input: z.string().nullable() });
 
 /** The named span, or the root: the first span with no parent, as the web app's save drawer picks it. */
 function pickSpan(
@@ -329,7 +336,11 @@ async function readBackend(
     throw new TraceStoreUnavailable(`The trace store answered ${response.status}`);
   }
   try {
-    return await response.json();
+    const body: unknown = await response.json();
+    if (typeof body !== "object" || body === null || Array.isArray(body)) {
+      throw new TraceStoreUnavailable("The trace store answered an unexpected body");
+    }
+    return body;
   } catch {
     throw new TraceStoreUnavailable("The trace store answered malformed JSON");
   }
@@ -342,21 +353,25 @@ async function readTrace(
   actorUserId: string,
   signal: AbortSignal,
 ): Promise<{ startTime: Date; spans: SkeletonSpan[] } | null> {
-  const body = (await readBackend(
+  const raw = await readBackend(
     `/api/v1/projects/${encodeURIComponent(projectId)}/traces/${encodeURIComponent(traceId)}`,
     actorUserId,
     signal,
-  )) as { trace_start_time?: unknown; spans?: unknown } | null;
-  if (body === null) return null;
-  // The store writes UTC timestamps without an offset; read as local time they
-  // would move the retention cutoff by the server's offset.
-  const startTime =
-    typeof body.trace_start_time === "string" ? parseAsUTC(body.trace_start_time) : null;
-  // The read always carries both; without them the retention gate cannot be applied.
-  if (!startTime || Number.isNaN(startTime.getTime()) || !Array.isArray(body.spans)) {
+  );
+  if (raw === null) return null;
+  const parsed = traceSchema.safeParse(raw);
+  if (!parsed.success) {
     throw new TraceStoreUnavailable("The trace store answered an unexpected trace shape");
   }
-  return { startTime, spans: body.spans as SkeletonSpan[] };
+  const body = parsed.data;
+  // The store writes UTC timestamps without an offset; read as local time they
+  // would move the retention cutoff by the server's offset.
+  const startTime = parseAsUTC(body.trace_start_time);
+  // The read always carries both; without them the retention gate cannot be applied.
+  if (Number.isNaN(startTime.getTime())) {
+    throw new TraceStoreUnavailable("The trace store answered an unexpected trace shape");
+  }
+  return { startTime, spans: body.spans };
 }
 
 /** The span's input text (output is never read), or null when the store has no such span. */
@@ -365,12 +380,16 @@ async function readSpanInput(
   spanId: string,
   signal: AbortSignal,
 ): Promise<{ input: string | null } | null> {
-  const body = (await readBackend(
+  const body = await readBackend(
     `/api/v1/projects/${encodeURIComponent(target.projectId)}/traces/` +
-      `${encodeURIComponent(target.traceId)}/spans/${encodeURIComponent(spanId)}/io`,
+      `${encodeURIComponent(target.traceId)}/spans/${encodeURIComponent(spanId)}/io?customer_only=true`,
     target.actorUserId,
     signal,
-  )) as { input?: unknown } | null;
+  );
   if (body === null) return null;
-  return { input: typeof body.input === "string" ? body.input : null };
+  const parsed = spanInputSchema.safeParse(body);
+  if (!parsed.success) {
+    throw new TraceStoreUnavailable("The trace store answered an unexpected span input shape");
+  }
+  return parsed.data;
 }
