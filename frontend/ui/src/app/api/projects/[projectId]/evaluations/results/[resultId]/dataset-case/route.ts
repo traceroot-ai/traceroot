@@ -72,7 +72,7 @@ async function handlePOST(req: NextRequest, { params }: RouteParams) {
     if (e instanceof ResultNotFound) return errorResponse(e.message, 404);
     if (e instanceof DatasetNotFound) return errorResponse(e.message, 404);
     if (e instanceof NoOriginatingCase) return errorResponse(e.message, 409);
-    // Actionable conflict: the message directs the client to update_existing_case.
+    // Actionable conflict: the message names the save actions that work instead.
     if (e instanceof CircularSaveConflict) return errorResponse(e.message, 409);
     if (e instanceof VersionConflict) return errorResponse("Dataset version conflict", 409);
     // A lone UTF-16 surrogate in the case input can't be canonicalized into a stable id;

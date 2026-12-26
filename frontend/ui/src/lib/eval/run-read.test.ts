@@ -68,11 +68,29 @@ function db(rows: Row[]) {
   const queries: Array<{ sql: string; values: unknown[] }> = [];
   const find = (id: string, projectId: string) =>
     rows.find((r) => r.id === id && r.projectId === projectId);
-  const resultsOf = (where: Row): Row[] =>
-    (find(where.runId, where.projectId)?.results ?? []).map((r: Row, i: number) => ({
-      ...r,
-      id: r.id ?? `res_${i}`,
-    }));
+  // Honours the column filters the usage queries add: `null` and `{ not: null }`. Any other
+  // `where` key throws, so a filter on the wrong column cannot pass silently.
+  const FILTERED = ["traceId", "scorerMetricsDerivedAt", "scorerLlmCalls"];
+  const MODELED = ["runId", "projectId", ...FILTERED];
+  const matches = (r: Row, where: Row) => {
+    return FILTERED.every((k) => {
+      const f = where[k];
+      if (f === undefined) return true;
+      const v = r[k] ?? null;
+      if (f === null) return v === null;
+      if ("not" in f) return v !== f.not;
+      throw new Error(`fake does not model where.${k} = ${JSON.stringify(f)}`);
+    });
+  };
+  const resultsOf = (where: Row): Row[] => {
+    // Checked once per query, so a run with no results still rejects an unmodeled key.
+    for (const k of Object.keys(where)) {
+      if (!MODELED.includes(k)) throw new Error(`fake does not model where.${k}`);
+    }
+    return (find(where.runId, where.projectId)?.results ?? [])
+      .map((r: Row, i: number) => ({ ...r, id: r.id ?? `res_${i}` }))
+      .filter((r: Row) => matches(r, where));
+  };
   return {
     calls,
     selects,
@@ -96,7 +114,22 @@ function db(rows: Row[]) {
           for (const r of resultsOf(where)) counts.set(r.status, (counts.get(r.status) ?? 0) + 1);
           return [...counts].map(([status, n]) => ({ status, _count: { _all: n } }));
         },
-        aggregate: async ({ where }: Row) => {
+        // Answers exactly the columns the read selects, AVG and COUNT over non-null rows
+        // as Postgres does, so a metric the read forgets to select comes back undefined.
+        count: async ({ where }: Row) => resultsOf(where).length,
+        aggregate: async ({ where, _avg, _count, _sum }: Row) => {
+          if (_sum) {
+            const sums = (field: string) => {
+              const xs = resultsOf(where)
+                .map((r) => r[field])
+                .filter((x) => x != null);
+              return xs.length ? xs.reduce((a, b) => a + b, 0) : null;
+            };
+            return {
+              _sum: Object.fromEntries(Object.keys(_sum).map((f) => [f, sums(f)])),
+              _count: { _all: resultsOf(where).length },
+            };
+          }
           const stat = (field: string) => {
             const xs = resultsOf(where)
               .map((r) => r[field])
@@ -106,11 +139,9 @@ function db(rows: Row[]) {
               n: xs.length,
             };
           };
-          const d = stat("durationMs");
-          const c = stat("cost");
           return {
-            _avg: { durationMs: d.avg, cost: c.avg },
-            _count: { durationMs: d.n, cost: c.n },
+            _avg: Object.fromEntries(Object.keys(_avg).map((f) => [f, stat(f).avg])),
+            _count: Object.fromEntries(Object.keys(_count).map((f) => [f, stat(f).n])),
           };
         },
       },
@@ -232,13 +263,53 @@ describe("response shape", () => {
     expect(body).not.toHaveProperty("coverage");
   });
 
-  it("supplies units from the server for the two stored metrics, and leaves scores unitless", async () => {
+  it("supplies units from the server for the stored metrics, and leaves scores unitless", async () => {
     const body = await readBody([run()]);
     for (const s of body.scores) expect(s.unit).toBeNull();
     expect(body.metrics.map((m: Row) => [m.name, m.unit])).toEqual([
       ["duration", "ms"],
       ["cost", "$"],
+      ["prompt_tokens", "tok"],
+      ["completion_tokens", "tok"],
+      ["total_tokens", "tok"],
+      ["llm_calls", "count"],
+      ["llm_duration", "ms"],
     ]);
+  });
+
+  it("reports token, LLM-call and model-call-time means over the cases that made a model call", async () => {
+    const llm = (promptTokens: number, completionTokens: number, llmCalls: number) => ({
+      ...run().results[0],
+      promptTokens,
+      completionTokens,
+      totalTokens: promptTokens + completionTokens,
+      llmCalls,
+      llmDurationMs: 250 * llmCalls,
+    });
+    const body = await readBody([
+      run({
+        results: [
+          llm(100, 10, 1),
+          llm(500, 50, 3),
+          // No model call: the worker stores NULL, and the case is left out of these means.
+          { ...run().results[0], cost: null },
+        ],
+      }),
+    ]);
+    const m = byName(body.metrics);
+    expect(m.prompt_tokens).toEqual({
+      name: "prompt_tokens",
+      unit: "tok",
+      direction: "lower_is_better",
+      value_type: "numeric",
+      value: 300,
+      observed_count: 2,
+    });
+    expect(m.completion_tokens).toMatchObject({ value: 30, observed_count: 2 });
+    expect(m.total_tokens).toMatchObject({ value: 330, observed_count: 2 });
+    expect(m.llm_calls).toMatchObject({ unit: "count", value: 2, observed_count: 2 });
+    expect(m.llm_duration).toMatchObject({ unit: "ms", value: 500, observed_count: 2 });
+    expect(m.duration).toMatchObject({ value: 100, observed_count: 3 });
   });
 
   it("keeps an unobserved metric null rather than zero", async () => {
@@ -365,5 +436,202 @@ describe("query cost", () => {
     // A score's error is TEXT too; the summary only asks whether a row errored.
     expect(sql.match(/\berror\b/g)).toEqual(["error"]);
     expect(sql).toContain("s.error IS NOT NULL");
+  });
+});
+
+describe("usage", () => {
+  const DAY = 24 * 3600 * 1000;
+  const processed = (over: Row = {}): Row => ({
+    ...run().results[0],
+    traceId: "t",
+    // The worker stamps every marker at once.
+    metricsDerivedAt: new Date(),
+    scorerMetricsDerivedAt: new Date(),
+    createTime: new Date(),
+    llmCalls: 3,
+    pricedLlmCalls: 3,
+    cost: 0.001,
+    scorerLlmCalls: 1,
+    scorerPricedLlmCalls: 1,
+    scorerCost: 0.0005,
+    ...over,
+  });
+  const usage = async (results: Row[]) => (await readBody([run({ results })])).usage;
+
+  it("sums the task, the scorers and both when every result is processed", async () => {
+    const u = await usage([processed({ cost: 0.002 }), processed({ cost: 0.001 })]);
+    expect(u.currency).toBe("USD");
+    expect([u.results_processed, u.results_pending, u.results_without_trace]).toEqual([2, 0, 0]);
+    expect(u.task.cost).toBeCloseTo(0.003);
+    expect(u.task).toMatchObject({ llm_calls: 6, priced_llm_calls: 6, state: "complete" });
+    expect(u.scorers.cost).toBeCloseTo(0.001);
+    expect(u.scorers).toMatchObject({ llm_calls: 2, priced_llm_calls: 2, state: "complete" });
+    expect(u.combined.cost).toBeCloseTo(0.004);
+    expect(u.combined).toMatchObject({ llm_calls: 8, priced_llm_calls: 8, state: "complete" });
+  });
+
+  it("is processing while a recent trace has no marker, totalling only processed results", async () => {
+    const u = await usage([
+      processed(),
+      // Stale column values stay on the pending row: none may leak into the sums.
+      processed({ metricsDerivedAt: null, scorerMetricsDerivedAt: null, scorerLlmCalls: null }),
+    ]);
+    expect(u.results_pending).toBe(1);
+    expect(u.results_processed).toBe(1);
+    expect(u.task).toMatchObject({ llm_calls: 3, priced_llm_calls: 3 });
+    expect(u.task.cost).toBeCloseTo(0.001);
+    expect(u.scorers).toMatchObject({ llm_calls: 1, priced_llm_calls: 1 });
+    expect(u.scorers.cost).toBeCloseTo(0.0005);
+    for (const b of [u.task, u.scorers, u.combined]) expect(b.state).toBe("processing");
+  });
+
+  it("reports a free priced model as a task cost of 0, not null", async () => {
+    const u = await usage([processed({ llmCalls: 2, pricedLlmCalls: 2, cost: null })]);
+    expect(u.task).toEqual({ cost: 0, llm_calls: 2, priced_llm_calls: 2, state: "complete" });
+  });
+
+  it("is partial when only some task calls were priced", async () => {
+    const u = await usage([processed({ llmCalls: 4, pricedLlmCalls: 3, cost: 0.003 })]);
+    expect(u.task).toMatchObject({ llm_calls: 4, priced_llm_calls: 3, state: "partial" });
+    expect(u.task.cost).toBeCloseTo(0.003);
+  });
+
+  it("is unpriced for scorers with calls and no price, and combined partial", async () => {
+    const u = await usage([
+      processed({ scorerLlmCalls: 2, scorerPricedLlmCalls: 0, scorerCost: null }),
+    ]);
+    expect(u.scorers).toEqual({ cost: null, llm_calls: 2, priced_llm_calls: 0, state: "unpriced" });
+    expect(u.task.state).toBe("complete");
+    expect(u.combined).toMatchObject({ llm_calls: 5, priced_llm_calls: 3, state: "partial" });
+    expect(u.combined.cost).toBeCloseTo(0.001);
+  });
+
+  it("reports code-only scorers as no_calls and combined equal to the task", async () => {
+    const u = await usage([
+      processed({ scorerLlmCalls: 0, scorerPricedLlmCalls: 0, scorerCost: null }),
+    ]);
+    expect(u.scorers).toEqual({ cost: null, llm_calls: 0, priced_llm_calls: 0, state: "no_calls" });
+    expect(u.combined).toEqual(u.task);
+  });
+
+  it("counts a result with no trace, or no spans found, as without trace and makes totals partial", async () => {
+    const u = await usage([
+      processed(),
+      processed({
+        traceId: null,
+        metricsDerivedAt: null,
+        scorerMetricsDerivedAt: null,
+        scorerLlmCalls: null,
+      }),
+      processed({ scorerLlmCalls: null }),
+    ]);
+    expect(u.results_without_trace).toBe(2);
+    expect(u.results_processed).toBe(1);
+    // The two excluded rows keep their stale values; only the processed row is summed.
+    expect(u.task).toMatchObject({ llm_calls: 3, priced_llm_calls: 3 });
+    expect(u.task.cost).toBeCloseTo(0.001);
+    expect(u.scorers).toMatchObject({ llm_calls: 1, priced_llm_calls: 1 });
+    expect(u.scorers.cost).toBeCloseTo(0.0005);
+    expect(u.task.state).toBe("partial");
+    expect(u.scorers.state).toBe("partial");
+    expect(u.combined.state).toBe("partial");
+  });
+
+  it("keeps waiting on an old trace the worker has not processed, as the worker does", async () => {
+    const u = await usage([
+      processed(),
+      processed({
+        metricsDerivedAt: null,
+        scorerMetricsDerivedAt: null,
+        scorerLlmCalls: null,
+        createTime: new Date(Date.now() - 8 * DAY),
+      }),
+    ]);
+    expect(u.results_pending).toBe(1);
+    expect(u.results_without_trace).toBe(0);
+    expect(u.task.state).toBe("processing");
+  });
+
+  it("counts a result whose trace was unlinked as without trace, its stale values unsummed", async () => {
+    const u = await usage([
+      processed(),
+      // Derived while it had a trace, so every marker and total is still set.
+      processed({ traceId: null, cost: 0.5, llmCalls: 9, pricedLlmCalls: 9, scorerCost: 0.25 }),
+    ]);
+    expect([u.results_processed, u.results_pending, u.results_without_trace]).toEqual([1, 0, 1]);
+    expect(u.task).toMatchObject({ llm_calls: 3, priced_llm_calls: 3, state: "partial" });
+    expect(u.task.cost).toBeCloseTo(0.001);
+    expect(u.scorers).toMatchObject({ llm_calls: 1, priced_llm_calls: 1, state: "partial" });
+    expect(u.scorers.cost).toBeCloseTo(0.0005);
+  });
+
+  it("keeps waiting on a result a worker without the scorer split stamped", async () => {
+    // Such a worker writes the task's totals and stamps metricsDerivedAt, but never the
+    // scorer columns or their marker, so the backfill derives the result again.
+    const u = await usage([
+      processed(),
+      processed({
+        scorerMetricsDerivedAt: null,
+        pricedLlmCalls: null,
+        scorerCost: null,
+        scorerLlmCalls: null,
+        scorerPricedLlmCalls: null,
+      }),
+    ]);
+    expect([u.results_processed, u.results_pending, u.results_without_trace]).toEqual([1, 1, 0]);
+    expect(u.task).toMatchObject({ llm_calls: 3, priced_llm_calls: 3 });
+    for (const b of [u.task, u.scorers, u.combined]) expect(b.state).toBe("processing");
+  });
+
+  it("is unavailable when no result was processed and none is pending", async () => {
+    const u = await usage([run().results[0]]);
+    expect(u.results_without_trace).toBe(1);
+    for (const b of [u.task, u.scorers, u.combined]) {
+      expect(b).toEqual({ cost: null, llm_calls: 0, priced_llm_calls: 0, state: "unavailable" });
+    }
+  });
+
+  it("adds a paid tool's cost without counting it as a call", async () => {
+    const u = await usage([processed({ llmCalls: null, pricedLlmCalls: 0, cost: 0.04 })]);
+    expect(u.task).toEqual({ cost: 0.04, llm_calls: 0, priced_llm_calls: 0, state: "no_calls" });
+    expect(u.combined.cost).toBeCloseTo(0.0405);
+    expect(u.combined).toMatchObject({ llm_calls: 1, priced_llm_calls: 1, state: "complete" });
+
+    const unpriced = await usage([processed({ llmCalls: 1, pricedLlmCalls: 0, cost: 0.04 })]);
+    expect(unpriced.task).toEqual({
+      cost: 0.04,
+      llm_calls: 1,
+      priced_llm_calls: 0,
+      state: "unpriced",
+    });
+  });
+
+  it("has no totals for a run from before the split, and doesn't wait for them", async () => {
+    // The migration marks these 1970-01-01, and the worker's backfill leaves them alone.
+    const old = processed({
+      metricsDerivedAt: null,
+      scorerMetricsDerivedAt: new Date(0),
+      llmCalls: null,
+      pricedLlmCalls: null,
+      scorerCost: null,
+      scorerLlmCalls: null,
+      scorerPricedLlmCalls: null,
+      cost: 0.24,
+    });
+    const body = await readBody([run({ results: [old, old] })]);
+    const u = body.usage;
+    expect([u.results_processed, u.results_pending, u.results_without_trace]).toEqual([0, 0, 2]);
+    for (const b of [u.task, u.scorers, u.combined]) {
+      expect(b).toEqual({ cost: null, llm_calls: 0, priced_llm_calls: 0, state: "unavailable" });
+    }
+    // Its stored cost is still there, as before.
+    expect(byName(body.metrics).cost).toMatchObject({ value: 0.24, observed_count: 2 });
+  });
+
+  it("leaves the cost metric as the task-only mean", async () => {
+    const body = await readBody([
+      run({ results: [processed({ cost: 0.002 }), processed({ cost: 0.004 })] }),
+    ]);
+    expect(byName(body.metrics).cost).toMatchObject({ value: 0.003, observed_count: 2 });
   });
 });
