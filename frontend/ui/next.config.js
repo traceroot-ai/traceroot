@@ -42,6 +42,9 @@ const nextConfig = {
   reactStrictMode: true,
   // Don't advertise the framework in an X-Powered-By header.
   poweredByHeader: false,
+  // Next.js 16.5 adds upgrade reminders to AGENTS.md on `next dev`, and can stop a
+  // dev or build command to show one. Upgrades go through pull requests instead.
+  experimental: { agentUpgrade: false },
   async headers() {
     return [
       { source: "/:path*", headers: securityHeaders },

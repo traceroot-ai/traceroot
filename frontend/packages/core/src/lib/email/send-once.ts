@@ -17,13 +17,13 @@ export type SendOnceResult =
   | { status: "sent"; id: string }
   | { status: "already-sent" }
   | { status: "in-flight" }
-  | { status: "skipped"; reason: SendSkipReason }
+  | { status: "skipped"; reason: SendSkipReason | "no-longer-due" }
   | { status: "failed"; error: string };
 
 export async function sendOnce(
   db: EmailSendClient,
   key: { userId: string; campaign: string; kind: EmailKind },
-  build: () => OutboundEmail,
+  build: () => OutboundEmail | Promise<OutboundEmail | null>,
   options: ResendOptions = {},
 ): Promise<SendOnceResult> {
   const tag = `${key.campaign}/${key.userId}`;
@@ -48,7 +48,11 @@ export async function sendOnce(
 
   let result;
   try {
-    const email = build();
+    const email = await build();
+    if (!email) {
+      await release();
+      return { status: "skipped", reason: "no-longer-due" };
+    }
     result = await sendEmail(email, options);
   } catch (error) {
     await release();

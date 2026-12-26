@@ -427,6 +427,8 @@ def get_readonly_clickhouse_client() -> ClickHouseClient:
             "max_result_rows": ch.sql_max_result_rows,
             "max_result_bytes": ch.sql_max_result_bytes,
             "max_memory_usage": ch.sql_max_memory_usage,
+            # Keep the same date parsing as the provisioned read-only profile.
+            "compatibility": "26.4",
             # The read-only profile pins this off (CONST). The cache keys on SQL text and
             # settings, not on the query id, so it would serve one tenant's cached view
             # answer to another past the views' tenant check (migration 020).
