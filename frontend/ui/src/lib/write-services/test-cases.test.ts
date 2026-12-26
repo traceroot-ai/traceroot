@@ -329,6 +329,19 @@ describe("saveTraceAsTestCase: a new case", () => {
     const result = await save();
     expect(result.ok && result.data.testCase.sourceSpanId).toBe("sp_a");
   });
+
+  it("scopes the input read to customer traffic, even when internal spans share its IDs", async () => {
+    fetchMock.mockImplementation(async (url: string | URL) => {
+      const parsed = new URL(String(url));
+      if (parsed.pathname.endsWith("/io") && parsed.searchParams.get("customer_only") !== "true") {
+        return json(200, { input: "internal agent input" });
+      }
+      return fakeFetch(url);
+    });
+    await save();
+    expect(decodeJsonValue(savedRow().input as string)).toBe("Where is my refund?");
+    expect(String(fetchMock.mock.calls[1][0])).toContain("?customer_only=true");
+  });
 });
 
 describe("saveTraceAsTestCase: refusals", () => {
@@ -448,6 +461,36 @@ describe("saveTraceAsTestCase: refusals", () => {
     await expect(save()).rejects.toBeInstanceOf(TraceStoreUnavailable);
     expect(fakePrisma.datasetVersion.rows).toHaveLength(1);
   });
+});
+
+describe("saveTraceAsTestCase: malformed trace-store responses", () => {
+  it.each([
+    [null],
+    [[]],
+    [{ trace_start_time: daysAgo(0), spans: [null] }],
+    [{ trace_start_time: daysAgo(0), spans: [{}] }],
+    [
+      {
+        trace_start_time: daysAgo(0),
+        spans: [{ span_id: "sp_root", parent_span_id: 42, name: "agent", span_kind: "AGENT" }],
+      },
+    ],
+  ])("treats a malformed trace as an outage without publishing: %j", async (body) => {
+    fetchMock.mockResolvedValueOnce(json(200, body));
+    await expect(save()).rejects.toBeInstanceOf(TraceStoreUnavailable);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fakePrisma.datasetVersion.rows).toHaveLength(1);
+  });
+
+  it.each([[null], [{}], [[]], ["not an object"], [{ input: 42 }], [{ input: false }]])(
+    "treats malformed span input as an outage without publishing: %j",
+    async (body) => {
+      fetchMock.mockImplementationOnce(fakeFetch).mockResolvedValueOnce(json(200, body));
+      await expect(save()).rejects.toBeInstanceOf(TraceStoreUnavailable);
+      expect(fakePrisma.datasetVersion.rows).toHaveLength(1);
+      expect(db.auditLog.create).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("saveTraceAsTestCase: retention", () => {

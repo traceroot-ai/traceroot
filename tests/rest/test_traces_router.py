@@ -394,6 +394,23 @@ class TestGetTrace:
 
 
 class TestGetSpanIO:
+    def test_customer_only_scopes_input_and_retention_reads(self, client, mock_trace_reader):
+        mock_trace_reader.get_span_io.return_value = SPAN_IO
+        mock_trace_reader.get_trace_start_time.return_value = None
+        response = client.get(
+            "/api/v1/projects/test-project/traces/abc123/spans/span-1/io?customer_only=true"
+        )
+        assert response.status_code == 200
+        mock_trace_reader.get_trace_start_time.assert_called_once_with(
+            "test-project", "abc123", customer_only=True
+        )
+        mock_trace_reader.get_trace_earliest_span_time.assert_called_once_with(
+            "test-project", "abc123", customer_only=True
+        )
+        mock_trace_reader.get_span_io.assert_called_once_with(
+            project_id="test-project", trace_id="abc123", span_id="span-1", customer_only=True
+        )
+
     def test_200_returns_span_blobs(self, client, mock_trace_reader):
         mock_trace_reader.get_span_io.return_value = SPAN_IO
         response = client.get("/api/v1/projects/test-project/traces/abc123/spans/span-1/io")
