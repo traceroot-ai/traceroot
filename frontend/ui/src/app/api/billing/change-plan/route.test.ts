@@ -155,3 +155,33 @@ describe("POST /api/billing/change-plan discounts", () => {
     expect(phases[1].discounts).toBeUndefined();
   });
 });
+
+describe("POST /api/billing/change-plan upgrade payment (#4386)", () => {
+  async function upgradeWithStatus(status: string) {
+    workspace("starter");
+    m.subRetrieve.mockResolvedValue(subscription("price_starter", []));
+    m.subUpdate.mockResolvedValue({ id: "sub_1", status, items: { data: [] } });
+    const res = await POST(req({ workspaceId: "ws-1", newPlan: "pro" }));
+    expect(res.status).toBe(200);
+    expect(m.wsUpdate).toHaveBeenCalledTimes(1);
+    return { body: await res.json(), data: m.wsUpdate.mock.calls[0][0].data };
+  }
+
+  it.each(["active", "trialing"])("grants the new plan when the result is %s", async (status) => {
+    const { body, data } = await upgradeWithStatus(status);
+    expect(body.success).toBe(true);
+    expect(data.billingPlan).toBe("pro");
+    expect(data.billingStatus).toBe(status);
+  });
+
+  it.each(["past_due", "unpaid", "incomplete"])(
+    "leaves the plan unchanged when the result is %s",
+    async (status) => {
+      const { body, data } = await upgradeWithStatus(status);
+      expect(body.success).toBe(false);
+      expect(body.message).toMatch(/pending/);
+      expect("billingPlan" in data).toBe(false);
+      expect(data.billingStatus).toBe(status);
+    },
+  );
+});

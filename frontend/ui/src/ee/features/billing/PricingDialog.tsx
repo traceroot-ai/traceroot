@@ -58,6 +58,8 @@ export function PricingDialog({
           onOpenChange(false);
           // Reload to reflect new plan
           window.location.reload();
+        } else {
+          setError(result.message);
         }
       }
     } catch (err) {

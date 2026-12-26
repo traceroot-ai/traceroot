@@ -10,9 +10,10 @@ vi.mock("next/headers", () => ({
   headers: async () => new Map([["stripe-signature", signatureHeader.value]]),
 }));
 
-// The plan item is looked up by the real helper, so the price env vars it reads
+// The plan and plan item are looked up by the real helpers, so the price env vars it reads
 // must be in place before core's plan table is built.
 vi.hoisted(() => {
+  process.env.STRIPE_PRICE_ID_STARTER = "price_starter";
   process.env.STRIPE_PRICE_ID_PRO = "price_pro";
   process.env.STRIPE_PRICE_ID_AI_USAGE = "price_ai_usage";
   process.env.STRIPE_PRICE_ID_RCA_USAGE = "price_rca_usage";
@@ -21,10 +22,14 @@ vi.hoisted(() => {
 
 const workspaceUpdateMock = vi.fn();
 const workspaceUpdateManyMock = vi.fn();
+const workspaceFindUniqueMock = vi.fn();
 const constructEventMock = vi.fn();
 const subscriptionRetrieveMock = vi.fn();
 
 vi.mock("@traceroot/core", async () => ({
+  ...(await vi.importActual<
+    typeof import("../../../../../../packages/core/src/ee/billing/plans.ts")
+  >("../../../../../../packages/core/src/ee/billing/plans.ts")),
   findPlanItem: (
     await vi.importActual<
       typeof import("../../../../../../packages/core/src/ee/billing/subscriptionItems.ts")
@@ -32,6 +37,7 @@ vi.mock("@traceroot/core", async () => ({
   ).findPlanItem,
   prisma: {
     workspace: {
+      findUnique: (...args: unknown[]) => workspaceFindUniqueMock(...args),
       update: (...args: unknown[]) => workspaceUpdateMock(...args),
       updateMany: (...args: unknown[]) => workspaceUpdateManyMock(...args),
     },
@@ -40,8 +46,6 @@ vi.mock("@traceroot/core", async () => ({
     webhooks: { constructEvent: (...args: unknown[]) => constructEventMock(...args) },
     subscriptions: { retrieve: (...args: unknown[]) => subscriptionRetrieveMock(...args) },
   }),
-  mapPriceIdToPlan: (priceId: string | null) => (priceId === "price_pro" ? "pro" : "free"),
-  PlanType: { FREE: "free", STARTER: "starter", PRO: "pro", ENTERPRISE: "enterprise" },
 }));
 
 import { POST } from "./route";
@@ -59,6 +63,7 @@ function subscriptionEvent(
   type: "customer.subscription.updated" | "customer.subscription.deleted",
   workspaceId: string | undefined = "ws-gone",
   priceIds: string[] = ["price_pro"],
+  status = "active",
 ) {
   const now = Math.floor(Date.now() / 1000);
   return {
@@ -67,7 +72,7 @@ function subscriptionEvent(
       object: {
         id: "sub_test123",
         customer: "cus_test123",
-        status: "active",
+        status,
         metadata: workspaceId ? { workspaceId } : {},
         current_period_start: now,
         current_period_end: now + 2_592_000,
@@ -84,6 +89,7 @@ function makeRequest() {
 beforeEach(() => {
   workspaceUpdateMock.mockReset();
   workspaceUpdateManyMock.mockReset();
+  workspaceFindUniqueMock.mockReset();
   constructEventMock.mockReset();
   subscriptionRetrieveMock.mockReset();
   signatureHeader.value = "t=1,v1=sig";
@@ -91,6 +97,7 @@ beforeEach(() => {
   // Default: the workspace exists.
   workspaceUpdateMock.mockResolvedValue({ id: "ws-1" });
   workspaceUpdateManyMock.mockResolvedValue({ count: 1 });
+  workspaceFindUniqueMock.mockResolvedValue({ billingPlan: "pro" });
 });
 
 describe("POST /api/billing/webhook — unknown workspace", () => {
@@ -186,6 +193,51 @@ describe("POST /api/billing/webhook — healthy path", () => {
     const arg = write[0] as { data: { billingPlan: string; billingSubscriptionId: null } };
     expect(arg.data.billingPlan).toBe("free");
     expect(arg.data.billingSubscriptionId).toBeNull();
+  });
+});
+
+describe("POST /api/billing/webhook — payment status decides the plan (#4386)", () => {
+  async function planWrittenFor(status: string, priceId = "price_pro") {
+    constructEventMock.mockReturnValue(
+      subscriptionEvent("customer.subscription.updated", "ws-live", [priceId], status),
+    );
+    const res = await POST(makeRequest());
+    expect(res.status).toBe(200);
+    const { data } = workspaceUpdateManyMock.mock.calls[0][0];
+    expect(data.billingStatus).toBe(status);
+    return data.billingPlan;
+  }
+
+  it.each(["unpaid", "canceled", "incomplete", "incomplete_expired", "paused"])(
+    "drops the workspace to free when the subscription is %s",
+    async (status) => {
+      expect(await planWrittenFor(status)).toBe("free");
+    },
+  );
+
+  it("keeps the paid plan while past_due (dunning grace window)", async () => {
+    expect(await planWrittenFor("past_due")).toBe("pro");
+  });
+
+  it("does not grant an upgrade whose payment failed", async () => {
+    // Stripe is already on the Pro price, but the workspace only paid for Starter.
+    workspaceFindUniqueMock.mockResolvedValue({ billingPlan: "starter" });
+    expect(await planWrittenFor("past_due")).toBe("starter");
+  });
+
+  it("grants the upgrade once its payment succeeds", async () => {
+    workspaceFindUniqueMock.mockResolvedValue({ billingPlan: "starter" });
+    expect(await planWrittenFor("active")).toBe("pro");
+  });
+
+  it("still applies a downgrade while past_due", async () => {
+    expect(await planWrittenFor("past_due", "price_starter")).toBe("starter");
+  });
+
+  it("acknowledges a past_due event whose workspace no longer exists", async () => {
+    workspaceFindUniqueMock.mockResolvedValue(null);
+    workspaceUpdateManyMock.mockResolvedValue({ count: 0 });
+    await planWrittenFor("past_due");
   });
 });
 

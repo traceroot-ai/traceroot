@@ -345,6 +345,24 @@ export function mapPriceIdToPlan(priceId: string | null): PlanType {
   return PlanType.FREE;
 }
 
+// Stripe statuses that still entitle a workspace to its paid plan.
+// `past_due` keeps access during Stripe's dunning/retry grace window; any other
+// status (`unpaid`, `canceled`, `incomplete`, `incomplete_expired`, `paused`)
+// is not paying and must fall back to free.
+const ENTITLED_SUBSCRIPTION_STATUSES = new Set(["active", "trialing", "past_due"]);
+
+export function isEntitledStatus(status: string | null | undefined): boolean {
+  return !!status && ENTITLED_SUBSCRIPTION_STATUSES.has(status);
+}
+
+/** The plan a subscription actually grants, given its price and payment status. */
+export function planForSubscription(
+  priceId: string | null,
+  status: string | null | undefined,
+): PlanType {
+  return isEntitledStatus(status) ? mapPriceIdToPlan(priceId) : PlanType.FREE;
+}
+
 export function getPlanOrder(plan: PlanType): number {
   const order: Record<PlanType, number> = {
     [PlanType.FREE]: 0,

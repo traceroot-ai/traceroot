@@ -14,6 +14,8 @@ import {
   hasEntitlement,
   PLANS,
   planFeatures,
+  isEntitledStatus,
+  planForSubscription,
 } from "../plans.ts";
 
 describe("slack-integration entitlement", () => {
@@ -175,6 +177,34 @@ describe("isLoopRunBlocked", () => {
   it("respects ENABLE_BILLING=false (unblocks all)", () => {
     vi.stubEnv("ENABLE_BILLING", "false");
     expect(isLoopRunBlocked(PlanType.FREE, 5000)).toBe(false);
+  });
+});
+
+describe("planForSubscription", () => {
+  const originalPriceId = PLANS[PlanType.PRO].billingPriceId;
+  beforeEach(() => {
+    PLANS[PlanType.PRO].billingPriceId = "price_pro_test";
+  });
+  afterEach(() => {
+    PLANS[PlanType.PRO].billingPriceId = originalPriceId;
+  });
+
+  it.each(["active", "trialing", "past_due"])("grants the price's plan while %s", (status) => {
+    expect(isEntitledStatus(status)).toBe(true);
+    expect(planForSubscription("price_pro_test", status)).toBe(PlanType.PRO);
+  });
+
+  it.each(["unpaid", "canceled", "incomplete", "incomplete_expired", "paused", null, undefined])(
+    "falls back to free when the status is %s",
+    (status) => {
+      expect(isEntitledStatus(status)).toBe(false);
+      expect(planForSubscription("price_pro_test", status)).toBe(PlanType.FREE);
+    },
+  );
+
+  it("is free for an unknown or missing price even while active", () => {
+    expect(planForSubscription("price_unknown", "active")).toBe(PlanType.FREE);
+    expect(planForSubscription(null, "active")).toBe(PlanType.FREE);
   });
 });
 

@@ -3,7 +3,8 @@ import { headers } from "next/headers";
 import {
   prisma,
   getStripeOrThrow,
-  mapPriceIdToPlan,
+  planForSubscription,
+  isUpgrade,
   findPlanItem,
   PlanType,
 } from "@traceroot/core";
@@ -58,7 +59,19 @@ export async function POST(req: NextRequest) {
         // phase transition recreates the plan item last, so items.data[0] is not
         // reliably the plan. Reading a metered price there maps to the free plan.
         const priceId = findPlanItem(subscription.items.data)?.price.id ?? null;
-        const plan = mapPriceIdToPlan(priceId);
+        let plan = planForSubscription(priceId, subscription.status);
+
+        // past_due keeps the plan the workspace already has, but must not raise it:
+        // when an upgrade's proration invoice fails, Stripe is already on the new
+        // price. The upgrade is granted by the `active` event once it is paid.
+        if (subscription.status === "past_due") {
+          const workspace = await prisma.workspace.findUnique({
+            where: { id: workspaceId },
+            select: { billingPlan: true },
+          });
+          const storedPlan = workspace?.billingPlan as PlanType | undefined;
+          if (storedPlan && isUpgrade(storedPlan, plan)) plan = storedPlan;
+        }
 
         // updateMany rather than update: a workspace that no longer exists must not
         // throw. See the `count === 0` branch below.
