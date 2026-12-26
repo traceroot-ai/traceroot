@@ -8,7 +8,7 @@
  * verifies it (see credential-check.ts for how its verdict becomes a 401).
  */
 
-import { MCP_GRANTABLE_SCOPES, MCP_OAUTH_SCOPES } from "@traceroot/core/oauth-scopes";
+import { MCP_GRANTABLE_SCOPES } from "@traceroot/core/oauth-scopes";
 
 export interface OAuthConfig {
   /** This endpoint's public URL, as an assistant addresses it (the token audience). */
@@ -113,13 +113,15 @@ export function resourceMetadataUrl(config: OAuthConfig): string {
   return new URL(resourceMetadataPath(config), config.resourceUrl).toString();
 }
 
-// Advertises read access only, like the authorization server's metadata; the
-// challenge below is what asks for write access.
+// Lists write access too, like the authorization server's metadata and the
+// challenge below: some assistants take the scopes they ask for from metadata
+// alone, and without mcp:write their sign-in would never show "Allow changes".
+// The switch is off by default, so asking for it grants read access only.
 export function protectedResourceMetadata(config: OAuthConfig, issuer: string) {
   return {
     resource: config.resourceUrl,
     authorization_servers: [issuer],
-    scopes_supported: MCP_OAUTH_SCOPES,
+    scopes_supported: MCP_GRANTABLE_SCOPES,
     bearer_methods_supported: ["header"],
     resource_name: "TraceRoot MCP",
   };

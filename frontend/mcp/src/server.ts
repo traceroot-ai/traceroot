@@ -10,6 +10,7 @@ import {
 } from "./exposure.js";
 import { FeedbackDesk, feedbackTool } from "./feedback.js";
 import {
+  KEY_ONLY_SERVER_INSTRUCTIONS,
   READ_ONLY_REFUSAL,
   REFUSED_WRITE_GUIDANCE,
   SERVER_INSTRUCTIONS,
@@ -65,6 +66,8 @@ export interface ServerConfig {
   recorder?: CallRecorder;
   /** Where submit_feedback delivers; unset delivers nowhere, and the tool says so. */
   feedback?: FeedbackDesk;
+  /** Whether assistants can sign in: only then is a read-only one told how to allow changes. */
+  signIn?: boolean;
 }
 
 const FEEDBACK_OFF = new FeedbackDesk({});
@@ -181,6 +184,12 @@ function withReconnectGuidance(result: McpToolResult): McpToolResult {
  */
 export const READ_ONLY_WRITE_RESULT = `${READ_ONLY_REFUSAL} ${REFUSED_WRITE_GUIDANCE}`;
 
+/** What a connection is told when it connects; see instructions.ts. */
+function instructionsFor(write: WriteGrant | undefined, signIn: boolean | undefined): string {
+  if (write) return WRITE_SERVER_INSTRUCTIONS;
+  return signIn ? SERVER_INSTRUCTIONS : KEY_ONLY_SERVER_INSTRUCTIONS;
+}
+
 /**
  * Build the server for one request. The caller's credential is forwarded
  * unchanged as the backend's bearer; the backend validates it and scopes the
@@ -207,7 +216,7 @@ export function createServer(
   });
   const server = new McpServer(
     { name: "traceroot", version: "0.0.1" },
-    { instructions: write ? WRITE_SERVER_INSTRUCTIONS : SERVER_INSTRUCTIONS },
+    { instructions: instructionsFor(write, config.signIn) },
   );
 
   const maxResultChars = config.maxResultChars ?? DEFAULT_MAX_RESULT_CHARS;

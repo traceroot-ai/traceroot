@@ -1,7 +1,7 @@
 import type { OAuthOptions, Scope } from "@better-auth/oauth-provider";
 import { APIError } from "better-auth/api";
 import { assertNotImpersonating } from "@/lib/oauth/impersonation-guard";
-import { MCP_GRANTABLE_SCOPES, MCP_OAUTH_SCOPES } from "@traceroot/core/oauth-scopes";
+import { MCP_GRANTABLE_SCOPES } from "@traceroot/core/oauth-scopes";
 import { clearProjectSelection, readProjectSelection } from "@/lib/oauth/project-selection";
 import { CONTINUE_PATH as OAUTH_CONTINUE_PAGE } from "@/lib/oauth/client-display";
 
@@ -30,9 +30,10 @@ export function mcpOAuthProviderOptions(resource: string) {
     resources: [
       { identifier: resource, name: "TraceRoot MCP", allowedScopes: MCP_GRANTABLE_SCOPES },
     ],
-    // Metadata keeps advertising read access only, and a sign-in that names no
-    // scope is given read access (default-scope.ts).
-    advertisedMetadata: { scopes_supported: MCP_OAUTH_SCOPES },
+    // Metadata lists write access too, as the MCP server's does: some assistants
+    // ask only for the scopes listed here. A sign-in that names no scope is
+    // still given read access (default-scope.ts).
+    advertisedMetadata: { scopes_supported: MCP_GRANTABLE_SCOPES },
     // Assistants cannot be pre-registered one by one: each registers itself the
     // first time a user adds the server. Registered clients are public (PKCE, no
     // secret) and can only ask for the scopes and resource above. Registration is

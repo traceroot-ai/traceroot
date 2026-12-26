@@ -72,12 +72,12 @@ describe("protected-resource metadata", () => {
     );
   });
 
-  // Write access is asked for in the challenge, not advertised here.
-  it("names the resource, the authorization server and the read scope", () => {
+  // Write access is listed too: some assistants ask only for the scopes listed here.
+  it("names the resource, the authorization server and every scope", () => {
     expect(protectedResourceMetadata(OAUTH, ISSUER)).toEqual({
       resource: OAUTH.resourceUrl,
       authorization_servers: [ISSUER],
-      scopes_supported: ["mcp:read", "offline_access"],
+      scopes_supported: ["mcp:read", "mcp:write", "offline_access"],
       bearer_methods_supported: ["header"],
       resource_name: "TraceRoot MCP",
     });
