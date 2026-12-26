@@ -62,7 +62,7 @@ Run your code and confirm the trace arrives:
 | Span type | Created for | What it records |
 |---|---|---|
 | Agent | Each `agent.run()`, `agent.run_sync()` or `agent.run_stream()` call | Input and output |
-| LLM | Each model request | Model name, input and output messages, invocation parameters, input, output and reasoning token counts, and cache read and write counts when the provider reports them |
+| LLM | Each model request | Model name, input and output messages, invocation parameters, input and output token counts, and reasoning, cache read and cache write counts when Pydantic AI reports them |
 | Tool | Each tool call | Tool name (`tool.name`), description, arguments and result |
 
 Every span also records its start and end time, so the latency of each step shows in the trace.
