@@ -236,7 +236,11 @@ describe("getSystemPrompt", () => {
     expect(prompt).toContain(
       "Use create_test_case_from_trace only when the user asks to keep a trace or a failure as a\nregression test case",
     );
-    expect(prompt).toContain("Leave expected empty unless the user gives you the correct answer");
+    expect(prompt).toContain(
+      "Leave expected out unless the user gives you the correct answer; then pass it as they gave it.",
+    );
+    // "Empty" invited a blank string, which the server stores as no answer.
+    expect(prompt).not.toContain("Leave expected empty");
     expect(prompt).toContain("Never use the trace's observed output as expected");
     // The save is a create, so the confirmation paragraph's "create_" covers its skip and revise.
     expect(prompt).toContain("Write tools (the create_, update_ and delete_ tools");

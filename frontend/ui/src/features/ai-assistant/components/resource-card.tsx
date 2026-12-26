@@ -359,7 +359,13 @@ export function ResourceCard({
                   <TooltipTrigger asChild>
                     <Link
                       href={model.href}
-                      aria-label={`Open ${resourceTypeWords(model.resourceType)}`}
+                      aria-label={
+                        // A test case has no page of its own: its link opens
+                        // the dataset that holds it, so it is named for that page.
+                        model.resourceType === "test_case"
+                          ? "Open dataset"
+                          : `Open ${resourceTypeWords(model.resourceType)}`
+                      }
                       className={iconActionClasses}
                     >
                       <ExternalLink className="h-3 w-3" />
