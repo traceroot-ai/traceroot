@@ -619,5 +619,7 @@ describe("stopRun", () => {
     });
     await runAgentStream(stream, { ...opts, agent: { abort: vi.fn() } as never });
     expect(stream.events.map((e) => e.event)).not.toContain("stopped");
+    // Once the run is over, there is nothing left to stop.
+    expect(stopRun("stop-5", owner)).toBe(false);
   });
 });

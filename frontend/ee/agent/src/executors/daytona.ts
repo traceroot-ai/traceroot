@@ -5,7 +5,8 @@ import type { Executor, ExecResult, ExecOptions } from "./interface.js";
 
 /** Marks a command's processes, so an abort can find them in the sandbox. */
 const COMMAND_ID_ENV = "TRACEROOT_COMMAND_ID";
-const KILL_ATTEMPTS = 5;
+/** How long an abort keeps trying to kill a command that has not ended. */
+const KILL_WINDOW_MS = 15_000;
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export class DaytonaExecutor implements Executor {
@@ -102,7 +103,8 @@ export class DaytonaExecutor implements Executor {
       `for f in /proc/[0-9]*/environ; do ` +
       `if tr '\\0' '\\n' < "$f" 2>/dev/null | grep -qx '${COMMAND_ID_ENV}=${commandId}'; then ` +
       `p=\${f#/proc/}; kill -KILL "\${p%/environ}" 2>/dev/null; fi; done; true`;
-    for (let attempt = 0; attempt < KILL_ATTEMPTS && !settled; attempt++) {
+    const deadline = Date.now() + KILL_WINDOW_MS;
+    while (!settled && Date.now() < deadline) {
       const killed = this.sandbox?.process
         .executeCommand(kill, undefined, undefined, 5)
         .catch((error: unknown) => console.error("[DaytonaExecutor] Kill failed:", error));

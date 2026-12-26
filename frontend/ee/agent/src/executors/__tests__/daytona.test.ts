@@ -149,8 +149,51 @@ describe("DaytonaExecutor", () => {
           executor.exec("sleep 60", { signal: controller.signal }),
         ).rejects.toThrow("aborted");
         controller.abort();
-        await vi.advanceTimersByTimeAsync(60_000);
+        await vi.advanceTimersByTimeAsync(10_000);
+        const kills = () => mockSandbox.process.executeCommand.mock.calls.length - 1;
+        // Still trying, and not stuck on the first unanswered request.
+        expect(kills()).toBeGreaterThan(1);
+        await vi.advanceTimersByTimeAsync(50_000);
         await outcome;
+        const total = kills();
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(kills()).toBe(total);
+      } finally {
+        vi.useRealTimers();
+        mockSandbox.process.executeCommand.mockReset();
+        mockSandbox.process.executeCommand.mockResolvedValue({ exitCode: 0, result: "" });
+      }
+    });
+
+    it("keeps killing until a command that starts late has ended", async () => {
+      await executor.init();
+      vi.useFakeTimers();
+      try {
+        let finish!: (r: { exitCode: number; result: string }) => void;
+        mockSandbox.process.executeCommand.mockReset();
+        mockSandbox.process.executeCommand
+          .mockReturnValueOnce(
+            new Promise((resolve) => {
+              finish = resolve;
+            }),
+          )
+          .mockResolvedValue({ exitCode: 0, result: "" });
+        const kills = () => mockSandbox.process.executeCommand.mock.calls.length - 1;
+        const controller = new AbortController();
+        const outcome = expect(
+          executor.exec("sleep 60", { signal: controller.signal }),
+        ).rejects.toThrow("aborted");
+        controller.abort();
+        await vi.advanceTimersByTimeAsync(6_000);
+        const early = kills();
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(kills()).toBeGreaterThan(early);
+
+        finish({ exitCode: 137, result: "" });
+        await outcome;
+        const total = kills();
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(kills()).toBe(total);
       } finally {
         vi.useRealTimers();
         mockSandbox.process.executeCommand.mockReset();

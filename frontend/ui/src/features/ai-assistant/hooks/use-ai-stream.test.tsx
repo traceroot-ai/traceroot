@@ -997,6 +997,24 @@ describe("useAIStream releases parked steps when their run ends", () => {
     expect(findStep(result)?.status).toBe("done");
   };
 
+  it("a stopped turn releases its parked step", async () => {
+    const sse = createSSE();
+    const { result } = renderHook(() => useAIStream());
+    const { send } = await parkCall(result, sse);
+
+    fetchMock.mockResolvedValueOnce(new Response("{}", { status: 200 }));
+    await act(async () => {
+      await result.current.stopSession("p1", "s1");
+    });
+    await act(async () => {
+      sse.emitNamed("stopped", {});
+      sse.close();
+      await send;
+    });
+
+    expectReleased(result);
+  });
+
   it("abortAll releases parked steps in every session", async () => {
     const sse = createSSE();
     const { result } = renderHook(() => useAIStream());

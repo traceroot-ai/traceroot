@@ -687,6 +687,41 @@ describe("POST stop", () => {
     expect(vi.mocked(removeAgent)).not.toHaveBeenCalled();
   });
 
+  it("says so when the turn has not been accepted yet, and stops it once it has", async () => {
+    let answerLookup!: () => void;
+    const lookup = new Promise<void>((resolve) => {
+      answerLookup = resolve;
+    });
+    mockedGetSession.mockImplementationOnce(async () => {
+      await lookup;
+      return session as never;
+    });
+    mockedGetSession.mockResolvedValue(session as never);
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    vi.mocked(getOrCreateAgent).mockResolvedValueOnce({
+      agent: { abort: finish },
+      sessionManager: { appendMessage: vi.fn(async () => ({})) },
+    } as never);
+    mockedRunAgent.mockImplementation(async (_agent, _msg, handler: AgentEventHandler) => {
+      await gate;
+      handler.onDone();
+    });
+
+    const sending = post("messages", { message: "hello", turnId: "t1" });
+    expect(await (await post("stop", { turnId: "t1" })).json()).toMatchObject({ stopped: false });
+
+    answerLookup();
+    const text = (await sending).text();
+    expect(await (await post("stop", { turnId: "t1" })).json()).toEqual({
+      stopped: true,
+      settled: true,
+    });
+    await text;
+  });
+
   it("leaves another member's turn in a shared session alone", async () => {
     mockedGetSession.mockResolvedValue({ ...session, userId: null } as never);
     let finish!: () => void;
