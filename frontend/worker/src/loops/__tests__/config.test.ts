@@ -1,9 +1,8 @@
-import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { LOOP_LIMITS } from "@traceroot/core/loops";
 import {
   DEFAULT_LOOP_RUN_CONCURRENCY,
   DEFAULT_LOOP_TICK_CRON,
-  isFirstLookSchedulerEnabled,
   isLoopSchedulerEnabled,
   loopRunConcurrency,
   loopRunTimeoutMs,
@@ -21,36 +20,6 @@ describe("isLoopSchedulerEnabled", () => {
     expect(isLoopSchedulerEnabled("false")).toBe(false);
     expect(isLoopSchedulerEnabled("TRUE")).toBe(true);
     expect(isLoopSchedulerEnabled("1")).toBe(true);
-  });
-});
-
-describe("isFirstLookSchedulerEnabled", () => {
-  beforeEach(() => {
-    vi.stubEnv("LOOP_SCHEDULER_ENABLED", "true");
-    vi.stubEnv("FIRST_LOOK_SCHEDULER_ENABLED", undefined);
-  });
-
-  it("is on wherever the Loop scheduler runs when it is unset", () => {
-    expect(isFirstLookSchedulerEnabled()).toBe(true);
-  });
-
-  it.each(["", "  ", "true", "1", "yes", " ON "])("is on for %j", (value) => {
-    expect(isFirstLookSchedulerEnabled(value)).toBe(true);
-  });
-
-  it.each(["false", "0", "no", " OFF ", "disabled"])("is off for %j", (value) => {
-    expect(isFirstLookSchedulerEnabled(value)).toBe(false);
-  });
-
-  it("reads FIRST_LOOK_SCHEDULER_ENABLED by default", () => {
-    vi.stubEnv("FIRST_LOOK_SCHEDULER_ENABLED", "false");
-    expect(isFirstLookSchedulerEnabled()).toBe(false);
-  });
-
-  it("is off while the Loop scheduler is off, whatever it is set to", () => {
-    vi.stubEnv("LOOP_SCHEDULER_ENABLED", "false");
-    expect(isFirstLookSchedulerEnabled()).toBe(false);
-    expect(isFirstLookSchedulerEnabled("true")).toBe(false);
   });
 });
 

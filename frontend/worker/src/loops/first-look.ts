@@ -13,6 +13,7 @@ import {
   type LoopRunStatus,
 } from "@traceroot/core/loops";
 import { mapWithConcurrency } from "../alerts/concurrency.js";
+import { isTruthyEnvValue } from "../scheduling/env-flag.js";
 import { createScheduledJob } from "../scheduling/scheduled-job.js";
 import { firstLookStats, loopWindowStart } from "./window-traces.js";
 
@@ -243,7 +244,19 @@ export async function retryFirstLook(projectId: string): Promise<FirstLookRetry>
   });
 }
 
-export function startFirstLookWorker(): Worker {
+// Checks its own switch, as startLoopScheduler does: on when unset or blank, and off for any other
+// value but "true", "1", "yes" or "on". While off, a schedule left in Redis by an earlier start is
+// removed, so no sweep runs.
+export function startFirstLookWorker(): Worker | undefined {
+  const value = process.env.FIRST_LOOK_SCHEDULER_ENABLED;
+  if (value?.trim() && !isTruthyEnvValue(value)) {
+    void job.remove();
+    log(
+      `sweep off: FIRST_LOOK_SCHEDULER_ENABLED is ${JSON.stringify(value)} (set it to "true" to run it)`,
+    );
+    return undefined;
+  }
+  log("sweep scheduled");
   return job.start();
 }
 
