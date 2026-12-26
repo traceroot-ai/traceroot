@@ -2879,7 +2879,7 @@ describe("test case cards", () => {
         rows: [
           { label: "trace", value: "t1" },
           { label: "span", value: "s1" },
-          { label: "expected", value: "Refund issued to the original card" },
+          { label: "expected", value: '"Refund issued to the original card"' },
         ],
       },
     });
@@ -2901,8 +2901,22 @@ describe("test case cards", () => {
     const model = pendingCardModel(parked({ trace_id: "t1", expected: "x".repeat(500) }), "p1");
     expect(model?.title).toBe("Test case");
     const rows = (model?.body as { rows: { label: string; value: string }[] }).rows;
-    expect(rows.find((row) => row.label === "expected")?.value).toBe(`${"x".repeat(200)}…`);
+    expect(rows.find((row) => row.label === "expected")?.value).toBe(`"${"x".repeat(200)}"…`);
   });
+
+  it.each(["not set", "", "  refund  ", "\nrefund\t"])(
+    "distinguishes a supplied expected answer %j from absence, preserving whitespace",
+    (expected) => {
+      const expectedRow = (args: Record<string, unknown>) => {
+        const model = pendingCardModel(parked(args), "p1");
+        return (model?.body as { rows: { label: string; value: string }[] }).rows.find(
+          (row) => row.label === "expected",
+        )?.value;
+      };
+      expect(expectedRow(SAVE_ARGS)).toBe("not set");
+      expect(expectedRow({ ...SAVE_ARGS, expected })).toBe(JSON.stringify(expected));
+    },
+  );
 
   it("builds the receipt: saved, the dataset and its version, the review state and the dataset link", () => {
     expect(resourceCardModel(saveStep())).toEqual({
