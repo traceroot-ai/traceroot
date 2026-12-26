@@ -1,11 +1,12 @@
 import type { Agent } from "@earendil-works/pi-agent-core";
-import { runAgent, type AgentEventHandler } from "./agent.js";
+import { abortSessionRun, runAgent, type AgentEventHandler } from "./agent.js";
 import { clearSessionDeleted } from "./executors/deleted-session-fence.js";
 import {
   CLIENT_DISCONNECTED_SKIP_REASON,
   pendingDecisions,
   RUN_ENDED_SKIP_REASON,
   RUN_ERROR_SKIP_REASON,
+  RUN_STOPPED_SKIP_REASON,
   type PendingDecisions,
 } from "./pending-decisions.js";
 import { StreamPersister } from "./stream-persister.js";
@@ -59,8 +60,14 @@ export interface RunStreamResult {
   usage?: TokenUsageData;
 }
 
+interface ActiveRun {
+  /** Who sent the message; unset for a run no user started. */
+  userId?: string;
+  stopRequested: boolean;
+}
+
 /** Sessions with a run in flight — one prompt per session at a time. */
-const activeRuns = new Set<string>();
+const activeRuns = new Map<string, ActiveRun>();
 
 /**
  * Claim a session for a run; false when one is already in flight. The route
@@ -70,9 +77,28 @@ const activeRuns = new Set<string>();
  * pi rejects the overlapping prompt, release the first run's healthy
  * proposal on its error path.
  */
-export function claimRun(sessionId: string): boolean {
+export function claimRun(sessionId: string, userId?: string): boolean {
   if (activeRuns.has(sessionId)) return false;
-  activeRuns.add(sessionId);
+  activeRuns.set(sessionId, { userId, stopRequested: false });
+  return true;
+}
+
+/**
+ * Stop the run this user started in the session; false when there is none.
+ * The session, its history and its sandbox stay. A run that hasn't reached
+ * the model yet has nothing to abort, so the request is also recorded for
+ * runAgentStream to check.
+ */
+export function stopRun(
+  sessionId: string,
+  userId: string,
+  decisions: PendingDecisions = pendingDecisions,
+): boolean {
+  const run = activeRuns.get(sessionId);
+  if (!run || run.userId !== userId) return false;
+  run.stopRequested = true;
+  abortSessionRun(sessionId);
+  decisions.releaseSession(sessionId, RUN_STOPPED_SKIP_REASON);
   return true;
 }
 
@@ -192,6 +218,10 @@ export async function runAgentStream(
   const run = () =>
     new Promise<{ persister: StreamPersister; error?: Error }>((resolve) => {
       const persister = new StreamPersister(append, { toolSpanIds: currentToolSpanIds });
+      if (activeRuns.get(sessionId)?.stopRequested) {
+        resolve({ persister });
+        return;
+      }
       const handler: AgentEventHandler = {
         onEvent: (event) => {
           if (event.type === "message_update") {

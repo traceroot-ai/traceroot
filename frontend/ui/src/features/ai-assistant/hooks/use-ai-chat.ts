@@ -120,6 +120,10 @@ export function useAiChat({
   // that aborts the very run executing the first decision.
   const decidingRef = useRef<Map<string, string>>(new Map());
 
+  // Stop requests still on their way (by session). The service admits one run
+  // per session, so the next message waits for the stopped one to end.
+  const stoppingRef = useRef<Map<string, Promise<void>>>(new Map());
+
   // Set so concurrent ensureSession calls don't cancel each other; handleClose
   // aborts all in-flight POST /sessions to prevent post-close resurrection.
   const ensureSessionAbortersRef = useRef<Set<AbortController>>(new Set());
@@ -443,6 +447,11 @@ export function useAiChat({
           // not start a new run.
           if (hardEpoch !== hardBoundaryEpochRef.current) return;
         }
+        const stopping = stoppingRef.current.get(sessionId);
+        if (stopping) {
+          await stopping;
+          if (hardEpoch !== hardBoundaryEpochRef.current) return false;
+        }
         // Commit to the ref synchronously so a second send arriving before
         // the next render sees the session and doesn't create a duplicate —
         // unless a session boundary was crossed while the creation was in
@@ -641,13 +650,27 @@ export function useAiChat({
     [projectId, resolvePendingDecision],
   );
 
-  // Aborting cuts the active session's turn short; other sessions' runs are
+  // Aborting cuts the active session's turn short, here and on the server
+  // (closing the stream alone leaves it running); other sessions' runs are
   // untouched.
   const handleAbort = useCallback(() => {
     const sessionId = activeSessionIdRef.current;
     if (!sessionId) return;
+    const running = isSessionStreaming(sessionId);
     abortSession(sessionId);
-  }, [abortSession]);
+    if (!projectId || !running) return;
+    const stopping = fetch(`/api/projects/${projectId}/ai/sessions/${sessionId}/stop`, {
+      method: "POST",
+    })
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      })
+      .catch((err) => console.error("[AI Chat] Failed to stop the reply:", err))
+      .finally(() => {
+        if (stoppingRef.current.get(sessionId) === stopping) stoppingRef.current.delete(sessionId);
+      });
+    stoppingRef.current.set(sessionId, stopping);
+  }, [projectId, abortSession, isSessionStreaming]);
 
   const example = demoReadOnly ? getDemoExample(activeSessionId) : undefined;
   const messages: AIMessage[] = example

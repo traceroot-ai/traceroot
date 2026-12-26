@@ -22,6 +22,7 @@ import {
   invalidateProviderCache,
 } from "./agent.js";
 import { decisionsRoute } from "./decisions-route.js";
+import { stopRoute } from "./stop-route.js";
 import {
   assertInternalSecretConfigured,
   callerIdentity,
@@ -232,6 +233,9 @@ app.delete("/api/v1/projects/:projectId/sessions/:sessionId", async (c) => {
 // Confirmation decisions for parked confirm-class tool calls
 app.route("/", decisionsRoute);
 
+// The Stop button: end the run, keep the session
+app.route("/", stopRoute);
+
 // One Loop run's agent turn, called by the worker that owns the run
 app.route("/", loopRunRoute);
 
@@ -314,7 +318,7 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
   // One run per session at a time. Claimed before the user row lands and
   // before the cached agent's tools/prompt are refreshed under a live run;
   // runAgentStream releases the claim when the run settles.
-  if (!claimRun(sessionId)) {
+  if (!claimRun(sessionId, userId)) {
     return c.json({ error: "a run is already in progress for this session" }, 409);
   }
 

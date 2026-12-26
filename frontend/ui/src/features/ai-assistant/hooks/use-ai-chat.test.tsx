@@ -147,6 +147,66 @@ describe("useAiChat session switching", () => {
     return release;
   };
 
+  describe("Stop", () => {
+    /** Answers Stop with `answer`, and records the order of the session's POSTs. */
+    const recordPosts = (answer: () => Promise<Response>) => {
+      const posts: string[] = [];
+      const rest = fetchMock.getMockImplementation() as (
+        input: RequestInfo | URL,
+        init?: RequestInit,
+      ) => Promise<Response>;
+      fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const match = String(input).match(/\/ai\/sessions\/A\/(messages|stop)$/);
+        if (init?.method === "POST" && match) posts.push(match[1]);
+        if (match?.[1] === "stop") return answer();
+        if (posts.length > 1 && match) return createSSE().response;
+        return rest(input, init);
+      });
+      return posts;
+    };
+
+    it("ends the run on the server, and holds the next message until it has ended", async () => {
+      let ended!: () => void;
+      const posts = recordPosts(
+        () => new Promise((resolve) => (ended = () => resolve(jsonResponse({ stopped: true })))),
+      );
+      const { result } = renderChat();
+      await startStreamInA(result);
+
+      act(() => result.current.handleAbort());
+      expect(posts).toEqual(["messages", "stop"]);
+
+      let next!: Promise<boolean | void>;
+      act(() => {
+        next = result.current.handleSend("next", MODEL);
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(posts).toEqual(["messages", "stop"]);
+
+      await act(async () => {
+        ended();
+        await next;
+      });
+      expect(posts).toEqual(["messages", "stop", "messages"]);
+    });
+
+    it("still sends the next message when the stop request fails", async () => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      const posts = recordPosts(() => Promise.reject(new TypeError("network down")));
+      const { result } = renderChat();
+      await startStreamInA(result);
+      act(() => result.current.handleAbort());
+      await act(async () => {
+        await result.current.handleSend("next", MODEL);
+      });
+      expect(posts).toEqual(["messages", "stop", "messages"]);
+      expect(logged).toHaveBeenCalled();
+      logged.mockRestore();
+    });
+  });
+
   it("opens History for an ordinary member only when this project's list has arrived", async () => {
     const release = holdSessionLists();
     const { result } = renderChat();

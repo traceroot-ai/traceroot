@@ -4,6 +4,7 @@ import {
   ParkRefusedError,
   pendingDecisions,
   revisionReason,
+  RUN_STOPPED_SKIP_REASON,
   userSkipReason,
   type ParkApprovalClass,
   type PendingDecisions,
@@ -48,7 +49,8 @@ export interface WritePolicyHookOptions {
  * never deletes. Any other approval class (including unknown future ones)
  * is blocked the same way. Tools without a policy entry (read tools,
  * sandbox tools, github tools — anything not a registry write) proceed
- * untouched. The hook never throws.
+ * untouched. Once the run is aborted, no tool of any kind starts. The hook
+ * never throws.
  */
 export function createWritePolicyHook(
   entries: readonly PolicyCarrier[] = REGISTRY,
@@ -61,7 +63,9 @@ export function createWritePolicyHook(
     entries.flatMap((entry) => (entry.policy ? [[entry.name, entry.policy] as const] : [])),
   );
 
-  return async (context) => {
+  return async (context, signal) => {
+    // The loop still starts the rest of a batch after an abort.
+    if (signal?.aborted) return { block: true, reason: RUN_STOPPED_SKIP_REASON };
     const policy = policies.get(context.toolCall.name);
     if (policy === undefined || policy.approvalClass === "none") {
       return undefined;
