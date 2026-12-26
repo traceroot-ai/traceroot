@@ -2910,6 +2910,23 @@ describe("test case cards", () => {
     });
   });
 
+  it("shows a number or boolean expected answer as the text the save stores", () => {
+    // The card draws the call's raw args; the agent coerces them to the
+    // string schema before the tool runs, so 42 is saved as "42".
+    const expectedValue = (expected: unknown) => {
+      const model = pendingCardModel(parked({ ...SAVE_ARGS, expected }), "p1");
+      return (model?.body as { rows: ReceiptRow[] }).rows.find((row) => row.label === "expected");
+    };
+    const quoted = (value: string) => ({ label: "expected", value, verbatim: true });
+
+    expect(expectedValue(42)).toEqual(quoted("“42”"));
+    expect(expectedValue(0)).toEqual(quoted("“0”"));
+    expect(expectedValue(-2.5)).toEqual(quoted("“-2.5”"));
+    expect(expectedValue(1e21)).toEqual(quoted("“1e+21”"));
+    expect(expectedValue(true)).toEqual(quoted("“true”"));
+    expect(expectedValue(false)).toEqual(quoted("“false”"));
+  });
+
   it("says a proposal without a span takes the root span and one without expected sets none", () => {
     const model = pendingCardModel(parked({ dataset_id: "support-golden", trace_id: "t1" }), "p1");
     expect(model?.body).toEqual({
