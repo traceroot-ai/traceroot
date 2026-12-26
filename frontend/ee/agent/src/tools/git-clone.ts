@@ -47,6 +47,9 @@ export function isValidRef(ref: string): boolean {
     .every((part) => part.length > 0 && !part.startsWith(".") && !part.endsWith(".lock"));
 }
 
+/** What the Docker CLI prints when the container was deleted or has stopped. */
+const CONTAINER_GONE = /No such container|container \S+ is not running/i;
+
 export function createGitCloneTool(
   workspaceId: string,
   uiBaseUrl: string,
@@ -185,10 +188,19 @@ export function createGitCloneTool(
       if (identity?.code !== 0) warnings.push("the git identity could not be set");
 
       // Not every executor notices a deleted sandbox: Docker reports it as a
-      // failed command. Look for the checkout before vouching for it.
+      // failed command. Look for the checkout before vouching for it, and call
+      // it lost only when that is certain: a check that timed out or could not
+      // connect says nothing about the checkout.
+      let advice = "The checkout is available; do not retry the clone.";
       if (!commit || identity?.code !== 0) {
-        const checkout = await executor.exec(`test -d "${clonePath}"`);
-        if (checkout.code !== 0) {
+        const check = await executor
+          .exec(`if test -d "${clonePath}"; then echo present; else echo missing; fi`)
+          .catch(warnUnlessGone);
+        const found = check?.code === 0 ? check.stdout.trim() : "";
+        if (
+          found === "missing" ||
+          (check && check.code !== 0 && CONTAINER_GONE.test(check.stderr))
+        ) {
           return {
             content: [
               {
@@ -199,13 +211,16 @@ export function createGitCloneTool(
             details: undefined,
           };
         }
+        if (found !== "present") {
+          advice = `The clone finished, but the checkout could not be checked. Check that ${clonePath} exists before cloning again.`;
+        }
       }
 
       return {
         content: [
           {
             type: "text",
-            text: `Cloned ${params.repo} to ${clonePath}\n\nCommit: ${commit || "unknown"}\n${params.ref ? `Ref: ${params.ref}` : "(default branch)"}${warnings.length ? `\n\nWarning: ${warnings.join("; ")}. The checkout is available; do not retry the clone.` : ""}\n\nYou can now explore the code:\n  bash: ls ${clonePath}\n  bash: cat ${clonePath}/README.md\n  bash: git -C ${clonePath} log --oneline -10\n  github_pulls: repo ${params.repo}, state closed`,
+            text: `Cloned ${params.repo} to ${clonePath}\n\nCommit: ${commit || "unknown"}\n${params.ref ? `Ref: ${params.ref}` : "(default branch)"}${warnings.length ? `\n\nWarning: ${warnings.join("; ")}. ${advice}` : ""}\n\nYou can now explore the code:\n  bash: ls ${clonePath}\n  bash: cat ${clonePath}/README.md\n  bash: git -C ${clonePath} log --oneline -10\n  github_pulls: repo ${params.repo}, state closed`,
           },
         ],
         details: undefined,

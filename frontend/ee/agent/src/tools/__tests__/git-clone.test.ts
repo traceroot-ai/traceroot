@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { gzipSync } from "node:zlib";
 import { packTar } from "../clone-tar.js";
-import type { Executor } from "../../executors/interface.js";
+import type { ExecResult, Executor } from "../../executors/interface.js";
 import { buildCloneCommand } from "../../executors/git-clone-command.js";
 import { createGitCloneTool, isValidRef, isValidRepo } from "../git-clone.js";
 
@@ -22,6 +22,7 @@ function stubExecutor() {
     getWorkspacePath: () => "/workspace",
     exec: vi.fn(async (command: string) => {
       commands.push(command);
+      if (command.includes("test -d")) return { stdout: "present\n", stderr: "", code: 0 };
       return { stdout: "abc1234 initial commit", stderr: "", code: 0 };
     }),
     writeFile: vi.fn(async () => {}),
@@ -99,6 +100,25 @@ async function run(params: { label: string; repo: string; ref?: string }) {
   const result = await tool.execute({} as never, params as never);
   const text = result.content.map((c) => ("text" in c ? c.text : "")).join("\n");
   return { text, commands, clones };
+}
+
+/** Clones, fails the git identity step, then answers the checkout check with `check`. */
+async function runWithFailedIdentity(check: (executor: Executor) => Promise<ExecResult>) {
+  const { executor } = stubExecutor();
+  const exec = vi.mocked(executor.exec).getMockImplementation()!;
+  vi.mocked(executor.exec).mockImplementation(async (command, options) => {
+    if (command.includes("git config")) return { stdout: "", stderr: "", code: 1 };
+    if (command.includes("test -d")) return check(executor);
+    return exec(command, options);
+  });
+  stubTokenFetch();
+  const result = await createGitCloneTool(
+    "ws_1",
+    "http://ui.test",
+    executor,
+    () => cloneWorkers.get(executor)!,
+  ).execute("call", { label: "clone", repo: "org/repo" });
+  return result.content.map((c) => ("text" in c ? c.text : "")).join("\n");
 }
 
 describe("ref validation", () => {
@@ -388,6 +408,53 @@ describe("git_clone tool", () => {
     const text = result.content.map((c) => ("text" in c ? c.text : "")).join("\n");
     expect(text).toContain("Clone failed");
     expect(text).not.toContain("The checkout is available");
+  });
+
+  it("does not vouch for a clone whose directory is missing", async () => {
+    const text = await runWithFailedIdentity(async () => ({
+      stdout: "missing\n",
+      stderr: "",
+      code: 0,
+    }));
+    expect(text).toContain("Clone failed");
+    expect(text).not.toContain("The checkout is available");
+  });
+
+  it("vouches for a clone whose directory is found", async () => {
+    const text = await runWithFailedIdentity(async () => ({
+      stdout: "present\n",
+      stderr: "",
+      code: 0,
+    }));
+    expect(text).toContain("Cloned org/repo");
+    expect(text).toContain("the git identity could not be set");
+    expect(text).toContain("The checkout is available; do not retry the clone.");
+  });
+
+  it.each([
+    ["times out", async () => ({ stdout: "", stderr: "Command timed out after 30s", code: 1 })],
+    [
+      "loses its connection",
+      async () => {
+        throw new Error("socket hang up");
+      },
+    ],
+  ])("keeps the clone when the checkout check %s", async (_, check) => {
+    const text = await runWithFailedIdentity(check);
+    expect(text).toContain("Cloned org/repo");
+    expect(text).not.toContain("Clone failed");
+    expect(text).toContain("the git identity could not be set");
+    expect(text).toContain("Check that /workspace/repos/org_repo exists before cloning again");
+    expect(text).not.toContain("The checkout is available");
+  });
+
+  it("does not vouch for a clone when the sandbox goes during the checkout check", async () => {
+    await expect(
+      runWithFailedIdentity(async (executor) => {
+        executor.isReady = () => false;
+        throw new Error("The sandbox and its files are gone");
+      }),
+    ).rejects.toThrow("The sandbox and its files are gone");
   });
 
   it("never puts the token in a shell command", async () => {
