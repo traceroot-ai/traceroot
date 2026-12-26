@@ -27,6 +27,23 @@ describe("diffLinesDetailed", () => {
     ]);
   });
 
+  it("does not invent an empty line when a value is added or removed", () => {
+    expect(diff("", "first\nsecond")).toEqual([
+      { type: "add", text: "first" },
+      { type: "add", text: "second" },
+    ]);
+    expect(diff("first\nsecond", "")).toEqual([
+      { type: "remove", text: "first" },
+      { type: "remove", text: "second" },
+    ]);
+    expect(diff("", "")).toEqual([]);
+    // A newline still contains real empty lines.
+    expect(diff("", "\n")).toEqual([
+      { type: "add", text: "" },
+      { type: "add", text: "" },
+    ]);
+  });
+
   it("treats Windows line endings like Unix ones", () => {
     expect(diff("a\r\nb", "a\nb").every((l) => l.type === "context")).toBe(true);
   });
