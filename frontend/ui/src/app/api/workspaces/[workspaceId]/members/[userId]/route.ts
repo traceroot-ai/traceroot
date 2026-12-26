@@ -9,6 +9,7 @@ import {
   errorResponse,
   successResponse,
 } from "@/lib/auth-helpers";
+import { requireWorkspaceAdmin } from "@/lib/write-services/workspaces";
 
 const updateRoleSchema = z.object({
   role: RoleSchema,
@@ -17,17 +18,13 @@ const updateRoleSchema = z.object({
 type RouteParams = { params: Promise<{ workspaceId: string; userId: string }> };
 
 // Serializes admin changes. The caller may have lost the role while waiting for the lock.
-async function lockAndRecheckAdmin(
+async function lockAndRequireAdmin(
   tx: Prisma.TransactionClient,
   workspaceId: string,
   userId: string,
-): Promise<boolean> {
-  await tx.$queryRaw`SELECT id FROM workspaces WHERE id = ${workspaceId} FOR UPDATE`;
-  const caller = await tx.workspaceMember.findUnique({
-    where: { workspaceId_userId: { workspaceId, userId } },
-    select: { role: true },
-  });
-  return caller?.role === Role.ADMIN;
+) {
+  await tx.$queryRaw`SELECT id FROM workspaces WHERE id = ${workspaceId} FOR NO KEY UPDATE`;
+  return requireWorkspaceAdmin(tx, workspaceId, userId);
 }
 
 // PUT /api/workspaces/[workspaceId]/members/[userId] - Update member role (ADMIN+)
@@ -57,9 +54,8 @@ async function handlePUT(request: NextRequest, { params }: RouteParams) {
   const { role: newRole } = result.data;
 
   const outcome = await prisma.$transaction(async (tx) => {
-    if (!(await lockAndRecheckAdmin(tx, workspaceId, user.id))) {
-      return { error: errorResponse("Requires ADMIN role or higher", 403) };
-    }
+    const access = await lockAndRequireAdmin(tx, workspaceId, user.id);
+    if (!access.ok) return { error: errorResponse(access.error, access.status) };
 
     // Get target membership
     const targetMembership = await tx.workspaceMember.findUnique({
@@ -137,9 +133,8 @@ async function handleDELETE(request: NextRequest, { params }: RouteParams) {
   const { membership: callerMembership } = membershipResult;
 
   const error = await prisma.$transaction(async (tx) => {
-    if (!(await lockAndRecheckAdmin(tx, workspaceId, user.id))) {
-      return errorResponse("Requires ADMIN role or higher", 403);
-    }
+    const access = await lockAndRequireAdmin(tx, workspaceId, user.id);
+    if (!access.ok) return errorResponse(access.error, access.status);
 
     // Get target membership
     const targetMembership = await tx.workspaceMember.findUnique({

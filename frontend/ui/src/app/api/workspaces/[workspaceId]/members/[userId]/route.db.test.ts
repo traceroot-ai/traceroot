@@ -1,8 +1,8 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest } from "next/server";
 import type { PrismaClient } from "@prisma/client";
 
-// Opt in with a throwaway, migrated PostgreSQL database. Auth is a fixture.
+// Opt in with a throwaway, migrated PostgreSQL database. The session is a fixture.
 const databaseUrl = process.env.WORKSPACE_SEATS_TEST_DATABASE_URL;
 const state = vi.hoisted(() => ({ db: null as unknown as PrismaClient }));
 
@@ -12,26 +12,16 @@ vi.mock("@traceroot/core", async (load) => {
     process.env.WORKSPACE_SEATS_TEST_DATABASE_URL ?? "postgresql://unused/unused",
   );
   url.searchParams.set("connection_limit", "10");
+  // Lets race() count only this file's lock waits.
+  url.searchParams.set("application_name", "last-admin-test");
   state.db = new actual.PrismaClient({ datasourceUrl: url.toString() });
   return { ...actual, prisma: state.db };
 });
 vi.mock("@/lib/support/route-guard", () => ({
   withImpersonationPolicy: (handler: unknown) => handler,
 }));
-const requireAuth = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/auth-helpers", () => ({
-  requireAuth,
-  requireWorkspaceMembership: async (userId: string, workspaceId: string) => {
-    const member = await state.db.workspaceMember.findUnique({
-      where: { workspaceId_userId: { workspaceId, userId } },
-    });
-    return member?.role === "ADMIN"
-      ? { membership: member }
-      : { error: NextResponse.json({ error: "Forbidden" }, { status: 403 }) };
-  },
-  errorResponse: (error: string, status: number) => NextResponse.json({ error }, { status }),
-  successResponse: (data: unknown) => NextResponse.json(data),
-}));
+const getRequestSession = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/request-session", () => ({ getRequestSession }));
 
 import { DELETE, PUT } from "./route";
 
@@ -69,7 +59,7 @@ describe.skipIf(!databaseUrl)("last workspace admin on PostgreSQL", () => {
   afterAll(() => state.db.$disconnect());
 
   const call = (method: "PUT" | "DELETE", caller: string, target: string) => {
-    requireAuth.mockResolvedValueOnce({ user: { id: caller } });
+    getRequestSession.mockResolvedValueOnce({ user: { id: caller } });
     const request = new NextRequest(`http://localhost/api/workspaces/${workspaceId}/members/x`, {
       method,
       body: method === "PUT" ? JSON.stringify({ role: "VIEWER" }) : undefined,
@@ -93,6 +83,7 @@ describe.skipIf(!databaseUrl)("last workspace admin on PostgreSQL", () => {
               const [result] = await state.db.$queryRaw<{ waiting: number }[]>`
                 SELECT COUNT(*)::int AS waiting FROM pg_stat_activity
                 WHERE datname = current_database() AND wait_event_type = 'Lock'
+                  AND application_name = 'last-admin-test'
               `;
               expect(result.waiting).toBeGreaterThanOrEqual(2);
             },
