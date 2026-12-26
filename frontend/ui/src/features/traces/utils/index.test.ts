@@ -11,6 +11,7 @@ import {
   getTraceCostBreakdown,
   getTraceTokenUsage,
   spanMetadataPaths,
+  formatContentPreview,
 } from "./index";
 import { mergeSpans } from "../hooks/use-trace-stream";
 import { flattenTreeWithMetrics } from "./timeline";
@@ -773,5 +774,32 @@ describe("pending placeholders never fabricate a duration", () => {
       expect(item.metrics.durationMs).toBe(0);
       expect(item.metrics.widthPx).toBe(0);
     }
+  });
+});
+
+describe("formatContentPreview", () => {
+  it("keeps every digit of a long number", () => {
+    expect(formatContentPreview('{"user_id": 1234567890123456789}')).toBe(
+      '{"user_id":1234567890123456789}',
+    );
+    expect(formatContentPreview("1234567890123456789")).toBe("1234567890123456789");
+  });
+
+  it("shows a value nested too deep to write out as stored", () => {
+    const deep = "[".repeat(100_000) + "]".repeat(100_000);
+    expect(formatContentPreview(deep)).toBe(`${"[".repeat(80)}...`);
+  });
+
+  it("previews other values as before", () => {
+    expect(formatContentPreview(null)).toBe("-");
+    expect(formatContentPreview('{ "a": [1, 2] }')).toBe('{"a":[1,2]}');
+    expect(formatContentPreview('"hello"')).toBe("hello");
+    expect(formatContentPreview("null")).toBe("null");
+    expect(formatContentPreview("true")).toBe("true");
+    expect(formatContentPreview("plain note")).toBe("plain note");
+    expect(formatContentPreview("x".repeat(81))).toBe(`${"x".repeat(80)}...`);
+    expect(formatContentPreview(JSON.stringify({ a: "x".repeat(90) }))).toBe(
+      `{"a":"${"x".repeat(74)}...`,
+    );
   });
 });
