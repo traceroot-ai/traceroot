@@ -1392,6 +1392,10 @@ describe("useAiChat revision by chat", () => {
         decisionCalls.push({ url, body: JSON.parse(String(init?.body)) });
         return decisionResponse();
       }
+      if (method === "POST" && url.endsWith("/ai/sessions/A/stop")) {
+        sse.close();
+        return jsonResponse({ stopped: true, settled: true });
+      }
       throw new Error(`unexpected fetch: ${method} ${url}`);
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -1908,6 +1912,36 @@ describe("useAiChat revision by chat", () => {
       await reply;
     });
     expect(messagePosts.map((p) => p.message)).toEqual(["remove the errors widget", "keep it"]);
+  });
+
+  it("a message sent while a turn is being stopped goes back to the composer", async () => {
+    const { result } = await parkPendingCall();
+    const answer = fetchMock.getMockImplementation() as (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => Promise<Response>;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith("/stop")
+        ? jsonResponse({ stopped: true, settled: false })
+        : answer(input, init),
+    );
+    await act(async () => {
+      await result.current.handleDecision({ toolCallId: "tc1", decisionId: "d1", action: "skip" });
+      result.current.handleAbort();
+    });
+    await waitFor(() => expect(result.current.stopState).toBe("stopping"));
+
+    await act(async () => {
+      expect(await result.current.handleSend("next", MODEL)).toBe(false);
+    });
+    expect(messagePosts).toHaveLength(1);
+
+    act(() => sse.close());
+    await waitFor(() => expect(result.current.stopState).toBeUndefined());
+    await act(async () => {
+      await result.current.handleSend("next", MODEL);
+    });
+    expect(messagePosts.map((p) => p.message)).toEqual(["make a widget", "next"]);
   });
 
   it("a skip that cannot be delivered refuses the reply and leaves the card parked", async () => {

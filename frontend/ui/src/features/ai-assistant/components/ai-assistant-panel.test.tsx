@@ -4,6 +4,7 @@ vi.mock("@/lib/auth-client", () => ({
 }));
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { render, cleanup, screen, fireEvent } from "@testing-library/react";
+import type { ReactNode } from "react";
 import type { PendingDecision } from "../hooks/use-ai-chat";
 
 const mocks = vi.hoisted(() => ({
@@ -34,6 +35,8 @@ const mocks = vi.hoisted(() => ({
   hasPendingDecision: false,
   pendingDecision: null as PendingDecision | null,
   handleDecision: vi.fn(),
+  handleAbort: vi.fn(),
+  stopState: undefined as "stopping" | "failed" | undefined,
 }));
 
 vi.mock("@tanstack/react-query", () => ({
@@ -65,7 +68,8 @@ vi.mock("./ai-chat-context", () => ({
     setHistoryOpen: vi.fn(),
     setModelSelection: vi.fn(),
     handleSend: vi.fn(),
-    handleAbort: vi.fn(),
+    handleAbort: mocks.handleAbort,
+    stopState: mocks.stopState,
     handleNewSession: vi.fn(),
     handleClose: vi.fn(),
     handleOpenHistory: vi.fn(),
@@ -90,10 +94,12 @@ vi.mock("./message-input", () => ({
     placeholder,
     blockedReason,
     disabled,
+    actions,
   }: {
     placeholder?: string;
     blockedReason?: string;
     disabled?: boolean;
+    actions?: ReactNode;
   }) => (
     <div
       data-testid="message-input"
@@ -101,6 +107,7 @@ vi.mock("./message-input", () => ({
       data-disabled={String(!!disabled)}
     >
       {placeholder ?? ""}
+      {actions}
     </div>
   ),
 }));
@@ -372,4 +379,29 @@ it("keeps the composer on screen, but disabled, while the demo access check runs
   };
   render(<AiAssistantPanel projectId="p1" onClose={() => {}} />);
   expect(screen.getByTestId("message-input").getAttribute("data-disabled")).toBe("true");
+});
+
+describe("stopping a turn", () => {
+  afterEach(() => {
+    mocks.isStreaming = false;
+    mocks.stopState = undefined;
+  });
+  const renderStreaming = (stopState?: "stopping" | "failed") => {
+    mocks.isStreaming = true;
+    mocks.stopState = stopState;
+    render(<AiAssistantPanel projectId="p1" onClose={() => {}} />);
+  };
+
+  it("shows that the stop is in progress and takes no second click", () => {
+    renderStreaming("stopping");
+    const button = screen.getByRole("button", { name: "Stopping…" }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+  });
+
+  it("says when a stop did not go through and offers it again", () => {
+    renderStreaming("failed");
+    expect(screen.getByRole("alert").textContent).toBe("Couldn't stop the reply");
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(mocks.handleAbort).toHaveBeenCalled();
+  });
 });

@@ -12,6 +12,7 @@ import {
   claimRun,
   releaseRun,
   runAgentStream,
+  stopRun,
   waitForRunToSettle,
   type AgentRunStream,
 } from "../run-stream.js";
@@ -497,5 +498,128 @@ describe("runAgentStream — what the run resolves with", () => {
     const frame = stream.events.find((e) => e.event === "error");
     expect(result.error).toBe((JSON.parse(frame!.data) as { message: string }).message);
     expect(result.usage).toBeUndefined();
+  });
+});
+
+describe("stopRun", () => {
+  const owner = { userId: "u1", turnId: "turn-1" };
+  const end = (stopReason: string) =>
+    ({ type: "agent_end", messages: [{ role: "assistant", stopReason }] }) as unknown as AgentEvent;
+
+  /** A run that streams some text, then waits for its agent to be aborted. */
+  function abortableRun(sessionId: string) {
+    let aborted!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      aborted = resolve;
+    });
+    const agent = {
+      abort: vi.fn(() => aborted()),
+      state: {
+        messages: [
+          { role: "user", content: "hi" },
+          {
+            role: "assistant",
+            stopReason: "aborted",
+            content: [
+              { type: "text", text: "partial" },
+              { type: "toolCall", id: "tc1", name: "x", arguments: {} },
+            ],
+          },
+        ],
+      },
+    };
+    mockedRunAgent.mockImplementation(async (_agent, _msg, handler: AgentEventHandler) => {
+      handler.onEvent({
+        type: "message_update",
+        assistantMessageEvent: { type: "text_delta", delta: "partial" },
+      } as unknown as AgentEvent);
+      await gate;
+      handler.onEvent(end("aborted"));
+      handler.onDone();
+    });
+    const opts = { ...options(sessionId, new PendingDecisions()), agent: agent as never };
+    return { agent, opts };
+  }
+
+  it("aborts the turn, keeps its partial answer marked as stopped, and frees the session", async () => {
+    const { agent, opts } = abortableRun("stop-1");
+    const stream = fakeStream();
+    claimRun("stop-1", owner);
+    const running = runAgentStream(stream, opts);
+
+    expect(stopRun("stop-1", owner)).toBe(true);
+    await running;
+
+    expect(agent.abort).toHaveBeenCalled();
+    expect(opts.sessionManager.appendMessage).toHaveBeenCalledWith(
+      "assistant",
+      "partial",
+      ATTRIBUTION,
+      expect.objectContaining({ stopped: true }),
+      undefined,
+    );
+    expect(stream.events.map((e) => e.event)).toContain("stopped");
+    // The model must still see the text the user can see, without the half-made call.
+    expect(agent.state.messages.at(-1)).toMatchObject({
+      stopReason: "stop",
+      content: [{ type: "text", text: "partial" }],
+    });
+    expect(claimRun("stop-1")).toBe(true);
+    releaseRun("stop-1");
+  });
+
+  it.each([
+    ["another turn", { userId: "u1", turnId: "turn-2" }],
+    ["another person", { userId: "u2", turnId: "turn-1" }],
+  ])("does not touch the run for %s", async (_name, other) => {
+    const { agent, opts } = abortableRun("stop-2");
+    claimRun("stop-2", owner);
+    const running = runAgentStream(fakeStream(), opts);
+
+    expect(stopRun("stop-2", other)).toBe(false);
+    expect(agent.abort).not.toHaveBeenCalled();
+
+    stopRun("stop-2", owner);
+    await running;
+  });
+
+  it("cannot stop a run that was claimed without an owner", () => {
+    claimRun("stop-3");
+    expect(stopRun("stop-3", { userId: "", turnId: "" })).toBe(false);
+    releaseRun("stop-3");
+  });
+
+  it("stops a turn that was stopped while it was still being set up", async () => {
+    // The agent has no prompt to abort yet, so the abort only works once the
+    // run's first event arrives.
+    const agent = { abort: vi.fn(), state: { messages: [] } };
+    mockedRunAgent.mockImplementation(async (_agent, _msg, handler: AgentEventHandler) => {
+      handler.onEvent({ type: "agent_start" } as AgentEvent);
+      expect(agent.abort).toHaveBeenCalled();
+      handler.onEvent(end("aborted"));
+      handler.onDone();
+    });
+    claimRun("stop-4", owner);
+    expect(stopRun("stop-4", owner)).toBe(true);
+    await runAgentStream(fakeStream(), {
+      ...options("stop-4", new PendingDecisions()),
+      agent: agent as never,
+    });
+    expect.assertions(2);
+  });
+
+  it("does not mark a turn that finished before the stop reached it", async () => {
+    const stream = fakeStream();
+    const opts = options("stop-5", new PendingDecisions());
+    claimRun("stop-5", owner);
+    mockedRunAgent.mockImplementation(async (_agent, _msg, handler: AgentEventHandler) => {
+      handler.onEvent(end("stop"));
+      stopRun("stop-5", owner);
+      handler.onDone();
+    });
+    await runAgentStream(stream, { ...opts, agent: { abort: vi.fn() } as never });
+    expect(stream.events.map((e) => e.event)).not.toContain("stopped");
+    // Once the run is over, there is nothing left to stop.
+    expect(stopRun("stop-5", owner)).toBe(false);
   });
 });

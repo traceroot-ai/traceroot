@@ -101,7 +101,8 @@ export function useAiChat({
     sessionWriteEpoch,
     appendUserMessage,
     resolvePendingDecision,
-    abortSession,
+    stopSession,
+    stopBySession,
     abortAll,
     clearAll,
     removeSession,
@@ -113,6 +114,8 @@ export function useAiChat({
   // decision without re-binding on every stream delta.
   const messagesBySessionRef = useRef(messagesBySession);
   messagesBySessionRef.current = messagesBySession;
+  const stopBySessionRef = useRef(stopBySession);
+  stopBySessionRef.current = stopBySession;
   // Parked calls with a decision POST in flight (toolCallId → sessionId). A
   // step stays `pending` until the server accepts the decision, so without
   // this mark a second reply (or a card click racing a typed one) would
@@ -394,6 +397,10 @@ export function useAiChat({
     async (message: string, modelSelection: ModelSelection) => {
       if (demoReadOnly || getDemoExample(activeSessionIdRef.current)) return false;
       if (!projectId) return;
+      // The service refuses a message until the turn being stopped is over, so
+      // the composer keeps the text.
+      const current = activeSessionIdRef.current;
+      if (current && stopBySessionRef.current[current] === "stopping") return false;
       setActiveSends((n) => n + 1);
       try {
         // Revision by chat: while the active session has a write parked on a
@@ -641,13 +648,12 @@ export function useAiChat({
     [projectId, resolvePendingDecision],
   );
 
-  // Aborting cuts the active session's turn short; other sessions' runs are
-  // untouched.
+  // Stops the active session's turn; other sessions' runs are untouched.
   const handleAbort = useCallback(() => {
     const sessionId = activeSessionIdRef.current;
-    if (!sessionId) return;
-    abortSession(sessionId);
-  }, [abortSession]);
+    if (!projectId || !sessionId) return;
+    void stopSession(projectId, sessionId);
+  }, [projectId, stopSession]);
 
   const example = demoReadOnly ? getDemoExample(activeSessionId) : undefined;
   const messages: AIMessage[] = example
@@ -712,6 +718,7 @@ export function useAiChat({
     handleSend,
     handleDecision,
     handleAbort,
+    stopState: activeSessionId ? stopBySession[activeSessionId] : undefined,
     handleNewSession,
     handleClose,
     handleOpenHistory,

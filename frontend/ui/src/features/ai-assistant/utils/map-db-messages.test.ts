@@ -390,6 +390,13 @@ describe("mapDbMessages", () => {
     expect(msgs[2].content).toBe("Error: boom");
   });
 
+  it("marks the reply of a turn the user stopped", () => {
+    const [msg] = mapDbMessages([
+      { ...base, id: "a1", role: "assistant", content: "partial", metadata: { stopped: true } },
+    ]);
+    expect(msg).toMatchObject({ content: "partial", stopped: true });
+  });
+
   it("maps plain user/assistant rows and preserves order", () => {
     const msgs = mapDbMessages([
       { ...base, id: "u1", role: "user", content: "hi" },

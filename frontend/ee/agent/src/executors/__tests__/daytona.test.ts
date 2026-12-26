@@ -108,6 +108,106 @@ describe("DaytonaExecutor", () => {
       );
     });
 
+    it("kills the command in the sandbox when the caller aborts", async () => {
+      await executor.init();
+      let finish!: (r: { exitCode: number; result: string }) => void;
+      mockSandbox.process.executeCommand.mockClear();
+      mockSandbox.process.executeCommand
+        .mockReturnValueOnce(
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+        )
+        .mockImplementationOnce(async () => {
+          finish({ exitCode: 137, result: "" });
+          return { exitCode: 0, result: "" };
+        });
+      const controller = new AbortController();
+
+      const running = executor.exec("sleep 60", { signal: controller.signal });
+      controller.abort();
+      await expect(running).rejects.toThrow("aborted");
+
+      const [command, kill] = mockSandbox.process.executeCommand.mock.calls;
+      expect(command[0]).toBe("sleep 60");
+      const id = command[2].TRACEROOT_COMMAND_ID;
+      expect(id).toBeTruthy();
+      expect(kill[0]).toContain(`TRACEROOT_COMMAND_ID=${id}`);
+      expect(kill[0]).toContain("kill -KILL");
+      // The kill must not carry the marker itself, or it would kill its own shell.
+      expect(kill[2]).toBeUndefined();
+    });
+
+    it("gives up on an aborted command when the sandbox stops answering", async () => {
+      await executor.init();
+      vi.useFakeTimers();
+      try {
+        mockSandbox.process.executeCommand.mockReset();
+        mockSandbox.process.executeCommand.mockReturnValue(new Promise(() => {}));
+        const controller = new AbortController();
+        const outcome = expect(
+          executor.exec("sleep 60", { signal: controller.signal }),
+        ).rejects.toThrow("aborted");
+        controller.abort();
+        await vi.advanceTimersByTimeAsync(10_000);
+        const kills = () => mockSandbox.process.executeCommand.mock.calls.length - 1;
+        // Still trying, and not stuck on the first unanswered request.
+        expect(kills()).toBeGreaterThan(1);
+        await vi.advanceTimersByTimeAsync(50_000);
+        await outcome;
+        const total = kills();
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(kills()).toBe(total);
+      } finally {
+        vi.useRealTimers();
+        mockSandbox.process.executeCommand.mockReset();
+        mockSandbox.process.executeCommand.mockResolvedValue({ exitCode: 0, result: "" });
+      }
+    });
+
+    it("keeps killing until a command that starts late has ended", async () => {
+      await executor.init();
+      vi.useFakeTimers();
+      try {
+        let finish!: (r: { exitCode: number; result: string }) => void;
+        mockSandbox.process.executeCommand.mockReset();
+        mockSandbox.process.executeCommand
+          .mockReturnValueOnce(
+            new Promise((resolve) => {
+              finish = resolve;
+            }),
+          )
+          .mockResolvedValue({ exitCode: 0, result: "" });
+        const kills = () => mockSandbox.process.executeCommand.mock.calls.length - 1;
+        const controller = new AbortController();
+        const outcome = expect(
+          executor.exec("sleep 60", { signal: controller.signal }),
+        ).rejects.toThrow("aborted");
+        controller.abort();
+        await vi.advanceTimersByTimeAsync(6_000);
+        const early = kills();
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(kills()).toBeGreaterThan(early);
+
+        finish({ exitCode: 137, result: "" });
+        await outcome;
+        const total = kills();
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(kills()).toBe(total);
+      } finally {
+        vi.useRealTimers();
+        mockSandbox.process.executeCommand.mockReset();
+        mockSandbox.process.executeCommand.mockResolvedValue({ exitCode: 0, result: "" });
+      }
+    });
+
+    it("does not start a command for a caller that has already aborted", async () => {
+      await executor.init();
+      mockSandbox.process.executeCommand.mockClear();
+      await expect(executor.exec("ls", { signal: AbortSignal.abort() })).rejects.toThrow("aborted");
+      expect(mockSandbox.process.executeCommand).not.toHaveBeenCalled();
+    });
+
     it("throws if not initialized", async () => {
       await expect(executor.exec("ls")).rejects.toThrow("not initialized");
     });

@@ -41,7 +41,16 @@ function frozen(messages: AIMessage[]): AIMessage[] {
   });
 }
 
+/** Where a stop stands: asked for and not yet over, or not delivered. */
+export type StopState = "stopping" | "failed";
+
 interface SessionRun {
+  /** Names this turn to the service, so a stop can only end this one. */
+  turnId: string;
+  stopRequested: boolean;
+  /** Resolves once the service has answered the send, or the run is over. */
+  accepted: Promise<void>;
+  accept: () => void;
   abortController: AbortController;
   reader: ReadableStreamDefaultReader<Uint8Array> | null;
   /** Set by stopRun (superseded or aborted): the run's bucket writes are void
@@ -84,6 +93,7 @@ export interface UseAIStreamOptions {
 export function useAIStream(options?: UseAIStreamOptions) {
   const [messagesBySession, setMessagesBySession] = useState<Record<string, AIMessage[]>>({});
   const [streamingSessions, setStreamingSessions] = useState<Record<string, boolean>>({});
+  const [stopBySession, setStopBySession] = useState<Record<string, StopState>>({});
   const runsRef = useRef<Map<string, SessionRun>>(new Map());
   // Per-session write epoch, bumped by every send: a history load carries the
   // epoch it began under, and one older than the latest send is stale even
@@ -116,30 +126,52 @@ export function useAIStream(options?: UseAIStreamOptions) {
     runsRef.current.delete(sessionId);
     run.reader?.cancel().catch(() => {});
     run.abortController.abort();
+    run.accept();
     run.settle();
   }, []);
 
   const clearStreamingFlag = useCallback((sessionId: string) => {
-    setStreamingSessions((prev) => {
+    const without = <T>(prev: Record<string, T>) => {
       if (!(sessionId in prev)) return prev;
       const next = { ...prev };
       delete next[sessionId];
       return next;
-    });
+    };
+    setStreamingSessions(without);
+    setStopBySession(without);
   }, []);
 
-  const abortSession = useCallback(
-    (sessionId: string) => {
-      stopRun(sessionId);
-      clearStreamingFlag(sessionId);
-      updateBucket(sessionId, frozen);
-    },
-    [stopRun, clearStreamingFlag, updateBucket],
-  );
+  /**
+   * Ask the service to stop a session's turn. Dropping the stream would not: a
+   * turn outlives a lost connection. The stream stays open until the turn has
+   * ended, so the session is free for the next message once this run is over.
+   */
+  const stopSession = useCallback(async (projectId: string, sessionId: string) => {
+    const run = runsRef.current.get(sessionId);
+    if (!run || run.stopRequested) return;
+    run.stopRequested = true;
+    setStopBySession((prev) => ({ ...prev, [sessionId]: "stopping" }));
+    // The service cannot stop a turn it has not accepted yet.
+    await run.accepted;
+    const isLive = () => runsRef.current.get(sessionId) === run;
+    if (!isLive()) return;
+    const ok = await fetch(`/api/projects/${projectId}/ai/sessions/${sessionId}/stop`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ turnId: run.turnId }),
+    }).then(
+      (res) => res.ok,
+      () => false,
+    );
+    if (ok || !isLive()) return;
+    run.stopRequested = false;
+    setStopBySession((prev) => ({ ...prev, [sessionId]: "failed" }));
+  }, []);
 
   const abortAll = useCallback(() => {
     for (const sessionId of [...runsRef.current.keys()]) stopRun(sessionId);
     setStreamingSessions({});
+    setStopBySession({});
     setMessagesBySession((prev) =>
       Object.fromEntries(Object.entries(prev).map(([id, msgs]) => [id, frozen(msgs)])),
     );
@@ -152,6 +184,7 @@ export function useAIStream(options?: UseAIStreamOptions) {
     writeEpochRef.current.clear();
     setMessagesBySession({});
     setStreamingSessions({});
+    setStopBySession({});
   }, []);
 
   /** The session's current write epoch; snapshot it when a history load begins. */
@@ -285,13 +318,28 @@ export function useAIStream(options?: UseAIStreamOptions) {
       // Single-flight per session: cancel a prior run in THIS session only.
       // Runs in other sessions keep streaming into their own buckets.
       stopRun(sessionId);
+      clearStreamingFlag(sessionId);
 
       const abortController = new AbortController();
       let settle!: () => void;
       const settled = new Promise<void>((resolve) => {
         settle = resolve;
       });
-      const run: SessionRun = { abortController, reader: null, stopped: false, settled, settle };
+      let accept!: () => void;
+      const accepted = new Promise<void>((resolve) => {
+        accept = resolve;
+      });
+      const run: SessionRun = {
+        turnId: generateId(),
+        stopRequested: false,
+        accepted,
+        accept,
+        abortController,
+        reader: null,
+        stopped: false,
+        settled,
+        settle,
+      };
       runsRef.current.set(sessionId, run);
 
       // Void once stopRun has marked this run stopped — superseded/aborted
@@ -379,6 +427,7 @@ export function useAIStream(options?: UseAIStreamOptions) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             message: params.message,
+            turnId: run.turnId,
             model: params.model,
             providerName: params.providerName,
             source: params.source,
@@ -390,6 +439,7 @@ export function useAIStream(options?: UseAIStreamOptions) {
           }),
           signal: abortController.signal,
         });
+        run.accept();
 
         if (!response.ok) {
           const errorBody = await response.json().catch(() => null);
@@ -434,6 +484,14 @@ export function useAIStream(options?: UseAIStreamOptions) {
               namedEvent = "";
               try {
                 const eventData = JSON.parse(line.slice(6));
+
+                if (eventName === "stopped") {
+                  const lastId = currentTextId ?? lastFrozenId ?? openTextBubble();
+                  safeUpdate((prev) =>
+                    prev.map((m) => (m.id === lastId ? { ...m, stopped: true } : m)),
+                  );
+                  continue;
+                }
 
                 if (eventName === "trace") {
                   // {status, traceId} — same fields the persisted row carries,
@@ -488,7 +546,8 @@ export function useAIStream(options?: UseAIStreamOptions) {
                     showError(msg.errorMessage);
                   }
 
-                  if (msg?.usage) {
+                  // A call cut off by an abort reports zeros, not the turn's usage.
+                  if (msg?.usage && !(msg.stopReason === "aborted" && !msg.usage.totalTokens)) {
                     const lastId = currentTextId ?? lastFrozenId;
                     if (lastId) {
                       safeUpdate((prev) =>
@@ -642,6 +701,7 @@ export function useAIStream(options?: UseAIStreamOptions) {
           runsRef.current.delete(sessionId);
           clearStreamingFlag(sessionId);
         }
+        run.accept();
         run.settle();
       }
     },
@@ -670,7 +730,8 @@ export function useAIStream(options?: UseAIStreamOptions) {
     sessionWriteEpoch,
     appendUserMessage,
     resolvePendingDecision,
-    abortSession,
+    stopSession,
+    stopBySession,
     abortAll,
     clearAll,
     removeSession,

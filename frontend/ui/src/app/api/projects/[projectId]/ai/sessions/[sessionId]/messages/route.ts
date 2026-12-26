@@ -107,6 +107,7 @@ async function handlePOST(request: NextRequest, { params }: RouteParams) {
       },
       body: JSON.stringify({
         message: body.message,
+        turnId: body.turnId,
         model: body.model,
         providerName: body.providerName,
         source: body.source,

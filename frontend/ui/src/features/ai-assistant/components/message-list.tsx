@@ -641,6 +641,7 @@ function ReplyFooter({
 }) {
   const traceId = reachableTrace(msg);
   const parts: ReactNode[] = [];
+  if (msg.stopped) parts.push(<span key="stopped">Stopped</span>);
   if (msg.inputTokens != null) {
     parts.push(
       <span key="in" title="Input tokens">
