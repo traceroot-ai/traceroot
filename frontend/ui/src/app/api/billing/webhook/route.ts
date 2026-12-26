@@ -47,13 +47,8 @@ export async function POST(req: NextRequest) {
           break;
         }
 
-        // If billing period dates are missing, fetch full subscription from Stripe
-        if (!subscription.current_period_start || !subscription.current_period_end) {
-          console.log(
-            `Billing period missing in webhook, fetching subscription ${subscription.id}`,
-          );
-          subscription = await stripe.subscriptions.retrieve(subscription.id);
-        }
+        // Events can arrive late or out of order, so read the current state.
+        subscription = await stripe.subscriptions.retrieve(subscription.id);
 
         // The subscription also carries the metered usage prices, and a schedule
         // phase transition recreates the plan item last, so items.data[0] is not

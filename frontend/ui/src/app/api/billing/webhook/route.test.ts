@@ -91,6 +91,10 @@ beforeEach(() => {
   subscriptionRetrieveMock.mockReset();
   signatureHeader.value = "t=1,v1=sig";
   process.env.STRIPE_WEBHOOK_SIGNING_SECRET = "whsec_test";
+  // Default: Stripe's current subscription is the one in the event.
+  subscriptionRetrieveMock.mockImplementation(
+    async () => constructEventMock.mock.results.at(-1)?.value.data.object,
+  );
   // Default: the workspace exists.
   workspaceUpdateMock.mockResolvedValue({ id: "ws-1" });
   workspaceUpdateManyMock.mockResolvedValue({ count: 1 });
@@ -131,6 +135,16 @@ describe("POST /api/billing/webhook — transient failures still retry", () => {
     const res = await POST(makeRequest());
 
     expect(res.status).toBe(500);
+  });
+
+  it("returns 500 without writing when the current subscription cannot be read", async () => {
+    constructEventMock.mockReturnValue(subscriptionEvent("customer.subscription.updated"));
+    subscriptionRetrieveMock.mockRejectedValue(new Error("stripe 503"));
+
+    const res = await POST(makeRequest());
+
+    expect(res.status).toBe(500);
+    expect(workspaceUpdateManyMock).not.toHaveBeenCalled();
   });
 });
 
@@ -196,10 +210,18 @@ describe("POST /api/billing/webhook — payment status decides the plan (#4386)"
   type Row = { billingPlan: string; billingStatus?: string };
   type Update = { where: { billingPlan?: { in: string[] } }; data: Partial<Row> };
 
-  /** Handles one event against a stored workspace and returns the row it leaves behind. */
+  /**
+   * Handles one event against a stored workspace and returns the row it leaves behind.
+   * `current` is the subscription's status in Stripe when it differs from the event's.
+   */
   async function rowAfter(
     status: string,
-    { stored = "pro", priceId = "price_pro", beforeWrite = (_row: Row) => {} } = {},
+    {
+      stored = "pro",
+      priceId = "price_pro",
+      current = status,
+      beforeWrite = (_row: Row) => {},
+    } = {},
   ) {
     const row: Row = { billingPlan: stored };
     workspaceUpdateManyMock.mockImplementationOnce(async (args: Update) => {
@@ -210,9 +232,12 @@ describe("POST /api/billing/webhook — payment status decides the plan (#4386)"
     constructEventMock.mockReturnValue(
       subscriptionEvent("customer.subscription.updated", "ws-live", [priceId], status),
     );
+    subscriptionRetrieveMock.mockResolvedValue(
+      subscriptionEvent("customer.subscription.updated", "ws-live", [priceId], current).data.object,
+    );
     const res = await POST(makeRequest());
     expect(res.status).toBe(200);
-    expect(row.billingStatus).toBe(status);
+    expect(row.billingStatus).toBe(current);
     return row;
   }
 
@@ -228,6 +253,17 @@ describe("POST /api/billing/webhook — payment status decides the plan (#4386)"
       expect((await rowAfter(status)).billingPlan).toBe("free");
     },
   );
+
+  it.each(["incomplete", "unpaid"])(
+    "keeps the paid plan when an old %s event arrives after payment",
+    async (status) => {
+      expect((await rowAfter(status, { current: "active" })).billingPlan).toBe("pro");
+    },
+  );
+
+  it("drops to free when an old active event arrives after the subscription went unpaid", async () => {
+    expect((await rowAfter("active", { current: "unpaid" })).billingPlan).toBe("free");
+  });
 
   it("keeps the paid plan while past_due (dunning grace window)", async () => {
     expect((await rowAfter("past_due")).billingPlan).toBe("pro");
