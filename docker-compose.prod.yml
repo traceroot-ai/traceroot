@@ -374,6 +374,8 @@ services:
       # --- Email ---
       TRACEROOT_SMTP_URL: ${TRACEROOT_SMTP_URL:-}
       TRACEROOT_SMTP_MAIL_FROM: ${TRACEROOT_SMTP_MAIL_FROM:-}
+      # Logo image URL for email headers. Blank uses traceroot's own logo.
+      NEXT_PUBLIC_LOGO_URL: ${NEXT_PUBLIC_LOGO_URL:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       RESEND_PRODUCT_TOPIC_ID: ${RESEND_PRODUCT_TOPIC_ID:-}
       FIRST_LOOP_START_AT: ${FIRST_LOOP_START_AT:-}
@@ -581,6 +583,8 @@ services:
       # --- Email (combined alert per finding) ---
       TRACEROOT_SMTP_URL: ${TRACEROOT_SMTP_URL:-}
       TRACEROOT_SMTP_MAIL_FROM: ${TRACEROOT_SMTP_MAIL_FROM:-noreply@traceroot.ai}
+      # Logo image URL for email headers. Blank uses traceroot's own logo.
+      NEXT_PUBLIC_LOGO_URL: ${NEXT_PUBLIC_LOGO_URL:-}
       # --- Secrets ---
       INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:?required, generate with openssl rand -hex 32}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?required, generate with openssl rand -hex 32}
