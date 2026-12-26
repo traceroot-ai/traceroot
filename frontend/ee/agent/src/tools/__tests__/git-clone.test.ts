@@ -263,6 +263,76 @@ describe("git_clone tool", () => {
     expect(text).not.toContain(TOKEN);
   });
 
+  it("cancels a pending token request with the turn, before any clone starts", async () => {
+    const { executor, clones } = stubExecutor();
+    const fetchMock = vi.fn(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal!.reason));
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const controller = new AbortController();
+
+    const outcome = expect(
+      createGitCloneTool(
+        "ws_1",
+        "http://ui.test",
+        executor,
+        () => cloneWorkers.get(executor)!,
+      ).execute("call", { label: "x", repo: "org/repo" }, controller.signal),
+    ).rejects.toThrow("aborted");
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    controller.abort();
+
+    await outcome;
+    expect(clones).toHaveLength(0);
+    expect(executor.exec).not.toHaveBeenCalled();
+  });
+
+  it("ends as aborted, not as a failed clone, when the turn stops during the clone", async () => {
+    const { executor } = stubExecutor();
+    const controller = new AbortController();
+    vi.mocked(cloneWorkers.get(executor)!.cloneRepo).mockImplementation(async () => {
+      controller.abort();
+      throw new Error("clone killed");
+    });
+    stubTokenFetch();
+    await expect(
+      createGitCloneTool(
+        "ws_1",
+        "http://ui.test",
+        executor,
+        () => cloneWorkers.get(executor)!,
+      ).execute("call", { label: "x", repo: "org/repo" }, controller.signal),
+    ).rejects.toThrow("aborted");
+  });
+
+  it("rejects an oversized token response and closes an unread error response", async () => {
+    const { executor, clones } = stubExecutor();
+    const clone = () =>
+      createGitCloneTool(
+        "ws_1",
+        "http://ui.test",
+        executor,
+        () => cloneWorkers.get(executor)!,
+      ).execute("call", { label: "x", repo: "org/repo" });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ token: "x".repeat(65 * 1024) }))),
+    );
+    await expect(clone()).rejects.toThrow("size limit");
+
+    const cancel = vi.fn();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(new ReadableStream({ cancel }), { status: 404 })),
+    );
+    await clone();
+    expect(cancel).toHaveBeenCalled();
+    expect(clones).toHaveLength(0);
+  });
+
   it("returns a clear message when no GitHub App is installed", async () => {
     const { executor, clones } = stubExecutor();
     vi.stubGlobal(

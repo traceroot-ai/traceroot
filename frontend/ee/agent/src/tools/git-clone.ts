@@ -3,6 +3,7 @@ import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { Executor } from "../executors/interface.js";
 import { cloneInWorker } from "./isolated-clone.js";
 import { agentInternalSecret } from "../internal-secret.js";
+import { discardBody, readJson } from "./read-body.js";
 
 const schema = Type.Object({
   label: Type.String({ description: "Brief description of what you're cloning" }),
@@ -99,10 +100,12 @@ export function createGitCloneTool(
             "x-workspace-id": workspaceId,
             "X-Internal-Secret": agentInternalSecret(),
           },
+          signal,
         },
       );
 
       if (!tokenRes.ok) {
+        discardBody(tokenRes);
         return {
           content: [
             {
@@ -114,7 +117,7 @@ export function createGitCloneTool(
         };
       }
 
-      const { token, github_username } = await tokenRes.json();
+      const { token, github_username } = await readJson(tokenRes, 64 * 1024, signal);
 
       // 2. Prepare clone
       const workDir = executor.getWorkspacePath();
@@ -144,6 +147,7 @@ export function createGitCloneTool(
         );
         cleanupWarning = cloneResult.cleanupWarning;
       } catch (err) {
+        signal?.throwIfAborted();
         const msg = err instanceof Error ? err.message : String(err);
         return {
           content: [
