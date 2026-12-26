@@ -5,13 +5,14 @@ leaves the case to be reviewed, so the body carries none of those: each is an
 unknown key and a 422, never a field the write service would quietly ignore.
 """
 
+import json
 import re
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
-from rest.schemas.eval import EVAL_PAYLOAD_TEXT_MAX
+from rest.schemas.eval import EVAL_METADATA_MAX, EVAL_PAYLOAD_TEXT_MAX
 from rest.schemas.public_write import (
     CaseCaptureReason,
     CaseReview,
@@ -94,6 +95,25 @@ def test_expected_at_the_cap_and_explicit_nulls_pass():
         {**BODY, "span_id": None, "expected": None, "metadata": None}
     )
     assert (nulls.span_id, nulls.expected, nulls.metadata) == (None, None, None)
+
+
+def _metadata_of(chars: int) -> dict:
+    """A metadata object whose ``json.dumps`` form is exactly ``chars`` characters."""
+    return {"blob": "b" * (chars - len(json.dumps({"blob": ""})))}
+
+
+def test_metadata_is_bounded_by_the_eval_contract_before_it_is_forwarded():
+    """The same bound and measure as the eval routes' metadata, so REST never forwards more."""
+    at_cap = CreateTestCaseFromTraceRequest.model_validate(
+        {**BODY, "metadata": _metadata_of(EVAL_METADATA_MAX)}
+    )
+    assert len(json.dumps(at_cap.metadata)) == EVAL_METADATA_MAX
+    with pytest.raises(
+        ValidationError, match=f"metadata must serialize to at most {EVAL_METADATA_MAX} characters"
+    ):
+        CreateTestCaseFromTraceRequest.model_validate(
+            {**BODY, "metadata": _metadata_of(EVAL_METADATA_MAX + 1)}
+        )
 
 
 def test_the_answer_vocabularies_mirror_the_core_contract():

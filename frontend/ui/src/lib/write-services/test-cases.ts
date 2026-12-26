@@ -117,10 +117,14 @@ export async function saveTraceAsTestCase(input: {
   metadata?: unknown;
   provenance: Provenance;
 }): Promise<ServiceResult<SavedTestCase>> {
-  const access = await requireProjectMember(prisma, input.projectId, input.actorUserId);
+  const access = await requireProjectMember(prisma, input.projectId, input.actorUserId, {
+    include: { workspace: { select: { billingPlan: true } } },
+  });
   if (!access.ok) return access;
 
-  const expected = input.expected ?? null;
+  // A blank answer is no answer, as the dataset editor stores it; any other
+  // value is kept exactly as the caller typed it.
+  const expected = input.expected?.trim() ? input.expected : null;
   if (expected !== null && expected.length > EVAL_PAYLOAD_TEXT_MAX) {
     return refuse(400, EXPECTED_TOO_LONG);
   }
@@ -142,13 +146,10 @@ export async function saveTraceAsTestCase(input: {
 
   // The internal secret reads the store as an enterprise caller and skips its
   // retention gate, so the window is enforced here, on the plan of the
-  // workspace that owns the project. A missing workspace or plan fails closed
-  // to FREE, as the run read does.
-  const workspace = await prisma.workspace.findUnique({
-    where: { id: access.workspaceId },
-    select: { billingPlan: true },
-  });
-  if (isOutsideRetention(workspace?.billingPlan || PlanType.FREE, trace.startTime)) {
+  // workspace that owns the project, read with the project above. A missing
+  // workspace or plan fails closed to FREE, as the run read does.
+  const plan = access.project.workspace?.billingPlan || PlanType.FREE;
+  if (isOutsideRetention(plan, trace.startTime)) {
     return refuse(403, OUTSIDE_RETENTION);
   }
 

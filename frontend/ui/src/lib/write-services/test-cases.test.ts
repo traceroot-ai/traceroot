@@ -9,7 +9,6 @@ import { Prisma } from "@prisma/client";
 const db = vi.hoisted(() => ({
   project: { findUnique: vi.fn() },
   workspaceMember: { findUnique: vi.fn() },
-  workspace: { findUnique: vi.fn() },
   user: { findUnique: vi.fn() },
   auditLog: { create: vi.fn() },
 }));
@@ -99,6 +98,11 @@ function save(over: Partial<Parameters<typeof saveTraceAsTestCase>[0]> = {}) {
   return saveTraceAsTestCase({ ...base, ...over });
 }
 
+/** The project row the access check reads, with its workspace's plan. */
+function ownedBy(workspace: { billingPlan: string } | null) {
+  db.project.findUnique.mockResolvedValue({ workspaceId: "w1", deleteTime: null, workspace });
+}
+
 function currentCases() {
   const dataset = fakePrisma.dataset.rows.find((d) => d.id === "ds_row")!;
   return fakePrisma.testCase.rows.filter((c) => c.datasetVersionId === dataset.currentVersionId);
@@ -115,9 +119,8 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
   for (const model of Object.values(db)) for (const fn of Object.values(model)) fn.mockReset();
 
-  db.project.findUnique.mockResolvedValue({ workspaceId: "w1", deleteTime: null });
+  ownedBy({ billingPlan: "pro" });
   db.workspaceMember.findUnique.mockResolvedValue({ role: "MEMBER" });
-  db.workspace.findUnique.mockResolvedValue({ billingPlan: "pro" });
   db.user.findUnique.mockResolvedValue({ email: "dev@example.com" });
   db.auditLog.create.mockResolvedValue({});
 
@@ -221,6 +224,25 @@ describe("saveTraceAsTestCase: a new case", () => {
 
     expect(result.ok && result.data.testCase.expectedSet).toBe(true);
     expect(decodeJsonValue(savedRow().expected as string)).toBe("Refunds take 5 days");
+  });
+
+  it.each([
+    ["empty", ""],
+    ["whitespace only", "  \n"],
+    ["blank past the length cap", " ".repeat(1_000_001)],
+  ])("stores a blank expected (%s) as none and reports it not set", async (_, expected) => {
+    const result = await save({ expected });
+
+    expect(result).toMatchObject({ ok: true, created: true });
+    expect(result.ok && result.data.testCase.expectedSet).toBe(false);
+    expect(savedRow().expected).toBeNull();
+  });
+
+  it("stores a non-blank expected exactly as given, untrimmed", async () => {
+    const result = await save({ expected: "  x " });
+
+    expect(result.ok && result.data.testCase.expectedSet).toBe(true);
+    expect(decodeJsonValue(savedRow().expected as string)).toBe("  x ");
   });
 
   it("stores the given metadata on the case", async () => {
@@ -454,7 +476,7 @@ describe("saveTraceAsTestCase: retention", () => {
   const OUTSIDE = { ok: false, status: 403, error: "Data outside retention window" };
 
   it("refuses a FREE-plan trace older than its window even though the store served it", async () => {
-    db.workspace.findUnique.mockResolvedValue({ billingPlan: "free" });
+    ownedBy({ billingPlan: "free" });
     store.traceStart = daysAgo(30);
 
     expect(await save()).toEqual(OUTSIDE);
@@ -464,22 +486,23 @@ describe("saveTraceAsTestCase: retention", () => {
   });
 
   it("fails closed to FREE when the workspace is missing", async () => {
-    db.workspace.findUnique.mockResolvedValue(null);
+    ownedBy(null);
     store.traceStart = daysAgo(30);
     expect(await save()).toEqual(OUTSIDE);
   });
 
   it("fails closed to FREE when the workspace has no plan", async () => {
-    db.workspace.findUnique.mockResolvedValue({ billingPlan: "" });
+    ownedBy({ billingPlan: "" });
     store.traceStart = daysAgo(30);
     expect(await save()).toEqual(OUTSIDE);
   });
 
-  it("reads the plan of the workspace that owns the project", async () => {
+  it("reads the plan of the workspace that owns the project in the project's own read", async () => {
     await save();
-    expect(db.workspace.findUnique).toHaveBeenCalledWith({
-      where: { id: "w1" },
-      select: { billingPlan: true },
+    expect(db.project.findUnique).toHaveBeenCalledTimes(1);
+    expect(db.project.findUnique).toHaveBeenCalledWith({
+      where: { id: "p1" },
+      include: { workspace: { select: { billingPlan: true } } },
     });
   });
 
@@ -487,7 +510,7 @@ describe("saveTraceAsTestCase: retention", () => {
     const zone = process.env.TZ;
     process.env.TZ = "Etc/GMT+8"; // UTC-8: local reading would move the start 8 hours later
     try {
-      db.workspace.findUnique.mockResolvedValue({ billingPlan: "free" });
+      ownedBy({ billingPlan: "free" });
       // Two hours past FREE's 15 days plus the one-hour buffer, as the store writes it.
       const start = new Date(Date.now() - (15 * 24 + 1 + 2) * 3_600_000);
       store.traceStart = start.toISOString().replace("Z", "");
@@ -499,7 +522,7 @@ describe("saveTraceAsTestCase: retention", () => {
   });
 
   it("saves a trace inside the plan's window", async () => {
-    db.workspace.findUnique.mockResolvedValue({ billingPlan: "pro" });
+    ownedBy({ billingPlan: "pro" });
     store.traceStart = daysAgo(30);
     expect(await save()).toMatchObject({ ok: true, created: true });
   });
@@ -536,6 +559,13 @@ describe("saveTraceAsTestCase: saving the same source again", () => {
 
     expect(again).toMatchObject({ ok: false, status: 409 });
     expect(!again.ok && again.error).toContain(first.testCase.testCaseId);
+    expect(fakePrisma.datasetVersion.rows).toHaveLength(2);
+  });
+
+  it("answers created false when a case saved without expected is saved again with a blank one", async () => {
+    const first = await savedOnce(null);
+    const again = await save({ expected: " \n " });
+    expect(again).toEqual({ ok: true, created: false, data: first });
     expect(fakePrisma.datasetVersion.rows).toHaveLength(2);
   });
 

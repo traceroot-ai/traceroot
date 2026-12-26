@@ -35,7 +35,13 @@ from pydantic.experimental.missing_sentinel import MISSING
 from pydantic.json_schema import SkipJsonSchema
 
 from rest.schemas.dashboards import WidgetSpec
-from rest.schemas.eval import EVAL_PAYLOAD_TEXT_MAX, JsonBool, JsonInt
+from rest.schemas.eval import (
+    EVAL_METADATA_MAX,
+    EVAL_PAYLOAD_TEXT_MAX,
+    JsonBool,
+    JsonInt,
+    _check_json_size,
+)
 from rest.schemas.public import (
     AlertChannels,
     AlertDetail,
@@ -104,8 +110,8 @@ def _strict_json(value: Any) -> str:
 def _require_finite_json(value: Any) -> Any:
     """Reject a payload the proxy's strict JSON encoder would refuse, with no size bound.
 
-    For fields whose size bound belongs to the write service's own contract,
-    so the two layers never disagree about it.
+    For a field bounded by another contract's cap rather than
+    :data:`MAX_JSON_PAYLOAD_BYTES`; the field adds that bound itself.
 
     Args:
         value (Any): The parsed JSON payload to check.
@@ -954,9 +960,16 @@ class SignalStatusResponse(BaseModel):
 CaseReview = Literal["needs_review", "ready"]
 CaseCaptureReason = Literal["manual", "error", "failed_tool", "negative_feedback"]
 
-# Free-form like the other JSON payload fields, but the size bound is the eval
-# contract's EVAL_METADATA_MAX, which the write service enforces itself.
-FiniteJsonDict = Annotated[dict[str, Any], AfterValidator(_require_finite_json)]
+# Free-form like the other JSON payload fields, but bounded by the eval
+# contract's EVAL_METADATA_MAX, the write service's own cap on case metadata,
+# rather than MAX_JSON_PAYLOAD_BYTES. It is measured by the same mirror the eval
+# routes' metadata uses, so REST refuses an oversized object instead of
+# forwarding it.
+CaseMetadata = Annotated[
+    dict[str, Any],
+    AfterValidator(_require_finite_json),
+    AfterValidator(lambda v: _check_json_size(v, EVAL_METADATA_MAX, "metadata")),
+]
 
 
 class CreateTestCaseFromTraceRequest(BaseModel):
@@ -980,11 +993,11 @@ class CreateTestCaseFromTraceRequest(BaseModel):
     expected: Annotated[str, Field(max_length=EVAL_PAYLOAD_TEXT_MAX)] | None = Field(
         None,
         description=(
-            "The correct answer, only when the user gives it; omit it otherwise. The "
-            "trace's observed output is never the expected answer."
+            "The correct answer, if you know it; omit it otherwise. The trace's observed "
+            "output is never the expected answer."
         ),
     )
-    metadata: FiniteJsonDict | SkipJsonSchema[None] = Field(
+    metadata: CaseMetadata | SkipJsonSchema[None] = Field(
         None, description="Free-form key/value pairs stored on the case"
     )
 
