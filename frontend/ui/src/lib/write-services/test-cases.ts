@@ -292,6 +292,17 @@ type SkeletonSpan = {
   span_kind: string;
 };
 
+function isSkeletonSpan(value: unknown): value is SkeletonSpan {
+  if (typeof value !== "object" || value === null) return false;
+  const s = value as Record<string, unknown>;
+  return (
+    typeof s.span_id === "string" &&
+    (s.parent_span_id === null || typeof s.parent_span_id === "string") &&
+    typeof s.name === "string" &&
+    typeof s.span_kind === "string"
+  );
+}
+
 /** The named span, or the root: the first span with no parent, as the web app's save drawer picks it. */
 function pickSpan(
   spans: SkeletonSpan[],
@@ -308,13 +319,14 @@ function pickSpan(
  * The project-scoped trace reads, as the web app's other server-side reads make
  * them: the internal secret, here on behalf of the actor. The secret is not
  * scoped to a project, so the path's project is the one the membership check
- * above already resolved.
+ * above already resolved. Null is the store's 404. A success that is not a JSON
+ * object is the store's fault, never the caller's.
  */
 async function readBackend(
   path: string,
   actorUserId: string,
   signal: AbortSignal,
-): Promise<unknown | null> {
+): Promise<Record<string, unknown> | null> {
   let response: Response;
   try {
     response = await fetch(`${BACKEND_URL}${path}`, {
@@ -329,11 +341,16 @@ async function readBackend(
   if (!response.ok) {
     throw new TraceStoreUnavailable(`The trace store answered ${response.status}`);
   }
+  let body: unknown;
   try {
-    return await response.json();
+    body = await response.json();
   } catch {
     throw new TraceStoreUnavailable("The trace store answered malformed JSON");
   }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    throw new TraceStoreUnavailable("The trace store answered something other than an object");
+  }
+  return body as Record<string, unknown>;
 }
 
 /** The trace's start time and span skeletons (customer traffic only, the read's default), or null when it has none. */
@@ -343,21 +360,27 @@ async function readTrace(
   actorUserId: string,
   signal: AbortSignal,
 ): Promise<{ startTime: Date; spans: SkeletonSpan[] } | null> {
-  const body = (await readBackend(
+  const body = await readBackend(
     `/api/v1/projects/${encodeURIComponent(projectId)}/traces/${encodeURIComponent(traceId)}`,
     actorUserId,
     signal,
-  )) as { trace_start_time?: unknown; spans?: unknown } | null;
+  );
   if (body === null) return null;
   // The store writes UTC timestamps without an offset; read as local time they
   // would move the retention cutoff by the server's offset.
   const startTime =
     typeof body.trace_start_time === "string" ? parseAsUTC(body.trace_start_time) : null;
-  // The read always carries both; without them the retention gate cannot be applied.
-  if (!startTime || Number.isNaN(startTime.getTime()) || !Array.isArray(body.spans)) {
+  // The read always carries both, and every span in its skeleton shape; without
+  // them the retention gate and the span pick cannot be applied.
+  if (
+    !startTime ||
+    Number.isNaN(startTime.getTime()) ||
+    !Array.isArray(body.spans) ||
+    !body.spans.every(isSkeletonSpan)
+  ) {
     throw new TraceStoreUnavailable("The trace store answered an unexpected trace shape");
   }
-  return { startTime, spans: body.spans as SkeletonSpan[] };
+  return { startTime, spans: body.spans };
 }
 
 /** The span's input text (output is never read), or null when the store has no such span. */
@@ -366,12 +389,16 @@ async function readSpanInput(
   spanId: string,
   signal: AbortSignal,
 ): Promise<{ input: string | null } | null> {
-  const body = (await readBackend(
+  const body = await readBackend(
     `/api/v1/projects/${encodeURIComponent(target.projectId)}/traces/` +
       `${encodeURIComponent(target.traceId)}/spans/${encodeURIComponent(spanId)}/io`,
     target.actorUserId,
     signal,
-  )) as { input?: unknown } | null;
+  );
   if (body === null) return null;
-  return { input: typeof body.input === "string" ? body.input : null };
+  // A string, or null or absent for a span with no input; anything else is the
+  // store's fault, not a span the caller chose badly.
+  const input = body.input ?? null;
+  if (input === null || typeof input === "string") return { input };
+  throw new TraceStoreUnavailable("The trace store answered an unexpected span input");
 }

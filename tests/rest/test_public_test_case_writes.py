@@ -21,6 +21,7 @@ from rest.main import app
 from rest.routers.public import deps
 from rest.routers.public.deps import AuthResult, authenticate_api_key
 from rest.routers.public.jwks_cache import JwksCache
+from rest.schemas.eval import EVAL_METADATA_MAX
 from shared.config import settings
 from tests.rest.test_oauth_access_auth import ISSUER, KID, RESOURCE
 from tests.rest.test_oauth_access_auth import JWKS_URL as OAUTH_JWKS_URL
@@ -347,6 +348,11 @@ def test_a_timeout_is_a_503():
         {**SAVED, "testCase": {**CASE_ROW, "review": "approved"}},
         {**SAVED, "versionNumber": None},
         {**SAVED, "created": None},
+        # JSON types only: pydantic's lax bool and int would make each of these a receipt.
+        {**SAVED, "versionNumber": True},
+        {**SAVED, "versionNumber": "2"},
+        {**SAVED, "created": "true"},
+        {**SAVED, "testCase": {**CASE_ROW, "expectedSet": 1}},
     ],
 )
 def test_a_malformed_success_body_is_a_503(payload):
@@ -382,6 +388,29 @@ def test_bad_bodies_are_a_422_naming_the_field(override, field):
     assert resp.status_code == 422
     assert resp.json()["detail"].startswith(f"{field}:")
     assert write.call_count == 0
+
+
+@respx.mock
+def test_metadata_at_the_services_cap_is_forwarded_and_one_over_is_a_422():
+    """Measured as the service measures it: ``JSON.stringify``, with no spaces."""
+    _mock_account_auth()
+    write = _mock_write(WRITE_URL, SAVED)
+    frame = len('{"blob":""}')
+    at_cap = {"blob": "b" * (EVAL_METADATA_MAX - frame)}
+
+    resp = _client().post(PATH, json={**BODY, "metadata": at_cap}, headers=USER_HEADER)
+
+    assert resp.status_code == 200
+    assert _sent(write)["metadata"] == at_cap
+
+    over = {"blob": "b" * (EVAL_METADATA_MAX - frame + 1)}
+    resp = _client().post(PATH, json={**BODY, "metadata": over}, headers=USER_HEADER)
+
+    assert resp.status_code == 422
+    detail = resp.json()["detail"]
+    assert detail.startswith("metadata")
+    assert f"metadata must serialize to at most {EVAL_METADATA_MAX} characters" in detail
+    assert write.call_count == 1
 
 
 @respx.mock
