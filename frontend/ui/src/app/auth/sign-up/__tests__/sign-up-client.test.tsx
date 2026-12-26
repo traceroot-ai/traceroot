@@ -82,7 +82,7 @@ describe("SignUpPage", () => {
   });
 
   it("asks for the password once and sends it with the name and email", async () => {
-    mocks.signUpEmail.mockResolvedValue({ error: null });
+    mocks.signUpEmail.mockResolvedValue({ data: { token: "session-token" }, error: null });
 
     await renderPage();
     expect(document.querySelectorAll('input[type="password"]')).toHaveLength(1);
@@ -94,6 +94,7 @@ describe("SignUpPage", () => {
       name: "Kai",
       email: "kai@workspace.test",
       password: "password123",
+      callbackURL: "/onboarding",
     });
   });
 
@@ -142,7 +143,7 @@ describe("SignUpPage", () => {
   });
 
   it("submits a test-domain signup and onboards outside traceroot Cloud", async () => {
-    mocks.signUpEmail.mockResolvedValue({ error: null });
+    mocks.signUpEmail.mockResolvedValue({ data: { token: "session-token" }, error: null });
 
     await renderPage();
     fillForm("kai@workspace.test");
@@ -154,13 +155,45 @@ describe("SignUpPage", () => {
     );
   });
 
+  it.each([
+    ["/device?user_code=ABCD1234", "/onboarding?callbackUrl=%2Fdevice%3Fuser_code%3DABCD1234"],
+    [
+      "/oauth/continue?client_id=app",
+      "/onboarding?callbackUrl=%2Foauth%2Fcontinue%3Fclient_id%3Dapp",
+    ],
+    [
+      "/invites/47a1bb0f-50a7-4890-b280-e96ec54f2812",
+      "/invites/47a1bb0f-50a7-4890-b280-e96ec54f2812",
+    ],
+    ["https://example.com/untrusted", "/onboarding"],
+  ])(
+    "keeps the safe destination for verification and resend from %s",
+    async (callbackUrl, destination) => {
+      setParams({ callbackUrl });
+      mocks.signUpEmail.mockResolvedValue({ data: { token: null }, error: null });
+      await renderPage();
+      fillForm();
+      fireEvent.click(screen.getByRole("button", { name: "Sign up" }));
+
+      expect(await screen.findByText("Check your inbox")).toBeTruthy();
+      expect(screen.getByText("kai@acme.io")).toBeTruthy();
+      expect(mocks.signUpEmail).toHaveBeenCalledWith(
+        expect.objectContaining({ callbackURL: destination }),
+      );
+      expect(screen.getByRole("link", { name: /sign in/i }).getAttribute("href")).toBe(
+        `/auth/sign-in?callbackUrl=${encodeURIComponent(destination)}`,
+      );
+      expect(mocks.push).not.toHaveBeenCalled();
+    },
+  );
+
   it("routes a device-login signup through onboarding, carrying the device URL back", async () => {
     // Onboarding has to run before the device code is approved. Approving first
     // releases the waiting CLI, which immediately asks the account for a project
     // — and a brand-new account has no workspace to hold one until this form is
     // submitted.
     setParams({ callbackUrl: "/device?user_code=ABCD1234" });
-    mocks.signUpEmail.mockResolvedValue({ error: null });
+    mocks.signUpEmail.mockResolvedValue({ data: { token: "session-token" }, error: null });
 
     await renderPage();
     fillForm();
@@ -178,7 +211,7 @@ describe("SignUpPage", () => {
     setParams({
       callbackUrl: `/onboarding?callbackUrl=${encodeURIComponent("/device?user_code=ABCD1234")}`,
     });
-    mocks.signUpEmail.mockResolvedValue({ error: null });
+    mocks.signUpEmail.mockResolvedValue({ data: { token: "session-token" }, error: null });
     await renderPage();
     fillForm();
     fireEvent.click(screen.getByRole("button", { name: "Sign up" }));
@@ -193,7 +226,7 @@ describe("SignUpPage", () => {
     setParams({
       callbackUrl: `/onboarding?callbackUrl=${encodeURIComponent("/projects/p1/traces")}`,
     });
-    mocks.signUpEmail.mockResolvedValue({ error: null });
+    mocks.signUpEmail.mockResolvedValue({ data: { token: "session-token" }, error: null });
     await renderPage();
     fillForm();
     fireEvent.click(screen.getByRole("button", { name: "Sign up" }));
@@ -232,7 +265,7 @@ describe("SignUpPage", () => {
 
   it("returns an invited email signup to its workspace invitation", async () => {
     setParams({ callbackUrl: invitePath });
-    mocks.signUpEmail.mockResolvedValue({ error: null });
+    mocks.signUpEmail.mockResolvedValue({ data: { token: "session-token" }, error: null });
     await renderPage();
     fillForm();
     fireEvent.click(screen.getByRole("button", { name: "Sign up" }));
@@ -259,7 +292,7 @@ describe("SignUpPage", () => {
     `https://elsewhere.test${invitePath}`,
   ])("onboards directly for an unrelated callback %s", async (callbackUrl) => {
     setParams({ callbackUrl });
-    mocks.signUpEmail.mockResolvedValue({ error: null });
+    mocks.signUpEmail.mockResolvedValue({ data: { token: "session-token" }, error: null });
     await renderPage();
     fillForm();
     fireEvent.click(screen.getByRole("button", { name: "Sign up" }));
@@ -270,7 +303,7 @@ describe("SignUpPage", () => {
     // Exact-path match: only /device (the consent page) is the device flow, not
     // a future route like /device-settings.
     setParams({ callbackUrl: "/device-settings" });
-    mocks.signUpEmail.mockResolvedValue({ error: null });
+    mocks.signUpEmail.mockResolvedValue({ data: { token: "session-token" }, error: null });
 
     await renderPage();
     fillForm();
@@ -316,7 +349,7 @@ describe("SignUpPage", () => {
       verifiedHost: "claude.ai",
       localOnly: false,
     });
-    mocks.signUpEmail.mockResolvedValue({ error: null });
+    mocks.signUpEmail.mockResolvedValue({ data: { token: "session-token" }, error: null });
 
     await renderPage();
     expect(mocks.loadClient).toHaveBeenCalledWith({ callbackUrl: callback });
