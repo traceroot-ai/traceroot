@@ -184,6 +184,23 @@ export function createGitCloneTool(
         .catch(warnUnlessGone);
       if (identity?.code !== 0) warnings.push("the git identity could not be set");
 
+      // Not every executor notices a deleted sandbox: Docker reports it as a
+      // failed command. Look for the checkout before vouching for it.
+      if (!commit || identity?.code !== 0) {
+        const checkout = await executor.exec(`test -d "${clonePath}"`);
+        if (checkout.code !== 0) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: "Clone failed:\nThe sandbox was lost right after the clone, and the checkout with it.",
+              },
+            ],
+            details: undefined,
+          };
+        }
+      }
+
       return {
         content: [
           {

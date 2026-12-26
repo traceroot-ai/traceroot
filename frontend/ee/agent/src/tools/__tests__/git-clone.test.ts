@@ -335,10 +335,10 @@ describe("git_clone tool", () => {
       expect(text).toContain("Cloned org/repo to /workspace/repos/org_repo");
       expect(text).toContain(`Warning: ${warning}. The checkout is available`);
       // One failing step must not skip the other.
-      expect(executor.exec).toHaveBeenCalledWith(
-        expect.stringContaining("git config"),
-        expect.anything(),
-      );
+      const commands = vi.mocked(executor.exec).mock.calls.map(([command]) => command);
+      for (const step of ["git log", "git config"]) {
+        expect(commands).toContainEqual(expect.stringContaining(step));
+      }
     }
   });
 
@@ -365,6 +365,29 @@ describe("git_clone tool", () => {
         () => cloneWorkers.get(executor)!,
       ).execute("call", { label: "x", repo: "org/repo" }),
     ).rejects.toThrow("The sandbox and its files are gone");
+  });
+
+  it("does not vouch for a clone when the container was deleted", async () => {
+    // Docker stays "ready" and reports a missing container as a failed command.
+    const { executor } = stubExecutor();
+    const exec = vi.mocked(executor.exec).getMockImplementation()!;
+    let deleted = false;
+    vi.mocked(executor.exec).mockImplementation(async (command, options) => {
+      if (command.includes("git log")) deleted = true;
+      return deleted
+        ? { stdout: "", stderr: "Error: No such container", code: 1 }
+        : exec(command, options);
+    });
+    stubTokenFetch();
+    const result = await createGitCloneTool(
+      "ws_1",
+      "http://ui.test",
+      executor,
+      () => cloneWorkers.get(executor)!,
+    ).execute("call", { label: "x", repo: "org/repo" });
+    const text = result.content.map((c) => ("text" in c ? c.text : "")).join("\n");
+    expect(text).toContain("Clone failed");
+    expect(text).not.toContain("The checkout is available");
   });
 
   it("never puts the token in a shell command", async () => {
