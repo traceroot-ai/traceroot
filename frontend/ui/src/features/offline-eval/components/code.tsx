@@ -485,13 +485,15 @@ export type SeedJsonPreference = "expanded" | "compact";
  *
  * `compact` is honoured only while the value actually fits on a line — a large
  * or nested value falls back to Pretty, since a one-liner is only better while
- * it stays one line. Non-JSON text is returned untouched (never mangled).
+ * it stays one line. Non-JSON text is returned untouched (never mangled), and so is JSON
+ * wrapped in a BOM or a Unicode space: only JSON's own whitespace is trimmed, so a value is
+ * laid out only when `JSON.parse` reads it, as the save does.
  */
 export function seedFormat(
   text: string,
   prefer: SeedJsonPreference,
 ): { kind: ValueKind; text: string } {
-  const trimmed = text.trim();
+  const trimmed = text.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "");
   if (trimmed === "" || !(trimmed.startsWith("{") || trimmed.startsWith("["))) {
     return { kind: "text", text };
   }

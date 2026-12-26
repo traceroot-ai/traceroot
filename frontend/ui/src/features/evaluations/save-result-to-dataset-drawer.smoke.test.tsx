@@ -348,6 +348,22 @@ describe("SaveResultToDatasetDrawer", () => {
         expect(body.expected).toBe(text);
       }
     });
+
+    it("opens JSON wrapped in a BOM or no-break space as it was recorded", async () => {
+      for (const text of ['\uFEFF{"a":1}', "\u00A0[1]"]) {
+        const result = { ...RESULT, input: text, expectedOutput: text };
+        mount("update_existing_case", () => {}, result);
+        expect((screen.getByLabelText("Input") as HTMLTextAreaElement).value).toBe(text);
+        expect((screen.getByLabelText("Expected answer") as HTMLTextAreaElement).value).toBe(text);
+        expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(
+          true,
+        );
+        cleanup();
+        const body = await saved("duplicate_as_variant", result);
+        expect(body).not.toHaveProperty("input");
+        expect(body.expected).toBe(text);
+      }
+    });
   });
 
   it("promotes the candidate to expected ONLY through the explicit flag", async () => {
