@@ -97,23 +97,58 @@ def test_expected_at_the_cap_and_explicit_nulls_pass():
     assert (nulls.span_id, nulls.expected, nulls.metadata) == (None, None, None)
 
 
-def _metadata_of(chars: int) -> dict:
-    """A metadata object whose ``json.dumps`` form is exactly ``chars`` characters."""
-    return {"blob": "b" * (chars - len(json.dumps({"blob": ""})))}
+# The write service bounds metadata by ``JSON.stringify(value).length``: no spaces
+# after "," or ":", non-ASCII written as is, and counted in UTF-16 code units. Each
+# value below is sized by hand to exactly that measure; ``{"t":""}`` is 8 of it.
+_FRAME = len('{"t":""}')
+_SERVICE_MESSAGE = f"metadata must serialize to at most {EVAL_METADATA_MAX} characters"
 
 
-def test_metadata_is_bounded_by_the_eval_contract_before_it_is_forwarded():
-    """The same bound and measure as the eval routes' metadata, so REST never forwards more."""
-    at_cap = CreateTestCaseFromTraceRequest.model_validate(
-        {**BODY, "metadata": _metadata_of(EVAL_METADATA_MAX)}
-    )
-    assert len(json.dumps(at_cap.metadata)) == EVAL_METADATA_MAX
-    with pytest.raises(
-        ValidationError, match=f"metadata must serialize to at most {EVAL_METADATA_MAX} characters"
-    ):
-        CreateTestCaseFromTraceRequest.model_validate(
-            {**BODY, "metadata": _metadata_of(EVAL_METADATA_MAX + 1)}
-        )
+def _many_small_keys() -> dict:
+    """5,000 small keys, padded to the cap.
+
+    Each ``"k0000":"x"`` is 11 characters, so with 4,999 commas and the braces
+    the keys are 60,001; ``,"pad":"…"`` adds 9 plus its padding.
+    """
+    metadata = {f"k{i:04d}": "x" for i in range(5000)}
+    metadata["pad"] = "p" * (EVAL_METADATA_MAX - 60_001 - 9)
+    return metadata
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"t": "b" * (EVAL_METADATA_MAX - _FRAME)},
+        # One UTF-16 unit each, not a six-character \u escape.
+        {"t": "中" * (EVAL_METADATA_MAX - _FRAME)},
+        # Two UTF-16 units each.
+        {"t": "😀" * ((EVAL_METADATA_MAX - _FRAME) // 2)},
+        _many_small_keys(),
+    ],
+    ids=["ascii", "cjk", "emoji", "small-keys"],
+)
+def test_metadata_at_the_services_cap_is_accepted(metadata):
+    # Each is one that Python's default json.dumps measure (spaces, \u escapes) refused.
+    assert len(json.dumps(metadata)) > EVAL_METADATA_MAX
+
+    req = CreateTestCaseFromTraceRequest.model_validate({**BODY, "metadata": metadata})
+
+    assert req.metadata == metadata
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"t": "b" * (EVAL_METADATA_MAX - _FRAME + 1)},
+        {"t": "中" * (EVAL_METADATA_MAX - _FRAME + 1)},
+        {"t": "😀" * ((EVAL_METADATA_MAX - _FRAME) // 2) + "b"},
+        {**_many_small_keys(), "z": ""},
+    ],
+    ids=["ascii", "cjk", "emoji", "small-keys"],
+)
+def test_metadata_past_the_services_cap_is_refused_with_its_message(metadata):
+    with pytest.raises(ValidationError, match=_SERVICE_MESSAGE):
+        CreateTestCaseFromTraceRequest.model_validate({**BODY, "metadata": metadata})
 
 
 def test_the_answer_vocabularies_mirror_the_core_contract():
