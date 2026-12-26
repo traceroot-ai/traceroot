@@ -122,9 +122,9 @@ const RESULTS: ResultRow[] = [
     candidateOutput: null,
     taskError: "Upstream timeout",
   }),
-  // The task returned, then the judge raised.
+  // The task returned, then the judge raised. The SDK reports the case as errored.
   result("Ticket scorer error", {
-    status: "not_scored",
+    status: "errored",
     candidateOutput: "refund",
     scores: [score({ error: "judge timed out" })],
   }),
@@ -136,7 +136,7 @@ const RESULTS: ResultRow[] = [
   result("Ticket silent task error", { status: "errored", candidateOutput: null }),
   // The judge failed without a message.
   result("Ticket silent scorer error", {
-    status: "not_scored",
+    status: "errored",
     scores: [score({ error: "" })],
   }),
 ];
@@ -245,7 +245,7 @@ describe("RunDetailView — a result row says why it has no output or score", ()
 
   it("keeps the output a task returned when the case failed after it", async () => {
     // A case deadline hit while scoring is reported as the case's task error, with the
-    // output the task returned and the scorer errors recorded before it.
+    // output the task returned and the errors of the scorers that raised before it.
     await mount([
       result("Ticket timed out", {
         status: "errored",
@@ -257,7 +257,15 @@ describe("RunDetailView — a result row says why it has no output or score", ()
     const output = cellOf("Ticket timed out", "Output");
     expect(within(output).getByText("Task error")).toBeTruthy();
     expect(within(output).getByText("refund")).toBeTruthy();
-    expect(text("Ticket timed out", QUALITY)).toBe("—");
+    // The judge raised before the deadline: its own error stays in its column.
+    expect(text("Ticket timed out", QUALITY)).toBe("Scorer error");
+  });
+
+  it("doesn't open the result from a click inside an error's message", async () => {
+    await mount();
+    fireEvent.focus(within(cellOf("Ticket task error", "Output")).getByText("Task error"));
+    fireEvent.click(within(await screen.findByRole("tooltip")).getByText("Upstream timeout"));
+    expect(screen.queryByTestId("trace-panel")).toBeNull();
   });
 
   it("reads the score row the comparison reads: the scorer's highest version", async () => {

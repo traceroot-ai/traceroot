@@ -13,10 +13,12 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { ProjectBreadcrumb } from "@/features/projects/components";
 import { TraceViewerPanel } from "@/features/traces/components";
 import { useTrace } from "@/features/traces/hooks";
+import { readScore } from "@/lib/eval/comparison";
 import { useListReturnHref } from "@/lib/hooks/use-list-return";
 import { runLoadError, useEvaluationRun } from "../hooks";
 import { CellStateLabel } from "../compare/cells";
 import { scoreRowsOf, scorerCellState, taskErrorOf } from "../compare/cell-state";
+import { clickOpensRow } from "../compare/row-activation";
 import { oldestFirst } from "../compare/run-order";
 import { RunPicker } from "../compare/run-picker";
 import { ReconstructedTraceTag } from "../components/reconstructed-trace-tag";
@@ -273,13 +275,16 @@ function ResultOutput({ result }: { result: ResultRow }) {
 }
 
 /** A scorer's value on a result, read from the row the comparison reads, or "—". A scorer
- *  that raised is marked in its own column, its message on hover. A task that raised is
- *  marked once, in the result's output, so its scorers' cells only read "—". */
+ *  that raised is marked in its own column, its message on hover, even when the case then
+ *  failed: a case deadline hit while scoring fails it after a scorer may already have
+ *  raised. A task that raised is marked once, in the result's output, so the cells of the
+ *  scorers it left unscored only read "—". */
 function ResultScore({ result, scorerName }: { result: ResultRow; scorerName: string }) {
-  const state = scorerCellState(result, scorerName);
-  if (state.kind === "scorer_error") return <CellStateLabel state={state} marked />;
   const score = scoreRowsOf(result).get(scorerName);
-  if (!score || state.kind === "task_error") {
+  if (readScore(score).kind === "error") {
+    return <CellStateLabel state={{ kind: "scorer_error", message: score?.error ?? "" }} marked />;
+  }
+  if (!score || scorerCellState(result, scorerName).kind === "task_error") {
     return <span className="text-muted-foreground">—</span>;
   }
   return scoreValue(score);
@@ -373,7 +378,11 @@ function ResultsSection({
                     key={result.id}
                     interactive
                     selected={result.id === openResultId}
-                    onClick={() => onOpen(result.id)}
+                    // An error's message renders outside the row; a click in it (to
+                    // select the message, say) isn't a click on the row.
+                    onClick={(e) => {
+                      if (clickOpensRow(e.target as Element, e.currentTarget)) onOpen(result.id);
+                    }}
                   >
                     <Td className="max-w-[260px] truncate">{result.input}</Td>
                     <Td className="max-w-[260px]">
