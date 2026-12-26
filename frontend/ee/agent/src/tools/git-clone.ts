@@ -1,6 +1,6 @@
 import { Type } from "@earendil-works/pi-ai";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
-import type { Executor } from "../executors/interface.js";
+import type { ExecResult, Executor } from "../executors/interface.js";
 import { cloneInWorker } from "./isolated-clone.js";
 import { agentInternalSecret } from "../internal-secret.js";
 
@@ -49,6 +49,19 @@ export function isValidRef(ref: string): boolean {
 
 /** What the Docker CLI prints when the container was deleted or has stopped. */
 const CONTAINER_GONE = /No such container|container \S+ is not running/i;
+
+/** Seconds each step after the clone may take. */
+const FOLLOW_UP_TIMEOUT = 30;
+
+/**
+ * Whether the provider says the sandbox does not exist. Not every executor
+ * notices, so isReady() can still be true. A missing process or file is also a
+ * 404, but those errors carry a code of their own.
+ */
+function isSandboxNotFound(error: unknown): boolean {
+  const { statusCode, status, code } = (error ?? {}) as Record<string, unknown>;
+  return status === 404 || (statusCode === 404 && code === undefined);
+}
 
 export function createGitCloneTool(
   workspaceId: string,
@@ -162,15 +175,22 @@ export function createGitCloneTool(
       // The checkout is in place from here on, so a failing step below is a
       // warning. Reporting it as a failure would send the agent to clone again,
       // which is only right when the sandbox itself is gone.
-      const warnUnlessGone = (error: unknown) => {
-        if (!executor.isReady()) throw error;
-        return null;
+      const followUp = async (command: string, env?: Record<string, string>) => {
+        let result: ExecResult;
+        try {
+          result = await executor.exec(command, { env, timeout: FOLLOW_UP_TIMEOUT, signal });
+        } catch (error) {
+          signal?.throwIfAborted();
+          if (!executor.isReady() || isSandboxNotFound(error)) throw error;
+          const stderr = error instanceof Error ? error.message : String(error);
+          return { stdout: "", stderr, code: 1 };
+        }
+        signal?.throwIfAborted();
+        return result;
       };
       // 5. Get commit info
-      const commitInfo = await executor
-        .exec(`cd "${clonePath}" && git log -1 --format="%h %s"`)
-        .catch(warnUnlessGone);
-      const commit = commitInfo?.code === 0 ? commitInfo.stdout.trim() : "";
+      const commitInfo = await followUp(`cd "${clonePath}" && git log -1 --format="%h %s"`);
+      const commit = commitInfo.code === 0 ? commitInfo.stdout.trim() : "";
       if (!commit) warnings.push("the commit could not be read");
 
       // 6. Commit identity for any local commits. No credential is stored in
@@ -179,28 +199,23 @@ export function createGitCloneTool(
       const email = github_username
         ? `${github_username}@users.noreply.github.com`
         : "agent@traceroot.ai";
-      const identity = await executor
-        .exec(
-          `git config --global user.name "$GIT_NAME" && git config --global user.email "$GIT_EMAIL"`,
-          { env: { GIT_NAME: name, GIT_EMAIL: email } },
-        )
-        .catch(warnUnlessGone);
-      if (identity?.code !== 0) warnings.push("the git identity could not be set");
+      const identity = await followUp(
+        `git config --global user.name "$GIT_NAME" && git config --global user.email "$GIT_EMAIL"`,
+        { GIT_NAME: name, GIT_EMAIL: email },
+      );
+      if (identity.code !== 0) warnings.push("the git identity could not be set");
 
       // Not every executor notices a deleted sandbox: Docker reports it as a
       // failed command. Look for the checkout before vouching for it, and call
       // it lost only when that is certain: a check that timed out or could not
       // connect says nothing about the checkout.
       let advice = "The checkout is available; do not retry the clone.";
-      if (!commit || identity?.code !== 0) {
-        const check = await executor
-          .exec(`if test -d "${clonePath}"; then echo present; else echo missing; fi`)
-          .catch(warnUnlessGone);
-        const found = check?.code === 0 ? check.stdout.trim() : "";
-        if (
-          found === "missing" ||
-          (check && check.code !== 0 && CONTAINER_GONE.test(check.stderr))
-        ) {
+      if (!commit || identity.code !== 0) {
+        const check = await followUp(
+          `if test -d "${clonePath}"; then echo present; else echo missing; fi`,
+        );
+        const found = check.code === 0 ? check.stdout.trim() : "";
+        if (found === "missing" || (check.code !== 0 && CONTAINER_GONE.test(check.stderr))) {
           return {
             content: [
               {
@@ -212,7 +227,8 @@ export function createGitCloneTool(
           };
         }
         if (found !== "present") {
-          advice = `The clone finished, but the checkout could not be checked. Check that ${clonePath} exists before cloning again.`;
+          const reason = check.stderr.trim().slice(0, 300) || "no answer from the sandbox";
+          advice = `The clone finished, but the checkout could not be checked (${reason}). Check that ${clonePath} exists before cloning again.`;
         }
       }
 
