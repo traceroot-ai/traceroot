@@ -47,8 +47,11 @@ export async function writeAudit(db: AuditLogClient, entry: AuditEntry): Promise
         summary: entry.summary as Prisma.InputJsonValue,
         transport: entry.transport,
         agentSessionId: entry.agentSessionId ?? null,
-        // Only an mcp write names a client; every other row leaves the column null.
-        ...(entry.oauthClientId ? { oauthClientId: entry.oauthClientId } : {}),
+        // Only an mcp write names a client; every other row leaves the column null,
+        // even when its entry names one.
+        ...(entry.transport === "mcp" && entry.oauthClientId
+          ? { oauthClientId: entry.oauthClientId }
+          : {}),
       },
     });
   } catch (err) {
