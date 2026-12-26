@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 
+import { LongNumber, parseKeepingDigits } from "@/lib/eval/json-value";
+
 import { ExternalMediaField } from "./ExternalMediaPreview";
 import {
   classifyExternalMedia,
@@ -154,6 +156,10 @@ export function JsonRenderer({
     return <span className="text-blue-600 dark:text-blue-400">{value}</span>;
   }
 
+  if (value instanceof LongNumber) {
+    return <span className="text-blue-600 dark:text-blue-400">{value.text}</span>;
+  }
+
   if (typeof value === "string") {
     // Render inline base64 media (data URIs and bare base64) as image/audio.
     const media = mediaSrc(value);
@@ -182,15 +188,12 @@ export function JsonRenderer({
 
     // Try to parse JSON strings and render them as structured objects
     if (value.startsWith("{") || value.startsWith("[")) {
-      try {
-        const parsed = JSON.parse(value);
-        if (typeof parsed === "object" && parsed !== null && depth < 10) {
-          return (
-            <JsonRenderer value={parsed} depth={depth} externalMedia={externalMedia} path={path} />
-          );
-        }
-      } catch {
-        // Not valid JSON, render as plain string
+      // Text that isn't valid JSON comes back as the string, and renders as one below.
+      const parsed = parseKeepingDigits(value);
+      if (typeof parsed === "object" && parsed !== null && depth < 10) {
+        return (
+          <JsonRenderer value={parsed} depth={depth} externalMedia={externalMedia} path={path} />
+        );
       }
     }
     return <TruncatableString value={value} />;

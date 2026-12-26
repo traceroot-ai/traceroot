@@ -7,6 +7,8 @@ import {
   canonicalJson,
   canonicalInputKey,
   losesDigits,
+  LongNumber,
+  parseKeepingDigits,
 } from "./json-value";
 
 // The canonical public representation: encode-on-write, decode-on-read must round-trip
@@ -254,5 +256,38 @@ describe("losesDigits", () => {
     const started = performance.now();
     expect(losesDigits(`0.${token}`)).toBe(true);
     expect(performance.now() - started).toBeLessThan(1_000);
+  });
+});
+
+describe("parseKeepingDigits", () => {
+  it("keeps a number a double can't hold as its digits, in objects and arrays", () => {
+    expect(parseKeepingDigits('{"id":1234567890123456789,"ids":[9007199254740993]}')).toEqual({
+      id: new LongNumber("1234567890123456789"),
+      ids: [new LongNumber("9007199254740993")],
+    });
+    expect(parseKeepingDigits(" 1234567890123456789 ")).toEqual(
+      new LongNumber("1234567890123456789"),
+    );
+  });
+
+  it("decodes everything else as decodeJsonValue does", () => {
+    const text = '{"n":1.50,"id":"1234567890123456789","s":"##12","t":1735689600000,"x":null}';
+    for (const raw of [text, "42", '"note"', "null", "[]", "plain note", '{"bad": ']) {
+      expect(parseKeepingDigits(raw)).toEqual(decodeJsonValue(raw));
+    }
+  });
+
+  it("rounds a long number nested deeper than the call stack allows, without throwing", () => {
+    const depth = 100_000;
+    let value = parseKeepingDigits(`${"[".repeat(depth)}9007199254740993${"]".repeat(depth)}`);
+    while (Array.isArray(value)) value = value[0];
+    expect(value).toBe(9007199254740992);
+  });
+
+  it("does not read a string that looks like a kept number as one", () => {
+    expect(parseKeepingDigits('{"id":1234567890123456789,"s":"#7"}')).toEqual({
+      id: new LongNumber("1234567890123456789"),
+      s: "#7",
+    });
   });
 });

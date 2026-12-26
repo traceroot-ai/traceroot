@@ -171,6 +171,12 @@ describe("splitInternalMetadata", () => {
     ).toEqual({ metadata: '{"temperature":0}', redacted: true });
   });
 
+  it("keeps every digit of a long number", () => {
+    expect(
+      splitInternalMetadata('{"user_id":1234567890123456789,"traceroot.redacted":true}'),
+    ).toEqual({ metadata: '{"user_id":1234567890123456789}', redacted: true });
+  });
+
   it("keeps metadata that is JSON but not an object as stored", () => {
     for (const raw of ["42", "[1,2]", '"note"', "true", "null"]) {
       expect(splitInternalMetadata(raw)).toEqual({ metadata: raw, redacted: false });

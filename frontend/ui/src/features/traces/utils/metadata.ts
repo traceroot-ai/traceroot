@@ -1,3 +1,4 @@
+import { decodeKeepingDigits, writeJson } from "@/lib/eval/json-value";
 import type { TraceListItem } from "@/types/api";
 
 /** The whole `traceroot.` namespace is ours, not the user's; storage strips it too. */
@@ -93,7 +94,7 @@ export function splitInternalMetadata(raw: string | null | undefined): {
 } {
   if (!raw) return { metadata: raw ?? null, redacted: false };
   try {
-    const parsed = JSON.parse(raw);
+    const { value: parsed, mark } = decodeKeepingDigits(raw);
     // Only an object has keys to drop; any other JSON value is shown as stored.
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
       return { metadata: raw, redacted: false };
@@ -103,7 +104,8 @@ export function splitInternalMetadata(raw: string | null | undefined): {
         ([k]) => !k.startsWith("traceroot.span.") && k !== REDACTED_ATTRIBUTE,
       ),
     );
-    return { metadata: JSON.stringify(filtered), redacted: parsed[REDACTED_ATTRIBUTE] === true };
+    const redacted = (parsed as Record<string, unknown>)[REDACTED_ATTRIBUTE] === true;
+    return { metadata: writeJson(filtered, mark), redacted };
   } catch {
     return { metadata: raw, redacted: false };
   }

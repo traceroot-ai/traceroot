@@ -1,5 +1,7 @@
 "use client";
 
+import { parseKeepingDigits } from "@/lib/eval/json-value";
+
 import { JsonRenderer } from "./JsonRenderer";
 import { InlineMedia, mediaSrc } from "./inline-media";
 
@@ -28,12 +30,7 @@ export function ContentRenderer({ content, externalMedia = false }: ContentRende
   // value is rendered through JsonRenderer, which truncates long strings behind
   // a "show more" toggle and starts nested objects collapsed so selecting a
   // span with a large I/O blob doesn't flood the DOM on click.
-  let value: unknown = content;
-  try {
-    value = JSON.parse(content);
-  } catch {
-    // Not valid JSON — render the raw text.
-  }
+  const value = parseKeepingDigits(content);
   return (
     <div className="font-mono text-[12px] leading-relaxed">
       <JsonRenderer value={value} externalMedia={externalMedia} />
