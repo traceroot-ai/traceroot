@@ -18,7 +18,7 @@ import {
 } from "./session.js";
 import { withAgentTrace, currentToolSpanIds, type AgentTraceMeta } from "./self-trace.js";
 import { publicErrorMessage } from "@traceroot/core/public-error";
-import { sanitizeEventErrors } from "./forwarded-errors.js";
+import { endedWithoutReason, NO_REASON_ERROR, sanitizeEventErrors } from "./forwarded-errors.js";
 
 /**
  * The slice of hono's SSEStreamingApi the run needs — kept structural so
@@ -60,12 +60,7 @@ export interface RunStreamResult {
   usage?: TokenUsageData;
 }
 
-/** What pi-ai throws when a provider ends a reply as failed and gives no message. */
-const PI_AI_NO_REASON = "An unknown error occurred";
-
-export const NO_REASON_ERROR =
-  "The model provider ended this reply without giving a reason. It may have declined the request. " +
-  "Try again, or rephrase your message.";
+export { NO_REASON_ERROR };
 
 /** Sessions with a run in flight — one prompt per session at a time. */
 const activeRuns = new Set<string>();
@@ -230,7 +225,7 @@ export async function runAgentStream(
             );
             if (msg?.stopReason === "error") {
               console.error(`[Agent] API error:`, msg.errorMessage || "unknown");
-              if (!msg.errorMessage || msg.errorMessage === PI_AI_NO_REASON) {
+              if (endedWithoutReason(msg)) {
                 outbound = { ...event, message: { ...msg, errorMessage: NO_REASON_ERROR } };
               }
               modelError = publicErrorMessage(
@@ -270,7 +265,10 @@ export async function runAgentStream(
           // persister and the usage accumulator read the unsanitised outbound:
           // the persister sanitises once itself (the same function on the same
           // input, so a reload equals the chat) and nothing is sanitised twice.
-          const wire = sanitizeEventErrors(outbound);
+          // A reply the provider ended without a reason gets NO_REASON_ERROR on
+          // every event, as message_end above. A failure inside the run loop is
+          // not a reply: its agent_end keeps the text its error frame shows.
+          const wire = sanitizeEventErrors(outbound, { explainNoReason: !loopFailure });
 
           // Forward all events to the frontend
           stream.writeSSE({

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { Agent, type AgentEvent } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream, type AssistantMessage } from "@earendil-works/pi-ai";
 import { PendingDecisions } from "../pending-decisions.js";
-import { runAgentStream, type AgentRunStream } from "../run-stream.js";
+import { NO_REASON_ERROR, runAgentStream, type AgentRunStream } from "../run-stream.js";
 import { sanitizeEventErrors } from "../forwarded-errors.js";
 import { publicErrorMessage } from "@traceroot/core/public-error";
 
@@ -227,14 +227,27 @@ describe("sanitizeEventErrors", () => {
     }
   });
 
-  it("gives a failed message with an empty or missing error text the fallback", () => {
-    for (const errorMessage of ["", undefined]) {
+  it("explains a reply the provider ended with no error text, or with pi-ai's text for none", () => {
+    for (const errorMessage of ["", undefined, "An unknown error occurred"]) {
       const event = {
         type: "message_end",
         message: { ...failed, errorMessage },
       } as AgentEvent;
       const out = sanitizeEventErrors(event) as { message: AssistantMessage };
-      expect(out.message.errorMessage).toBe("unknown error");
+      expect(out.message.errorMessage).toBe(NO_REASON_ERROR);
+    }
+  });
+
+  it("gives a failure inside the run loop with an empty or missing error text the fallback", () => {
+    for (const errorMessage of ["", undefined]) {
+      const event = {
+        type: "agent_end",
+        messages: [{ ...failed, errorMessage }],
+      } as AgentEvent;
+      const out = sanitizeEventErrors(event, { explainNoReason: false }) as {
+        messages: AssistantMessage[];
+      };
+      expect(out.messages[0].errorMessage).toBe("unknown error");
     }
   });
 });
@@ -280,8 +293,8 @@ describe("runAgentStream with an aborted message or an empty error text", () => 
     }
   });
 
-  it("shows, stores and returns one text for a model failure with an empty error text", async () => {
-    for (const errorMessage of ["", undefined]) {
+  it("shows, stores and returns one text for a reply the provider ended without a reason", async () => {
+    for (const errorMessage of ["", undefined, "An unknown error occurred"]) {
       const agent = new Agent({
         initialState: { model },
         streamFn: () => {
@@ -295,11 +308,24 @@ describe("runAgentStream with an aborted message or an empty error text", () => 
         },
       });
 
-      const { frames, result, runErrors } = await run(agent, "fwd-empty-model");
+      const { frames, result, runErrors } = await run(agent, "fwd-no-reason");
 
-      expect(assistantEnd(frames).message.errorMessage).toBe("unknown error");
-      expect(runErrors).toEqual(["unknown error"]);
-      expect(result.error).toBe("unknown error");
+      // Every frame that carries the reply, not only message_end.
+      const carried = frames.flatMap((f) => {
+        const data = JSON.parse(f.data) as { message?: unknown; messages?: unknown };
+        const messages = [data.message, ...(Array.isArray(data.messages) ? data.messages : [])];
+        return messages
+          .filter((m) => (m as { role?: string } | null)?.role === "assistant")
+          .map((m) => [f.event, (m as AssistantMessage).errorMessage]);
+      });
+      expect(carried).toEqual([
+        ["message_start", NO_REASON_ERROR],
+        ["message_end", NO_REASON_ERROR],
+        ["turn_end", NO_REASON_ERROR],
+        ["agent_end", NO_REASON_ERROR],
+      ]);
+      expect(runErrors).toEqual([NO_REASON_ERROR]);
+      expect(result.error).toBe(NO_REASON_ERROR);
     }
   });
 
@@ -427,7 +453,10 @@ describe("runAgentStream shows, stores and returns the same text for any raw err
             return s;
           },
         });
-        const expected = publicErrorMessage(new Error(raw));
+        // A reply the provider ended with no text gets the no-reason text; a
+        // failure inside the run loop is not a reply and keeps the fallback.
+        const expected =
+          mode === "model" && raw === "" ? NO_REASON_ERROR : publicErrorMessage(new Error(raw));
 
         const { frames, result, runErrors } = await run(agent, `matrix-${name}-${mode}`);
 
