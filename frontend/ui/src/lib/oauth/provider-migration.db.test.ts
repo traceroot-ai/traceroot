@@ -13,6 +13,10 @@ import { jwt } from "better-auth/plugins";
 // written under, and config changes never reach them (the provider seeds the
 // resource insert-only, and a dynamic registration keeps its scopes). The migration
 // 20261222000100_mcp_write_scope is what lets those assistants get write access.
+//
+// The migration widens every matching row in the database, not only this suite's,
+// so it runs only when TEST_DATABASE_URL points at a throwaway, migrated
+// database, as in CI.
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const state = vi.hoisted(() => ({ db: null as unknown as PrismaClient }));

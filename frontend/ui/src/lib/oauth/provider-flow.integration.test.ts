@@ -540,7 +540,7 @@ describe("the scopes a consent grants", () => {
     },
   );
 
-  // An Allow that names no scope grants all the request asked for.
+  // Allow sends the scopes the consent page shows.
   it("give a read-only token when the request names none", async () => {
     const { clientId, exchanged } = await connect({ authorize: { scope: undefined } });
     expect(exchanged.status).toBe(200);
