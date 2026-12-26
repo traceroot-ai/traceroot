@@ -139,6 +139,9 @@ export function SaveResultToDatasetDrawer({
   const [useCandidateAsExpected, setUseCandidateAsExpected] = React.useState(false);
   const [idempotencyKey, setIdempotencyKey] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
+  // Bumped in the same commit that reseeds Input and Expected, and passed to them as
+  // `collapseResetKey`, so a result handed to the open drawer is laid out like the first.
+  const [seedGeneration, setSeedGeneration] = React.useState(0);
 
   // Reseed every field when the drawer (re)opens for a result/action, and mint a
   // fresh idempotency key so a genuinely new save is never deduped against the last.
@@ -147,6 +150,7 @@ export function SaveResultToDatasetDrawer({
     setTargetDatasetId(initialTargetId);
     setInput(result.input);
     setExpected(result.expectedOutput ?? "");
+    setSeedGeneration((g) => g + 1);
     setUseCandidateAsExpected(false);
     setIdempotencyKey(newIdempotencyKey());
     setError(null);
@@ -284,6 +288,7 @@ export function SaveResultToDatasetDrawer({
             copyable
             seedJson="expanded"
             minRows={2}
+            collapseResetKey={String(seedGeneration)}
           />
 
           {/* Expected — the reference answer, kept SEPARATE from the candidate output. */}
@@ -325,6 +330,7 @@ export function SaveResultToDatasetDrawer({
                 copyable
                 seedJson="expanded"
                 minRows={2}
+                collapseResetKey={String(seedGeneration)}
               />
             )}
           </div>

@@ -88,7 +88,7 @@ function mount(
   result: typeof RESULT = RESULT,
 ) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const tree = (r: typeof RESULT) => (
     <QueryClientProvider client={qc}>
       <ToastProvider>
         <SaveResultToDatasetDrawer
@@ -96,13 +96,16 @@ function mount(
           open
           onOpenChange={onOpenChange}
           action={action}
-          result={result}
+          result={r}
           sourceDatasetId="ds1"
           sourceDatasetName="Billing routing"
         />
       </ToastProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const utils = render(tree(result));
+  // Hands the open drawer another result, as the case panel does while it stays open.
+  return { ...utils, handOver: (next: typeof RESULT) => utils.rerender(tree(next)) };
 }
 
 async function lastPost(fetchMock: ReturnType<typeof stubFetch>) {
@@ -364,6 +367,33 @@ describe("SaveResultToDatasetDrawer", () => {
         expect(body.expected).toBe(text);
       }
     });
+  });
+
+  it("lays out the JSON of another result handed to the open drawer", async () => {
+    const fetchMock = stubFetch();
+    const { handOver } = mount("duplicate_as_variant", () => {}, {
+      ...RESULT,
+      input: '{"a":1}',
+      expectedOutput: '{"x":1}',
+    });
+    const field = (label: string) => (screen.getByLabelText(label) as HTMLTextAreaElement).value;
+    expect(field("Input")).toBe('{\n  "a": 1\n}');
+
+    handOver({ ...RESULT, id: "res2", input: '{"b":2}', expectedOutput: '{"y":2}' });
+    expect(field("Input")).toBe('{\n  "b": 2\n}');
+    expect(field("Expected answer")).toBe('{\n  "y": 2\n}');
+
+    // The layout is still no edit: the input is left out and the expected sent as recorded.
+    const saveButton = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    await waitFor(() => expect(saveButton.disabled).toBe(false));
+    fireEvent.click(saveButton);
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some((c) => (c[1] as RequestInit)?.method === "POST")).toBe(true),
+    );
+    const { url, body } = await lastPost(fetchMock);
+    expect(url).toBe("/api/projects/p1/evaluations/results/res2/dataset-case");
+    expect(body).not.toHaveProperty("input");
+    expect(body.expected).toBe('{"y":2}');
   });
 
   it("promotes the candidate to expected ONLY through the explicit flag", async () => {
