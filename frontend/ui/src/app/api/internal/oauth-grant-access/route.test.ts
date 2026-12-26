@@ -133,17 +133,17 @@ describe("POST /api/internal/oauth-grant-access", () => {
   it("looks the consent up by user, client and project, given before the token was issued", async () => {
     await POST(makeRequest(BODY));
 
-    expect(consentFindManyMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: {
-          userId: "u1",
-          clientId: "c1",
-          referenceId: "p1",
-          // The next whole second: `iat` is rounded down, createdAt is not.
-          createdAt: { lte: new Date((ISSUED_AT + 1) * 1000) },
-        },
-      }),
-    );
+    expect(consentFindManyMock).toHaveBeenCalledWith({
+      where: {
+        userId: "u1",
+        clientId: "c1",
+        referenceId: "p1",
+        // The next whole second: `iat` is rounded down, createdAt is not.
+        createdAt: { lte: new Date((ISSUED_AT + 1) * 1000) },
+      },
+      // The scopes are what the answer is built from.
+      select: { scopes: true },
+    });
   });
 
   it("looks the refresh family up by the same user, client, project and age", async () => {

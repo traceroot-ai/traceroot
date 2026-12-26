@@ -46,7 +46,10 @@ export interface ParityOptions {
   runId?: string;
   /** Run only this tool's cases. */
   only?: string;
-  /** Also make the writes. They change data: only against the mock or a throwaway project. */
+  /**
+   * Also make the writes, for parity:mock only. Each write is made twice, once
+   * over MCP and once for its baseline, so on a real project it changes data twice.
+   */
   writes?: boolean;
 }
 

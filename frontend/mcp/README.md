@@ -3,8 +3,8 @@
 The hosted MCP server. It serves tools from the shared registry
 (`@traceroot-ai/tools`) to any MCP client over Streamable HTTP, and forwards the
 caller's credential to the public API, which validates it. Every connection can
-read; one the user let make changes can also make three (see
-[Making changes](#making-changes)). It stores nothing and
+read; a connection the user allowed to make changes can also make three kinds
+of change (see [Making changes](#making-changes)). It stores nothing and
 never reads `INTERNAL_API_SECRET`, so it cannot call the web app's internal
 routes. The only credentials it holds are optional ones set below: a project
 API key for its own telemetry, and a Slack webhook for its one tool of its own,
@@ -113,7 +113,7 @@ and that nothing can be deleted.
   (30 seconds by default); the tool error keeps rest's detail and adds that the
   user has to reconnect with "Allow changes" turned on, which a viewer can do
   only after a workspace admin gives them the member role. After that, a
-  sign-in that cannot write, a viewer's included, gets the same refusal and
+  sign-in that cannot write, including a viewer's, gets the same refusal and
   guidance for a write it calls, without the call reaching rest, and its next
   tool list is the read-only one. An API key's call to a write is an unknown
   tool. Other refusals, such as a missing role, are returned as rest worded
