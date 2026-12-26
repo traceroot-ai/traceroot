@@ -239,6 +239,8 @@ async def create_project_api_key(
     """
     try:
         body = json.loads(await _read_capped_body(request))
+        # json.loads accepts NaN, 1e999 and lone surrogates; httpx can't forward them.
+        json.dumps(body, allow_nan=False, ensure_ascii=False).encode()
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Request body must be JSON"
