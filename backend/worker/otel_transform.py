@@ -95,12 +95,27 @@ def _has_recorded_response(output: Any) -> bool:
     return True
 
 
+# LlamaIndex methods that wrap an instrumented chat or completion call, or only
+# prepare one. Their LLM-kind spans carry the prompt text but no usage, so
+# estimating them counts the call again (#1173, #4443).
+_LLAMAINDEX_WRAPPER_METHODS = frozenset(
+    {
+        "predict",
+        "apredict",
+        "stream",
+        "astream",
+        "structured_predict",
+        "astructured_predict",
+        "_prepare_chat_with_tools",
+    }
+)
+
+
 def _skip_text_token_estimation(scope_name: str | None, span_name: str) -> bool:
-    # LlamaIndex's predict methods delegate to an instrumented chat or completion
-    # call. The wrapper can arrive in a separate OTLP batch (#1173).
+    # The wrapper can arrive in a separate OTLP batch (#1173).
     return scope_name in _SKIP_TEXT_TOKEN_ESTIMATION_SCOPES or (
         scope_name == "openinference.instrumentation.llama_index"
-        and span_name.rpartition(".")[2] in ("predict", "apredict")
+        and span_name.rpartition(".")[2] in _LLAMAINDEX_WRAPPER_METHODS
     )
 
 
