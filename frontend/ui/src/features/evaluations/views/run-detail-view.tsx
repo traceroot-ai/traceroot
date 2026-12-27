@@ -120,18 +120,26 @@ export function RunDetailView({ projectId, runId }: { projectId: string; runId: 
         title={run?.evaluationName ?? "Run"}
         actions={
           run && (
-            <RunPicker
-              projectId={projectId}
-              selectedIds={[run.id]}
-              anchor={run}
-              datasetId={run.datasetId}
-              onPick={compareWith}
-              label="Compare with"
-            >
-              <Button variant="outline" size="sm" className="text-[12px]">
-                Compare with…
-              </Button>
-            </RunPicker>
+            <>
+              <Link
+                href={`/projects/${projectId}/scorers?source=sdk`}
+                className="text-[12px] text-muted-foreground underline"
+              >
+                View scorers
+              </Link>
+              <RunPicker
+                projectId={projectId}
+                selectedIds={[run.id]}
+                anchor={run}
+                datasetId={run.datasetId}
+                onPick={compareWith}
+                label="Compare with"
+              >
+                <Button variant="outline" size="sm" className="text-[12px]">
+                  Compare with…
+                </Button>
+              </RunPicker>
+            </>
           )
         }
       />

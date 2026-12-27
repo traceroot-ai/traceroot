@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { Database, FlaskConical, House } from "lucide-react";
+import { Database, FlaskConical, House, ListChecks } from "lucide-react";
 import { DOMAIN_ICONS } from "@/components/icons/domain-icons";
 
 export interface NavItem {
@@ -47,6 +47,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "Verify",
     items: [
       { key: "datasets", label: "Datasets", segment: "datasets", icon: Database },
+      { key: "scorers", label: "Scorers", segment: "scorers", icon: ListChecks },
       { key: "evaluations", label: "Evaluations", segment: "evaluations", icon: FlaskConical },
     ],
   },
