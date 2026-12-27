@@ -202,4 +202,20 @@ describe("Save as test case drawer — the span's own values", () => {
       spanIO.data.input = recorded;
     }
   });
+
+  it("saves an input that JSON.parse can't read as recorded, not laid out as JSON", async () => {
+    const recorded = spanIO.data.input;
+    // A byte order mark before the JSON, as a file read without stripping it holds.
+    spanIO.data.input = '\uFEFF{"question":"I was charged twice"}';
+    try {
+      const fetchMock = stubFetch();
+      mount(<SaveTestCaseDrawer projectId="p1" traceId="t1" open onOpenChange={() => {}} />);
+      await screen.findByDisplayValue("billing");
+      const input = screen.getByLabelText("Input") as HTMLTextAreaElement;
+      expect(input.value).toBe('\uFEFF{"question":"I was charged twice"}');
+      expect((await saveBody(fetchMock)).input).toBe('\uFEFF{"question":"I was charged twice"}');
+    } finally {
+      spanIO.data.input = recorded;
+    }
+  });
 });
