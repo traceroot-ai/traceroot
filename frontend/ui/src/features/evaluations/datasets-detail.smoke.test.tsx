@@ -12,7 +12,7 @@
  */
 import type { ReactNode } from "react";
 import { describe, it, expect, vi, afterEach, beforeAll, beforeEach } from "vitest";
-import { render, cleanup, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { act, render, cleanup, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ToastProvider } from "@/components/ui/toast";
 
@@ -384,6 +384,52 @@ describe("Dataset detail — filtering and adding rows", () => {
     expect(await screen.findByText(/Row saved/)).toBeDefined();
     const patch = requests.find((r) => r.method === "PATCH");
     expect((patch?.body as { input: string }).input.endsWith(" ")).toBe(true);
+  });
+
+  it("clicking into a field and out keeps its trailing newline and leaves Save off", async () => {
+    const stored = testCase({
+      id: "row-nl",
+      testCaseId: "tc_nl",
+      input: "I was charged twice\n",
+      expected: "billing\n",
+    });
+    global.fetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      requests.push({
+        url: String(url),
+        method: init?.method ?? "GET",
+        body: init?.body ? JSON.parse(String(init.body)) : undefined,
+      });
+      const payload = payloadFor(String(url));
+      const isDetail = String(url).includes("/datasets/ds1") && !String(url).includes("/test-cases");
+      return {
+        ok: true,
+        status: 200,
+        json: async () => (isDetail ? { ...(payload as object), testCases: [stored] } : payload),
+      };
+    }) as unknown as typeof fetch;
+    mountDetail();
+    await screen.findByText(/charged twice/);
+    fireEvent.click((await screen.findAllByLabelText("Row actions"))[0]);
+    fireEvent.click(await screen.findByText("Edit"));
+    expect(await screen.findByText("Edit row")).toBeDefined();
+    const input = screen.getByLabelText("Input") as HTMLTextAreaElement;
+    const expected = screen.getByLabelText("Expected") as HTMLTextAreaElement;
+    const save = screen.getByRole("button", { name: "Save" });
+
+    for (const field of [input, expected]) {
+      act(() => field.focus());
+      act(() => field.blur());
+    }
+    expect(input.value).toBe("I was charged twice\n");
+    expect(expected.value).toBe("billing\n");
+    expect(save.hasAttribute("disabled")).toBe(true);
+
+    // An edit to Expected saves Input as stored.
+    fireEvent.change(expected, { target: { value: "refunds" } });
+    fireEvent.click(save);
+    expect(await screen.findByText(/Row saved/)).toBeDefined();
+    const patch = requests.find((r) => r.method === "PATCH");
+    expect(patch?.body).toMatchObject({ input: "I was charged twice\n", expected: "refunds" });
   });
 
   it("an edit to structured-looking Input enables Save — tc_ id hashes exact bytes", async () => {

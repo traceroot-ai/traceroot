@@ -6,7 +6,7 @@
  * `expected` while the recorded output is retained.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, cleanup, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, cleanup, screen, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 vi.mock("@/lib/api/traces", () => ({
@@ -172,5 +172,34 @@ describe("Save as test case drawer — submit", () => {
     const body = JSON.parse(init!.body as string);
     expect(body.expected).toBe("billing");
     expect(body.recorded_output).toBeUndefined();
+  });
+});
+
+describe("Save as test case drawer — the span's own values", () => {
+  /** Save into the one dataset; resolves with the POSTed body. */
+  async function saveBody(fetchMock: ReturnType<typeof stubFetch>) {
+    fireEvent.change(screen.getByLabelText("Dataset"), { target: { value: "ds1" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(true);
+    });
+    const [, init] = fetchMock.mock.calls.find(([, i]) => i?.method === "POST")!;
+    return JSON.parse(init!.body as string);
+  }
+
+  it("saves an input's trailing newline after a click into Input and out", async () => {
+    const recorded = spanIO.data.input;
+    spanIO.data.input = "I was charged twice\n";
+    try {
+      const fetchMock = stubFetch();
+      mount(<SaveTestCaseDrawer projectId="p1" traceId="t1" open onOpenChange={() => {}} />);
+      const input = (await screen.findByDisplayValue("I was charged twice")) as HTMLTextAreaElement;
+      act(() => input.focus());
+      act(() => input.blur());
+      expect(input.value).toBe("I was charged twice\n");
+      expect((await saveBody(fetchMock)).input).toBe("I was charged twice\n");
+    } finally {
+      spanIO.data.input = recorded;
+    }
   });
 });
