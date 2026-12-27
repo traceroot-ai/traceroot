@@ -23,6 +23,14 @@ export type LiveUsage = {
   spans: number;
   detectorRuns: number;
   bySource: SourceBreakdown;
+  /** Managed replay facts survive payload deletion and are not ClickHouse production rows. */
+  replayScansRun?: number;
+  replayReservedScans?: number;
+  replaySystemTokenCost?: number;
+  replayInputTokens?: number;
+  replayOutputTokens?: number;
+  replayUnpricedScans?: number;
+  replayByModel?: import("./detectorReplayMeter.js").ReplayMeter["byModel"];
 };
 
 export type DeletedUsage = LiveUsage & { rcaRuns: number };
