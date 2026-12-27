@@ -1,9 +1,10 @@
 ---
-title: GitHub Integration
-description: Connect your GitHub repositories to enable source code access and automated PRs
+title: Connect GitHub for Code-Linked Root Cause Analysis
+sidebarTitle: GitHub Integration
+description: "Install the traceroot GitHub App so root cause analysis can read the source code and commits behind failing spans."
 ---
 
-GitHub integration lets the traceroot Agent clone your repo in a sandbox, read the source code behind failing spans, and create fix PRs — all from within traceroot.
+GitHub integration lets the traceroot Agent clone your repo in a sandbox, read the source code behind failing spans, check recent commits and pull requests, and propose a fix as a diff for you to apply.
 
 ## Setup
 
@@ -14,16 +15,34 @@ GitHub integration lets the traceroot Agent clone your repo in a sandbox, read t
   <img src="/images/integrations_v1.png" alt="Workspace Settings Integrations page with GitHub and Slack connected" />
 </Frame>
 
+You connect GitHub once per traceroot workspace. On GitHub's install screen, choosing **Only select repositories** limits the agent to the repositories you list. You can add or remove repositories later from the App's settings on GitHub.
+
 ## Permissions
 
 | Permission | Access | Why |
 |-----------|--------|-----|
 | Metadata | Read-only | List repositories, collaborators, and access repository metadata (mandatory) |
-| Contents | Read and write | Clone and read source code for debugging; create fix PRs |
-| Pull requests | Read and write | Create fix PRs from root cause analysis; read PR context |
+| Contents | Read and write | Clone and read source code for debugging |
+| Pull requests | Read and write | Read PR context |
 | Issues | Read and write | Create and manage issues; read issue context for debugging |
 | Commit statuses | Read-only | Read commit statuses for trace correlation |
 | Discussions | Read-only | Read discussions and related context |
+
+The App may have write permissions for other integration features. The agent requests a repository-scoped installation token with read-only contents, pull requests, and metadata permissions. It cannot push a branch or open a pull request; it returns a proposed diff for you to apply.
+
+## How the agent uses access
+
+1. **Checks access first.** The agent checks whether the App's installation can see the repository named on the trace. If it cannot, it asks you to add the repository and continues with the trace data available.
+2. **Clones the commit that ran.** Authenticated cloning runs in a private, disposable worker using the configured sandbox provider. A clone of a commit SHA fetches full history and checks out that commit; branch, tag, and default-branch clones are shallow (`--depth 1`). Only the validated repository archive, including `.git`, reaches the conversation sandbox. The token and worker's home and global configuration stay outside it.
+3. **Reads code and history.** The agent reads source in the conversation sandbox and uses the host's read-only `github_commits`, `github_pulls`, and `github_pull` tools for history. The conversation sandbox receives no GitHub credential.
+
+## Clone isolation and limits
+
+Each clone creates one additional sandbox and adds startup and transfer time. Transfers are serialized per agent process to bound memory; other tools can continue running. A clone has a four-minute budget, a 32 MiB compressed archive limit, a 128 MiB expanded archive limit, a 100,000-entry limit, and repository paths capped at 1,024 UTF-8 bytes and 128 components. Oversized or incomplete transfers fail instead of falling back to a credentialed session clone. Existing destinations are preserved on failure. Worker deletion is attempted with a bounded wait; crashes or unconfirmed deletion still rely on provider expiry or reconciliation. Check actual provider latency and these limits before rollout.
+
+## Private repositories
+
+Private repositories work once they are part of the App's installation. Repository code and Git metadata are copied into the conversation sandbox, which has outbound network access. Clone credentials remain in the separate worker and are never placed in the clone URL, command line, or repository's `.git/config`. Credential helpers and repository hooks are disabled for cloning. A repository omitted from the installation cannot be cloned through this integration.
 
 ## Requirements
 
@@ -34,3 +53,24 @@ For source code correlation to work:
 <Note>
   Git context is captured automatically for every span when you use the `@observe` decorator. See [Git Context](/tracing/git-context).
 </Note>
+
+Automatic detection reads your local `.git` directory, which production containers usually don't ship. In production, set `TRACEROOT_GIT_REPO` (for example `your-org/your-repo`) and `TRACEROOT_GIT_REF` (the commit SHA you deployed) in the environment. The SDK parses `github.com` remotes automatically; for any other remote, set `TRACEROOT_GIT_REPO` yourself.
+
+## Self-hosted deployments
+
+A self-hosted deployment uses its own GitHub App. Create one on GitHub with the permissions above, then set these variables in your deployment's `.env`:
+
+| Variable | Value |
+| :-- | :-- |
+| `GITHUB_APP_ID` | The App ID, from the App's settings under **General** |
+| `GITHUB_APP_NAME` | The App's slug, as in its `github.com/apps/<slug>` URL |
+| `GITHUB_APP_PRIVATE_KEY` | A PEM private key generated under **Private keys** |
+| `GITHUB_APP_CLIENT_ID` | The client ID, from **General** |
+| `GITHUB_APP_CLIENT_SECRET` | A client secret, from **General** |
+| `GITHUB_OAUTH_REDIRECT_URI` | Your web app's origin followed by `/api/github/callback`, such as `http://localhost:3000/api/github/callback` |
+
+The integration talks to `github.com` and `api.github.com`. GitHub Enterprise Server hosts can't be configured today.
+
+## Disconnect
+
+To stop the agent from reading a repository, remove it from the App's installation on GitHub, or uninstall the App. The agent reports that it has no access the next time it tries to clone that repository.

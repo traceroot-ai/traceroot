@@ -4,6 +4,7 @@
 
 import type { Role, SpanKind, SpanStatus } from "@traceroot/core";
 import type { FilterValue } from "@/features/filters/registry";
+import type { ApiKeyScope, MINTABLE_API_KEY_SCOPES } from "@/lib/api-key-scope";
 
 export type { Role };
 
@@ -92,11 +93,14 @@ export interface Invite {
 }
 
 // Access key types
+export type MintableAccessKeyScope = (typeof MINTABLE_API_KEY_SCOPES)[number];
+
 export interface AccessKey {
   id: string;
   project_id?: string;
   key_hint: string;
   name: string | null;
+  scope: ApiKeyScope;
   expire_time: string | null;
   last_use_time: string | null;
   create_time: string;

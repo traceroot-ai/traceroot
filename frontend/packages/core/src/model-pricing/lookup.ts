@@ -1,5 +1,14 @@
 import { prisma } from "../lib/prisma.ts";
 import { registerCacheClear } from "./sync-standard-prices.ts";
+import standardModels from "../standard-model-prices.json" with { type: "json" };
+
+export interface LongContextPrices {
+  input: number | null;
+  output: number | null;
+  cacheRead: number | null;
+  cacheWrite: number | null;
+  cacheWrite1h: number | null;
+}
 
 export interface ModelPricing {
   input: number;
@@ -11,14 +20,25 @@ export interface ModelPricing {
   // case the combined `cacheWrite` rate (which already equals the 5-minute rate) is
   // used. Only `cacheWrite1h` is populated in the price table today.
   cacheWrite1h: number | null;
+  // A prompt over `threshold` tokens (uncached + cache read + cache write) is
+  // billed on `prices`. Null means one rate at any length. A null long rate
+  // keeps that category on the short card. A rate of 0 is used.
+  long: { threshold: number; prices: LongContextPrices } | null;
 }
 
 interface CachedModel {
   modelName: string;
   // Compiled at cache-load time, or null when the catalogue pattern cannot compile.
   matcher: RegExp | null;
+  // Multiplier for a regional Bedrock id. Null means the card is the price.
+  regionalPremium: number | null;
   prices: ModelPricing;
 }
+
+// Bedrock regional and country profiles. global. is the base endpoint.
+// Same list as _REGIONAL_PREFIXES in the Python worker.
+export const REGIONAL_PREFIXES = ["us", "eu", "apac", "jp", "au", "in", "ca"] as const;
+const REGIONAL_PROFILE = new RegExp(`^(?:${REGIONAL_PREFIXES.join("|")})\\.`, "i");
 
 // `matchPattern` values are authored for the Python worker, which accepts the PCRE
 // inline flag `(?i)`. JavaScript's RegExp does not — it throws "Invalid group" — and
@@ -46,6 +66,77 @@ function compileMatchPattern(matchPattern: string, modelName: string): RegExp | 
   }
 }
 
+/** One catalogue row as the price table stores it: rates by usage type, `*_long` for the long card. */
+function toCachedModel(
+  row: {
+    modelName: string;
+    matchPattern: string;
+    regionalPremium: number | null;
+    longContextThreshold: number | null;
+  },
+  priceMap: Record<string, number>,
+): CachedModel {
+  const threshold = row.longContextThreshold;
+  return {
+    modelName: row.modelName,
+    matcher: compileMatchPattern(row.matchPattern, row.modelName),
+    regionalPremium: row.regionalPremium,
+    prices: {
+      input: priceMap["input"] ?? 0,
+      output: priceMap["output"] ?? 0,
+      cacheRead: priceMap["cacheRead"] ?? null,
+      cacheWrite: priceMap["cacheWrite"] ?? null,
+      cacheWrite1h: priceMap["cacheWrite1h"] ?? null,
+      long:
+        threshold == null
+          ? null
+          : {
+              threshold,
+              prices: {
+                input: priceMap["input_long"] ?? null,
+                output: priceMap["output_long"] ?? null,
+                cacheRead: priceMap["cacheRead_long"] ?? null,
+                cacheWrite: priceMap["cacheWrite_long"] ?? null,
+                cacheWrite1h: priceMap["cacheWrite1h_long"] ?? null,
+              },
+            },
+    },
+  };
+}
+
+type FileRates = Record<string, number | null | undefined>;
+interface PriceFileRow {
+  modelName: string;
+  matchPattern: string;
+  regionalPremium?: number | null;
+  longContext?: { thresholdTokens: number; prices: FileRates } | null;
+  prices: FileRates;
+}
+
+/**
+ * The price file this build ships, read the way syncStandardPrices writes it to the
+ * table. The model resolver reads the same file when it zeroes a long-context row's
+ * stream rates, so the call is priced from the card that zeroing assumed.
+ */
+const fileModels: CachedModel[] = (standardModels as PriceFileRow[]).map((row) => {
+  const priceMap: Record<string, number> = {};
+  for (const [usageType, price] of Object.entries(row.prices)) {
+    if (price != null) priceMap[usageType] = price;
+  }
+  for (const [usageType, price] of Object.entries(row.longContext?.prices ?? {})) {
+    if (price != null) priceMap[`${usageType}_long`] = price;
+  }
+  return toCachedModel(
+    {
+      modelName: row.modelName,
+      matchPattern: row.matchPattern,
+      regionalPremium: row.regionalPremium ?? null,
+      longContextThreshold: row.longContext?.thresholdTokens ?? null,
+    },
+    priceMap,
+  );
+});
+
 let cache: CachedModel[] | null = null;
 
 function clearCache(): void {
@@ -67,41 +158,92 @@ async function loadCache(): Promise<CachedModel[]> {
     for (const p of m.prices) {
       priceMap[p.usageType] = Number(p.price);
     }
-    return {
-      modelName: m.modelName,
-      matcher: compileMatchPattern(m.matchPattern, m.modelName),
-      prices: {
-        input: priceMap["input"] ?? 0,
-        output: priceMap["output"] ?? 0,
-        cacheRead: priceMap["cacheRead"] ?? null,
-        cacheWrite: priceMap["cacheWrite"] ?? null,
-        cacheWrite1h: priceMap["cacheWrite1h"] ?? null,
+    return toCachedModel(
+      {
+        modelName: m.modelName,
+        matchPattern: m.matchPattern,
+        regionalPremium: m.regionalPremium == null ? null : Number(m.regionalPremium),
+        longContextThreshold: m.longContextThreshold ?? null,
       },
-    };
+      priceMap,
+    );
   });
 
   return cache;
+}
+
+function scaleRate(rate: number | null | undefined, premium: number): number | null {
+  return rate == null ? null : rate * premium;
+}
+
+function scaleLong(long: ModelPricing["long"], premium: number): ModelPricing["long"] {
+  if (long == null) return long;
+  return {
+    threshold: long.threshold,
+    prices: {
+      input: scaleRate(long.prices.input, premium),
+      output: scaleRate(long.prices.output, premium),
+      cacheRead: scaleRate(long.prices.cacheRead, premium),
+      cacheWrite: scaleRate(long.prices.cacheWrite, premium),
+      cacheWrite1h: scaleRate(long.prices.cacheWrite1h, premium),
+    },
+  };
+}
+
+function ratesFor(modelId: string, model: CachedModel): ModelPricing {
+  const premium = model.regionalPremium;
+  // 0 is unset, matching Python's `if not premium`. A cleared column must not price at $0.
+  if (!premium || !REGIONAL_PROFILE.test(modelId)) return model.prices;
+  return {
+    input: model.prices.input * premium,
+    output: model.prices.output * premium,
+    cacheRead: scaleRate(model.prices.cacheRead, premium),
+    cacheWrite: scaleRate(model.prices.cacheWrite, premium),
+    cacheWrite1h: scaleRate(model.prices.cacheWrite1h, premium),
+    long: scaleLong(model.prices.long, premium),
+  };
+}
+
+function cardForPrompt(pricing: ModelPricing, promptTokens: number): ModelPricing {
+  const long = pricing.long;
+  if (long == null || promptTokens <= long.threshold) return pricing;
+  const next = long.prices;
+  return {
+    ...pricing,
+    input: next.input ?? pricing.input,
+    output: next.output ?? pricing.output,
+    cacheRead: next.cacheRead ?? pricing.cacheRead,
+    cacheWrite: next.cacheWrite ?? pricing.cacheWrite,
+    cacheWrite1h: next.cacheWrite1h ?? pricing.cacheWrite1h,
+  };
+}
+
+function findRates(models: CachedModel[], modelId: string): ModelPricing | null {
+  // Exact match
+  const exact = models.find((m) => m.modelName === modelId);
+  if (exact) return ratesFor(modelId, exact);
+
+  // Regex fallback — catches provider-prefixed and Bedrock/Vertex-style aliases
+  // (e.g. "anthropic/claude-opus-5", "us.anthropic.claude-opus-5-v1:0").
+  for (const m of models) {
+    if (m.matcher?.test(modelId)) return ratesFor(modelId, m);
+  }
+
+  return null;
 }
 
 /**
  * Look up pricing for a model by name.
  * Tries exact match on modelName first, then regex matchPattern fallback.
  * Returns prices in USD per token, or null if not found.
+ *
+ * The price file this build ships is searched first. The price table is read only for
+ * a model the file does not cover, such as a row a later file dropped. Each process
+ * loads the table once and reloads it only after its own sync, so for a row the file
+ * has, the table can still hold an older card, or no row at all.
  */
 export async function getModelPricing(modelId: string): Promise<ModelPricing | null> {
-  const models = await loadCache();
-
-  // Exact match
-  const exact = models.find((m) => m.modelName === modelId);
-  if (exact) return exact.prices;
-
-  // Regex fallback — catches provider-prefixed and Bedrock/Vertex-style aliases
-  // (e.g. "anthropic/claude-opus-5", "us.anthropic.claude-opus-5-v1:0").
-  for (const m of models) {
-    if (m.matcher?.test(modelId)) return m.prices;
-  }
-
-  return null;
+  return findRates(fileModels, modelId) ?? findRates(await loadCache(), modelId);
 }
 
 /**
@@ -130,18 +272,21 @@ export function calculateCostFromPricing(
   const cacheRead = Math.max(cacheReadTokens, 0);
   const cacheWrite = Math.max(cacheWriteTokens, 0);
   const cacheWrite1h = Math.min(Math.max(cacheWrite1hTokens, 0), cacheWrite);
+  // The 1-hour write is already inside cacheWrite, so it is not added again.
+  const promptTokens = input + cacheRead + cacheWrite;
+  const card = cardForPrompt(pricing, promptTokens);
   const remainder = cacheWrite - cacheWrite1h;
-  const cacheWriteRate = pricing.cacheWrite ?? 0;
+  const cacheWriteRate = card.cacheWrite ?? 0;
 
   // `|| cacheWriteRate` (not `??`): a 0 rate is treated as unset and falls back to the
   // base cache-write rate, matching the Python worker's truthy `_rate` fallback so the
   // two cost formulas agree for every input (incl. an explicit cacheWrite1h of 0).
   return (
-    input * pricing.input +
-    output * pricing.output +
-    cacheRead * (pricing.cacheRead ?? 0) +
+    input * card.input +
+    output * card.output +
+    cacheRead * (card.cacheRead ?? 0) +
     remainder * cacheWriteRate +
-    cacheWrite1h * (pricing.cacheWrite1h || cacheWriteRate)
+    cacheWrite1h * (card.cacheWrite1h || cacheWriteRate)
   );
 }
 
@@ -167,5 +312,28 @@ export async function calculateCost(
     cacheReadTokens,
     cacheWriteTokens,
     cacheWrite1hTokens,
+  );
+}
+
+export interface ReportedCall {
+  input: number;
+  output: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  cacheWrite1h?: number;
+  /** Provider or stream total. 0 means this call still needs the price file. */
+  cost: number;
+}
+
+/** Keep a positive reported cost. Otherwise price this one call from the catalogue. */
+export async function priceReportedCall(modelId: string, call: ReportedCall): Promise<number> {
+  if (call.cost > 0) return call.cost;
+  return calculateCost(
+    modelId,
+    call.input,
+    call.output,
+    call.cacheRead ?? 0,
+    call.cacheWrite ?? 0,
+    call.cacheWrite1h ?? 0,
   );
 }

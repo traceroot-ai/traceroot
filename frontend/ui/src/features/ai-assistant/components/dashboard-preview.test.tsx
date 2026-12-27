@@ -2,7 +2,7 @@
 import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { cloneElement, isValidElement } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "@/features/dashboards/api";
 import { COLS, ROW_HEIGHT } from "@/features/dashboards/grid-constants";
 import { quantizeRange } from "@/features/dashboards/hooks/use-widget-data";
@@ -102,6 +102,12 @@ const FEED = tile({
   x: 6,
   h: 6,
 });
+
+// The tile body is a dynamic import that brings in recharts. Load it first, so
+// no test's wait includes the import.
+beforeAll(async () => {
+  await import("@/features/dashboards/components/WidgetCard");
+}, 30_000);
 
 function renderPreview(tiles: PreviewTile[]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

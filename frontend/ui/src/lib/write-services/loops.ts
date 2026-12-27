@@ -18,6 +18,7 @@ import {
   listWorkspaceModels,
 } from "@traceroot/core";
 import {
+  LOOP_DETECTOR_INCLUDE,
   LOOP_LIMITS,
   LOOP_NAME_TAKEN,
   LOOP_RUN_IN_PROGRESS,
@@ -106,6 +107,7 @@ export async function createLoop(input: {
         instructions: v.instructions,
         schedule: v.schedule,
         dryRun: v.dryRun ?? false,
+        enableRca: v.enableRca ?? false,
         lookbackHours: v.lookbackHours ?? LOOP_LIMITS.defaultLookbackHours,
         model: v.model || null,
         provider: v.provider || null,
@@ -126,6 +128,7 @@ export async function createLoop(input: {
             template: loop.template,
             schedule: v.schedule,
             dryRun: loop.dryRun,
+            enableRca: loop.detector.enableRca,
           },
           transport: input.provenance.transport,
           agentSessionId: input.provenance.agentSessionId ?? null,
@@ -165,6 +168,7 @@ export async function updateLoop(input: {
 
       const existing = await tx.loop.findFirst({
         where: { id: input.loopId, projectId: input.projectId },
+        include: LOOP_DETECTOR_INCLUDE,
       });
       if (!existing) return { result: LOOP_NOT_FOUND };
 
@@ -197,17 +201,20 @@ export async function updateLoop(input: {
       );
       if (changed.length === 0) return { result: { ok: true, data: current, changed } };
 
-      const { schedule, template, ...columns } = data;
+      const { schedule, template, enableRca, ...columns } = data;
       const now = new Date();
       const row = await tx.loop.update({
         where: { id: existing.id },
         data: {
           ...columns,
+          userTouchTime: now,
+          ...(enableRca === undefined ? {} : { detector: { update: { enableRca } } }),
           ...(template === undefined ? {} : { template: template ?? null }),
           ...(schedule === undefined
             ? {}
             : { ...scheduleToColumns(schedule), nextRunAt: nextRunAt(schedule, now) }),
         },
+        include: LOOP_DETECTOR_INCLUDE,
       });
       return {
         result: { ok: true, data: loopToDto(row), changed },
@@ -256,6 +263,7 @@ export async function setLoopStatus(input: {
 
       const existing = await tx.loop.findFirst({
         where: { id: input.loopId, projectId: input.projectId },
+        include: LOOP_DETECTOR_INCLUDE,
       });
       if (!existing) return { result: LOOP_NOT_FOUND };
 
@@ -268,6 +276,7 @@ export async function setLoopStatus(input: {
         where: { id: existing.id },
         data: {
           status: target,
+          userTouchTime: now,
           ...(target === "active"
             ? {
                 failureStreak: 0,
@@ -275,6 +284,7 @@ export async function setLoopStatus(input: {
               }
             : {}),
         },
+        include: LOOP_DETECTOR_INCLUDE,
       });
       return {
         result: { ok: true, data: loopToDto(row), changed: ["status"] },

@@ -40,6 +40,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from shared.enums import EVALUATION_SPAN_KINDS, SpanKind, SpanStatus
+from shared.secret_redaction import redact_records
 from shared.span_attributes import (
     CAPTURE_MARKER_ATTRIBUTES,
     SPAN_IDS_PATH,
@@ -50,10 +51,18 @@ from worker.tokens.reported_usage import USAGE_FIELDS, ReportedUsage, resolve_us
 
 logger = logging.getLogger(__name__)
 
+# The stored text fields that credential redaction rewrites (see
+# shared.secret_redaction). Ids, names, model names, user/session ids and the git
+# ref and source file are left alone; a trace's `git_repo` is a remote URL, which
+# can carry `user:token@`. Spans store no git repo. `error_type` is the sender's
+# `exception.type`, free text like the status message.
+_REDACTED_SPAN_FIELDS = ("input", "output", "metadata", "status_message", "error_type")
+_REDACTED_TRACE_FIELDS = ("input", "output", "metadata", "git_repo")
+
 # Scopes whose LLM spans intentionally leave per-turn token counts unset (usage is
 # aggregated onto a few result spans). Skip text-based estimation for them, else the
 # deliberately-empty spans get fabricated counts. Python only — the TypeScript scope
-# ("@traceroot-ai/claude-agent-sdk") reports real per-turn usage and is excluded.
+# ("@traceroot-ai/claude-agent-sdk") puts usage on every LLM span and is excluded.
 _SKIP_TEXT_TOKEN_ESTIMATION_SCOPES = frozenset({"traceroot.claude-agent-sdk"})
 
 # The Anthropic instrumentations record the free token-counting endpoint as an LLM span
@@ -86,8 +95,13 @@ def _has_recorded_response(output: Any) -> bool:
     return True
 
 
-def _scope_skips_text_token_estimation(scope_name: str | None) -> bool:
-    return scope_name in _SKIP_TEXT_TOKEN_ESTIMATION_SCOPES
+def _skip_text_token_estimation(scope_name: str | None, span_name: str) -> bool:
+    # LlamaIndex's predict methods delegate to an instrumented chat or completion
+    # call. The wrapper can arrive in a separate OTLP batch (#1173).
+    return scope_name in _SKIP_TEXT_TOKEN_ESTIMATION_SCOPES or (
+        scope_name == "openinference.instrumentation.llama_index"
+        and span_name.rpartition(".")[2] in ("predict", "apredict")
+    )
 
 
 # GenAI semconv operation names whose spans AGGREGATE the usage of their model-call
@@ -98,6 +112,17 @@ def _scope_skips_text_token_estimation(scope_name: str | None) -> bool:
 # scope-keyed check silently misses those traces. "invoke_agent" is a GenAI semconv
 # operation name; "agent_step" is an emitter extension, not in the spec enum.
 _AGGREGATE_USAGE_OPERATIONS = frozenset({"invoke_agent", "agent_step"})
+
+# Scopes that can put the usage of several model calls on one LLM span: a session's or
+# turn's total, or the sum of a generation's steps. Such a sum past a model's
+# long-context threshold is not a long prompt, so these spans keep the short rates.
+_SUMMED_USAGE_SCOPES = frozenset(
+    {
+        "traceroot.claude-agent-sdk",
+        "@traceroot-ai/claude-agent-sdk",
+        "traceroot-mastra",
+    }
+)
 
 
 def _span_aggregates_child_usage(
@@ -179,6 +204,9 @@ _KNOWN_ATTRIBUTE_EXACT = frozenset(
         # -> cost column (OpenInference caller-reported total). Consumed on any
         # non-wrapper span, with or without a model name.
         "llm.cost.total",
+        # -> usage_details (1-hour cache write). Exact, so the compaction counts
+        # under anthropic.usage.*, which nothing extracts, still reach metadata.
+        "anthropic.usage.cache_creation.ephemeral_1h_input_tokens",
     }
 )
 
@@ -599,8 +627,10 @@ def extract_attribute_value(attr_value: dict) -> Any:
     elif "arrayValue" in attr_value:
         return [extract_attribute_value(v) for v in attr_value["arrayValue"].get("values", [])]
     elif "kvlistValue" in attr_value:
+        # proto3 JSON omits an unset `value` and an empty `key`. Read both the way
+        # attributes_to_dict does, so one such entry cannot fail the whole batch.
         return {
-            kv["key"]: extract_attribute_value(kv["value"])
+            kv.get("key", ""): extract_attribute_value(kv.get("value", {}))
             for kv in attr_value["kvlistValue"].get("values", [])
         }
     else:
@@ -661,10 +691,16 @@ def get_span_kind(attrs: dict[str, Any], otel_kind: int | str | None) -> str:
     # classification: cost attribution walks the scorer subtree to keep judge cost out
     # of the candidate's cost.
     explicit_type = str_attr(attrs.get("traceroot.span.type")).upper()
-    if (
-        explicit_type
-        in (SpanKind.LLM, SpanKind.SPAN, SpanKind.AGENT, SpanKind.TOOL, SpanKind.DECISION)
-        or explicit_type in EVALUATION_SPAN_KINDS
+    # @observe(type="task") sends the same kind; only the eval engine adds traceroot.eval.*.
+    if explicit_type in (
+        SpanKind.LLM,
+        SpanKind.SPAN,
+        SpanKind.AGENT,
+        SpanKind.TOOL,
+        SpanKind.DECISION,
+    ) or (
+        explicit_type in EVALUATION_SPAN_KINDS
+        and any(isinstance(key, str) and key.startswith("traceroot.eval.") for key in attrs)
     ):
         return explicit_type
 
@@ -781,6 +817,7 @@ def transform_otel_to_clickhouse(
     """
     traces: dict[str, dict] = {}  # trace_id -> trace record
     spans: list[dict] = []
+    traces_with_root: set[str] = set()
 
     # Track user_id/session_id per trace, collected from ANY span
     # Priority: root span values > first child span values
@@ -864,8 +901,8 @@ def transform_otel_to_clickhouse(
                 # that sets TRACEROOT_ENVIRONMENT — the common case in CI or an
                 # SDK-initialised app, since those spans already carry the attribute.
                 #
-                # The classification is derived from the span kind alone, which the
-                # SDK's eval engine sets and the user cannot influence.
+                # The classification is derived from the span kind alone: get_span_kind
+                # returns an eval kind only for spans the SDK's eval engine stamped.
                 environment = span_attrs.get("traceroot.environment")
                 is_evaluation = span_kind in EVALUATION_SPAN_KINDS
                 if is_evaluation:
@@ -1053,6 +1090,9 @@ def transform_otel_to_clickhouse(
                             # (python + ts) spells the same bucket with
                             # Anthropic's "cache_creation" word:
                             "llm.token_count.prompt_details.cache_creation",
+                            # OTel GenAI semantic conventions: the current name, then
+                            # the name it was renamed from, still sent by older senders.
+                            "gen_ai.usage.cache_write.input_tokens",
                             "gen_ai.usage.cache_creation.input_tokens",
                             "gen_ai.usage.cache_creation_input_tokens",
                             # traceroot-pi-extension (src/handlers/llm.ts) spells the
@@ -1079,21 +1119,29 @@ def transform_otel_to_clickhouse(
                             "llm.token_count.prompt_details.cache_write_1h",
                             "gen_ai.usage.cache_creation.ephemeral_1h_input_tokens",
                             "gen_ai.usage.cache_creation_ephemeral_1h_input_tokens",
+                            # The Anthropic SDKs' own tracing (anthropic>=1.14 in Python,
+                            # @anthropic-ai/sdk in TS) uses its own namespace for the split.
+                            "anthropic.usage.cache_creation.ephemeral_1h_input_tokens",
                         ],
                     )
-                    # Reasoning tokens (o-series / GPT-5): a SUBSET of output
-                    # tokens, already priced at the output rate, so this is
-                    # display-only and must NOT feed the cost buckets.
+                    # Reasoning tokens: a SUBSET of output tokens, already priced at
+                    # the output rate, so this is display-only and must NOT feed the
+                    # cost buckets.
                     api_reasoning_tokens = first_present_number(
                         span_attrs,
                         [
                             "llm.token_count.completion_details.reasoning",
+                            # OTel GenAI semantic conventions spelling:
+                            "gen_ai.usage.reasoning.output_tokens",
                             "gen_ai.usage.reasoning_tokens",
                             "gen_ai.usage.output_details.reasoning_tokens",
                             "gen_ai.usage.details.reasoning_tokens",
                             # Vercel AI SDK raw attrs (aliases of the same value):
                             "ai.usage.outputTokenDetails.reasoningTokens",
                             "ai.usage.reasoningTokens",
+                            # pydantic-ai provider field names (Gemini, Anthropic):
+                            "gen_ai.usage.details.thoughts_tokens",
+                            "gen_ai.usage.details.thinking_tokens",
                         ],
                     )
 
@@ -1192,7 +1240,11 @@ def transform_otel_to_clickhouse(
                             span_record["usage_details"]["cache_write_1h_tokens"] = (
                                 buckets.cache_write_1h
                             )
-                        cost = cost_from_buckets(get_model_price(model_name), buckets)
+                        cost = cost_from_buckets(
+                            get_model_price(model_name),
+                            buckets,
+                            long_context=scope_name not in _SUMMED_USAGE_SCOPES,
+                        )
                         if cost is not None:
                             span_record["cost"] = cost
                     elif (
@@ -1200,7 +1252,7 @@ def transform_otel_to_clickhouse(
                         and span_kind == SpanKind.LLM
                         and not _is_embedding_span(span_attrs)
                         and not errored_without_response
-                        and not _scope_skips_text_token_estimation(scope_name)
+                        and not _skip_text_token_estimation(scope_name, span_name)
                         and span_name not in _TOKEN_COUNTING_SPAN_NAMES
                     ):
                         # Fall back to text-based estimation — only for LLM (completion)
@@ -1421,6 +1473,7 @@ def transform_otel_to_clickhouse(
 
                 if not parent_span_id:
                     # Root span arrived — upgrade to full trace with rich metadata
+                    traces_with_root.add(trace_id)
                     traces[trace_id].update(
                         {
                             "trace_start_time": start_time,
@@ -1459,6 +1512,11 @@ def transform_otel_to_clickhouse(
                             if not isinstance(span_output, str)
                             else span_output
                         )
+                elif trace_id not in traces_with_root:
+                    # Spans export when they end, not when they start. Until the root
+                    # arrives, use the earliest start observed for this trace in the batch.
+                    trace = traces[trace_id]
+                    trace["trace_start_time"] = min(trace["trace_start_time"], start_time)
 
     # Correct eager trace names: the first span processed may not be the shallowest.
     # Apply the best candidate (shortest ids_path) found across all spans in this batch.
@@ -1502,4 +1560,13 @@ def transform_otel_to_clickhouse(
             if attrs["git_repo"] is not None:
                 traces[trace_id]["git_repo"] = attrs["git_repo"]
 
-    return list(traces.values()), spans
+    # Credentials are redacted last, once every stored text field is final. Token
+    # estimation above has already read the original text, so counts and cost are
+    # what the sender's content implies; the size cut (attachment extraction) runs
+    # after this, so it only ever shortens redacted text. Every caller (the ingest
+    # task, the detector self-trace route) gets redacted rows from here.
+    trace_list = list(traces.values())
+    redact_records(spans, _REDACTED_SPAN_FIELDS, project_id=project_id, kind="spans")
+    redact_records(trace_list, _REDACTED_TRACE_FIELDS, project_id=project_id, kind="traces")
+
+    return trace_list, spans

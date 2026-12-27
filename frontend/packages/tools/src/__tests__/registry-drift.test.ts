@@ -56,6 +56,7 @@ describe("committed registry", () => {
       "list_evaluation_runs",
       "list_evaluations",
       "list_findings",
+      "list_labels",
       "list_loop_memory",
       "list_loop_runs",
       "list_loops",

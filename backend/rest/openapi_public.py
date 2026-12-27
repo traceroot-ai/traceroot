@@ -72,8 +72,8 @@ def _apply_public_contract(schema: dict[str, Any]) -> None:
     # Public ingestion accepts an OTLP protobuf body (read from the raw request)
     # and documents its runtime error contract: 400 (empty body, invalid gzip, or a
     # Content-Encoding other than gzip), 402 (plan limit), 413 (body over the size
-    # limits), 415 (wrong Content-Type), 500 (S3 storage failure), and 503 also
-    # when the batch cannot be queued.
+    # limits), 415 (wrong Content-Type), and 503 also when the batch cannot be
+    # stored or queued.
     ingest = schema["paths"].get("/api/v1/public/traces", {}).get("post")
     if ingest is not None:
         ingest["requestBody"] = {
@@ -87,14 +87,13 @@ def _apply_public_contract(schema: dict[str, Any]) -> None:
         ingest_responses.setdefault("402", _error_response("Free plan limit exceeded"))
         ingest_responses.setdefault("413", _error_response("Request body too large"))
         ingest_responses.setdefault("415", _error_response("Unsupported media type"))
-        ingest_responses.setdefault("500", _error_response("Storage error"))
         ingest_responses["503"] = _error_response(
-            "Authentication service unavailable, or the batch could not be queued"
+            "Authentication service unavailable, or the batch could not be stored or queued"
         )
         ingest_responses["503"]["headers"] = {
             "Retry-After": {
                 "description": "Seconds to wait before sending the batch again. "
-                "Sent only when the batch could not be queued.",
+                "Sent only when the batch could not be stored or queued.",
                 "schema": {"type": "integer"},
             }
         }
@@ -419,6 +418,21 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
     },
     "ingest_traces": {"enabled": False},
     "write_label": {"enabled": False},
+    "list_labels": {
+        "name": "list_labels",
+        "description": (
+            "List the project's label assignments (id, trace_id, span_id or null for "
+            "a whole-trace label, label value, source human or sdk, create_time), "
+            "oldest applied first. Filter by trace_id (repeatable, up to 100), "
+            "value (exact label name) and created_after / created_before (when the "
+            "label was applied, not when the trace ran). Pass next_cursor back as "
+            "cursor with the same filters and keep going until it is null; a page "
+            "can be short or empty before the end. Labels on evaluation traces, on "
+            "traces outside retention and on deleted traces are left out. Labels "
+            "from the last 30 seconds appear on a later read."
+        ),
+        "enabled": True,
+    },
     "request_trace_deletion": {"enabled": False},
     "get_trace_deletion": {"enabled": False},
     "run_sql": {
@@ -789,14 +803,30 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
         "name": "get_evaluation_run",
         "description": (
             "Read one evaluation run's summary: its status, result counts, per-scorer "
-            "scores, and mean cost and duration per case. scored_count, task_error_count "
+            "scores, and per-case means of duration, cost, prompt/completion/total "
+            "tokens, LLM calls and time spent in model calls (summed over a case's "
+            "calls, so it can exceed the case's duration). The LLM metrics cover the "
+            "task under test, not its scorers, and count embedding and decision calls "
+            "as LLM calls. Each is averaged over the cases that have it rather than "
+            "counted as 0, so a case that made no model call is left out. A model call "
+            "that reported no token counts takes them from the nearest model-call span "
+            "around it when that span reported them and wraps no other call, and "
+            "otherwise usually carries an estimate ingest made from its text. A case is "
+            "left out of a token metric when its calls' counts for it are missing or add "
+            "up to 0, so llm_calls and the token metrics can have different "
+            "observed_count values. "
+            "scored_count, task_error_count "
             "and scorer_error_count are null until the run completes. A case is errored "
             "or not_scored; passed and failed are older statuses, so passed_count and "
             "failed_count are usually 0. Each score and metric carries "
             "observed_count, the number of results it was taken over. A numeric score's "
             "value is its mean and a boolean score's is its pass rate. A categorical or "
             "mixed-type score, or one no result reported, has a null value: it has no "
-            "mean, and is not a score of 0."
+            "mean, and is not a score of 0. `usage` totals the run's cost and LLM calls "
+            "for the task and for the scorers, as of the spans received so far. The cost "
+            "includes what paid tools reported, and is null when nothing had a price. Each "
+            "has a state: `processing` means traces are still being processed, and "
+            "`unavailable` means the run has no totals, as when it predates them."
         ),
         "enabled": True,
     },
@@ -1414,6 +1444,10 @@ _DOCS_DESCRIPTIONS: dict[str, str] = {
     "get_trace_deletion": (
         "Check a trace deletion request in a traceroot project: its status, when it finished, and how many of the user's traces it covers."
     ),
+    "list_labels": (
+        "Read the label assignments in a traceroot project as a feed ordered by when "
+        "each label was applied, with filters for trace, label name and time."
+    ),
     "write_label": (
         "Apply an existing project label to a production trace or span with a project API key. "
         "Use the same idempotency key when retrying the request."
@@ -1693,6 +1727,12 @@ _DOCS_USAGE_NOTES = {
     "request_trace_deletion": "Use an admin API key.",
     "get_trace_deletion": "Use an admin API key.",
     "write_label": "Use a project API key. Create the label in Project Settings before applying it.",
+    "list_labels": (
+        "Keep reading until `next_cursor` is null; a page can be short or empty before then. "
+        "Labels from the last 30 seconds wait for a later read. To follow new labels, poll "
+        "with `created_after` a little before the newest `create_time` you have and dedupe "
+        "on `id`. Removed labels do not appear."
+    ),
     "list_alerts": "Alerts are ordered oldest first.",
     "create_alert": "Each call creates a new alert, even when its name matches an existing one.",
     "update_alert": (
@@ -1721,7 +1761,10 @@ _DOCS_USAGE_NOTES = {
     ),
     "read_run": (
         "Numeric scores return a mean and Boolean scores a pass rate. Categorical, mixed-type, "
-        "or unobserved scores return null. This endpoint summarizes a single run."
+        "or unobserved scores return null. `usage` totals the run's LLM calls and its cost "
+        "(USD, paid tools included) for the task, the scorers and both, as of the spans "
+        "received so far, with a `state` for how complete each total is. This endpoint "
+        "summarizes a single run."
     ),
     "get_dashboard_data": (
         "Each widget has its own result. Feeds are skipped, and query widgets beyond the "
@@ -1765,15 +1808,21 @@ _INGEST_NOTE = (
     "optionally gzip-compressed with `Content-Encoding: gzip`."
 )
 
+# Reference pages for account administration and identity are kept out of search
+# engines: Mintlify renders `noindex: true` page metadata as a robots meta tag and
+# drops the page from sitemap.xml, llms.txt, the docs search and the assistant.
+# The pages stay in the navigation and open by URL.
+_DOCS_NOINDEX_TAGS = frozenset({"Account", "Whoami"})
+
 
 def build_docs_schema(schema: dict[str, Any]) -> dict[str, Any]:
     """Return the copy of the public document that the Mintlify API reference reads.
 
     Mintlify only reads files inside ``docs/``, so the reference needs its own
     copy. It is the public document plus what only the docs need: ``servers``
-    for the playground, search descriptions, and notes on the SDKs' ingest and
-    evaluation-run writes. ``public.json`` itself stays unchanged, so the tool
-    registry is unaffected.
+    for the playground, search descriptions, notes on the SDKs' ingest and
+    evaluation-run writes, and ``noindex`` on the account administration pages.
+    ``public.json`` itself stays unchanged, so the tool registry is unaffected.
 
     Args:
         schema (dict[str, Any]): The public-only OpenAPI document; not mutated.
@@ -1805,6 +1854,8 @@ def build_docs_schema(schema: dict[str, Any]) -> dict[str, Any]:
             page = {}
             if summary := _DOCS_DESCRIPTIONS.get(op_id):
                 page["metadata"] = {"description": summary}
+            if _DOCS_NOINDEX_TAGS.intersection(op.get("tags", ())):
+                page.setdefault("metadata", {})["noindex"] = True
             if parts:
                 page["content"] = "\n\n".join(parts)
             if page:

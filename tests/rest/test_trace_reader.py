@@ -111,6 +111,27 @@ def test_span_cost_details_empty_for_unknown_model():
         assert span_cost_details("mystery-model", 100, 50, {}, 0.001) == {}
 
 
+def test_span_cost_details_uses_the_short_card_when_that_is_what_was_stored():
+    from rest.services.trace_reader import span_cost_details
+    from worker.tokens.buckets import TokenBuckets
+    from worker.tokens.pricing import cost_from_buckets
+
+    prices = {
+        **CLAUDE_PRICES,
+        "long": {"threshold": 100, "prices": {"input": 0.00003, "output": 0.00015}},
+    }
+    expected = cost_from_buckets(
+        prices,
+        TokenBuckets(input_uncached=200, output=10, cache_read=0, cache_write=0),
+        long_context=False,
+    )
+    with patch("rest.services.trace_reader.get_model_price", return_value=prices):
+        details = span_cost_details("claude-haiku-5-5", 200, 10, {}, expected)
+
+    assert details["input_uncached_cost"] == pytest.approx(200 * CLAUDE_PRICES["input"])
+    assert sum(details.values()) == pytest.approx(expected)
+
+
 def test_span_cost_details_only_when_it_sums_to_cost():
     from rest.services.trace_reader import span_cost_details
 
@@ -945,3 +966,26 @@ def test_aggregate_page_order_breaks_time_ties_by_id(method_name, page_order, re
     page_query = " ".join(client.query.call_args_list[0].args[0].split())
     assert page_order in page_query
     assert page_query.endswith(result_order)
+
+
+@pytest.mark.parametrize("method_name", ["list_traces", "list_sessions", "list_users"])
+def test_list_window_bounds_use_half_open_interval(method_name):
+    """Every list surface treats [start_after, end_before) identically as half-open
+    (inclusive lower bound, exclusive upper bound) across both data and count queries,
+    and normalizes aware timestamps to naive UTC.
+    """
+    results = iter([_rows([]), _rows([[0]])])
+    service, client = _make_service(lambda *a, **kw: next(results))
+
+    start = datetime(2026, 6, 1, 5, 30, tzinfo=timezone(timedelta(hours=5, minutes=30)))
+    end = datetime(2026, 6, 2, 5, 30, tzinfo=timezone(timedelta(hours=5, minutes=30)))
+    getattr(service, method_name)(project_id="p1", start_after=start, end_before=end)
+
+    for call in client.query.call_args_list:
+        sql = call.args[0]
+        params = call.kwargs["parameters"]
+        assert "t.trace_start_time >= {start_after:DateTime64(3)}" in sql
+        assert "t.trace_start_time < {end_before:DateTime64(3)}" in sql
+        assert "t.trace_start_time <= {end_before:DateTime64(3)}" not in sql
+        assert params["start_after"] == datetime(2026, 6, 1, 0, 0)
+        assert params["end_before"] == datetime(2026, 6, 2, 0, 0)

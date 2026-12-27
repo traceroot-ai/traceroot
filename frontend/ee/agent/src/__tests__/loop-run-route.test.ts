@@ -33,6 +33,8 @@ vi.mock("../session.js", () => ({
   executionBelongsToProject: vi.fn(),
   projectWorkspaceId: vi.fn(),
   stampTraceStatus: vi.fn(async () => {}),
+  attemptPersist: vi.fn(),
+  directPersist: vi.fn(),
 }));
 vi.mock("../agent.js", () => ({
   getOrCreateAgent: mocks.getOrCreateAgent,
@@ -51,6 +53,8 @@ import { TIMED_OUT_ERROR } from "../loop-run-route.js";
 
 const URL_ = "/api/v1/projects/p1/loop-runs/run-1";
 const SYSTEM = { ...AUTH, "content-type": "application/json", "x-agent-system-call": "1" };
+/** A trace start inside the run's window. */
+const AN_HOUR_AGO = new Date(Date.now() - 3_600_000).toISOString();
 
 const RUN = {
   id: "run-1",
@@ -177,6 +181,45 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe("durable turn tracing", () => {
+  it("attributes the historical trace to the run project and session", async () => {
+    const selfTrace = await import("../self-trace.js");
+    const traced = vi
+      .spyOn(selfTrace, "withAgentTrace")
+      .mockImplementation(async (_meta, fn) => ({ value: await fn(), trace: "disabled" }));
+    mocks.runAgent.mockImplementation(async (_agent, _message, handler) => handler.onDone());
+    const { executeDurableLoopTurn } = await import("../loop-run-route.js");
+    await executeDurableLoopTurn(
+      {
+        owner: "owner",
+        runId: "run-1",
+        loopId: "loop-1",
+        projectId: "p1",
+        sessionId: "sess-1",
+        deadline: new Date(Date.now() + 60_000),
+        model: null,
+        provider: null,
+        source: null,
+      },
+      new AbortController().signal,
+    );
+    expect(traced).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: "p1",
+        kind: "loop",
+        metadata: expect.objectContaining({
+          session_id: "sess-1",
+          loop_id: "loop-1",
+          loop_run_id: "run-1",
+        }),
+      }),
+      expect.any(Function),
+      expect.any(Object),
+    );
+    traced.mockRestore();
+  });
+});
+
 describe("POST loop-runs/:runId — refusals", () => {
   it("404s a missing run", async () => {
     mocks.findRun.mockResolvedValue(null);
@@ -295,7 +338,7 @@ describe("POST loop-runs/:runId — the turn", () => {
       source: "byok",
     });
     expect(config!.tools.map((t) => t.name)).toContain("loop_submit_summary");
-    expect(config!.tools.map((t) => t.name)).not.toContain("run_sql");
+    expect(config!.tools.map((t) => t.name)).not.toContain("download_traces");
     expect(config!.systemPrompt).toContain("Look for timeouts.");
     expect(config!.systemPrompt).toContain("Run: #7 of this loop, started by hand (Run now)");
     // The worker titles the session when it creates it.
@@ -335,11 +378,12 @@ describe("POST loop-runs/:runId — the turn", () => {
     expect(config!.systemPrompt).toContain(`- Window: the last 24 hours, ${window}:`);
   });
 
-  it("tells the agent a scheduled run was started by its schedule", async () => {
+  it("tells the agent a scheduled run was started by its schedule, with the normal key cap", async () => {
     mocks.findRun.mockResolvedValue({ ...RUN, trigger: "schedule" });
     runs(() => call("loop_submit_summary", { summary: "Nothing new." }).then(() => undefined));
     expect((await post(BODY)).status).toBe(200);
     expect(config!.systemPrompt).toContain("Run: #7 of this loop, started by its schedule");
+    expect(config!.systemPrompt).toContain("New finding keys allowed this run: 2.");
   });
 
   it("answers with the agent service's default model when the worker sent none", async () => {
@@ -368,7 +412,7 @@ describe("POST loop-runs/:runId — the turn", () => {
       vi.fn(async (input: string | URL | Request) => {
         const url = new URL(String(input instanceof Request ? input.url : input), "http://x");
         const trace_id = decodeURIComponent(url.pathname.split("/").pop()!);
-        return new Response(JSON.stringify({ trace_id, spans: [] }));
+        return new Response(JSON.stringify({ trace_id, trace_start_time: AN_HOUR_AGO, spans: [] }));
       }),
     );
     runs(async () => {
@@ -470,7 +514,9 @@ describe("POST loop-runs/:runId — the turn", () => {
     });
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response(JSON.stringify({ trace_id: "t1" }))),
+      vi.fn(
+        async () => new Response(JSON.stringify({ trace_id: "t1", trace_start_time: AN_HOUR_AGO })),
+      ),
     );
     const replies: string[] = [];
     let recordCalls = 0;
@@ -500,13 +546,51 @@ describe("POST loop-runs/:runId — the turn", () => {
     expect(recordCalls).toBe(9);
   });
 
+  it("holds a First look run to one new key, and says it started automatically", async () => {
+    mocks.findRun.mockResolvedValue({
+      ...RUN,
+      trigger: "first_look",
+      loop: { ...RUN.loop, dryRun: false },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () => new Response(JSON.stringify({ trace_id: "t1", trace_start_time: AN_HOUR_AGO })),
+      ),
+    );
+    const replies: string[] = [];
+    runs(async () => {
+      await call("get_trace", { trace_id: "t1" });
+      for (const key of ["new-a", "new-b"]) {
+        const result = await call("loop_record_finding", {
+          key,
+          title: "t",
+          covers: "c",
+          summary: "s",
+          traceIds: ["t1"],
+        });
+        replies.push(JSON.stringify(result.content));
+      }
+    });
+    const body = await (await post(BODY)).json();
+    vi.unstubAllGlobals();
+    expect(config!.systemPrompt).toContain("New finding keys allowed this run: 1.");
+    expect(config!.systemPrompt).toContain(
+      "Run: #7 of this loop, started automatically, once, as this project's first look at its traces.",
+    );
+    expect(replies[1]).toContain("already recorded 1 new keys");
+    expect(body.findings.map((f: { key: string }) => f.key)).toEqual(["new-a"]);
+  });
+
   it("counts keys earlier runs recorded as existing, before their signal exists", async () => {
     mocks.findRun.mockResolvedValue({ ...RUN, loop: { ...RUN.loop, dryRun: false } });
     // The previous run recorded recorded-only; the signals round has not grouped it yet.
     mocks.findRuns.mockResolvedValue([{ findingKeys: ["recorded-only", "known-timeouts"] }]);
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response(JSON.stringify({ trace_id: "t1" }))),
+      vi.fn(
+        async () => new Response(JSON.stringify({ trace_id: "t1", trace_start_time: AN_HOUR_AGO })),
+      ),
     );
     const replies: string[] = [];
     runs(async () => {
@@ -545,7 +629,9 @@ describe("POST loop-runs/:runId — the turn", () => {
   it("answers no findings on a dry run", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response(JSON.stringify({ trace_id: "t1" }))),
+      vi.fn(
+        async () => new Response(JSON.stringify({ trace_id: "t1", trace_start_time: AN_HOUR_AGO })),
+      ),
     );
     let reply = "";
     runs(async () => {
