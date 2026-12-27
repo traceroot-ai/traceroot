@@ -588,6 +588,24 @@ describe("runAgentStream — the turn's usage frame", () => {
     });
   });
 
+  it("sends the cost at the precision the row stores it", async () => {
+    // cost_usd is Decimal(10, 6). Unrounded, 0.00024996 shows as $0.0002 live
+    // while the stored 0.000250 shows as $0.0003 after a reload.
+    pricing.catalogueCost = 0.00024996;
+    mockedRunAgent.mockImplementation(async (_agent, _msg, handler: AgentEventHandler) => {
+      handler.onEvent(zeroCostCall(4, 46, 29_712));
+      handler.onDone();
+    });
+    const stream = fakeStream();
+    const opts = options("rs-usage-rounded", new PendingDecisions());
+    await runAgentStream(stream, opts);
+
+    const rows = opts.sessionManager.appendMessage.mock.calls as unknown as unknown[][];
+    expect(rows.at(-1)?.at(-1)).toMatchObject({ cost: 0.00025 });
+    const frame = JSON.parse(stream.events.find((e) => e.event === "usage")!.data);
+    expect(frame.cost).toBe(0.00025);
+  });
+
   it("still sends the turn's usage when the run fails after a call", async () => {
     pricing.catalogueCost = 0.004;
     mockedRunAgent.mockImplementation(async (_agent, _msg, handler: AgentEventHandler) => {

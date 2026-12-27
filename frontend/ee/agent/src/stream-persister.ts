@@ -51,6 +51,14 @@ function resultBytes(result: unknown): number {
   }
 }
 
+/**
+ * A cost at the precision the row stores it (cost_usd is Decimal(10, 6)), so the
+ * live usage event carries the number a reload reads back.
+ */
+function storedCost(cost: number): number {
+  return Math.round(cost * 1e6) / 1e6;
+}
+
 export interface StreamPersisterOptions {
   /**
    * The capture-policy budget to charge (see applyCapturePolicy). Deliberately
@@ -192,7 +200,10 @@ export class StreamPersister {
       tokenUsage.inputTokens === 0 &&
       tokenUsage.outputTokens === 0 &&
       tokenUsage.cost === 0;
-    const stored = consumedNothing && !this.produced ? undefined : tokenUsage;
+    const stored =
+      !tokenUsage || (consumedNothing && !this.produced)
+        ? undefined
+        : { ...tokenUsage, cost: storedCost(tokenUsage.cost) };
     this.flushTextSegment(stored, trace);
     await this.chain;
     return stored;
