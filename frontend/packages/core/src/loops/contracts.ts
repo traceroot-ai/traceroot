@@ -159,6 +159,7 @@ const loopFields = {
     .optional(),
   schedule: loopScheduleSchema,
   dryRun: z.boolean("dryRun must be a boolean").optional(),
+  enableRca: z.boolean("enableRca must be a boolean").optional(),
   lookbackHours: z
     .number(lookbackRule)
     .int(lookbackRule)
@@ -350,6 +351,8 @@ export interface LoopDto {
   schedule: LoopSchedule;
   status: LoopStatus;
   dryRun: boolean;
+  /** Automatic RCA on its signals: the hidden detector's enableRca. */
+  enableRca: boolean;
   model: string | null;
   provider: string | null;
   source: "system" | "byok" | null;

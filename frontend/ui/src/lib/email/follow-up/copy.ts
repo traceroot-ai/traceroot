@@ -1,5 +1,5 @@
 /**
- * The four follow-up emails, word for word as approved. Each is the greeting, a few
+ * The follow-up emails, word for word as approved. Each is the greeting, a few
  * paragraphs, at most one button, the founder's sign-off and the opt-out line
  * (../founder-email.ts).
  *
@@ -11,6 +11,7 @@ import type { FounderEmailCopy } from "../founder-email";
 export interface FollowUpLinks {
   /** The person's setup page: their earliest project's traces, or onboarding. */
   setupUrl: string;
+  loop?: { kind: "new" | "single" | "list"; url: string };
   /** The demo project, or the app when there is none. */
   demoUrl: string;
   /** Integration settings of the person's own workspace. */
@@ -37,6 +38,27 @@ export function openSignalsLine({ count, url }: { count: number; url: string }):
 
 export function followUpCopy(campaign: FollowUp, links: FollowUpLinks): FollowUpCopy {
   switch (campaign) {
+    case "first_loop": {
+      if (!links.loop) throw new Error("Missing Loop target");
+      const { kind, url } = links.loop;
+      return {
+        subject: "What keeps showing up in your traces?",
+        paragraphs: [
+          "A Loop can check your traces for patterns like the same tool call failing across several runs.",
+          {
+            new: "Choose what to check and how often. Select Create loop, then Run now to check your recent traces.",
+            single: "Open your Loop and select Run now to check your recent traces.",
+            list: "Choose an active Loop, then select Run now to check your recent traces.",
+          }[kind],
+        ],
+        button: {
+          label: { new: "Set up your first loop", single: "Open your loop", list: "Choose a loop" }[
+            kind
+          ],
+          url,
+        },
+      };
+    }
     case "setup_help":
       return {
         subject: "Where did setup get stuck?",

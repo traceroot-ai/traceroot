@@ -99,6 +99,21 @@ describe("redactSecrets", () => {
     );
   });
 
+  it("redacts a connection-URL password holding `@` up to its last `@`", () => {
+    expect(redactSecrets("svc://app:hun@ter2@db.internal/app")).toBe(
+      "svc://app:[REDACTED]@db.internal/app",
+    );
+  });
+
+  it("does not run a connection-URL match across JSON fields", () => {
+    // A port, then an email in a later field: the password class stops at the
+    // closing quote, so nothing between them is mistaken for `user:pass@`.
+    const json = '{"url":"http://host:8080","contact":"a@b.c"}';
+    const out = redactSecrets(json);
+    expect(out).toBe(json);
+    expect(JSON.parse(out)).toEqual({ url: "http://host:8080", contact: "a@b.c" });
+  });
+
   it("redacts a PEM private-key block, with or without its footer", () => {
     // The armor lines are built at runtime for the same reason as the Stripe
     // fixture above: a literal header followed by base64 reads as a real key.
@@ -828,5 +843,28 @@ describe("secret query parameters", () => {
   it("keeps a public client_id", () => {
     const url = "https://auth.example.test/authorize?client_id=public-app&page=2";
     expect(redactSecrets(url)).toBe(url);
+  });
+});
+
+describe("redaction time", () => {
+  // A long whitespace run after the `Authorization` separator, with no `Basic`
+  // after it, is read in one pass, not once per point it could be split at.
+  it.each([
+    ["after the separator", `authorization:${" ".repeat(100_000)}x`],
+    ["before a header array", `{"authorization":${" ".repeat(100_000)}["x"]}`],
+    ["in a Python dict", `{'Authorization':${"\t".repeat(100_000)}'x'}`],
+  ])("stays fast on long whitespace %s", (_name, text) => {
+    const started = performance.now();
+    redactSecrets(text);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  // `-` ends a word and continues a JWT segment, so every `-eyJ` in a long run
+  // starts a candidate that reads to the end of the run before it fails.
+  it("stays fast on a long run of dash-joined JWT headers with no dot", () => {
+    const text = "-eyJFAKEfake".repeat(20_000);
+    const started = performance.now();
+    expect(redactSecrets(text)).toBe(text);
+    expect(performance.now() - started).toBeLessThan(1_000);
   });
 });

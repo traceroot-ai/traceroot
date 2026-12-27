@@ -45,7 +45,6 @@ vi.mock("@/components/ui/select", () => ({
 import {
   SaveResultToDatasetDrawer,
   type ResultDatasetAction,
-  type ResultForDataset,
 } from "./components/save-result-to-dataset-drawer";
 
 const RESULT = {
@@ -86,7 +85,7 @@ function stubFetch(postResponse?: { ok: boolean; status: number; body: unknown }
 function mount(
   action: ResultDatasetAction,
   onOpenChange = () => {},
-  result: ResultForDataset = RESULT,
+  result: typeof RESULT = RESULT,
 ) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -107,7 +106,6 @@ function mount(
 }
 
 async function lastPost(fetchMock: ReturnType<typeof stubFetch>) {
-  await waitFor(() => expect(fetchMock.mock.calls.some((c) => c[1]?.method === "POST")).toBe(true));
   const call = fetchMock.mock.calls.find(
     (c) => (c[1] as RequestInit | undefined)?.method === "POST",
   );
@@ -136,6 +134,26 @@ describe("SaveResultToDatasetDrawer", () => {
     mount("save_new_case");
     expect(screen.getByText("Save as a new case")).toBeDefined();
     expect(screen.getByLabelText("Dataset")).toBeDefined();
+  });
+
+  it("save-new opens with no dataset picked, and Save stays off until one is chosen", async () => {
+    mount("save_new_case");
+    // Wait for the datasets list, so Save is off for the missing pick, not the loading list.
+    await screen.findByRole("option", { name: "Report quality" });
+    const picker = screen.getByLabelText("Dataset") as HTMLSelectElement;
+    const save = screen.getByRole("button", { name: "Save" });
+    expect(picker.value).toBe("");
+    expect(save.hasAttribute("disabled")).toBe(true);
+
+    fireEvent.change(picker, { target: { value: "ds2" } });
+    expect(save.hasAttribute("disabled")).toBe(false);
+  });
+
+  it("duplicate starts from the source dataset", async () => {
+    mount("duplicate_as_variant");
+    await screen.findByRole("option", { name: "Report quality" });
+    expect((screen.getByLabelText("Dataset") as HTMLSelectElement).value).toBe("ds1");
+    expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(false);
   });
 
   it("disables Save until a field is edited or dataset changes", () => {
@@ -194,48 +212,6 @@ describe("SaveResultToDatasetDrawer", () => {
     expect(save.hasAttribute("disabled")).toBe(false);
   });
 
-  it.each([
-    { candidateOutput: "Reference answer", disabled: true },
-    { candidateOutput: "Corrected answer", disabled: false },
-    { candidateOutput: null, disabled: false },
-  ])(
-    "compares candidate $candidateOutput with the existing reference before enabling Save",
-    ({ candidateOutput, disabled }) => {
-      mount("update_existing_case", () => {}, {
-        ...RESULT,
-        expectedOutput: "Reference answer",
-        candidateOutput,
-      });
-      fireEvent.click(screen.getByRole("switch"));
-      expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(disabled);
-    },
-  );
-
-  it.each([null, "Reference answer"])(
-    "omits an older run's untouched expected answer (%j) when updating only the input",
-    async (expectedOutput) => {
-      const fetchMock = stubFetch();
-      mount("update_existing_case", () => {}, { ...RESULT, expectedOutput });
-      fireEvent.change(screen.getByLabelText("Input"), { target: { value: "Updated question" } });
-      fireEvent.click(screen.getByRole("button", { name: "Save" }));
-
-      const { body } = await lastPost(fetchMock);
-      expect(body.input).toBe("Updated question");
-      expect(body).not.toHaveProperty("expected");
-    },
-  );
-
-  it("still submits both displayed fields when duplicating a result", async () => {
-    const fetchMock = stubFetch();
-    mount("duplicate_as_variant", () => {}, { ...RESULT, expectedOutput: "Reference answer" });
-    const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
-    await waitFor(() => expect(save.disabled).toBe(false));
-    fireEvent.click(save);
-
-    const { body } = await lastPost(fetchMock);
-    expect(body).toMatchObject({ input: RESULT.input, expected: "Reference answer" });
-  });
-
   it("never copies the candidate output into expected unless explicitly toggled on", async () => {
     const fetchMock = stubFetch();
     mount("update_existing_case");
@@ -244,14 +220,117 @@ describe("SaveResultToDatasetDrawer", () => {
     fireEvent.change(expected, { target: { value: "A concise Q2 summary." } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some((c) => (c[1] as RequestInit)?.method === "POST")).toBe(true),
+    );
     const { url, body } = await lastPost(fetchMock);
     expect(url).toBe("/api/projects/p1/evaluations/results/res1/dataset-case");
     expect(body.action).toBe("update_existing_case");
     expect(body.use_candidate_as_expected).toBe(false);
     expect(body.expected).toBe("A concise Q2 summary.");
-    expect(body).not.toHaveProperty("input");
     // The candidate's own text must not leak into `expected`.
     expect(body.expected).not.toBe(RESULT.candidateOutput);
+  });
+
+  describe("sends only what was edited", () => {
+    const STRUCTURED = {
+      ...RESULT,
+      input: '{"question":"refund?","lang":"en"}',
+      expectedOutput: null as string | null,
+    };
+    const saved = async (
+      action: ResultDatasetAction,
+      result: typeof RESULT,
+      edit: () => void = () => {},
+    ) => {
+      const fetchMock = stubFetch();
+      mount(action, () => {}, result);
+      const saveButton = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+      edit();
+      await waitFor(() => expect(saveButton.disabled).toBe(false));
+      fireEvent.click(saveButton);
+      await waitFor(() =>
+        expect(fetchMock.mock.calls.some((c) => (c[1] as RequestInit)?.method === "POST")).toBe(
+          true,
+        ),
+      );
+      const { body } = await lastPost(fetchMock);
+      cleanup();
+      return body;
+    };
+    const type = (label: string, value: string) => () =>
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+    it("leaves an update's other fields out, so the case keeps them as they are now", async () => {
+      const input = await saved("update_existing_case", STRUCTURED, type("Input", "refund now?"));
+      expect(input).toMatchObject({ input: "refund now?" });
+      expect(input).not.toHaveProperty("expected");
+      const expected = await saved(
+        "update_existing_case",
+        STRUCTURED,
+        type("Expected answer", "Yes"),
+      );
+      expect(expected).toMatchObject({ expected: "Yes" });
+      expect(expected).not.toHaveProperty("input");
+    });
+
+    it("omits an older run's recorded answer when updating only the input", async () => {
+      const recorded = { ...STRUCTURED, expectedOutput: '{"route":"billing"}' };
+      const body = await saved("update_existing_case", recorded, type("Input", "refund now?"));
+      expect(body.input).toBe("refund now?");
+      expect(body).not.toHaveProperty("expected");
+    });
+
+    it("gives a variant the recorded expected answer, and none when there is none", async () => {
+      const none = await saved("duplicate_as_variant", STRUCTURED);
+      expect(none).not.toHaveProperty("input");
+      expect(none.expected).toBeNull();
+      // As recorded, not as the field pretty-prints it.
+      const recorded = { ...STRUCTURED, expectedOutput: '{"route":"billing"}' };
+      expect((await saved("duplicate_as_variant", recorded)).expected).toBe('{"route":"billing"}');
+      const empty = { ...STRUCTURED, expectedOutput: "" };
+      expect((await saved("duplicate_as_variant", empty)).expected).toBe("");
+    });
+
+    it("sends an edit to text that reads as a number, though the number stays the same", async () => {
+      // A result holds a string as it is, so "123" may be the string its case stored.
+      const scalar = { ...RESULT, input: "123", expectedOutput: "1.0" };
+      const input = await saved("duplicate_as_variant", scalar, type("Input", "123 "));
+      expect(input.input).toBe("123 ");
+      const expected = await saved("duplicate_as_variant", scalar, type("Expected answer", "1.00"));
+      expect(expected.expected).toBe("1.00");
+      expect((await saved("update_existing_case", scalar, type("Input", "123 "))).input).toBe(
+        "123 ",
+      );
+      // Unedited, it's left out, so the case's own value is copied.
+      expect(await saved("duplicate_as_variant", scalar)).not.toHaveProperty("input");
+    });
+
+    it("lets an update take a candidate output that reads as the same number", async () => {
+      const flip = () => fireEvent.click(screen.getByRole("switch"));
+      const result = { ...RESULT, expectedOutput: "1.0", candidateOutput: "1.00" };
+      expect((await saved("update_existing_case", result, flip)).use_candidate_as_expected).toBe(
+        true,
+      );
+      // The same text, or the same object laid out differently, is still no change.
+      for (const [expectedOutput, candidateOutput] of [
+        ["1.0", "1.0"],
+        ['{"a":1}', '{ "a": 1 }'],
+      ]) {
+        mount("update_existing_case", () => {}, { ...RESULT, expectedOutput, candidateOutput });
+        flip();
+        const saveButton = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+        expect(saveButton.disabled).toBe(true);
+        cleanup();
+      }
+    });
+
+    it("sends none for an expected answer that was cleared", async () => {
+      const result = { ...STRUCTURED, expectedOutput: "Yes" };
+      const clear = type("Expected answer", "");
+      expect((await saved("update_existing_case", result, clear)).expected).toBeNull();
+      expect((await saved("duplicate_as_variant", result, clear)).expected).toBeNull();
+    });
   });
 
   it("promotes the candidate to expected ONLY through the explicit flag", async () => {
@@ -262,23 +341,27 @@ describe("SaveResultToDatasetDrawer", () => {
     expect(screen.getByText(RESULT.candidateOutput)).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some((c) => (c[1] as RequestInit)?.method === "POST")).toBe(true),
+    );
     const { body } = await lastPost(fetchMock);
     expect(body.use_candidate_as_expected).toBe(true);
-    expect(body).not.toHaveProperty("input");
     // `expected` is NOT sent — the server derives it from the candidate under the flag.
     expect(body.expected).toBeUndefined();
   });
 
-  it("surfaces the backend's actionable circular-save conflict verbatim", async () => {
+  it("surfaces the backend's actionable circular-save conflict verbatim when the source dataset is picked", async () => {
     const fetchMock = stubFetch({
       ok: false,
       status: 409,
       body: { error: "This result already came from this case — use update instead." },
     });
     mount("save_new_case");
-    // ds1 is the source dataset (default); saving a new case that recreates the source
-    // is what the backend rejects. Save stays disabled until the datasets list has
-    // loaded and confirms ds1 is a real, current dataset.
+    // ds1 is the source dataset; saving a new case that recreates the source is what
+    // the backend rejects. It stays on offer, since only the server knows whether the
+    // source case is still in the dataset's latest version.
+    await screen.findByRole("option", { name: "Billing routing" });
+    fireEvent.change(screen.getByLabelText("Dataset"), { target: { value: "ds1" } });
     const saveBtn = screen.getByRole("button", { name: /^Save$/i }) as HTMLButtonElement;
     await waitFor(() => expect(saveBtn.disabled).toBe(false));
     fireEvent.click(saveBtn);

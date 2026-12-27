@@ -2,7 +2,7 @@
   {
     "id": "tr-claude-fable-5-2",
     "modelName": "claude-fable-5-2",
-    "matchPattern": "(?i)^(anthropic[/.]|(global\\.|us\\.)anthropic\\.)?claude-fable-5[.-]2(\\[1m\\])?$",
+    "matchPattern": "(?i)^(anthropic[/.]|(global\\.|us\\.|eu\\.)anthropic\\.)?claude-fable-5[.-]2(\\[1m\\])?$",
     "provider": "anthropic",
     "regionalPremium": 1.1,
     "prices": {
@@ -16,7 +16,7 @@
   {
     "id": "tr-claude-mythos-5-2",
     "modelName": "claude-mythos-5-2",
-    "matchPattern": "(?i)^(anthropic\\/|(global\\.|us\\.)anthropic\\.)?claude-mythos-5-2(\\[1m\\])?$",
+    "matchPattern": "(?i)^(anthropic\\/|(global\\.|us\\.|eu\\.)anthropic\\.)?claude-mythos-5-2(\\[1m\\])?$",
     "provider": "anthropic",
     "regionalPremium": 1.1,
     "prices": {
@@ -72,8 +72,9 @@
   {
     "id": "tr-claude-mythos-5",
     "modelName": "claude-mythos-5",
-    "matchPattern": "(?i)^(anthropic\\/)?claude-mythos-5(\\[1m\\])?$",
+    "matchPattern": "(?i)^(anthropic\\/|us\\.anthropic\\.)?claude-mythos-5(\\[1m\\])?$",
     "provider": "anthropic",
+    "regionalPremium": 1.1,
     "prices": {
       "input": 0.00001,
       "output": 0.00005,
@@ -111,7 +112,21 @@
   {
     "id": "tr-claude-opus-5-5",
     "modelName": "claude-opus-5-5",
-    "matchPattern": "(?i)^(anthropic[/.]|(global\\.|us\\.|eu\\.|jp\\.|au\\.)anthropic\\.)?claude-opus-5[.-]5$",
+    "matchPattern": "(?i)^(anthropic[/.]|(global\\.|us\\.|eu\\.|apac\\.|jp\\.|au\\.)anthropic\\.)?claude-opus-5[.-]5$",
+    "provider": "anthropic",
+    "regionalPremium": 1.1,
+    "prices": {
+      "input": 4e-6,
+      "output": 2e-5,
+      "cacheRead": 2e-7,
+      "cacheWrite": 5e-6,
+      "cacheWrite1h": 8e-6
+    }
+  },
+  {
+    "id": "tr-claude-opus-5-6",
+    "modelName": "claude-opus-5-6",
+    "matchPattern": "(?i)^(anthropic\\/|global\\.anthropic\\.|us\\.anthropic\\.)?claude-opus-5[.-]6(\\[1m\\])?$",
     "provider": "anthropic",
     "regionalPremium": 1.1,
     "prices": {
@@ -207,7 +222,21 @@
   {
     "id": "tr-claude-sonnet-5-5",
     "modelName": "claude-sonnet-5-5",
-    "matchPattern": "(?i)^(anthropic[/.]|(global\\.|us\\.|eu\\.|jp\\.|au\\.|ca\\.)anthropic\\.)?claude-sonnet-5[.-]5$",
+    "matchPattern": "(?i)^(anthropic[/.]|(global\\.|us\\.|eu\\.|apac\\.|jp\\.|au\\.|ca\\.)anthropic\\.)?claude-sonnet-5[.-]5$",
+    "provider": "anthropic",
+    "regionalPremium": 1.1,
+    "prices": {
+      "input": 2e-6,
+      "output": 1e-5,
+      "cacheRead": 1e-7,
+      "cacheWrite": 2.5e-6,
+      "cacheWrite1h": 4e-6
+    }
+  },
+  {
+    "id": "tr-claude-sonnet-5-6",
+    "modelName": "claude-sonnet-5-6",
+    "matchPattern": "(?i)^(anthropic\\/|global\\.anthropic\\.|us\\.anthropic\\.|in\\.anthropic\\.)?claude-sonnet-5[.-]6(\\[1m\\])?$",
     "provider": "anthropic",
     "regionalPremium": 1.1,
     "prices": {
@@ -518,6 +547,19 @@
     }
   },
   {
+    "id": "tr-gpt-6-2-cyber",
+    "modelName": "gpt-6.2-cyber",
+    "matchPattern": "(?i)^(openai\\/|azure\\/|global\\.openai\\.|us\\.openai\\.)?(gpt-6[.-]2-cyber)$",
+    "provider": "openai",
+    "regionalPremium": 1.1,
+    "prices": {
+      "input": 0.00004,
+      "output": 0.0002,
+      "cacheRead": 0.000002,
+      "cacheWrite": 0.00005
+    }
+  },
+  {
     "id": "tr-gpt-6-astra",
     "modelName": "gpt-6-astra",
     "matchPattern": "(?i)^(openai\\/|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6-astra)(-[\\d-]+)?$",
@@ -620,6 +662,18 @@
     "id": "tr-gpt-6-2-astra-law",
     "modelName": "gpt-6.2-astra-law",
     "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6[.-]2-astra-law)$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.000008,
+      "output": 0.00004,
+      "cacheRead": 0.0000004,
+      "cacheWrite": 0.00001
+    }
+  },
+  {
+    "id": "tr-gpt-6-3-astra-law",
+    "modelName": "gpt-6.3-astra-law",
+    "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6[.-]3-astra-law)$",
     "provider": "openai",
     "prices": {
       "input": 0.000008,
@@ -2091,6 +2145,78 @@
       "input": 0.000000042,
       "output": 0,
       "cacheRead": null,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-mistral-large-latest",
+    "modelName": "mistral-large-latest",
+    "matchPattern": "(?i)^(mistral\\/)?mistral-large-(latest|4)(-[\\d-]+)?$",
+    "provider": "mistral",
+    "prices": {
+      "input": 0.0000007,
+      "output": 0.0000021,
+      "cacheRead": 0.00000007,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-mistral-large-2512",
+    "modelName": "mistral-large-2512",
+    "matchPattern": "(?i)^(mistral\\/)?mistral-large-2512(-[\\d-]+)?$",
+    "provider": "mistral",
+    "prices": {
+      "input": 0.0000005,
+      "output": 0.0000015,
+      "cacheRead": 0.00000005,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-mistral-small-latest",
+    "modelName": "mistral-small-latest",
+    "matchPattern": "(?i)^(mistral\\/)?mistral-small-(latest|2603)(-[\\d-]+)?$",
+    "provider": "mistral",
+    "prices": {
+      "input": 0.00000015,
+      "output": 0.0000006,
+      "cacheRead": 0.000000015,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-codestral-latest",
+    "modelName": "codestral-latest",
+    "matchPattern": "(?i)^(mistral\\/)?codestral-(latest|2508)(-[\\d-]+)?$",
+    "provider": "mistral",
+    "prices": {
+      "input": 0.0000003,
+      "output": 0.0000009,
+      "cacheRead": 0.00000003,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-ministral-8b-latest",
+    "modelName": "ministral-8b-latest",
+    "matchPattern": "(?i)^(mistral\\/)?ministral-8b-(latest|2512)(-[\\d-]+)?$",
+    "provider": "mistral",
+    "prices": {
+      "input": 0.00000015,
+      "output": 0.00000015,
+      "cacheRead": 0.000000015,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-ministral-3b-latest",
+    "modelName": "ministral-3b-latest",
+    "matchPattern": "(?i)^(mistral\\/)?ministral-3b-(latest|2512)(-[\\d-]+)?$",
+    "provider": "mistral",
+    "prices": {
+      "input": 0.0000001,
+      "output": 0.0000001,
+      "cacheRead": 0.00000001,
       "cacheWrite": null
     }
   }
