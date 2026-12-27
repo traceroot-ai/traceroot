@@ -23,6 +23,7 @@ vi.mock("next/navigation", () => ({
 // ProjectBreadcrumb pulls layout/workspace context we don't mount here.
 vi.mock("@/features/projects/components", () => ({ ProjectBreadcrumb: () => null }));
 
+import { MAX_COMPARED_RUNS } from "./compare/run-limit";
 import { DatasetsView } from "./views/datasets-view";
 import { EvaluationsView } from "./views/evaluations-view";
 import { RunDetailView } from "./views/run-detail-view";
@@ -442,6 +443,61 @@ describe("real Datasets + Evaluations views render server data", () => {
     await waitFor(() =>
       expect(nav.push).toHaveBeenCalledWith(
         "/projects/p1/evaluations/compare?runs=run0,run9&baseline=run0",
+      ),
+    );
+  });
+
+  /** `n` runs of one evaluation on the list, newest first, and the list route serving them. */
+  const listOf = (n: number) => {
+    const runs = Array.from({ length: n }, (_, i) => ({
+      ...RUN_OLDER,
+      id: `run-m${i}`,
+      runNumber: 100 + i,
+      candidateVersion: `git:m${i}`,
+      startedAt: new Date(Date.UTC(2026, 6, 1, 10, i)).toISOString(),
+    })).reverse();
+    global.fetch = vi.fn(async (url: RequestInfo | URL) => {
+      const s = String(url);
+      const isRunsList = s.includes("/evaluations/runs") && !/\/evaluations\/runs\/[^/?]+/.test(s);
+      return {
+        ok: true,
+        status: 200,
+        json: async () =>
+          isRunsList ? { data: runs, meta: { page: 0, limit: 50, total: n } } : payloadFor(s),
+      };
+    }) as unknown as typeof fetch;
+    return runs;
+  };
+  /** Select every run on the page, then open the Actions menu's Compare. */
+  const compareAll = async (n: number) => {
+    mount(<EvaluationsView projectId="p1" />);
+    await screen.findByLabelText(`Select run git:m${n - 1} #${100 + n - 1}`);
+    fireEvent.click(screen.getByLabelText("Select all runs"));
+    fireEvent.pointerDown(
+      await screen.findByRole("button", { name: new RegExp(`Actions \\(${n} selected\\)`) }),
+      { button: 0, ctrlKey: false },
+    );
+    return screen.findByRole("menuitem", { name: /Compare/ });
+  };
+
+  it("doesn't compare more runs than a comparison holds, and says how many it does", async () => {
+    listOf(MAX_COMPARED_RUNS + 1);
+    const compare = await compareAll(MAX_COMPARED_RUNS + 1);
+    expect(compare.getAttribute("aria-disabled")).toBe("true");
+    expect(within(compare).getByText(`up to ${MAX_COMPARED_RUNS}`)).toBeTruthy();
+    fireEvent.click(compare);
+    expect(nav.push).not.toHaveBeenCalled();
+  });
+
+  it("compares as many runs as a comparison holds", async () => {
+    const runs = listOf(MAX_COMPARED_RUNS);
+    const compare = await compareAll(MAX_COMPARED_RUNS);
+    expect(compare.getAttribute("aria-disabled")).toBeNull();
+    fireEvent.click(compare);
+    const oldestFirst = [...runs].reverse().map((r) => r.id);
+    await waitFor(() =>
+      expect(nav.push).toHaveBeenCalledWith(
+        `/projects/p1/evaluations/compare?runs=${oldestFirst.join(",")}&baseline=${oldestFirst[0]}`,
       ),
     );
   });

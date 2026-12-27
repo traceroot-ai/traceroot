@@ -6,6 +6,7 @@ import { DOMAIN_ICONS } from "@/components/icons/domain-icons";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { RunLegend } from "./run-legend";
+import { FULL_COMPARISON_TEXT, MAX_COMPARED_RUNS } from "./run-limit";
 import { RunPickerList } from "./run-picker";
 
 // Each run compared is an evaluation run.
@@ -19,7 +20,8 @@ export type RunsMenuView = "runs" | "add";
  * its own menu (`RunLegend`), then Add runs, which turns the same panel into the run
  * picker. The page can open it on the picker straight away (`open="add"`), as the empty
  * state of runs with nothing in common does. While the runs load there is nothing to
- * list, so the button stays in place, disabled.
+ * list, so the button stays in place, disabled. A comparison holding the most runs it can
+ * (`MAX_COMPARED_RUNS`) offers no Add runs, and says why under it.
  */
 export function RunsMenu({
   count,
@@ -38,6 +40,7 @@ export function RunsMenu({
   picker: React.ComponentProps<typeof RunPickerList> | null;
 }) {
   const adding = open === "add" && !!picker;
+  const full = count >= MAX_COMPARED_RUNS;
   return (
     <Popover open={open !== null && !!legend} onOpenChange={(o) => onOpenChange(o ? "runs" : null)}>
       <PopoverTrigger asChild>
@@ -63,15 +66,23 @@ export function RunsMenu({
             <RunLegend
               {...legend}
               trailing={
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-8 justify-start gap-1 px-2 text-[12px]"
-                  onClick={() => onOpenChange("add")}
-                >
-                  <Plus className="h-3.5 w-3.5" aria-hidden />
-                  Add runs
-                </Button>
+                <>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 justify-start gap-1 px-2 text-[12px]"
+                    disabled={full}
+                    onClick={() => onOpenChange("add")}
+                  >
+                    <Plus className="h-3.5 w-3.5" aria-hidden />
+                    Add runs
+                  </Button>
+                  {full && (
+                    <p className="max-w-[300px] px-2 pb-1 text-muted-foreground">
+                      {FULL_COMPARISON_TEXT}
+                    </p>
+                  )}
+                </>
               }
             />
           )

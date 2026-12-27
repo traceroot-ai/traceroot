@@ -8,7 +8,12 @@ import { ProjectBreadcrumb } from "@/features/projects/components";
 import { useEvaluationRunDetails } from "../hooks";
 import { COMPARISON_TABLE } from "../compare/cells";
 import { cutAtLimit, hasPairedCases, noResultsText, partialRunNotes } from "../compare/coverage";
-import { noMatchingInputs, NoSharedInputs, RunsNotLoaded } from "../compare/empty-states";
+import {
+  noMatchingInputs,
+  NoSharedInputs,
+  RunsNotLoaded,
+  TooManyRuns,
+} from "../compare/empty-states";
 import {
   clearLabel,
   clearSearchAndFilters,
@@ -22,6 +27,7 @@ import {
 import { InspectorHost, useCaseInspector, type InspectedCase } from "../compare/inspector";
 import { buildCompareModel, comparePairs, type RunBundle } from "../compare/model";
 import { useRunDots } from "../compare/run-colors";
+import { MAX_COMPARED_RUNS, runsWithinLimit } from "../compare/run-limit";
 import { newestRun } from "../compare/run-order";
 import { RunsMenu, type RunsMenuView } from "../compare/runs-menu";
 import { runLabeler, runTagger } from "../compare/run-tags";
@@ -38,6 +44,8 @@ import { useDisplay } from "../compare/use-display";
 // the baseline's first; against it every other run's line also shows a green/red
 // improvement/regression change. A line opens its case in the trace panel, two runs at a
 // time.
+
+const NO_RUNS: string[] = [];
 
 export function CompareRunsView({
   projectId,
@@ -79,7 +87,10 @@ export function CompareRunsView({
   /** Writes them back once a change settles. */
   onChangeAnalysis?: (next: CaseAnalysis) => void;
 }) {
-  const queries = useEvaluationRunDetails(projectId, runIds);
+  // A link naming more runs than a comparison holds reads none of them: the page says so,
+  // and offers the first ones it names.
+  const tooMany = runIds.length > MAX_COMPARED_RUNS;
+  const queries = useEvaluationRunDetails(projectId, tooMany ? NO_RUNS : runIds);
   // Back or forward onto other runs or another baseline starts over from the URL.
   const place = JSON.stringify([runIds, baselineId]);
   const [analysis, setAnalysis, commitAnalysis] = useCaseAnalysis(fromUrl, onChangeAnalysis, place);
@@ -201,7 +212,7 @@ export function CompareRunsView({
           analysis={analysis}
           onChange={setAnalysis}
           tagOf={tagOf}
-          disabled={isLoading}
+          disabled={isLoading || tooMany}
           filtersRef={filtersButton}
           display={display}
           onChangeDisplay={setDisplay}
@@ -271,6 +282,18 @@ export function CompareRunsView({
         {runIds.length < 2 ? (
           <div className="p-3">
             <EmptyState>Select at least two runs to compare.</EmptyState>
+          </div>
+        ) : tooMany ? (
+          <div className="p-3">
+            <TooManyRuns
+              count={runIds.length}
+              onCompareFirst={() => {
+                const runs = runsWithinLimit(runIds, baselineId);
+                const keep = baselineId && runs.includes(baselineId) ? baselineId : null;
+                onChangeRuns(runs, keep, analysisFor(runs, keep ?? ""), null);
+                searchRef.current?.focus();
+              }}
+            />
           </div>
         ) : isLoading ? (
           <div className="p-3">

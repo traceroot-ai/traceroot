@@ -28,6 +28,7 @@ import { DatasetActionsMenu, EmptyState, Timestamp } from "@/features/offline-ev
 import { ProjectBreadcrumb } from "@/features/projects/components";
 import { useEvaluationRuns, useDeleteRuns } from "../hooks";
 import { DeleteRunDialog } from "../components/delete-run-dialog";
+import { MAX_COMPARED_RUNS } from "../compare/run-limit";
 import { oldestFirst } from "../compare/run-order";
 import { EVAL_RUN_STATUS_LABEL, type EvalRunStatus, type RunRow } from "../types";
 
@@ -298,12 +299,19 @@ function RunsTab({ projectId }: { projectId: string }) {
     });
   const toggleAll = () => setSelectedIds(allSelected ? new Set() : new Set(runs.map((r) => r.id)));
 
-  // Compare two OR MORE runs on the shareable /evaluations/compare view. The oldest
+  // Compare two OR MORE runs on the shareable /evaluations/compare view, up to the most one
+  // comparison holds: select all picks a whole page, which can be far more. The oldest
   // (earliest started) seeds the baseline; the page lets you re-pick it. Not the lowest
   // run number: numbers restart per evaluation, so they can't order runs across them.
+  const compareOff =
+    selectedIds.size < 2
+      ? "pick 2+"
+      : selectedIds.size > MAX_COMPARED_RUNS
+        ? `up to ${MAX_COMPARED_RUNS}`
+        : null;
   const compareSelected = () => {
     const chosen = runs.filter((r) => selectedIds.has(r.id)).sort(oldestFirst);
-    if (chosen.length < 2) return;
+    if (chosen.length < 2 || chosen.length > MAX_COMPARED_RUNS) return;
     // Cross-dataset selections are allowed (no pre-flight refusal): the compare view keys
     // alignment off the stable `datasetId`, lining rows up by dataset-row id within one
     // dataset and by shared (canonical) input across datasets. It classifies the selection
@@ -350,11 +358,11 @@ function RunsTab({ projectId }: { projectId: string }) {
                   <ChevronDown className="h-3.5 w-3.5" aria-hidden />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-32">
-                <DropdownMenuItem disabled={selectedIds.size < 2} onSelect={compareSelected}>
+              <DropdownMenuContent align="end" className="w-36">
+                <DropdownMenuItem disabled={compareOff !== null} onSelect={compareSelected}>
                   Compare
-                  {selectedIds.size < 2 && (
-                    <span className="ml-auto text-[12px] text-muted-foreground">pick 2+</span>
+                  {compareOff && (
+                    <span className="ml-auto text-[12px] text-muted-foreground">{compareOff}</span>
                   )}
                 </DropdownMenuItem>
                 <DropdownMenuItem

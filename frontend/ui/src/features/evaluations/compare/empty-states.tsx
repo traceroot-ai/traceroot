@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/features/offline-eval/components";
+import { MAX_COMPARED_RUNS } from "./run-limit";
 
 /** Some of the runs couldn't be read: go on without them (when any others loaded), or
  *  read them again. */
@@ -28,6 +29,27 @@ export function RunsNotLoaded({
           Retry
         </Button>
       </div>
+    </EmptyState>
+  );
+}
+
+/** The link names more runs than a comparison holds, so none of them is read: go on with
+ *  the first ones it names (`runsWithinLimit`). */
+export function TooManyRuns({
+  count,
+  onCompareFirst,
+}: {
+  count: number;
+  onCompareFirst: () => void;
+}) {
+  return (
+    <EmptyState>
+      <p className="text-[13px] text-foreground">
+        {`This link compares ${count} runs. Up to ${MAX_COMPARED_RUNS} can be compared at once.`}
+      </p>
+      <Button variant="outline" size="sm" className="mt-3 text-[12px]" onClick={onCompareFirst}>
+        {`Compare the first ${MAX_COMPARED_RUNS}`}
+      </Button>
     </EmptyState>
   );
 }
