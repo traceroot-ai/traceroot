@@ -163,6 +163,9 @@ async function handlePOST(req: NextRequest) {
           },
         ],
         proration_behavior: "always_invoice",
+        // Stripe applies the upgrade only once its invoice is paid. Otherwise it switches
+        // the price first, and a retry after a declined card invoices $0 and looks paid.
+        payment_behavior: "pending_if_incomplete",
         // Reset billing cycle to upgrade moment so usage quotas start fresh on
         // the new plan. Matches Free→Paid behavior. Stripe handles money
         // symmetrically via proration — customer pays full new-plan price
@@ -186,16 +189,16 @@ async function handlePOST(req: NextRequest) {
       });
 
       // Update database immediately for better UX (webhook will also update, but may be delayed).
-      // Only grant the new plan once the proration invoice has cleared: `always_invoice`
-      // leaves the subscription `past_due` when that charge fails. That keeps the current
-      // plan, any other unpaid status drops to free, and the webhook grants the new plan
-      // once payment succeeds.
-      const paid = updatedSub.status === "active" || updatedSub.status === "trialing";
+      // An unpaid upgrade stays in `pending_update` while the status can still be `active`.
+      // The webhook grants the new plan once payment succeeds.
+      const paid =
+        !updatedSub.pending_update &&
+        (updatedSub.status === "active" || updatedSub.status === "trialing");
       const keepsCurrentPlan = !paid && isEntitledStatus(updatedSub.status);
       await prisma.workspace.update({
         where: { id: workspaceId },
         data: {
-          billingPriceId: newPlanConfig.billingPriceId,
+          ...(paid ? { billingPriceId: newPlanConfig.billingPriceId } : {}),
           ...(keepsCurrentPlan ? {} : { billingPlan: paid ? newPlan : PlanType.FREE }),
           billingStatus: updatedSub.status,
         },

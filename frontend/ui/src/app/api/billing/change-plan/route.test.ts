@@ -158,10 +158,15 @@ describe("POST /api/billing/change-plan discounts", () => {
 });
 
 describe("POST /api/billing/change-plan upgrade payment (#4386)", () => {
-  async function upgradeWithStatus(status: string) {
+  async function upgradeWithStatus(status: string, pendingUpdate: object | null = null) {
     workspace("starter");
     m.subRetrieve.mockResolvedValue(subscription("price_starter", []));
-    m.subUpdate.mockResolvedValue({ id: "sub_1", status, items: { data: [] } });
+    m.subUpdate.mockResolvedValue({
+      id: "sub_1",
+      status,
+      pending_update: pendingUpdate,
+      items: { data: [] },
+    });
     const res = await POST(req({ workspaceId: "ws-1", newPlan: "pro" }));
     expect(res.status).toBe(200);
     expect(m.wsUpdate).toHaveBeenCalledTimes(1);
@@ -172,7 +177,16 @@ describe("POST /api/billing/change-plan upgrade payment (#4386)", () => {
     const { body, data } = await upgradeWithStatus(status);
     expect(body.success).toBe(true);
     expect(data.billingPlan).toBe("pro");
+    expect(data.billingPriceId).toBe("price_pro");
     expect(data.billingStatus).toBe(status);
+  });
+
+  it("keeps the old plan and price while the upgrade waits for payment", async () => {
+    const { body, data } = await upgradeWithStatus("active", { expires_at: END });
+    expect(m.subUpdate.mock.calls[0][1].payment_behavior).toBe("pending_if_incomplete");
+    expect(body.success).toBe(false);
+    expect(body.message).toMatch(/pending/);
+    expect(data).toEqual({ billingStatus: "active" });
   });
 
   it("leaves the plan unchanged when the result is past_due", async () => {
