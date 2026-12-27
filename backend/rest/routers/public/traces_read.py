@@ -41,6 +41,7 @@ from rest.schemas.public import (
 from rest.schemas.traces import FilterValuesResponse
 from rest.services.filters import columns as filter_columns
 from rest.services.filters.translate import parse_filters_param
+from rest.services.trace_discovery import get_trace_discovery_service
 from rest.services.trace_reader import TraceReaderService, get_trace_reader_service
 from rest.url_utils import build_trace_url
 from shared.config import settings
@@ -191,7 +192,9 @@ async def list_trace_filter_values(
             detail=f"Field '{field}' does not support distinct-value listing",
         )
     try:
-        service = get_trace_reader_service()
+        # Built on the loop: the discovery singleton's lazy init is not thread-safe.
+        # The scan itself is the same capped GROUP BY the app dropdown already runs.
+        service = get_trace_discovery_service()
         values = await asyncio.to_thread(
             service.get_distinct_span_values,
             project_id=auth.project_id,
