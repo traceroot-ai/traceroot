@@ -67,7 +67,7 @@ Runs of the same dataset line up by case. Runs of different datasets line up by 
 
 - **Summary**: each run is compared with the baseline only on the cases both runs scored. Each scorer shows the baseline mean, the run's mean, the change, `n` (the cases the comparison covers), and how many cases improved (↗) and regressed (↘). Scores between 0 and 1 read as percentages, with changes in percentage points. Latency and cost are per-case means. A value that wasn't reported shows as `—`, never 0.
 - **Cases**: each case has one row per run. Click an improved or regressed count to show only those cases. You can also search, add **Filters** (Regressed, Improved, Changed, Errors, Unmatched), or sort by the largest regression on a scorer.
-- **Traces**: click a case to open its trace against the baseline run's. **Diff** is on, so both traces merge into one span tree with matched, added and removed spans, and each span's input, output and metadata are compared with the baseline's. From the case's root, **Save to dataset** saves the run's result as a new case version, a new case, or a variant.
+- **Traces**: click a case to open its trace against the baseline run's. **Diff** is on, so both traces merge into one span tree with matched, added and removed spans, and each span's input, output and metadata are compared with the baseline's.
 - **Export**: download the cases the table shows as CSV, or as JSON with the runs, filters and paired numbers.
 
 The runs, baseline, search, filters, sort and open case are all kept in the URL, so you can share a link to the exact view.

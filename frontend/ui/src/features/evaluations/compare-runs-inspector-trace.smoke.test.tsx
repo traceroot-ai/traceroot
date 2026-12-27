@@ -285,6 +285,8 @@ const retentionError = () =>
   });
 /** Wait for the panel to draw the candidate's trace, which it fetches itself. */
 const traceShown = () => waitFor(() => expect(treeRows().length).toBeGreaterThan(0));
+/** Wait for the case's usage, which the trace's root shows once the panel draws the trace. */
+const usageShown = () => within(inspector()).findByRole("group", { name: "Usage for this case" });
 
 describe("A comparison case in the trace panel", () => {
   it("opens the candidate's real trace, as one tree with the baseline's", async () => {
@@ -318,8 +320,6 @@ describe("A comparison case in the trace panel", () => {
     // Each side is named by its run.
     expect(within(output).getByRole("heading", { name: "Baseline · #1" })).toBeTruthy();
     expect(within(output).getByRole("heading", { name: "Candidate · #2" })).toBeTruthy();
-    // Save to dataset is the case's, at the root.
-    expect(within(inspector()).queryByRole("button", { name: "Save to dataset" })).toBeNull();
   });
 
   it("shows the plain trace of the candidate with diff mode off", async () => {
@@ -495,10 +495,47 @@ describe("A comparison case in the trace panel", () => {
   });
 });
 
+describe("A comparison case offers no Save to dataset", () => {
+  // A comparison holds two runs' outputs and one merged trace tree, so it has no single
+  // result to save; the traces page and run detail keep their own Add to datasets.
+  const offersNoSave = () => {
+    expect(within(inspector()).queryByRole("button", { name: /Save to dataset/ })).toBeNull();
+    expect(within(inspector()).queryByText(/Save to dataset/)).toBeNull();
+  };
+
+  it("on the trace's root", async () => {
+    open("sso");
+    await usageShown();
+    offersNoSave();
+  });
+
+  it("on a trace rebuilt from a result that reported none", () => {
+    open("billing");
+    expect(
+      within(inspector()).getByText("Reconstructed — no telemetry was emitted for this result"),
+    ).toBeTruthy();
+    offersNoSave();
+  });
+
+  it("on a trace that can't be found, which still offers Try again on its own", () => {
+    open("refund");
+    fireEvent.click(within(inspector()).getByRole("button", { name: "Try again" }));
+    expect(traces.refetch).toHaveBeenCalled();
+    offersNoSave();
+  });
+
+  it("beside the case when the candidate's trace fails to load", async () => {
+    traces.errors.set("trace-c2", new ApiError(500, "boom"));
+    open("refund");
+    expect(await within(inspector()).findByText("Couldn't load #2's trace")).toBeTruthy();
+    offersNoSave();
+  });
+});
+
 describe("Comparison case — usage", () => {
   it("shows latency, cost and the task's tokens on both runs with the change", async () => {
     open("sso");
-    await within(inspector()).findByRole("button", { name: "Save to dataset" });
+    await usageShown();
     expect(metric("Latency")).toBe("1.0s → 1.2s+200ms");
     expect(metric("Cost")).toBe("$0.0100 → $0.0200+$0.0100");
     // The task's own tokens; the judge's are evaluation overhead, not the candidate's.
@@ -508,7 +545,7 @@ describe("Comparison case — usage", () => {
   it("shows the task's tokens as 1,200 → 1,900 +700 when its spans used that many", async () => {
     traces.byId.set("trace-c1", evaluation("trace-c1", "c", [1500, 400], false));
     open("sso");
-    await within(inspector()).findByRole("button", { name: "Save to dataset" });
+    await usageShown();
     expect(metric("Tokens")).toBe("1,200 → 1,900+700");
   });
 
@@ -541,7 +578,7 @@ describe("Comparison case — usage", () => {
       ]),
     );
     open("sso");
-    await within(inspector()).findByRole("button", { name: "Save to dataset" });
+    await usageShown();
     expect(metric("Tokens")).toBe("1,200 → —");
 
     fireEvent.click(within(inspector()).getByRole("button", { name: "Usage breakdown" }));
@@ -561,13 +598,13 @@ describe("Comparison case — usage", () => {
       refetch: traces.refetch,
     }));
     open("sso");
-    await within(inspector()).findByRole("button", { name: "Save to dataset" });
+    await usageShown();
     expect(metric("Tokens")).toBe("Loading");
   });
 
   it("breaks each side's usage down into the task and the evaluation, folded away at first", async () => {
     open("sso");
-    await within(inspector()).findByRole("button", { name: "Save to dataset" });
+    await usageShown();
     const toggle = within(inspector()).getByRole("button", { name: "Usage breakdown" });
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(toggle);
