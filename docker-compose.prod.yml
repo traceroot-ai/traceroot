@@ -17,6 +17,9 @@ services:
     environment:
       CLICKHOUSE_PASSWORD: "${CLICKHOUSE_PASSWORD:?required, generate with openssl rand -hex 32}"
       MINIO_ROOT_PASSWORD: "${MINIO_ROOT_PASSWORD:?required, generate with openssl rand -hex 32}"
+      # Mirrors the postgres service fallback below so the guard sees the
+      # effective value, including when the variable is left unset.
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-postgres}"
       ENCRYPTION_KEY: "${ENCRYPTION_KEY:?required, generate with openssl rand -hex 32}"
     entrypoint:
       - /bin/sh
@@ -31,6 +34,13 @@ services:
         }
         refuse_copied CLICKHOUSE_PASSWORD "$$CLICKHOUSE_PASSWORD"
         refuse_copied MINIO_ROOT_PASSWORD "$$MINIO_ROOT_PASSWORD"
+        # Postgres has no `:?` check of its own: its password falls back to a
+        # default published in this file, so refuse that default here.
+        case "$$POSTGRES_PASSWORD" in
+          postgres)
+            echo "preflight: POSTGRES_PASSWORD has the default value from docker-compose.prod.yml. Set your own value in .env (openssl rand -hex 32), then start again." >&2
+            exit 1;;
+        esac
         # Hex digits are case-insensitive, so compare the key in lower case.
         case "$$(printf '%s' "$$ENCRYPTION_KEY" | tr 'A-F' 'a-f')" in
           9cf7ec27e77884f3d76dda6312f55317b2b6fff317e5b09d4a9ad7b20eff5e00)
