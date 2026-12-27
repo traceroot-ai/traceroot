@@ -542,6 +542,13 @@ describe("runAgentStream — what the run resolves with", () => {
     expect(frame.message.usage).toMatchObject({ input: 4, output: 100, totalTokens: 1104 });
     expect(result.usage).toMatchObject({ inputTokens: 4, outputTokens: 100, totalTokens: 1104 });
     expect(result.usage?.cost).toBeCloseTo(0.001004, 9);
+    expect(run.sessionManager.appendMessage).toHaveBeenCalledWith(
+      "assistant",
+      "",
+      ATTRIBUTION,
+      expect.anything(),
+      expect.objectContaining({ outputTokens: 100, totalTokens: 1104 }),
+    );
     // The agent keeps this message in its context, so it must not change.
     expect(message.usage.output).toBe(2);
   });
