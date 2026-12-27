@@ -276,9 +276,9 @@ function ResultOutput({ result }: { result: ResultRow }) {
 
 /** What a scorer recorded on a result, read from the row the comparison reads, whatever
  *  the task did: a case deadline hit while scoring fails the case after its scorers may
- *  already have raised or scored. A scorer that raised is marked in its own column, its
- *  message on hover; a scorer with no row reads "—" (a task that raised is marked once, in
- *  the result's output). */
+ *  already have raised. A scorer that raised is marked in its own column, its message on
+ *  hover; a scorer with no row reads "—" (a task that raised is marked once, in the
+ *  result's output). */
 function ResultScore({ result, scorerName }: { result: ResultRow; scorerName: string }) {
   const score = scoreRowsOf(result).get(scorerName);
   if (!score) return <span className="text-muted-foreground">—</span>;

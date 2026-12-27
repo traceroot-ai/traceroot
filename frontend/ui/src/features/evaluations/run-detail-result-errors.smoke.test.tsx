@@ -24,6 +24,7 @@ vi.mock("@/features/traces/components", () => ({
   ),
 }));
 
+import { TraceListTable } from "@/features/traces/components/TraceListTable";
 import { RunDetailView } from "./views/run-detail-view";
 import type { ResultRow, ScoreRow } from "./types";
 
@@ -176,6 +177,43 @@ function cellOf(input: string, header: string): HTMLElement {
 
 const text = (input: string, header: string) => cellOf(input, header).textContent;
 
+/** The classes that set how a mark looks (fill, colour, border, shape, padding, type), not
+ *  how it sits in its cell. */
+function lookOf(el: Element): string[] {
+  return el.className
+    .split(/\s+/)
+    .filter((c) => /^(bg-|text-|border|rounded|font-|leading-|p[xy]?-)/.test(c))
+    .sort();
+}
+
+/** How the traces list marks a failed trace: the error count on its row. */
+function traceErrorMark(): Element {
+  const { container } = render(
+    <TraceListTable
+      projectId="p1"
+      traces={[
+        {
+          trace_id: "t1",
+          project_id: "p1",
+          name: "run",
+          trace_start_time: "2026-07-17T10:24:00Z",
+          user_id: null,
+          session_id: null,
+          span_count: 3,
+          duration_ms: 120,
+          error_count: 2,
+          input: "in",
+          output: "out",
+        },
+      ]}
+      selectedTraceId={null}
+      onSelectTrace={() => {}}
+      visibleColumns={["errors"]}
+    />,
+  );
+  return within(container).getByText("2");
+}
+
 beforeEach(() => vi.clearAllMocks());
 afterEach(() => cleanup());
 
@@ -235,6 +273,21 @@ describe("RunDetailView — a result row says why it has no output or score", ()
     expect(taskError.className).toContain("text-danger");
     expect(scorerError.className).toContain("text-danger");
     expect(empty.className).not.toContain("text-danger");
+  });
+
+  it("marks an error the way the traces list marks a failed trace", async () => {
+    await mount();
+    const taskError = within(cellOf("Ticket task error", "Output")).getByText("Task error");
+    const silentTaskError = within(cellOf("Ticket silent task error", "Output")).getByText(
+      "Task error",
+    );
+    const scorerError = within(cellOf("Ticket scorer error", QUALITY)).getByText("Scorer error");
+    const traceLook = lookOf(traceErrorMark());
+    expect(traceLook).toContain("text-danger");
+    // With a message to hover and without one, a task's error and a scorer's.
+    expect(lookOf(taskError)).toEqual(traceLook);
+    expect(lookOf(silentTaskError)).toEqual(traceLook);
+    expect(lookOf(scorerError)).toEqual(traceLook);
   });
 
   it("opens the result when its error mark is clicked, like the rest of the row", async () => {
