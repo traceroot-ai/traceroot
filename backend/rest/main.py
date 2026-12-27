@@ -42,6 +42,7 @@ from rest.routers.public.alerts_read import router as public_alerts_read_router
 from rest.routers.public.alerts_write import router as public_alerts_write_router
 from rest.routers.public.api_keys import router as public_api_keys_router
 from rest.routers.public.dashboards_read import router as public_dashboards_read_router
+from rest.routers.public.detector_replays import router as public_detector_replays_router
 from rest.routers.public.detectors_read import router as public_detectors_read_router
 from rest.routers.public.eval import router as public_eval_router
 from rest.routers.public.labels import router as public_labels_router
@@ -177,6 +178,7 @@ app.include_router(public_trace_deletions_router, prefix="/api/v1")
 app.include_router(public_sessions_read_router, prefix="/api/v1")
 app.include_router(public_sql_router, prefix="/api/v1")
 app.include_router(public_detectors_read_router, prefix="/api/v1")
+app.include_router(public_detector_replays_router, prefix="/api/v1")
 app.include_router(public_dashboards_read_router, prefix="/api/v1")
 app.include_router(public_widgets_query_router, prefix="/api/v1")
 app.include_router(public_widgets_read_router, prefix="/api/v1")
