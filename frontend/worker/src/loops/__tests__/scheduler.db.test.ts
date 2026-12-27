@@ -582,6 +582,44 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
     });
   });
 
+  describe("republishPendingFindings with a backlog", () => {
+    const TICK_MS = 5 * 60_000; // DEFAULT_LOOP_TICK_CRON
+
+    /** Runs that all finished together, ticked every 5 minutes against a healthy backend. */
+    async function backlog(size: number, finishedAt: Date) {
+      const loop = await loopDueAt(null);
+      const runs = [];
+      for (let i = 0; i < size; i++) {
+        // A millisecond apart, so each hit's timestamp names its run.
+        runs.push(await acceptedRun(loop.id, new Date(finishedAt.getTime() + i)));
+      }
+      let gaveUp = 0;
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      for (let tick = 1; tick <= 8; tick++) {
+        const now = new Date(finishedAt.getTime() + tick * TICK_MS);
+        gaveUp += (await republishPendingFindings(now)).gave_up;
+      }
+      vi.mocked(console.error).mockRestore();
+      const attempted = new Set(mocks.writeDetectorRun.mock.calls.map(([row]) => row.timestampMs));
+      const neverAttempted = runs.filter((run) => !attempted.has(run.finishedAt!.getTime())).length;
+      return { gaveUp, neverAttempted };
+    }
+
+    // Both dated before every other run in this file, which keeps them out of these ticks.
+    it("publishes a backlog that fits in the ticks before the give-up age", async () => {
+      expect(await backlog(10, new Date("1998-01-01T10:00:00Z"))).toEqual({
+        gaveUp: 0,
+        neverAttempted: 0,
+      });
+    });
+
+    it("gives up on no run it never tried to publish", async () => {
+      const { neverAttempted } = await backlog(25, new Date("1999-01-01T10:00:00Z"));
+
+      expect(neverAttempted).toBe(0);
+    });
+  });
+
   describe("enqueue", () => {
     it("enqueues a pending run under its deterministic job id", async () => {
       const loop = await loopDueAt(null);
