@@ -874,7 +874,7 @@ export function MessageList({
                     <UserBubble msg={msg} />
                   ) : (
                     // A turn that ended during a tool call has only a footer.
-                    (msg.content.trim() || msg.thinking || msg.isStreaming) && (
+                    (msg.content.trim() || msg.thinking?.trim() || msg.isStreaming) && (
                       <AssistantBubble msg={msg} panelWidth={panelWidth} />
                     )
                   )}

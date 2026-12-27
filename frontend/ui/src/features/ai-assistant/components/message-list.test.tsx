@@ -377,6 +377,7 @@ describe("MessageList tool entries", () => {
           { ...reply, id: "a1", content: "", inputTokens: 4, outputTokens: 213 },
           { ...reply, id: "a2", content: "", thinking: "weighing it up" },
           { ...reply, id: "a3", content: "All done" },
+          { ...reply, id: "a4", content: "", thinking: " \n" },
         ]}
       />,
     );
