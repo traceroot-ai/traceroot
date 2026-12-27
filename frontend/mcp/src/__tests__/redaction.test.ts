@@ -91,7 +91,7 @@ describe("redactCredentials", () => {
     });
     expect(value.input).toBe(`use Authorization: Bearer ${REDACTED} and sk-${REDACTED}`);
     expect(value.output).toBe(
-      `key file:\n-----BEGIN PRIVATE KEY-----${REDACTED}-----END PRIVATE KEY-----\ndone`,
+      `key file:\n-----BEGIN RSA PRIVATE KEY-----${REDACTED}-----END RSA PRIVATE KEY-----\ndone`,
     );
     expect(value.aws).toBe(`AKIA${REDACTED}`);
     expect(value.plain).toBe("nothing to see; sk-short");
