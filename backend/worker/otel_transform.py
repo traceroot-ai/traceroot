@@ -97,8 +97,13 @@ def _has_recorded_response(output: Any) -> bool:
     return True
 
 
-def _scope_skips_text_token_estimation(scope_name: str | None) -> bool:
-    return scope_name in _SKIP_TEXT_TOKEN_ESTIMATION_SCOPES
+def _skip_text_token_estimation(scope_name: str | None, span_name: str) -> bool:
+    # LlamaIndex's predict methods delegate to an instrumented chat or completion
+    # call. The wrapper can arrive in a separate OTLP batch (#1173).
+    return scope_name in _SKIP_TEXT_TOKEN_ESTIMATION_SCOPES or (
+        scope_name == "openinference.instrumentation.llama_index"
+        and span_name.rpartition(".")[2] in ("predict", "apredict")
+    )
 
 
 # An AWS GovCloud (US) region, such as us-gov-west-1. A span names the region that served
@@ -1192,9 +1197,9 @@ def transform_otel_to_clickhouse(
                             "anthropic.usage.cache_creation.ephemeral_1h_input_tokens",
                         ],
                     )
-                    # Reasoning tokens (o-series / GPT-5): a SUBSET of output
-                    # tokens, already priced at the output rate, so this is
-                    # display-only and must NOT feed the cost buckets.
+                    # Reasoning tokens: a SUBSET of output tokens, already priced at
+                    # the output rate, so this is display-only and must NOT feed the
+                    # cost buckets.
                     api_reasoning_tokens = first_present_number(
                         span_attrs,
                         [
@@ -1207,6 +1212,9 @@ def transform_otel_to_clickhouse(
                             # Vercel AI SDK raw attrs (aliases of the same value):
                             "ai.usage.outputTokenDetails.reasoningTokens",
                             "ai.usage.reasoningTokens",
+                            # pydantic-ai provider field names (Gemini, Anthropic):
+                            "gen_ai.usage.details.thoughts_tokens",
+                            "gen_ai.usage.details.thinking_tokens",
                         ],
                     )
 
@@ -1317,7 +1325,7 @@ def transform_otel_to_clickhouse(
                         and span_kind == SpanKind.LLM
                         and not _is_embedding_span(span_attrs)
                         and not errored_without_response
-                        and not _scope_skips_text_token_estimation(scope_name)
+                        and not _skip_text_token_estimation(scope_name, span_name)
                         and span_name not in _TOKEN_COUNTING_SPAN_NAMES
                     ):
                         # Fall back to text-based estimation — only for LLM (completion)
