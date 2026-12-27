@@ -73,7 +73,7 @@ const PATTERNS: Array<[RegExp, Replacer]> = [
   // a name-based rule (`API_KEY=-----BEGIN …`) cannot take its header and
   // leave the body behind.
   [
-    /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
+    /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/g,
     () => `-----BEGIN PRIVATE KEY-----${REDACTED}-----END PRIVATE KEY-----`,
   ],
   // Keep this in sync with _url_password_spans in the ingest worker. Flat
