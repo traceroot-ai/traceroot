@@ -390,16 +390,16 @@ def compile_widget_query(
         select_cols.append(
             f"ifNull(if({bd.expr} IN (SELECT {bd.expr} FROM {base} {where} "
             f"GROUP BY {bd.expr} ORDER BY {metric_sql} DESC LIMIT {MAX_GROUPS}), "
-            f"toString({bd.expr}), 'other'), '') AS {spec.breakdown}"
+            f"toString({bd.expr}), 'other'), '') AS __breakdown"
         )
-        group_cols.append(spec.breakdown)
+        group_cols.append("__breakdown")
         if is_timeseries:
             # Include breakdown in ORDER BY for deterministic ordering when
             # multiple breakdown values share the same bucket. WITH FILL stays
             # on the bucket sort key; filled rows carry the breakdown column's
             # String default ('') and a zero value, which the frontend pivot
             # treats as domain-only rows.
-            order_by = f"ORDER BY bucket{fill}, {spec.breakdown}"
+            order_by = f"ORDER BY bucket{fill}, __breakdown"
         else:
             order_by = "ORDER BY value DESC"
 
@@ -433,6 +433,21 @@ def compile_widget_query(
     limit = f"LIMIT {row_limit}"
 
     sql = f"SELECT {', '.join(select_cols)} FROM {base} {where} {group_by} {order_by} {limit}"
+    if spec.breakdown is not None:
+        # ClickHouse resolves a bare name in WHERE to a SELECT alias before the
+        # underlying column. Aliasing the top-N fold as the breakdown field
+        # therefore made a filter on that same field test the folded value,
+        # silently dropping the 'other' bucket (issue #3759). Keep the fold
+        # under an internal alias inside, then restore the public column name
+        # in an outer projection where no filter can be shadowed.
+        outer_cols = (["bucket"] if is_timeseries else []) + [
+            f"__breakdown AS {spec.breakdown}",
+            "value",
+        ]
+        outer_order = (
+            f"ORDER BY bucket, {spec.breakdown}" if is_timeseries else "ORDER BY value DESC"
+        )
+        sql = f"SELECT {', '.join(outer_cols)} FROM ({sql}) {outer_order}"
     return sql, params
 
 
