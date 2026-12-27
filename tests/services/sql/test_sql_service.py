@@ -309,6 +309,8 @@ class TestErrorClassification:
             (215, "GROUP BY"),
             (184, "aggregate function"),
             (42, "number of arguments"),
+            (125, "exactly one row"),
+            (153, "division"),
         ],
     )
     def test_known_codes_become_the_caller_s_problem(

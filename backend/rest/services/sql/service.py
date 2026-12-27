@@ -140,6 +140,11 @@ _CLIENT_ERRORS: dict[int, str] = {
     "or inside another aggregate. An alias with the same name as a column does this "
     "too, because later uses of that name refer to the aggregate.",
     42: "Query calls a function with the wrong number of arguments.",
+    # The views and the rewriter add neither a scalar subquery nor a division. 20,
+    # a subquery with the wrong number of columns, is left out: the views carry IN
+    # subqueries of their own.
+    125: "Query uses a subquery as a single value, but it does not return exactly one row.",
+    153: "Query performs a division that is not allowed, such as by zero.",
 }
 
 # Deliberately absent, so they surface as server errors and alert:
