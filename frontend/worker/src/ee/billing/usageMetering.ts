@@ -230,10 +230,17 @@ async function processWorkspace(
   const rcaSystemOutputTokens = Number(rcaAgg.systemAgg._sum.outputTokens ?? 0);
   const rcaByModel = [...rcaAgg.systemByModel, ...rcaAgg.byokByModel];
 
-  const detectorSystemTokenCost = Number(detectorAgg.systemAgg._sum.cost ?? 0);
-  const detectorSystemInputTokens = Number(detectorAgg.systemAgg._sum.inputTokens ?? 0);
-  const detectorSystemOutputTokens = Number(detectorAgg.systemAgg._sum.outputTokens ?? 0);
-  const detectorByModel = [...detectorAgg.systemByModel, ...detectorAgg.byokByModel];
+  const detectorSystemTokenCost =
+    Number(detectorAgg.systemAgg._sum.cost ?? 0) + (usage.replaySystemTokenCost ?? 0);
+  const detectorSystemInputTokens =
+    Number(detectorAgg.systemAgg._sum.inputTokens ?? 0) + (usage.replayInputTokens ?? 0);
+  const detectorSystemOutputTokens =
+    Number(detectorAgg.systemAgg._sum.outputTokens ?? 0) + (usage.replayOutputTokens ?? 0);
+  const detectorByModel = [
+    ...detectorAgg.systemByModel,
+    ...detectorAgg.byokByModel,
+    ...(usage.replayByModel ?? []),
+  ];
 
   // 2e. Loop runs and Loop turn cost, both from kind="loop" turns. Guarded: a
   // failing Loop meter keeps the previous Loop numbers and flag and must not
@@ -277,6 +284,9 @@ async function processWorkspace(
     // scansRun = canonical count from ClickHouse `detector_runs`.
     // Cost + tokens = aIMessage rows tagged kind="detector" (system source).
     scansRun: usage.detectorRuns,
+    replayScansRun: usage.replayScansRun ?? 0,
+    replayReservedScans: usage.replayReservedScans ?? 0,
+    replayUnpricedScans: usage.replayUnpricedScans ?? 0,
     systemTokenCost: detectorSystemTokenCost,
     systemInputTokens: detectorSystemInputTokens,
     systemOutputTokens: detectorSystemOutputTokens,
@@ -427,7 +437,10 @@ async function processWorkspace(
   // Count comes from the ClickHouse `detector_runs` aggregate we just fetched
   // (same source as traces/spans). Mirrors the AI-runs hard-cap pattern at 4b.
   if (isFreePlan) {
-    const shouldBlockDetector = isDetectorRunBlocked(plan, usage.detectorRuns);
+    const shouldBlockDetector = isDetectorRunBlocked(
+      plan,
+      usage.detectorRuns + (usage.replayReservedScans ?? 0),
+    );
     if (workspace.detectorBlocked !== shouldBlockDetector) {
       updateData.detectorBlocked = shouldBlockDetector;
       console.log(

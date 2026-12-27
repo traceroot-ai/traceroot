@@ -17,6 +17,7 @@ const prismaMock = vi.hoisted(() => ({
   // A dataset with runs against it can't be deleted — the runs' FK still points at
   // its versions, and the history would read as if those runs never happened.
   evaluationRun: { count: vi.fn() },
+  detectorReplayRun: { count: vi.fn() },
 }));
 const auth = vi.hoisted(() => ({ requireAuth: vi.fn(), requireProjectAccess: vi.fn() }));
 
@@ -73,6 +74,7 @@ beforeEach(() => {
   auth.requireProjectAccess.mockResolvedValue({ project: { id: "p1" } });
   prismaMock.testCase.findMany.mockResolvedValue([]);
   prismaMock.evaluationRun.count.mockResolvedValue(0);
+  prismaMock.detectorReplayRun.count.mockResolvedValue(0);
 });
 
 describe("GET", () => {
@@ -411,4 +413,12 @@ describe("DELETE", () => {
     expect((await DELETE({} as never, params)).status).toBe(403);
     expect(prismaMock.dataset.delete).not.toHaveBeenCalled();
   });
+});
+
+it("refuses dataset deletion when a captured detector replay pins a version", async () => {
+  prismaMock.dataset.findFirst.mockResolvedValue(dataset());
+  prismaMock.detectorReplayRun.count.mockResolvedValue(1);
+  const response = await DELETE(getReq(), params);
+  expect(response.status).toBe(409);
+  expect(prismaMock.dataset.delete).not.toHaveBeenCalled();
 });
