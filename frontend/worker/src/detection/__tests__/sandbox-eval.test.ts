@@ -1188,6 +1188,41 @@ describe("pinned native detector replay guard", () => {
     expect(mockComplete).not.toHaveBeenCalled();
   });
 
+  it.each([true, false])("pins the implicit native endpoint only for replay=%s", async (replay) => {
+    const { captureDetectorReplayConfiguration } = await import("@traceroot/core/detector-replay");
+    const config = captureDetectorReplayConfiguration(DETECTOR);
+    const resolved = {
+      ...ANTHROPIC_MODEL,
+      id: DETECTOR_SYSTEM_DEFAULT_MODEL_ID,
+      api: "openai-responses",
+      provider: "openai",
+      baseUrl: "",
+    };
+    mockResolvePiModel.mockReturnValue(resolved);
+    mockComplete.mockResolvedValueOnce({
+      content: [
+        {
+          type: "toolCall",
+          name: "submit_result",
+          arguments: { identified: false, summary: "Clean" },
+        },
+      ],
+      usage: ZERO_USAGE,
+      stopReason: "toolUse",
+    });
+    const result = await runDetectionForTrace({
+      traceId: "t1",
+      spansJsonl: '{"span_id":"s1"}',
+      detector: config.detector,
+      workspaceId: "w1",
+      ...(replay ? { replayConfiguration: config } : {}),
+    });
+    expect(result.error).toBeUndefined();
+    expect(mockComplete).toHaveBeenCalledTimes(1);
+    expect(mockComplete.mock.calls[0][0].baseUrl).toBe(replay ? config.execution.endpoint : "");
+    expect(resolved.baseUrl).toBe("");
+  });
+
   it("rejects a resolved endpoint change before inference", async () => {
     const { captureDetectorReplayConfiguration } = await import("@traceroot/core/detector-replay");
     const config = captureDetectorReplayConfiguration(DETECTOR);

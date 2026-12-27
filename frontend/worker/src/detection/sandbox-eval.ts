@@ -310,6 +310,13 @@ export async function runDetectionForTrace(params: {
 
   let model = resolvePiModel(modelId, providerConfig);
 
+  // The native resolver can leave its standard endpoint implicit. A replay
+  // supplies the captured endpoint explicitly so provider/environment defaults
+  // cannot redirect it. Clone the model rather than mutate the resolver cache.
+  if (replayConfiguration && model.baseUrl === "") {
+    model = { ...model, baseUrl: replayConfiguration.execution.endpoint };
+  }
+
   // A replay must never silently substitute a protocol, endpoint or model.
   const replayModelMatches = () =>
     !replayConfiguration ||
