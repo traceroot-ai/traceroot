@@ -48,7 +48,10 @@ def test_breakdown_ties_keep_the_same_models_and_order(gateway):
             "display": {"type": "bar"},
         }
     )
-    sql, params = compile_widget_query(spec, project, T0, T0 + timedelta(hours=1))
+    # A day either side: naive bounds shift by the runner's UTC offset.
+    sql, params = compile_widget_query(
+        spec, project, T0 - timedelta(days=1), T0 + timedelta(days=1)
+    )
     expected = [("other", 6), (models[-1], 4)] + [(m, 3) for m in models[: MAX_GROUPS - 1]]
     for settings in ({}, {"group_by_two_level_threshold": 1}):
         for _ in range(5):
