@@ -122,6 +122,7 @@ const PATTERNS: Array<[RegExp, Replacer]> = [
   [token(String.raw`(AKIA|ASIA)[0-9A-Z]{12,}`), keepPrefix],
   // Slack tokens, including the `xoxe-` refresh token.
   [token(String.raw`(xox[abeposr]-)[A-Za-z0-9-]{10,}`), keepPrefix],
+  [token(String.raw`(xapp-)[0-9]-[A-Za-z0-9]{8,}-[0-9]{8,}-[A-Za-z0-9]{32,}`), keepPrefix],
   // Model-provider keys: `gsk_…`, `xai-…`, `hf_…`, `pplx-…`, `r8_…`. Minimum
   // lengths keep identifiers such as `hf_hub_download` and `xai-sdk` readable.
   [token(String.raw`(gsk_)[A-Za-z0-9]{20,}`), keepPrefix],

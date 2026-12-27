@@ -462,6 +462,14 @@ _PATTERNS: tuple[_Pattern, ...] = (
         ("xoxa-", "xoxb-", "xoxe-", "xoxo-", "xoxp-", "xoxr-", "xoxs-"),
         boundary=_left_boundary_or_slash_ok,
     ),
+    # Slack app-level token: `xapp-` + version + id + timestamp + secret.
+    _Pattern(
+        "slack",
+        re.compile(r"(xapp-)[0-9]-[A-Za-z0-9]{8,}+-[0-9]{8,}+-[A-Za-z0-9]{32,}+" + _RB),
+        _keep_prefix,
+        ("xapp-",),
+        boundary=_left_boundary_or_slash_ok,
+    ),
     # AWS access key id: `AKIA` (long-term) / `ASIA` (temporary) + 16 upper alnum.
     _Pattern(
         "aws_access_key_id",
