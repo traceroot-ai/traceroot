@@ -7,6 +7,7 @@ import {
   redactSecrets,
   redactValue,
 } from "../lib/capture-policy.ts";
+import { generateWebhookSecret } from "../lib/signal-webhook/sign.ts";
 
 // A truncated result may carry one uncharged "[withheld: budget]" (or "…")
 // placeholder capArgs doesn't bill to the budget, plus the string-escaping
@@ -114,21 +115,24 @@ describe("redactSecrets", () => {
     expect(JSON.parse(out)).toEqual({ url: "http://host:8080", contact: "a@b.c" });
   });
 
-  it("redacts a PEM private-key block, with or without its footer", () => {
+  it("redacts a PEM private-key block, with or without its footer, keeping its label", () => {
     // The armor lines are built at runtime for the same reason as the Stripe
     // fixture above: a literal header followed by base64 reads as a real key.
     const armor = (word: string, label: string) => `-----${word} ${label}-----`;
+    // Expected output also avoids literal armor: scanners can match across assertions.
+    const redacted = (label: string) => `${armor("BEGIN", label)}[REDACTED]${armor("END", label)}`;
     const key = [
       armor("BEGIN", "RSA PRIVATE KEY"),
       "MIIEow",
       "AAAA",
       armor("END", "RSA PRIVATE KEY"),
     ].join("\n");
-    // Expected output also avoids literal armor: scanners can match across assertions.
-    const redacted = `${armor("BEGIN", "PRIVATE KEY")}[REDACTED]${armor("END", "PRIVATE KEY")}`;
-    expect(redactSecrets(`cert:\n${key}\nend`)).toBe(`cert:\n${redacted}\nend`);
+    expect(redactSecrets(`cert:\n${key}\nend`)).toBe(`cert:\n${redacted("RSA PRIVATE KEY")}\nend`);
     const truncated = [armor("BEGIN", "PRIVATE KEY"), "MIIEow", "cut off"].join("\n");
-    expect(redactSecrets(truncated)).toBe(redacted);
+    expect(redactSecrets(truncated)).toBe(redacted("PRIVATE KEY"));
+    const pgp = "PGP PRIVATE KEY BLOCK";
+    const pgpBlock = [armor("BEGIN", pgp), "lwAAAAFAKEpgpFAKE0000", armor("END", pgp)].join("\n");
+    expect(redactSecrets(pgpBlock)).toBe(redacted(pgp));
   });
 });
 
@@ -790,6 +794,10 @@ describe("redactValue options", () => {
 });
 
 describe("redactSecrets credential shapes", () => {
+  it("redacts a generated TraceRoot webhook signing secret", () => {
+    expect(redactSecrets(generateWebhookSecret())).toBe("trwhsec_[REDACTED]");
+  });
+
   it.each([
     ["github_pat_" + "a".repeat(30), "github_pat_[REDACTED]"],
     ["xoxb-1234567890-abcdef", "xoxb-[REDACTED]"],
