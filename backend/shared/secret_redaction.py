@@ -525,6 +525,14 @@ _PATTERNS: tuple[_Pattern, ...] = (
         ci=True,
         boundary=_left_boundary_or_slash_ok,
     ),
+    # TraceRoot signal webhook signing secret: `trwhsec_` + 64 hex.
+    _Pattern(
+        "traceroot_webhook",
+        re.compile(r"(trwhsec_)[0-9a-f]{64}" + _RB),
+        _keep_prefix,
+        ("trwhsec_",),
+        boundary=_left_boundary_or_slash_ok,
+    ),
 )
 
 

@@ -154,6 +154,8 @@ const PATTERNS: Array<[RegExp, Replacer]> = [
     token(String.raw`tr-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`, "gi"),
     () => `tr-${REDACTED}`,
   ],
+  // A TraceRoot signal webhook signing secret.
+  [token(String.raw`(trwhsec_)[0-9a-f]{64}(?![A-Za-z0-9_-])`), keepPrefix],
   [token(String.raw`AIza[0-9A-Za-z_-]{35}`), () => REDACTED],
   // A JWT outside a bearer header. The part after the header is optional, so a
   // run that is not a JWT is matched once and kept, not retried at each `-eyJ`
