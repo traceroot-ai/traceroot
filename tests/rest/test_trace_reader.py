@@ -5,7 +5,7 @@ Pure logic — get_model_price is patched, so no DB/ClickHouse is needed.
 
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -989,3 +989,66 @@ def test_list_window_bounds_use_half_open_interval(method_name):
         assert "t.trace_start_time <= {end_before:DateTime64(3)}" not in sql
         assert params["start_after"] == datetime(2026, 6, 1, 0, 0)
         assert params["end_before"] == datetime(2026, 6, 2, 0, 0)
+
+
+class TestListSessionsSpanIoBackfill:
+    """The span I/O backfill must enforce the same window bounds, source filter,
+    evaluation exclusion, and composite span dedup key as the main session query."""
+
+    @staticmethod
+    def _run_backfill(**kwargs):
+        session_row = ("s1", 1, ["u1"], None, None, None, None, None, None, "", "")
+        results = iter([_rows([session_row]), _rows([[1]]), _rows([])])
+        service, client = _make_service(lambda *a, **kw: next(results))
+        service.list_sessions(project_id="p1", **kwargs)
+        assert len(client.query.call_args_list) == 3, "expected the I/O backfill statement"
+        call = client.query.call_args_list[2]
+        sql = call.args[0]
+        params = call.kwargs["parameters"]
+        session_traces_sql, spans_dedup_sql = sql.split("spans_dedup AS (", maxsplit=1)
+        return " ".join(session_traces_sql.split()), " ".join(spans_dedup_sql.split()), params
+
+    def test_applies_start_after_and_exclusive_end_before_to_session_traces(self):
+        start = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+        end = datetime(2026, 6, 2, 12, 0, tzinfo=UTC)
+
+        session_traces_sql, spans_dedup_sql, params = self._run_backfill(
+            start_after=start,
+            end_before=end,
+            search_query="s1",
+        )
+
+        # Bound session_traces to the exact window (inclusive start, exclusive end)
+        # without adding search_query or span_start_time bounds.
+        assert "t.trace_start_time >= {start_after:DateTime64(3)}" in session_traces_sql
+        assert "t.trace_start_time < {end_before:DateTime64(3)}" in session_traces_sql
+        assert "ILIKE" not in session_traces_sql
+        assert "span_start_time >=" not in spans_dedup_sql
+        assert "span_start_time <" not in spans_dedup_sql
+        assert params["start_after"] == start.replace(tzinfo=None)
+        assert params["end_before"] == end.replace(tzinfo=None)
+        # Evaluation exclusion stays intact in session_traces.
+        assert "t.trace_id NOT IN (SELECT trace_id FROM traces" in session_traces_sql
+
+    def test_omits_window_bounds_when_none_and_supports_single_bound(self):
+        session_traces_sql, _, params = self._run_backfill()
+        assert "t.trace_start_time >= {start_after:DateTime64(3)}" not in session_traces_sql
+        assert "t.trace_start_time < {end_before:DateTime64(3)}" not in session_traces_sql
+        assert "start_after" not in params
+        assert "end_before" not in params
+
+        start = datetime(2026, 6, 1, tzinfo=UTC)
+        session_traces_sql, _, _ = self._run_backfill(start_after=start)
+        assert "t.trace_start_time >= {start_after:DateTime64(3)}" in session_traces_sql
+        assert "t.trace_start_time < {end_before:DateTime64(3)}" not in session_traces_sql
+
+        end = datetime(2026, 6, 2, tzinfo=UTC)
+        session_traces_sql, _, _ = self._run_backfill(end_before=end)
+        assert "t.trace_start_time >= {start_after:DateTime64(3)}" not in session_traces_sql
+        assert "t.trace_start_time < {end_before:DateTime64(3)}" in session_traces_sql
+
+    def test_spans_dedup_filters_customer_source_and_uses_composite_key(self):
+        _, spans_dedup_sql, _ = self._run_backfill()
+        assert "AND source = 'user'" in spans_dedup_sql
+        assert "LIMIT 1 BY project_id, trace_id, span_id" in spans_dedup_sql
+        assert "LIMIT 1 BY span_id" not in spans_dedup_sql
