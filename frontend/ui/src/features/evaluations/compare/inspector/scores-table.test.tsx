@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import type { ResultComparison } from "@/lib/eval/comparison";
 import { fixtureResult, fixtureScore, QUALITY } from "../__tests__/paired-fixture";
+import { lookOf, traceErrorMark } from "../__tests__/trace-error-mark";
 import { inferMetricFormat } from "../metric-format";
 import type { ScorerColumn } from "../model";
 import { ScoresTable } from "./scores-table";
@@ -138,5 +139,46 @@ describe("ScoresTable", () => {
     expect(row(0.8504, 0.8506, "improved")).toEqual(["85.0%", "85.1%", "+<0.1 pp"]);
     expect(row(0.8504, 0.85, "regressed")).toEqual(["85.0%", "85.0%", "−<0.1 pp"]);
     expect(row(0.85, 0.85, "unchanged")).toEqual(["85.0%", "85.0%", "No change"]);
+  });
+
+  it("marks a task error and a scorer error the way the traces list marks a failed trace", () => {
+    const failedTask = fixtureResult("run-1", "case-1", "Ticket 1", [], {
+      status: "errored",
+      taskError: "Upstream timeout",
+      candidateOutput: null,
+    });
+    const failedJudge = fixtureResult("run-2", "case-1", "Ticket 1", [
+      fixtureScore(QUALITY, null, "judge timed out"),
+    ]);
+    render(
+      <ScoresTable
+        scorers={[column]}
+        baseline={{ result: failedTask, heading: "Baseline · #1", dot: "#000" }}
+        candidate={{ result: failedJudge, heading: "Candidate · #2", dot: "#000" }}
+        comparison={null}
+      />,
+    );
+    const row = within(screen.getByRole("table")).getByText(QUALITY).closest("tr")!;
+    const traceLook = lookOf(traceErrorMark());
+    expect(lookOf(within(row).getByText("Task error"))).toEqual(traceLook);
+    expect(lookOf(within(row).getByText("Scorer error"))).toEqual(traceLook);
+    // The scorer's message still follows in full.
+    expect(within(row).getByText("judge timed out")).toBeTruthy();
+  });
+
+  it("leaves a missing result and a missing score unmarked", () => {
+    const unscored = fixtureResult("run-2", "case-1", "Ticket 1", [], { status: "not_scored" });
+    render(
+      <ScoresTable
+        scorers={[column]}
+        baseline={{ result: undefined, heading: "Baseline · #1", dot: "#000" }}
+        candidate={{ result: unscored, heading: "Candidate · #2", dot: "#000" }}
+        comparison={null}
+      />,
+    );
+    const row = screen.getByText(QUALITY).closest("tr")!;
+    for (const label of ["No result", "Not scored"]) {
+      expect(within(row).getByText(label).className).not.toContain("text-danger");
+    }
   });
 });

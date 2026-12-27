@@ -8,6 +8,7 @@ import type { ResultRow } from "../types";
 import {
   CellStateLabel,
   Delta,
+  ERROR_MARK,
   lineClass,
   lineEdge,
   PINNED_FILL,
@@ -93,15 +94,15 @@ function MeasureValue({
 }
 
 /** Why the line has nothing to show, said once: `missing` with no result (see
- *  `missingResultText`), or "Task error ·" and the task's own message (in full on hover when
- *  it is clipped). */
+ *  `missingResultText`), or "Task error ·" (marked, as every error on the page is) and the
+ *  task's own message (in full on hover when it is clipped). */
 function LineMessage({ failure, missing }: { failure: LineFailure; missing: string }) {
   if (failure.kind === "no_result") {
     return <span className="text-muted-foreground">{missing}</span>;
   }
   return (
     <span className="flex min-w-0 items-baseline gap-1 text-muted-foreground">
-      <span className="shrink-0">{CELL_STATE_LABEL.task_error}</span>
+      <span className={cn("shrink-0", ERROR_MARK)}>{CELL_STATE_LABEL.task_error}</span>
       {failure.message.trim() && (
         <>
           <span aria-hidden className="shrink-0">
