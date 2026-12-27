@@ -338,6 +338,47 @@ class TestPublicListTraceFilterValues:
         assert resp.status_code == 200
         assert seen["read"] is False
 
+    def test_distinct_query_sends_read_settings(self, monkeypatch):
+        # The app and widget dropdowns already cap this GROUP BY. An Enterprise
+        # window starting in 2020, or a Pro key with no window, must hit the same
+        # caps: without them the scan can run unbounded on the shared ClickHouse.
+        from db.clickhouse.query_settings import READ_QUERY_SETTINGS
+        from rest.services.trace_discovery import TraceDiscoveryService
+        from rest.services.trace_reader import TraceReaderService
+
+        mock_client = MagicMock()
+        mock_client.query.return_value.result_rows = [("gpt-4o", 3)]
+        monkeypatch.setattr("rest.services.trace_reader.get_clickhouse_client", lambda: mock_client)
+        monkeypatch.setattr(
+            "rest.services.trace_discovery.get_clickhouse_client", lambda: mock_client
+        )
+        reader = TraceReaderService()
+        discovery = TraceDiscoveryService()
+
+        import rest.routers.public.traces_read as mod
+
+        app.dependency_overrides[authenticate_public_caller] = lambda: make_auth()
+        original_reader = mod.get_trace_reader_service
+        original_discovery = getattr(mod, "get_trace_discovery_service", None)
+        mod.get_trace_reader_service = lambda: reader
+        mod.get_trace_discovery_service = lambda: discovery
+        try:
+            resp = TestClient(app).get(
+                "/api/v1/public/traces/filter-values/model_name?start_after=2020-01-01T00:00:00Z",
+                headers=AUTH_HEADER,
+            )
+        finally:
+            mod.get_trace_reader_service = original_reader
+            if original_discovery is None:
+                delattr(mod, "get_trace_discovery_service")
+            else:
+                mod.get_trace_discovery_service = original_discovery
+            app.dependency_overrides.clear()
+
+        assert resp.status_code == 200
+        assert mock_client.query.called
+        assert mock_client.query.call_args.kwargs.get("settings") is READ_QUERY_SETTINGS
+
 
 class TestPublicGetTrace:
     def test_scopes_to_auth_project_id(self, client, mock_reader):
