@@ -1,9 +1,11 @@
 """S3 bucket bootstrap requests must use the configured storage region."""
 
 from contextlib import closing
+from io import BytesIO
 
 import pytest
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, IncompleteReadError
+from botocore.response import StreamingBody
 from botocore.stub import Stubber
 
 from rest.services.s3 import S3Service
@@ -128,4 +130,28 @@ def test_other_create_errors_are_propagated(monkeypatch, code, http_status):
 
         assert error.value.operation_name == "CreateBucket"
         assert error.value.response["Error"]["Code"] == code
+        stub.assert_no_pending_responses()
+
+
+@pytest.mark.parametrize("truncated", [False, True], ids=["complete", "truncated"])
+def test_download_bytes_closes_the_stream_even_when_reading_fails(monkeypatch, truncated):
+    service = make_service(monkeypatch, "eu-west-1", None)
+    key = "events/ingest/proj-1/test.pb"
+    content = b"trace data"
+    source = BytesIO(content)
+    length = len(content) + int(truncated)
+    body = StreamingBody(source, length)
+
+    with closing(service._get_client()) as client, Stubber(client) as stub:
+        stub.add_response(
+            "get_object",
+            {"Body": body, "ContentLength": length},
+            expected_params={"Bucket": BUCKET, "Key": key},
+        )
+        if truncated:
+            with pytest.raises(IncompleteReadError):
+                service.download_bytes(key)
+        else:
+            assert service.download_bytes(key) == content
+        assert source.closed
         stub.assert_no_pending_responses()

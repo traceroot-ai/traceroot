@@ -21,6 +21,7 @@ Later, a worker will process these files and insert into ClickHouse.
 """
 
 import logging
+from contextlib import closing
 from dataclasses import dataclass
 from typing import Any
 
@@ -279,7 +280,10 @@ class S3Service:
         """
         client = self._get_client()
         response = client.get_object(Bucket=self._bucket_name, Key=s3_key)
-        return response["Body"].read()
+        # The download owns this stream. Release its HTTP connection even if a
+        # partial transfer raises during read(), before the ingest task retries.
+        with closing(response["Body"]) as body:
+            return body.read()
 
     def upload_bytes(self, s3_key: str, data: bytes, content_type: str) -> None:
         """Upload bytes to S3 exactly as given.
