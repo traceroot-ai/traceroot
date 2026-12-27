@@ -5,6 +5,7 @@ The SQL runs against a stubbed ClickHouse client here; the queries' semantics
 ClickHouse when the endpoints were written.
 """
 
+import asyncio
 import json
 from datetime import UTC, datetime
 from unittest.mock import MagicMock
@@ -311,6 +312,22 @@ class TestReassign:
 
 
 class TestUnsettledRuns:
+    def test_clickhouse_query_runs_off_the_event_loop(self, client, mock_ch):
+        def query(*args, **kwargs):
+            with pytest.raises(RuntimeError):
+                asyncio.get_running_loop()
+            return _result([])
+
+        mock_ch.query.side_effect = query
+        resp = client.post(
+            f"{BASE}/unsettled-runs",
+            json={"project_id": "p1", "finding_ids": ["f1"], "since_ms": 500},
+            headers=HEADERS,
+        )
+        assert resp.status_code == 200
+        assert resp.json() == {"data": []}
+        mock_ch.query.assert_called_once()
+
     def test_lists_fired_runs_of_the_findings_with_no_assignment_row(self, client, mock_ch):
         mock_ch.query.return_value = _result([("f1", "r1", "d1", 1000), ("f2", "r2", "d2", 2000)])
         resp = client.post(

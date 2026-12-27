@@ -1,6 +1,5 @@
 """Exercise the distinct ClickHouse bindings for initial assignments and moves."""
 
-import asyncio
 from datetime import timedelta
 
 import pytest
@@ -76,5 +75,5 @@ def test_hit_cutoff_is_inclusive_to_the_millisecond(gateway, endpoint):
         body = signals.UnsettledRunsPayload(
             project_id=PROJECT, finding_ids=[endpoint], since_ms=since
         )
-        page = asyncio.run(signals.list_unsettled_runs(body))
+        page = signals.list_unsettled_runs(body)
     assert [row["timestamp_ms"] for row in page["data"]] == [since]

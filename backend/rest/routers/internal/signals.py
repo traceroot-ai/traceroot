@@ -283,7 +283,7 @@ class UnsettledRunsPayload(BaseModel):
 
 
 @router.post("/unsettled-runs", dependencies=[Depends(verify_internal_secret)])
-async def list_unsettled_runs(body: UnsettledRunsPayload):
+def list_unsettled_runs(body: UnsettledRunsPayload):
     """List the fired runs of these findings that have no assignment row yet.
 
     The worker starts a trace's RCA only once every hit of the trace is
