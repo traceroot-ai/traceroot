@@ -51,8 +51,9 @@ def test_breakdown_ties_keep_the_same_models_and_order(gateway):
     sql, params = compile_widget_query(spec, project, T0, T0 + timedelta(hours=1))
     expected = [("other", 6), (models[-1], 4)] + [(m, 3) for m in models[: MAX_GROUPS - 1]]
     for settings in ({}, {"group_by_two_level_threshold": 1}):
-        result = gateway.admin.query(sql, parameters=params, settings=settings)
-        assert result.result_rows == expected
+        for _ in range(5):
+            result = gateway.admin.query(sql, parameters=params, settings=settings)
+            assert result.result_rows == expected
 
 
 @pytest.fixture(scope="module")
