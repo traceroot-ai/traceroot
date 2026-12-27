@@ -20,8 +20,30 @@ async function handlePOST(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const { workspaceId, newPlan } = await req.json();
-    const newPlanConfig = getPlanConfig(newPlan as PlanType);
+    let rawBody: unknown;
+    try {
+      rawBody = await req.json();
+    } catch {
+      return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    }
+    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+      return NextResponse.json({ error: "Body must be a JSON object" }, { status: 400 });
+    }
+
+    const { workspaceId, newPlan } = rawBody as Record<string, unknown>;
+    if (typeof workspaceId !== "string" || !workspaceId.trim()) {
+      return NextResponse.json({ error: "workspaceId is required" }, { status: 400 });
+    }
+
+    const validPlans = Object.values(PlanType) as string[];
+    if (typeof newPlan !== "string" || !validPlans.includes(newPlan)) {
+      return NextResponse.json({ error: "Invalid plan" }, { status: 400 });
+    }
+    const targetPlan = newPlan as PlanType;
+    const newPlanConfig = getPlanConfig(targetPlan);
+    if (targetPlan !== PlanType.FREE && !newPlanConfig.billingPriceId) {
+      return NextResponse.json({ error: "Plan not configured" }, { status: 400 });
+    }
 
     // Get workspace
     const workspace = await prisma.workspace.findFirst({
@@ -39,19 +61,19 @@ async function handlePOST(req: NextRequest) {
 
     console.log("Change plan request:", {
       currentPlan,
-      newPlan,
-      isUpgradeResult: isUpgrade(currentPlan, newPlan as PlanType),
+      newPlan: targetPlan,
+      isUpgradeResult: isUpgrade(currentPlan, targetPlan),
       subscriptionId: workspace.billingSubscriptionId,
       newPriceId: newPlanConfig.billingPriceId,
     });
 
     // Case 0: Same plan, nothing to do
-    if (currentPlan === newPlan) {
+    if (currentPlan === targetPlan) {
       return NextResponse.json({ success: true, message: "Already on this plan" });
     }
 
     // Case 1: Downgrade to free = cancel subscription at period end
-    if (newPlan === PlanType.FREE) {
+    if (targetPlan === PlanType.FREE) {
       if (!workspace.billingSubscriptionId) {
         // Already on free, nothing to do
         return NextResponse.json({ success: true, message: "Already on free plan" });
@@ -136,7 +158,7 @@ async function handlePOST(req: NextRequest) {
       });
     }
 
-    if (isUpgrade(currentPlan, newPlan as PlanType)) {
+    if (isUpgrade(currentPlan, targetPlan)) {
       // UPGRADE: Immediate change with proration
       // First, release any existing schedule (e.g., pending downgrade)
       if (subscription.schedule) {
@@ -172,7 +194,7 @@ async function handlePOST(req: NextRequest) {
         // the new plan or not tied to a plan stay. Left out entirely when there is none.
         ...(activeDiscounts.length > 0
           ? (() => {
-              const keep = discountsToKeepForPlan(activeDiscounts, newPlan);
+              const keep = discountsToKeepForPlan(activeDiscounts, targetPlan);
               return { discounts: keep.length > 0 ? keep.map((id) => ({ discount: id })) : "" };
             })()
           : {}),
@@ -189,7 +211,7 @@ async function handlePOST(req: NextRequest) {
         where: { id: workspaceId },
         data: {
           billingPriceId: newPlanConfig.billingPriceId,
-          billingPlan: newPlan,
+          billingPlan: targetPlan,
           billingStatus: updatedSub.status,
         },
       });

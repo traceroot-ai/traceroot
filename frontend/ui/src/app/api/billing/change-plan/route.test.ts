@@ -154,4 +154,36 @@ describe("POST /api/billing/change-plan discounts", () => {
     expect(phases[0].discounts).toBeUndefined();
     expect(phases[1].discounts).toBeUndefined();
   });
+
+  it("rejects missing or blank workspaceId before querying Prisma", async () => {
+    const missing = await POST(req({ newPlan: "pro" }));
+    expect(missing.status).toBe(400);
+
+    const blank = await POST(req({ workspaceId: "   ", newPlan: "pro" }));
+    expect(blank.status).toBe(400);
+
+    expect(m.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid JSON or non-object body with 400", async () => {
+    const badJson = await POST({
+      json: async () => {
+        throw new SyntaxError("bad json");
+      },
+    } as never);
+    expect(badJson.status).toBe(400);
+
+    const arrayBody = await POST(req([]));
+    expect(arrayBody.status).toBe(400);
+  });
+
+  it("rejects unknown or unconfigured newPlan with 400", async () => {
+    const unknown = await POST(req({ workspaceId: "ws-1", newPlan: "nonexistent" }));
+    expect(unknown.status).toBe(400);
+
+    const enterprise = await POST(req({ workspaceId: "ws-1", newPlan: "enterprise" }));
+    expect(enterprise.status).toBe(400);
+
+    expect(m.findFirst).not.toHaveBeenCalled();
+  });
 });

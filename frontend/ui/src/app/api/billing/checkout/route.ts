@@ -40,11 +40,24 @@ async function handlePOST(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const { workspaceId, plan } = await req.json();
+    let rawBody: unknown;
+    try {
+      rawBody = await req.json();
+    } catch {
+      return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    }
+    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+      return NextResponse.json({ error: "Body must be a JSON object" }, { status: 400 });
+    }
+
+    const { workspaceId, plan } = rawBody as Record<string, unknown>;
+    if (typeof workspaceId !== "string" || !workspaceId.trim()) {
+      return NextResponse.json({ error: "workspaceId is required" }, { status: 400 });
+    }
 
     // Validate plan (free plan has no checkout - users just sign up)
     const paidPlans: PlanType[] = [PlanType.STARTER, PlanType.PRO, PlanType.ENTERPRISE];
-    if (!plan || !paidPlans.includes(plan)) {
+    if (typeof plan !== "string" || !paidPlans.includes(plan as PlanType)) {
       return NextResponse.json({ error: "Invalid plan" }, { status: 400 });
     }
 

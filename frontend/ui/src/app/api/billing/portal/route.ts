@@ -10,7 +10,20 @@ async function handlePOST(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const { workspaceId } = await req.json();
+    let rawBody: unknown;
+    try {
+      rawBody = await req.json();
+    } catch {
+      return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    }
+    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+      return NextResponse.json({ error: "Body must be a JSON object" }, { status: 400 });
+    }
+
+    const { workspaceId } = rawBody as Record<string, unknown>;
+    if (typeof workspaceId !== "string" || !workspaceId.trim()) {
+      return NextResponse.json({ error: "workspaceId is required" }, { status: 400 });
+    }
 
     const workspace = await prisma.workspace.findFirst({
       where: {
