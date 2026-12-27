@@ -1,0 +1,19 @@
+{
+  "name": "traceroot-example-detector-eval",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tsx main.ts",
+    "test": "tsx --test example.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@traceroot-ai/traceroot": "0.9.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.9",
+    "tsx": "4.21.0",
+    "typescript": "5.9.3"
+  }
+}

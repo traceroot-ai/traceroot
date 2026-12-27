@@ -1,0 +1,93 @@
+{
+  "replay_id": "fixture_replay",
+  "status": "completed_with_errors",
+  "configuration_hash": "fixture_configuration_v1",
+  "dataset_version_id": "fixture_dataset_v1",
+  "detector_id": "fixture_detector",
+  "cases": [
+    {
+      "case_id": "replay_tp",
+      "test_case_id": "reviewed_tp",
+      "status": "completed",
+      "decision": {
+        "identified": true,
+        "summary": "Synthetic retained judgment",
+        "data": {}
+      },
+      "error": null,
+      "source_trace_id": "00000000000000000000000000000001",
+      "usage": null
+    },
+    {
+      "case_id": "replay_fp",
+      "test_case_id": "reviewed_fp",
+      "status": "completed",
+      "decision": {
+        "identified": true,
+        "summary": "Synthetic retained judgment",
+        "data": {}
+      },
+      "error": null,
+      "source_trace_id": "00000000000000000000000000000002",
+      "usage": null
+    },
+    {
+      "case_id": "replay_fn",
+      "test_case_id": "reviewed_fn",
+      "status": "completed",
+      "decision": {
+        "identified": false,
+        "summary": "Synthetic retained judgment",
+        "data": {}
+      },
+      "error": null,
+      "source_trace_id": "00000000000000000000000000000003",
+      "usage": null
+    },
+    {
+      "case_id": "replay_tn",
+      "test_case_id": "reviewed_tn",
+      "status": "completed",
+      "decision": {
+        "identified": false,
+        "summary": "Synthetic retained judgment",
+        "data": {}
+      },
+      "error": null,
+      "source_trace_id": "00000000000000000000000000000004",
+      "usage": null
+    },
+    {
+      "case_id": "replay_unavailable",
+      "test_case_id": "reviewed_unavailable",
+      "status": "unavailable",
+      "decision": null,
+      "error": "Synthetic unavailable",
+      "source_trace_id": "00000000000000000000000000000005",
+      "usage": null
+    },
+    {
+      "case_id": "replay_errored",
+      "test_case_id": "reviewed_errored",
+      "status": "errored",
+      "decision": null,
+      "error": "Synthetic errored",
+      "source_trace_id": "00000000000000000000000000000006",
+      "usage": null
+    },
+    {
+      "case_id": "replay_unlabeled",
+      "test_case_id": "reviewed_unlabeled",
+      "status": "completed",
+      "decision": {
+        "identified": false,
+        "summary": "Synthetic retained judgment",
+        "data": {}
+      },
+      "error": null,
+      "source_trace_id": "00000000000000000000000000000007",
+      "usage": null
+    }
+  ],
+  "next_cursor": null
+}

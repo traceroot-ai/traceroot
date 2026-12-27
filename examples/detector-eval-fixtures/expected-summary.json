@@ -1,0 +1,17 @@
+{
+  "total_cases": 7,
+  "labeled_cases": 6,
+  "judged_labeled_cases": 4,
+  "unlabeled_cases": 1,
+  "unavailable_cases": 1,
+  "errored_cases": 1,
+  "invalid_cases": 0,
+  "tp": 1,
+  "fp": 1,
+  "fn": 1,
+  "tn": 1,
+  "precision": 0.5,
+  "recall": 0.5,
+  "agreement": 0.5,
+  "coverage": 0.6666666666666666
+}
