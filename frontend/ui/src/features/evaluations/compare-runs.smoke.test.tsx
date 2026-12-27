@@ -25,6 +25,7 @@ vi.mock("./hooks", () => hooks);
 
 import { runsLegendNow } from "./compare/__tests__/runs-menu";
 import { cellAt, summaryGroup } from "./compare/__tests__/table-grid";
+import { withTableLayout } from "./compare/__tests__/table-layout";
 import { CompareRunsView } from "./views/compare-runs-view";
 
 const SCORERS = ["routing_accuracy", "is_known_category"];
@@ -113,6 +114,9 @@ const SONNET = {
 };
 
 const RESP: Record<string, unknown> = { opus: OPUS, sonnet: SONNET };
+
+// The table draws only the cases near the screen, and jsdom lays nothing out.
+withTableLayout();
 
 beforeEach(() => {
   hooks.useEvaluationRunDetails.mockImplementation((_p: string, ids: string[]) =>

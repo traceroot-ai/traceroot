@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { TBody, Td } from "@/components/ui/table";
+import { Td } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import type { ResultRow } from "../types";
 import { CaseLine } from "./case-line";
@@ -34,10 +34,15 @@ import { clickOpensRow } from "./row-activation";
  *
  * A column hidden by `display` has no cell.
  *
+ * The table draws only the groups near the screen: `index` is the group's place among the
+ * cases shown, and `measureRef` measures its height once drawn.
+ *
  * Memoized: a comparison can hold thousands of cases, and a keystroke in the search or a
  * case opening should re-render only the groups it changes, so every prop is stable.
  */
 export const CaseGroup = React.memo(function CaseGroup({
+  index,
+  measureRef,
   row,
   ordered,
   baseline,
@@ -51,6 +56,10 @@ export const CaseGroup = React.memo(function CaseGroup({
   onOpenRow,
   describedBy,
 }: {
+  /** The group's place among the cases shown. */
+  index: number;
+  /** Measures the drawn group, for the table's window; the same function every render. */
+  measureRef?: (el: HTMLTableSectionElement | null) => void;
   row: CaseRow;
   ordered: RunBundle[];
   baseline: RunBundle;
@@ -136,7 +145,9 @@ export const CaseGroup = React.memo(function CaseGroup({
   };
 
   return (
-    <TBody
+    <tbody
+      ref={measureRef}
+      data-index={index}
       data-selected={open ? "true" : undefined}
       onClick={onClick}
       onKeyDown={onKeyDown}
@@ -170,6 +181,6 @@ export const CaseGroup = React.memo(function CaseGroup({
           />
         );
       })}
-    </TBody>
+    </tbody>
   );
 });

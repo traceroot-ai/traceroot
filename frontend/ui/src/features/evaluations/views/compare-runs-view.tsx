@@ -355,6 +355,9 @@ export function CompareRunsView({
                   filtering={filtering}
                 />
                 <ComparisonBody
+                  ref={inspector.bodyRef}
+                  scrollRef={inspector.tableRef}
+                  openRow={inspector.openRow}
                   model={model}
                   baseline={baseline}
                   rows={visible}

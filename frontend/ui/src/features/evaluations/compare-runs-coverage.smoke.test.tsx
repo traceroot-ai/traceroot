@@ -29,6 +29,7 @@ import {
   lineOf,
   shownText,
 } from "./compare/__tests__/table-grid";
+import { withTableLayout } from "./compare/__tests__/table-layout";
 
 vi.mock("@/features/projects/components", () => ({ ProjectBreadcrumb: () => null }));
 
@@ -38,6 +39,9 @@ vi.mock("./hooks", () => hooks);
 import { CompareRunsView } from "./views/compare-runs-view";
 
 const RUN_IDS = [BASELINE_RUN.id, CANDIDATE_RUN.id, FAST_RUN.id];
+
+// The table draws only the cases near the screen, and jsdom lays nothing out.
+withTableLayout();
 
 beforeEach(() => {
   hooks.useEvaluationRunDetails.mockImplementation((_p: string, ids: string[]) =>

@@ -15,6 +15,7 @@ import {
   FAST_RUN,
   PAIRED_FIXTURE,
 } from "./compare/__tests__/paired-fixture";
+import { withTableLayout } from "./compare/__tests__/table-layout";
 import type { ComparisonExport } from "./compare/export";
 import { NO_ANALYSIS, type CaseAnalysis } from "./compare/filters";
 import { runLabeler, runTagger } from "./compare/run-tags";
@@ -44,6 +45,9 @@ const loaded = (ids: string[]) =>
 const { createObjectURL, revokeObjectURL } = URL;
 let blobs: Blob[];
 let clicks: { href: string | null; download: string; attached: boolean }[];
+
+// The table draws only the cases near the screen, and jsdom lays nothing out.
+withTableLayout();
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
