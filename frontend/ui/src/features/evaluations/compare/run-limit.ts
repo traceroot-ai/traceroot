@@ -1,10 +1,11 @@
 /**
  * How many runs one comparison holds. Every run compared is a full read of its results, and
- * the table draws a line for it in every case, all at once, so the page's work grows with
- * runs times cases, all of it on the browser's main thread. Each way into a comparison stops
- * at this number: the runs list's Compare, the comparison's Add runs, and a link naming more.
+ * every case group draws a line for it; the table draws only the groups near the screen, but
+ * the reads, the summary and the filters still grow with runs times cases. Each way into a
+ * comparison stops at this number: the runs list's Compare, the comparison's Add runs, and a
+ * link naming more.
  */
-export const MAX_COMPARED_RUNS = 10;
+export const MAX_COMPARED_RUNS = 20;
 
 /** Where a run would join a comparison that holds the most it can. */
 export const FULL_COMPARISON_TEXT = `Up to ${MAX_COMPARED_RUNS} runs can be compared at once. Remove one to add another.`;

@@ -23,7 +23,6 @@ vi.mock("next/navigation", () => ({
 // ProjectBreadcrumb pulls layout/workspace context we don't mount here.
 vi.mock("@/features/projects/components", () => ({ ProjectBreadcrumb: () => null }));
 
-import { MAX_COMPARED_RUNS } from "./compare/run-limit";
 import { DatasetsView } from "./views/datasets-view";
 import { EvaluationsView } from "./views/evaluations-view";
 import { RunDetailView } from "./views/run-detail-view";
@@ -481,17 +480,17 @@ describe("real Datasets + Evaluations views render server data", () => {
   };
 
   it("doesn't compare more runs than a comparison holds, and says how many it does", async () => {
-    listOf(MAX_COMPARED_RUNS + 1);
-    const compare = await compareAll(MAX_COMPARED_RUNS + 1);
+    listOf(21);
+    const compare = await compareAll(21);
     expect(compare.getAttribute("aria-disabled")).toBe("true");
-    expect(within(compare).getByText(`up to ${MAX_COMPARED_RUNS}`)).toBeTruthy();
+    expect(within(compare).getByText("up to 20")).toBeTruthy();
     fireEvent.click(compare);
     expect(nav.push).not.toHaveBeenCalled();
   });
 
   it("compares as many runs as a comparison holds", async () => {
-    const runs = listOf(MAX_COMPARED_RUNS);
-    const compare = await compareAll(MAX_COMPARED_RUNS);
+    const runs = listOf(20);
+    const compare = await compareAll(20);
     expect(compare.getAttribute("aria-disabled")).toBeNull();
     fireEvent.click(compare);
     const oldestFirst = [...runs].reverse().map((r) => r.id);

@@ -25,11 +25,11 @@ const hooks = vi.hoisted(() => ({
 vi.mock("./hooks", () => hooks);
 
 import { NO_ANALYSIS } from "./compare/filters";
-import { MAX_COMPARED_RUNS } from "./compare/run-limit";
 import { openRuns } from "./compare/__tests__/runs-menu";
 import { CompareRunsView } from "./views/compare-runs-view";
 
-const MAX = MAX_COMPARED_RUNS;
+/** How many runs one comparison holds. */
+const MAX = 20;
 
 /** `n` runs of one dataset, oldest first, each with one scored case. */
 function manyRuns(n: number): RunBundle[] {
