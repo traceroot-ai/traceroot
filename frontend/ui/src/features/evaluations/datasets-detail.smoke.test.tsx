@@ -394,13 +394,14 @@ describe("Dataset detail — filtering and adding rows", () => {
       expected: "billing\n",
     });
     global.fetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const s = String(url);
       requests.push({
-        url: String(url),
+        url: s,
         method: init?.method ?? "GET",
         body: init?.body ? JSON.parse(String(init.body)) : undefined,
       });
-      const payload = payloadFor(String(url));
-      const isDetail = String(url).includes("/datasets/ds1") && !String(url).includes("/test-cases");
+      const payload = payloadFor(s);
+      const isDetail = s.includes("/datasets/ds1") && !s.includes("/test-cases");
       return {
         ok: true,
         status: 200,
