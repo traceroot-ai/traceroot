@@ -5,7 +5,7 @@ import { Table, TBody, THead, TR, TRHead, Td, Th } from "@/components/ui/table";
 import type { ResultComparison, ScorerCellComparison } from "@/lib/eval/comparison";
 import { cn } from "@/lib/utils";
 import type { ResultRow } from "../../types";
-import { Delta, Dot } from "../cells";
+import { Delta, Dot, ERROR_MARK } from "../cells";
 import {
   CELL_STATE_LABEL,
   NOT_LOADED,
@@ -40,6 +40,11 @@ function SideScore({ side, column }: { side: ScoreSide; column: ScorerColumn }) 
     <div className="space-y-1">
       {state.kind === "value" ? (
         <p className="tabular-nums">{formatScore(state.value, column)}</p>
+      ) : "message" in state ? (
+        // A task or scorer error, marked as on the table's lines; a scorer's message follows.
+        <p>
+          <span className={ERROR_MARK}>{CELL_STATE_LABEL[state.kind]}</span>
+        </p>
       ) : (
         <p className="text-muted-foreground">
           {state.kind === "no_result" && notLoaded ? NOT_LOADED : CELL_STATE_LABEL[state.kind]}

@@ -268,7 +268,7 @@ function ResultOutput({ result }: { result: ResultRow }) {
   }
   return (
     <>
-      <CellStateLabel state={{ kind: "task_error", message: taskError }} marked />
+      <CellStateLabel state={{ kind: "task_error", message: taskError }} />
       {result.candidateOutput && <span className="ml-1.5">{result.candidateOutput}</span>}
     </>
   );
@@ -283,7 +283,7 @@ function ResultScore({ result, scorerName }: { result: ResultRow; scorerName: st
   const score = scoreRowsOf(result).get(scorerName);
   if (!score) return <span className="text-muted-foreground">—</span>;
   if (readScore(score).kind === "error") {
-    return <CellStateLabel state={{ kind: "scorer_error", message: score.error ?? "" }} marked />;
+    return <CellStateLabel state={{ kind: "scorer_error", message: score.error ?? "" }} />;
   }
   return scoreValue(score);
 }
