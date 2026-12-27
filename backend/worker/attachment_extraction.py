@@ -99,6 +99,13 @@ _QUOTED_BASE64_RE = re.compile(r'"([A-Za-z0-9+/]++={0,2})"(?![ \t\n\r]*+:)', re.
 _JSON_SHAPE_KEYS = ('"media_type"', '"mime_type"', '"mimeType"')
 # Declared types are compared case-insensitively, so the pre-check is too.
 _IMAGE_TYPE_RE = re.compile(r"image/", re.ASCII | re.IGNORECASE)
+# Token estimation also drops inline PDFs, which are not stored as attachments.
+_IMAGE_OR_PDF_DATA_URL_RE = re.compile(
+    r"data:(?:image/(?i:png|jpeg|jpg|gif|webp)|(?i:application/pdf));base64,"
+    r"(?P<data>[A-Za-z0-9+/]+={0,2})",
+    re.ASCII,
+)
+_IMAGE_OR_PDF_TYPE_RE = re.compile(r"image/|application/pdf", re.ASCII | re.IGNORECASE)
 
 _MIN_IMAGE_BYTES = 10
 """The shortest bytes any header check accepts: a GIF signature and its screen size.
@@ -189,6 +196,10 @@ def extract_attachments(
 class _Extractor:
     """Per-batch state: limits, storage, and the hashes already stored in this batch."""
 
+    data_url_re = _DATA_URL_RE
+    type_re = _IMAGE_TYPE_RE
+    other_types: tuple[str, ...] = ()
+
     def __init__(self, s3_service: Any, project_id: str, config: AttachmentSettings):
         self._s3 = s3_service
         self._project_id = project_id
@@ -198,13 +209,13 @@ class _Extractor:
 
     def rewrite(self, text: str) -> str:
         """Return ``text`` with every image replaced, or ``text`` itself when it has none."""
-        text = _DATA_URL_RE.sub(self._replace_data_url, text)
+        text = self.data_url_re.sub(self._replace_data_url, text)
         # Parsing is the expensive step, so only text that could hold a known shape
         # is parsed: it needs a "data" key, one of the type keys and an image type.
         if (
             '"data"' in text
             and any(key in text for key in _JSON_SHAPE_KEYS)
-            and _IMAGE_TYPE_RE.search(text) is not None
+            and self.type_re.search(text) is not None
         ):
             text = self._replace_json_shapes(text)
         return text
@@ -234,7 +245,7 @@ class _Extractor:
         while stack:
             node = stack.pop()
             if isinstance(node, dict):
-                found = _known_shape_image(node)
+                found = _known_shape_image(node, self.other_types)
                 if found is not None:
                     images.add(found)
                 stack.extend(node.values())
@@ -318,7 +329,11 @@ class _Extractor:
 
 
 class _ImageDropper(_Extractor):
-    """Finds images exactly as the extractor does, and drops them unvalidated and unstored."""
+    """Finds images as the extractor does, and PDFs the same way, and drops them unstored."""
+
+    data_url_re = _IMAGE_OR_PDF_DATA_URL_RE
+    type_re = _IMAGE_OR_PDF_TYPE_RE
+    other_types = ("application/pdf",)
 
     def __init__(self) -> None:
         super().__init__(s3_service=None, project_id="", config=settings.attachments)
@@ -328,11 +343,11 @@ class _ImageDropper(_Extractor):
 
 
 def without_inline_images(text: str) -> str:
-    """``text`` with every image ``extract_attachments`` would find removed, for token estimation."""
+    """``text`` without its inline images and PDFs, for token estimation."""
     return _ImageDropper().rewrite(text)
 
 
-def _known_shape_image(node: dict) -> str | None:
+def _known_shape_image(node: dict, other_types: tuple[str, ...] = ()) -> str | None:
     """The base64 ``data`` when ``node`` is one of the known image shapes, else None."""
     data = node.get("data")
     # A value that cannot hold an image is not one, so neither it nor an equal
@@ -342,7 +357,9 @@ def _known_shape_image(node: dict) -> str | None:
     declared = node.get("media_type") if node.get("type") == "base64" else None
     if declared is None:
         declared = node.get("mime_type", node.get("mimeType"))
-    if normalize_image_mime(declared) is None:
+    if normalize_image_mime(declared) is None and not (
+        isinstance(declared, str) and declared.strip().lower() in other_types
+    ):
         return None
     return data
 
