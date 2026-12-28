@@ -93,7 +93,7 @@
     "db:generate": "dotenv -e ../../../.env -- prisma generate",
     "db:migrate": "dotenv -e ../../../.env -- prisma migrate dev",
     "db:push": "dotenv -e ../../../.env -- prisma db push",
-    "build": "dotenv -e ../../../.env -- prisma generate && tsc",
+    "build": "dotenv -e ../../../.env -- prisma generate && tsc && tsc -p tsconfig.scripts.json",
     "clean": "rm -rf dist",
     "loops:seed": "dotenv -e ../../../.env -- tsx scripts/seed-loops.ts",
     "test": "vitest run",
