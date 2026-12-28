@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen, cleanup } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 
 const mocks = vi.hoisted(() => ({
   runs: undefined as unknown,
@@ -12,6 +12,23 @@ const mocks = vi.hoisted(() => ({
   signalsError: null as unknown,
   grouping: true,
   traceSignalsArgs: [] as unknown[],
+  availability: undefined as unknown,
+  availabilityArgs: [] as unknown[],
+  dialogs: [] as unknown[],
+}));
+
+// Which repair actions the member may take; the dialog itself has its own tests.
+vi.mock("@/features/repairs/hooks", () => ({
+  useRepairAvailability: (...args: unknown[]) => {
+    mocks.availabilityArgs = args;
+    return { data: mocks.availability };
+  },
+}));
+vi.mock("@/features/repairs/components/StartRepairDialog", () => ({
+  StartRepairDialog: (props: { source: unknown; seed: unknown }) => {
+    mocks.dialogs.push(props);
+    return <div role="dialog">Repair dialog</div>;
+  },
 }));
 
 vi.mock("@/features/detectors/hooks/use-findings", () => ({
@@ -74,6 +91,9 @@ afterEach(() => {
   mocks.signalsPending = false;
   mocks.signalsError = null;
   mocks.grouping = true;
+  mocks.availability = undefined;
+  mocks.availabilityArgs = [];
+  mocks.dialogs = [];
 });
 
 describe("sortDetectorRuns", () => {
@@ -308,5 +328,94 @@ describe("TraceDetectorsTab", () => {
     mocks.runs = [];
     render(<TraceDetectorsTab projectId="proj-1" traceId="trace-1" />);
     expect(screen.getByText(/no detectors ran/i)).toBeTruthy();
+  });
+});
+
+describe("TraceDetectorsTab repair action", () => {
+  const SEED = { gitRepo: "acme/support-agent", gitRef: "main", input: '{"q":"refund"}' };
+  const allowed = {
+    enabled: true,
+    write: true,
+    actions: { start: true, approve: true, cancel: true },
+    reason: null,
+  };
+  const rows = () => {
+    mocks.runs = [
+      run({ run_id: "1", detector_id: "d1", name: "Refund check", finding_id: "f-1" }),
+      run({ run_id: "2", name: "Clean check", finding_id: null }),
+    ];
+    mocks.signalHits = [
+      {
+        runId: "1",
+        detectorId: "d1",
+        findingId: "f-1",
+        signalId: "sig-1",
+        signalTitle: "Refunds",
+        signalStatus: "open",
+      },
+    ];
+  };
+
+  it("offers Repair on each finding when the member can start one, and opens the start with its ids", () => {
+    rows();
+    mocks.availability = allowed;
+    render(<TraceDetectorsTab projectId="proj-1" traceId="trace-1" repairSeed={SEED} />);
+    expect(mocks.availabilityArgs).toEqual(["proj-1", true]);
+    const buttons = screen.getAllByRole("button", { name: /repair the failure/i });
+    expect(buttons).toHaveLength(1);
+    fireEvent.click(buttons[0]);
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(mocks.dialogs.at(-1)).toMatchObject({
+      source: { traceId: "trace-1", findingId: "f-1", signalId: "sig-1" },
+      seed: SEED,
+    });
+  });
+
+  it.each([
+    [
+      "a viewer, a demo viewer or an impersonating staff member",
+      {
+        ...allowed,
+        write: false,
+        actions: { start: false, approve: false, cancel: false },
+        reason: "read_only",
+      },
+    ],
+    [
+      "a project with repairs off",
+      {
+        ...allowed,
+        enabled: false,
+        actions: { start: false, approve: false, cancel: false },
+        reason: "repairs_disabled",
+      },
+    ],
+    [
+      "an agent service without every repair stage",
+      {
+        ...allowed,
+        actions: { start: false, approve: true, cancel: true },
+        reason: "agent_unsupported",
+      },
+    ],
+  ])("offers no Repair to %s", (_label, availability) => {
+    rows();
+    mocks.availability = availability;
+    render(<TraceDetectorsTab projectId="proj-1" traceId="trace-1" repairSeed={SEED} />);
+    expect(screen.queryByRole("button", { name: /repair/i })).toBeNull();
+    // The Signal column stays the table's last.
+    const row = screen.getByText("Refund check").closest("tr") as HTMLElement;
+    expect((row.lastElementChild as HTMLElement).textContent).toBe("Refunds");
+  });
+
+  it("offers no Repair while availability is unknown, or without the trace's details", () => {
+    rows();
+    render(<TraceDetectorsTab projectId="proj-1" traceId="trace-1" repairSeed={SEED} />);
+    expect(screen.queryByRole("button", { name: /repair/i })).toBeNull();
+    cleanup();
+    mocks.availability = allowed;
+    render(<TraceDetectorsTab projectId="proj-1" traceId="trace-1" />);
+    expect(mocks.availabilityArgs).toEqual(["proj-1", false]);
+    expect(screen.queryByRole("button", { name: /repair/i })).toBeNull();
   });
 });

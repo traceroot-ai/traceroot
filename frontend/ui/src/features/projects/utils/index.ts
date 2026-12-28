@@ -25,6 +25,8 @@ export function projectSwitchHref(pathname: string, targetProjectId: string): st
   if (subPage === "settings" && nested) {
     return `/projects/${targetProjectId}/settings/${nested}`;
   }
+  // A repair attempt has a page but no list: repairs start from a trace.
+  if (subPage === "repairs") return `/projects/${targetProjectId}/traces`;
   return `/projects/${targetProjectId}/${subPage}`;
 }
 

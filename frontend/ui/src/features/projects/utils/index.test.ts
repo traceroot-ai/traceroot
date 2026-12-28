@@ -24,6 +24,10 @@ describe("projectSwitchHref", () => {
     expect(projectSwitchHref("/projects/abc/detectors/new", "xyz")).toBe("/projects/xyz/detectors");
   });
 
+  it("goes to traces from a repair attempt, which has no list page", () => {
+    expect(projectSwitchHref("/projects/abc/repairs/att_1", "xyz")).toBe("/projects/xyz/traces");
+  });
+
   it("falls back to traces when not on a project sub-page", () => {
     expect(projectSwitchHref("/projects/abc", "xyz")).toBe("/projects/xyz/traces");
     expect(projectSwitchHref("/workspaces/ws-1/projects", "xyz")).toBe("/projects/xyz/traces");
