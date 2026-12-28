@@ -1,3 +1,4 @@
+import { queueAfterTransactionHook } from "@better-auth/core/context";
 import { betterAuth } from "better-auth";
 import { createAuthMiddleware } from "better-auth/api";
 import { after } from "next/server";
@@ -13,7 +14,11 @@ import { createAccessControl } from "better-auth/plugins/access";
 import { defaultStatements, adminAc } from "better-auth/plugins/admin/access";
 import { supportPlugin } from "@/lib/support/auth-plugin";
 import { captureServerEvent } from "@/lib/posthog-server";
-import { onUserCreated } from "@/lib/signup/on-user-created";
+import { onEmailVerified, onUserCreated } from "@/lib/signup/on-user-created";
+import {
+  isVerificationMailConfigured,
+  sendVerificationEmail,
+} from "@/lib/signup/verification-email";
 import { sendPasswordResetEmail } from "@/lib/email/send-password-reset-email";
 import { refuseResetWithUnprovenIdentities } from "@/lib/auth-recovery";
 import { signupAttributionProperties } from "@/lib/signup/attribution";
@@ -37,6 +42,16 @@ const ac = createAccessControl(defaultStatements);
 
 const emailPolicy = signupEmailPolicyHook(isCloud());
 
+// Email/password accounts must prove the address before they can sign in, but
+// only where a verification link can be delivered: without mail configured
+// (typical for self-hosting) the requirement would lock every new account out.
+const requireEmailVerification = isVerificationMailConfigured();
+if (!requireEmailVerification) {
+  console.warn(
+    "[auth] email verification is off: set RESEND_API_KEY and TRACEROOT_SMTP_MAIL_FROM (or TRACEROOT_UPDATES_EMAIL_FROM) to require it",
+  );
+}
+
 export const auth = betterAuth({
   database: prismaAdapter(prisma, {
     provider: "postgresql",
@@ -52,6 +67,7 @@ export const auth = betterAuth({
   emailAndPassword: {
     enabled: true,
     minPasswordLength: 8,
+    requireEmailVerification,
     // better-auth gives known and unknown emails the same answer, but only known
     // ones reach this callback. Rendering or sending the email here would make
     // their responses slower and reveal which addresses have accounts, so all of
@@ -64,6 +80,30 @@ export const auth = betterAuth({
       );
     },
     revokeSessionsOnPasswordReset: true,
+  },
+
+  emailVerification: {
+    // Sign-up runs inside a transaction. Register after() only once it commits,
+    // so a rollback sends nothing and a slow mail provider cannot delay sign-up.
+    // For resends outside a transaction the hook runs immediately.
+    sendVerificationEmail: ({ user, url }) =>
+      queueAfterTransactionHook(async () => {
+        after(() => sendVerificationEmail({ user, url }));
+      }),
+    // An unverified sign-in attempt gets a fresh link, which doubles as resend.
+    sendOnSignIn: true,
+    autoSignInAfterVerification: true,
+    expiresIn: 60 * 60 * 24,
+    // The welcome and Slack notice held back at creation go out now. Not
+    // awaited: better-auth awaits this inside the verify request.
+    afterEmailVerification: async (user) => {
+      onEmailVerified({
+        id: user.id,
+        email: user.email,
+        name: user.name ?? null,
+        createdAt: user.createdAt,
+      }).catch((error) => console.error("[signup] verified follow-up failed:", error));
+    },
   },
 
   // A reset link does not recover an account with a sign-in identity that
@@ -93,6 +133,7 @@ export const auth = betterAuth({
           onUserCreated(
             { id: user.id, email: user.email, name: user.name ?? null, createdAt: user.createdAt },
             context ? { path: context.path, provider: context.params?.id, attribution } : null,
+            { awaitingVerification: requireEmailVerification && !user.emailVerified },
           ).catch((error) => console.error("[signup] follow-up failed:", error));
         },
       },

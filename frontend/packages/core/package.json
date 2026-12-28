@@ -6,6 +6,8 @@
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
+    "./redeem": "./src/ee/billing/redeem.ts",
+    "./settlement": "./src/ee/billing/settlement.ts",
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"
@@ -91,7 +93,7 @@
     "db:generate": "dotenv -e ../../../.env -- prisma generate",
     "db:migrate": "dotenv -e ../../../.env -- prisma migrate dev",
     "db:push": "dotenv -e ../../../.env -- prisma db push",
-    "build": "dotenv -e ../../../.env -- prisma generate && tsc",
+    "build": "dotenv -e ../../../.env -- prisma generate && tsc && tsc -p tsconfig.scripts.json",
     "clean": "rm -rf dist",
     "loops:seed": "dotenv -e ../../../.env -- tsx scripts/seed-loops.ts",
     "test": "vitest run",
@@ -102,8 +104,8 @@
     "@earendil-works/pi-ai": "0.80.3",
     "@napi-rs/canvas": "1.2.1",
     "@prisma/client": "^5.22.0",
-    "nodemailer": "^10.1.4",
-    "undici": "^7.30.1",
+    "nodemailer": "^10.6.8",
+    "undici": "^7.30.4",
     "zod": "^4.3.6"
   },
   "devDependencies": {
