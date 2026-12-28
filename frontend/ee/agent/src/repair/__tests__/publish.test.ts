@@ -239,7 +239,7 @@ describe("publishing an approved candidate", () => {
     const pull = world.github.pulls[0];
     expect(pull.title).toBe(`Repair failing case ${world.attempt.input.originalAssertion.caseId}`);
     expect(pull.body).toContain(
-      "[`att_1`](https://app.example.test/api/projects/proj_1/repair-attempts/att_1)",
+      "[`att_1`](https://app.example.test/projects/proj_1/repairs/att_1)",
     );
     expect(pull.body).toContain(
       "[`trace_1`](https://app.example.test/projects/proj_1/traces?traceId=trace_1)",
@@ -524,7 +524,9 @@ describe("what GitHub already holds", () => {
     expect(w.github.pulls).toHaveLength(1);
     expect(w.github.pulls[0]).toMatchObject({ state: "closed", headSha: foreign });
     expect(w.github.pulls[0].body).not.toMatch(/TraceRoot verified/);
-    expect(w.github.pulls[0].body).toContain("att_1");
+    expect(w.github.pulls[0].body).toContain(
+      "[`att_1`](https://app.example.test/projects/proj_1/repairs/att_1)",
+    );
   });
 
   it("closes it on the next claim when GitHub failed the close, even when only reconciling", async () => {
