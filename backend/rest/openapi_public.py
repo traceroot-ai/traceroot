@@ -770,6 +770,8 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
         "enabled": True,
     },
     "register_run": {"enabled": False},
+    "create_detector_replay": {"enabled": False},
+    "read_detector_replay": {"enabled": False},
     "upsert_result": {"enabled": False},
     "complete_run": {"enabled": False},
     # The run read is tool-exposed; the reporting writes above stay SDK-facing. Its payload
@@ -1438,6 +1440,8 @@ DOCS_SERVERS: list[dict[str, Any]] = [
 
 #: Page summaries used by Mintlify for search snippets, keyed by operation ID.
 _DOCS_DESCRIPTIONS: dict[str, str] = {
+    "create_detector_replay": "Replay an existing detector judgment on an immutable reviewed trace dataset. Member authorization is required; production findings are never written.",
+    "read_detector_replay": "Read a detector replay's captured decisions, errors and usage with bounded paging. Reading does not rerun the judgment or reveal reviewed labels.",
     "request_trace_deletion": (
         "Request deletion of one user's traces in a traceroot project with an admin API key. It starts after 6 hours with no writes or pending detector or RCA work."
     ),
@@ -1724,6 +1728,8 @@ _DOCS_DESCRIPTIONS: dict[str, str] = {
 
 #: Caller-facing details that do not fit in the search snippet.
 _DOCS_USAGE_NOTES = {
+    "create_detector_replay": "Requires MEMBER access and a member session credential, not an SDK ingest key. Replay admission must be enabled by the operator. Retry with the same idempotency key after an ambiguous submit.",
+    "read_detector_replay": "Requires MEMBER access to the project. Continue with next_cursor until null. Errors and unavailable evidence are not clean decisions.",
     "request_trace_deletion": "Use an admin API key.",
     "get_trace_deletion": "Use an admin API key.",
     "write_label": "Use a project API key. Create the label in Project Settings before applying it.",

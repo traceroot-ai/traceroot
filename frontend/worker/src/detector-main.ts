@@ -11,6 +11,7 @@
  */
 
 import { prisma } from "@traceroot/core";
+import { startDetectorReplayWorker } from "./processors/detector-replay-processor.js";
 import { startDetectorRunWorker } from "./processors/detector-run-processor.js";
 import { startDetectorRcaWorker } from "./processors/detector-rca-processor.js";
 import { startDetectorDigestWorker } from "./processors/detector-digest-processor.js";
@@ -44,6 +45,7 @@ import { startLoopRunWorker } from "./processors/loop-run-processor.js";
 
 // Graceful shutdown handling
 let isShuttingDown = false;
+let detectorReplayWorker: ReturnType<typeof startDetectorReplayWorker> | undefined;
 let detectorRunWorker: ReturnType<typeof startDetectorRunWorker> | undefined;
 let detectorRcaWorker: ReturnType<typeof startDetectorRcaWorker> | undefined;
 let detectorDigestWorker: ReturnType<typeof startDetectorDigestWorker> | undefined;
@@ -93,6 +95,7 @@ async function shutdown(signal: string): Promise<void> {
     if (alertNotificationWorker) {
       await alertNotificationWorker.close();
     }
+    if (detectorReplayWorker) await detectorReplayWorker.close();
     if (detectorRunWorker) {
       await detectorRunWorker.close();
     }
@@ -133,6 +136,7 @@ async function main(): Promise<void> {
   }
 
   // Start BullMQ detector run worker
+  detectorReplayWorker = startDetectorReplayWorker();
   detectorRunWorker = startDetectorRunWorker();
   console.log("[Detector Worker] Detector run worker started");
 

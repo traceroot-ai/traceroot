@@ -4,6 +4,7 @@
  * daily comparison both read usage through here, so the two cannot drift apart.
  */
 import { PlanType } from "@traceroot/core";
+import { meterDetectorReplays } from "./detectorReplayMeter.js";
 import { getWorkspaceUsageDetails } from "./clickhouse.js";
 import {
   addDeletedUsage,
@@ -53,5 +54,22 @@ export async function getMeteredUsage(params: {
     end: params.end,
     timeoutMs,
   });
-  return { usage: addDeletedUsage(stored, deleted), deleted };
+  // Replay accounting belongs to the workspace, survives source project deletion,
+  // and uses one attempt-start snapshot for its count and cost population.
+  const replay = await meterDetectorReplays(params.workspaceId, params.rcaStart, params.rcaEnd);
+  const usage = addDeletedUsage(stored, deleted);
+  return {
+    usage: {
+      ...usage,
+      detectorRuns: usage.detectorRuns + replay.known,
+      replayScansRun: replay.known,
+      replayReservedScans: replay.reserved,
+      replaySystemTokenCost: replay.cost,
+      replayInputTokens: replay.inputTokens,
+      replayOutputTokens: replay.outputTokens,
+      replayUnpricedScans: replay.unpriced,
+      replayByModel: replay.byModel,
+    },
+    deleted,
+  };
 }
