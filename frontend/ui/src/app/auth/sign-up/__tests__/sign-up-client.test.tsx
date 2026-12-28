@@ -157,6 +157,7 @@ describe("SignUpPage", () => {
 
   it.each([
     ["/device?user_code=ABCD1234", "/onboarding?callbackUrl=%2Fdevice%3Fuser_code%3DABCD1234"],
+    ["/redeem?code=ignored", "/onboarding?callbackUrl=%2Fredeem"],
     [
       "/oauth/continue?client_id=app",
       "/onboarding?callbackUrl=%2Foauth%2Fcontinue%3Fclient_id%3Dapp",
@@ -184,6 +185,25 @@ describe("SignUpPage", () => {
         `/auth/sign-in?callbackUrl=${encodeURIComponent(destination)}`,
       );
       expect(mocks.push).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["/redeem", "/onboarding?callbackUrl=%2Fredeem", "/redeem?code=ignored"])(
+    "returns to bare redemption from %s",
+    async (callbackUrl) => {
+      setParams({ callbackUrl });
+      mocks.signUpEmail.mockResolvedValue({ data: { token: "session-token" }, error: null });
+      await renderPage();
+      if (callbackUrl.startsWith("/redeem")) {
+        expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe(
+          "/auth/sign-in?callbackUrl=%2Fredeem",
+        );
+      }
+      fillForm();
+      fireEvent.click(screen.getByRole("button", { name: "Sign up" }));
+      await waitFor(() =>
+        expect(mocks.push).toHaveBeenCalledWith("/onboarding?callbackUrl=%2Fredeem"),
+      );
     },
   );
 
@@ -416,3 +436,31 @@ describe("SignUpPage social buttons", () => {
     ).toBe(true);
   });
 });
+
+it.each(["google", "github"] as const)(
+  "keeps the canonical redemption callback through %s",
+  async (provider) => {
+    setParams({
+      callbackUrl: "/redeem?code=ignored",
+      utm_source: "partner",
+      utm_campaign: "seasonal",
+    });
+    mocks.signInSocial.mockResolvedValue({ error: null });
+    env.AUTH_GITHUB_CLIENT_ID = "configured";
+    env.AUTH_GITHUB_CLIENT_SECRET = "configured";
+    env.AUTH_GOOGLE_CLIENT_ID = "configured";
+    env.AUTH_GOOGLE_CLIENT_SECRET = "configured";
+    await renderPage();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: provider === "google" ? "Continue with Google" : "Continue with GitHub",
+      }),
+    );
+    await waitFor(() =>
+      expect(mocks.signInSocial).toHaveBeenCalledWith({
+        provider,
+        callbackURL: "/onboarding?callbackUrl=%2Fredeem",
+      }),
+    );
+  },
+);
