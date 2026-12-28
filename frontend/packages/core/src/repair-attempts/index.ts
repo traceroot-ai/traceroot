@@ -14,3 +14,4 @@ export * from "./gate.ts";
 export * from "./verification.ts";
 export * from "./approval.ts";
 export * from "./publication.ts";
+export * from "./ci-status.ts";
