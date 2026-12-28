@@ -12,3 +12,5 @@ export * from "./candidate.ts";
 export * from "./diff.ts";
 export * from "./gate.ts";
 export * from "./verification.ts";
+export * from "./approval.ts";
+export * from "./publication.ts";

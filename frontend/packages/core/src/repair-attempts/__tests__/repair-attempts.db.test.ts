@@ -18,6 +18,8 @@ import {
   transitionRepairAttempt,
 } from "../writes.ts";
 import { getRepairAttempt } from "../queries.ts";
+import { approveRepairAttempt } from "../approval.ts";
+import { recordRepairPublication, repairPublicationBranch } from "../publication.ts";
 import { validCreateRequest, validInput } from "./fixtures.ts";
 
 const url = process.env.TEST_DATABASE_URL;
@@ -108,6 +110,21 @@ async function addReceipts(
       expiredAt,
     })),
   });
+}
+
+/** Approve an attempt that holds a verified result, as its member; returns the new row version. */
+async function approveFor(attemptId: string, projectId = ids.project): Promise<number> {
+  const view = await getRepairAttempt(db, { projectId, attemptId, now: NOW });
+  if (!view?.verification) throw new Error("no verified result to approve");
+  const result = await approveRepairAttempt(db, {
+    projectId,
+    attemptId,
+    actorUserId: ids.member,
+    request: { rowVersion: view.rowVersion, seal: view.verification.seal, sessionId: null },
+    now: NOW,
+  });
+  if (!result.ok) throw new Error(`approve failed: ${result.reason}`);
+  return result.rowVersion;
 }
 
 describe.skipIf(!url)("Repair attempts on Postgres", () => {
@@ -486,10 +503,11 @@ describe.skipIf(!url)("Repair attempts on Postgres", () => {
     it("reclaims an expired publishing lease instead of interrupting it", async () => {
       const attempt = await advance((await newAttempt()).id, "awaiting_approval");
       await addReceipts(attempt.id, APPROVAL_REQUIRED_EVIDENCE);
+      const approvedVersion = await approveFor(attempt.id);
       const published = await claimRepairAttemptLease(db, {
         projectId: ids.project,
         attemptId: attempt.id,
-        expectedRowVersion: attempt.rowVersion,
+        expectedRowVersion: approvedVersion,
         to: "publishing",
         owner: "publisher-a",
         ttlMs: MINUTE,
@@ -527,10 +545,11 @@ describe.skipIf(!url)("Repair attempts on Postgres", () => {
     it("lists only the states asked for, so expired publishing leases never fill the batch", async () => {
       const publishing = await advance((await newAttempt()).id, "awaiting_approval");
       await addReceipts(publishing.id, APPROVAL_REQUIRED_EVIDENCE);
+      const approvedVersion = await approveFor(publishing.id);
       const published = await claimRepairAttemptLease(db, {
         projectId: ids.project,
         attemptId: publishing.id,
-        expectedRowVersion: publishing.rowVersion,
+        expectedRowVersion: approvedVersion,
         to: "publishing",
         owner: "publisher-a",
         ttlMs: MINUTE,
@@ -563,6 +582,51 @@ describe.skipIf(!url)("Repair attempts on Postgres", () => {
       expect(filtered.every((e) => e.state === "reproducing" || e.state === "verifying")).toBe(
         true,
       );
+    });
+
+    it("lists a live project's lapsed publication ahead of deleted projects' ones when asked", async () => {
+      const gone = `p_repair_gone_pub_${suffix}`;
+      await db.project.create({ data: { id: gone, workspaceId: ids.workspace, name: gone } });
+      const lapse = async (projectId: string, minutesAgo: number) => {
+        const attempt = await advance(
+          (await newAttempt(projectId)).id,
+          "awaiting_approval",
+          projectId,
+        );
+        await addReceipts(attempt.id, APPROVAL_REQUIRED_EVIDENCE);
+        const version = await approveFor(attempt.id, projectId);
+        const claimed = await claimRepairAttemptLease(db, {
+          projectId,
+          attemptId: attempt.id,
+          expectedRowVersion: version,
+          to: "publishing",
+          owner: "publisher-gone",
+          ttlMs: MINUTE,
+          now: new Date(NOW.getTime() - (minutesAgo + 1) * MINUTE),
+        });
+        if (!claimed.ok) throw new Error(`publishing claim failed: ${claimed.reason}`);
+        return attempt.id;
+      };
+      const deleted = [await lapse(gone, 30), await lapse(gone, 20)];
+      const live = await lapse(ids.project, 10);
+      await db.project.update({ where: { id: gone }, data: { deleteTime: NOW } });
+      const ours = (rows: Array<{ attemptId: string }>) =>
+        rows.map((e) => e.attemptId).filter((id) => [...deleted, live].includes(id));
+
+      // The repair reclaimer still sees every lapsed lease, oldest first.
+      const all = await listExpiredRepairLeases(db, {
+        now: NOW,
+        limit: 1000,
+        states: ["publishing"],
+      });
+      expect(ours(all)).toEqual([...deleted, live]);
+      const livePage = await listExpiredRepairLeases(db, {
+        now: NOW,
+        limit: 1000,
+        states: ["publishing"],
+        liveProjects: true,
+      });
+      expect(ours(livePage)).toEqual([live]);
     });
   });
 
@@ -626,13 +690,14 @@ describe.skipIf(!url)("Repair attempts on Postgres", () => {
 
       const old = await advance((await newAttempt()).id, "awaiting_approval");
       await addReceipts(old.id, APPROVAL_REQUIRED_EVIDENCE);
+      const approvedVersion = await approveFor(old.id);
       const in91Days = new Date(NOW.getTime() + 91 * 24 * 60 * MINUTE);
-      expect(await claimPublishing(old.id, old.rowVersion, in91Days)).toEqual({
+      expect(await claimPublishing(old.id, approvedVersion, in91Days)).toEqual({
         ok: false,
         reason: "not_ready",
         blockers: ["evidence_expired"],
       });
-      expect(await claimPublishing(old.id, old.rowVersion)).toMatchObject({ ok: true });
+      expect(await claimPublishing(old.id, approvedVersion)).toMatchObject({ ok: true });
     });
 
     it("lets the project's shorter trace retention expire evidence sooner, Free plan included", async () => {
@@ -900,6 +965,183 @@ describe.skipIf(!url)("Repair attempts on Postgres", () => {
         where: { id: created.attempt.id },
       });
       expect(stored.sessionId).toBeNull();
+    });
+  });
+  describe("approval and publication", () => {
+    async function approvable() {
+      const attempt = await advance((await newAttempt()).id, "awaiting_approval");
+      await addReceipts(attempt.id, APPROVAL_REQUIRED_EVIDENCE);
+      const view = await getRepairAttempt(db, {
+        projectId: ids.project,
+        attemptId: attempt.id,
+        now: NOW,
+      });
+      return { attempt, seal: view!.verification!.seal };
+    }
+    const approveAs = (
+      actorUserId: string,
+      attemptId: string,
+      request: Record<string, unknown>,
+      projectId = ids.project,
+    ) => approveRepairAttempt(db, { projectId, attemptId, actorUserId, request, now: NOW });
+
+    it("records exactly one of several concurrent approves", async () => {
+      const { attempt, seal } = await approvable();
+      const request = { rowVersion: attempt.rowVersion, seal, sessionId: null };
+      const results = await Promise.all(
+        Array.from({ length: 6 }, () => approveAs(ids.member, attempt.id, request)),
+      );
+      expect(results.filter((r) => r.ok)).toHaveLength(1);
+      for (const result of results.filter((r) => !r.ok)) {
+        expect(["already_approved", "stale"]).toContain((result as { reason: string }).reason);
+      }
+      const stored = await db.repairAttempt.findUniqueOrThrow({ where: { id: attempt.id } });
+      expect(stored).toMatchObject({
+        approvedBy: ids.member,
+        rowVersion: attempt.rowVersion + 1,
+        state: "awaiting_approval",
+      });
+      const view = await getRepairAttempt(db, {
+        projectId: ids.project,
+        attemptId: attempt.id,
+        now: NOW,
+      });
+      expect(view?.approvalRecord).toMatchObject({
+        actorUserId: ids.member,
+        approvedRowVersion: attempt.rowVersion,
+        binding: { seal, baseSha: validInput().repository.baseSha },
+      });
+    });
+
+    it("refuses a viewer, another member's or a system session, a stale tab and another project", async () => {
+      const { attempt, seal } = await approvable();
+      const request = { rowVersion: attempt.rowVersion, seal, sessionId: null };
+      expect(await approveAs(ids.viewer, attempt.id, request)).toEqual({
+        ok: false,
+        reason: "forbidden",
+      });
+      expect(await approveAs(ids.outsider, attempt.id, request)).toEqual({
+        ok: false,
+        reason: "forbidden",
+      });
+      expect(
+        await approveAs(ids.member, attempt.id, { ...request, sessionId: ids.viewerSession }),
+      ).toEqual({ ok: false, reason: "session_not_found" });
+      const system = `s_system_${suffix}`;
+      await db.aISession.create({
+        data: { id: system, projectId: ids.project, workspaceId: ids.workspace, userId: null },
+      });
+      expect(await approveAs(ids.member, attempt.id, { ...request, sessionId: system })).toEqual({
+        ok: false,
+        reason: "session_not_found",
+      });
+      expect(
+        await approveAs(ids.member, attempt.id, { ...request, rowVersion: attempt.rowVersion - 1 }),
+      ).toEqual({ ok: false, reason: "stale" });
+      expect(await approveAs(ids.member, attempt.id, { ...request, seal: "0".repeat(64) })).toEqual(
+        { ok: false, reason: "proof_changed" },
+      );
+      expect(await approveAs(ids.member, attempt.id, request, ids.otherProject)).toEqual({
+        ok: false,
+        reason: "not_found",
+      });
+      const stored = await db.repairAttempt.findUniqueOrThrow({ where: { id: attempt.id } });
+      expect(stored.approvedAt).toBeNull();
+      expect(stored.rowVersion).toBe(attempt.rowVersion);
+    });
+
+    it("refuses an approve in a soft-deleted project, writing nothing", async () => {
+      const project = `p_repair_soft_approve_${suffix}`;
+      await db.project.create({ data: { id: project, workspaceId: ids.workspace, name: project } });
+      const attempt = await advance((await newAttempt(project)).id, "awaiting_approval", project);
+      await addReceipts(attempt.id, APPROVAL_REQUIRED_EVIDENCE);
+      const view = await getRepairAttempt(db, {
+        projectId: project,
+        attemptId: attempt.id,
+        now: NOW,
+      });
+      const request = {
+        rowVersion: attempt.rowVersion,
+        seal: view!.verification!.seal,
+        sessionId: null,
+      };
+      await db.project.update({ where: { id: project }, data: { deleteTime: NOW } });
+      expect(await approveAs(ids.member, attempt.id, request, project)).toEqual({
+        ok: false,
+        reason: "not_found",
+      });
+      const stored = await db.repairAttempt.findUniqueOrThrow({ where: { id: attempt.id } });
+      expect(stored).toMatchObject({
+        approvedAt: null,
+        approvedBy: null,
+        rowVersion: attempt.rowVersion,
+      });
+    });
+
+    it("records publication steps only for the live lease holder, without bumping the row version", async () => {
+      const { attempt } = await approvable();
+      const version = await approveFor(attempt.id);
+      const claimed = await claimRepairAttemptLease(db, {
+        projectId: ids.project,
+        attemptId: attempt.id,
+        expectedRowVersion: version,
+        to: "publishing",
+        owner: "publisher-a",
+        ttlMs: MINUTE,
+        now: NOW,
+      });
+      if (!claimed.ok) throw new Error(`claim failed: ${claimed.reason}`);
+      const publication = {
+        version: 1 as const,
+        branch: repairPublicationBranch(attempt.id),
+        treeSha: "1".repeat(40),
+        commitSha: "2".repeat(40),
+        ref: null,
+        pullRequest: null,
+        reconciled: [],
+        updatedAt: NOW.toISOString(),
+      };
+      const record = (owner: string, rowVersion: number, now = NOW) =>
+        recordRepairPublication(db, {
+          projectId: ids.project,
+          attemptId: attempt.id,
+          leaseOwner: owner,
+          rowVersion,
+          publication,
+          now,
+        });
+      expect(await record("publisher-a", claimed.attempt.rowVersion)).toEqual({ ok: true });
+      expect(await record("publisher-b", claimed.attempt.rowVersion)).toEqual({ ok: false });
+      expect(await record("publisher-a", version)).toEqual({ ok: false });
+      const after = new Date(NOW.getTime() + 2 * MINUTE);
+      expect(await record("publisher-a", claimed.attempt.rowVersion, after)).toEqual({ ok: false });
+      const stored = await db.repairAttempt.findUniqueOrThrow({ where: { id: attempt.id } });
+      expect(stored.rowVersion).toBe(claimed.attempt.rowVersion);
+      expect(stored.publication).toEqual(publication);
+
+      // Published needs the pull request; a reclaimer then fences the old holder out.
+      expect(
+        await transitionRepairAttempt(db, {
+          projectId: ids.project,
+          attemptId: attempt.id,
+          expectedRowVersion: claimed.attempt.rowVersion,
+          to: "published",
+          leaseOwner: "publisher-a",
+          now: NOW,
+        }),
+      ).toEqual({ ok: false, reason: "not_ready", blockers: ["publication_incomplete"] });
+      const reclaim = await claimRepairAttemptLease(db, {
+        projectId: ids.project,
+        attemptId: attempt.id,
+        expectedRowVersion: claimed.attempt.rowVersion,
+        to: "publishing",
+        owner: "publisher-b",
+        ttlMs: MINUTE,
+        now: after,
+      });
+      if (!reclaim.ok) throw new Error(`reclaim failed: ${reclaim.reason}`);
+      expect(await record("publisher-a", claimed.attempt.rowVersion, after)).toEqual({ ok: false });
+      expect(await record("publisher-b", reclaim.attempt.rowVersion, after)).toEqual({ ok: true });
     });
   });
 });

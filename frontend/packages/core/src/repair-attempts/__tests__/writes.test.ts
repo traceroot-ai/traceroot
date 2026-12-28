@@ -230,6 +230,26 @@ describe("listExpiredRepairLeases", () => {
     );
   });
 
+  it("lists live projects' attempts only when asked, as the publication dispatch does", async () => {
+    const { db, findMany } = capture();
+    await listExpiredRepairLeases(db, {
+      now,
+      limit: 200,
+      states: ["publishing"],
+      liveProjects: true,
+    });
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          leaseOwner: { not: null },
+          leaseExpiresAt: { lte: now },
+          state: { in: ["publishing"] },
+          project: { deleteTime: null },
+        },
+      }),
+    );
+  });
+
   it("lists every leased state without them, for the repair reclaimer", async () => {
     const { db, findMany } = capture();
     await listExpiredRepairLeases(db, { now });
