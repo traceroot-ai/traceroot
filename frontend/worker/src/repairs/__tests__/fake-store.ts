@@ -25,7 +25,14 @@ export interface FakeAttempt {
   createTime: Date;
   input: RepairAttemptInputV1;
   inputVersion: number;
-  receipts: Array<{ kind: string; sha256: string; expiredAt: Date | null }>;
+  receipts: Array<{
+    kind: string;
+    sha256: string;
+    expiredAt: Date | null;
+    sizeBytes?: number;
+    exitCode?: number | null;
+  }>;
+  inputSha256?: string;
   cancelRequestedAt: Date | null;
   evidenceExpiredAt: Date | null;
 }
@@ -171,7 +178,11 @@ export class FakeStore {
         take,
         distinct,
       }: {
-        where: { state: string; projectId?: string; project: { deleteTime: null } };
+        where: {
+          state: string;
+          projectId?: string | { in: string[] };
+          project: { deleteTime: null };
+        };
         take: number;
         distinct?: ["projectId"];
       }) => {
@@ -200,7 +211,11 @@ export class FakeStore {
         take,
       }: {
         by: ["projectId"];
-        where: { state: string; projectId?: string; project: { deleteTime: null } };
+        where: {
+          state: string;
+          projectId?: string | { in: string[] };
+          project: { deleteTime: null };
+        };
         _min: { createTime: true };
         orderBy: { _min: { createTime: "asc" } };
         take: number;
@@ -219,13 +234,17 @@ export class FakeStore {
     },
   };
 
-  /** Attempts matching the tick's filter, oldest first. */
-  private matching(where: { state: string; projectId?: string }): FakeAttempt[] {
+  /** Attempts matching the tick's filter (one project, or a list of them), oldest first. */
+  private matching(where: { state: string; projectId?: string | { in: string[] } }): FakeAttempt[] {
+    const { projectId } = where;
+    const inProject = (id: string) =>
+      projectId === undefined ||
+      (typeof projectId === "string" ? id === projectId : projectId.in.includes(id));
     return [...this.attempts.values()]
       .filter(
         (a) =>
           a.state === where.state &&
-          (where.projectId === undefined || a.projectId === where.projectId) &&
+          inProject(a.projectId) &&
           !this.deletedProjects.has(a.projectId),
       )
       .sort((a, b) => a.createTime.getTime() - b.createTime.getTime());

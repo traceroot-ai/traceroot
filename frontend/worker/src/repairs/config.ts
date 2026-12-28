@@ -10,6 +10,8 @@ import cron from "node-cron";
 import {
   REPAIR_PENDING_MAX_AGE_MS,
   REPAIR_REPRODUCE_MAX_DEADLINE_MS,
+  REPAIR_VERIFY_MAX_DEADLINE_MS,
+  REPAIR_VERIFY_MIN_DEADLINE_MS,
   repairAttemptsEnabledFor,
   repairAttemptsSwitchedOn,
 } from "@traceroot/core/repair-attempts";
@@ -82,6 +84,26 @@ export function repairReproduceTimeoutMs(): number {
   return Math.min(
     Math.max(value, MIN_REPAIR_REPRODUCE_TIMEOUT_MS),
     REPAIR_REPRODUCE_MAX_DEADLINE_MS,
+  );
+}
+
+/** Verification runs a controller and two sandboxes: one at a time per worker unless set. */
+export const DEFAULT_REPAIR_VERIFY_CONCURRENCY = 1;
+export const MAX_REPAIR_VERIFY_CONCURRENCY = 8;
+
+/**
+ * At least the shortest deadline the agent takes (its reserve for the fresh
+ * verifier plus the candidate's own time), and at most its limit.
+ */
+export function repairVerifyTimeoutMs(): number {
+  const value = positiveInt(process.env.REPAIR_VERIFY_TIMEOUT_MS, REPAIR_VERIFY_MAX_DEADLINE_MS);
+  return Math.min(Math.max(value, REPAIR_VERIFY_MIN_DEADLINE_MS), REPAIR_VERIFY_MAX_DEADLINE_MS);
+}
+
+export function repairVerifyConcurrency(): number {
+  return Math.min(
+    positiveInt(process.env.REPAIR_VERIFY_CONCURRENCY, DEFAULT_REPAIR_VERIFY_CONCURRENCY),
+    MAX_REPAIR_VERIFY_CONCURRENCY,
   );
 }
 

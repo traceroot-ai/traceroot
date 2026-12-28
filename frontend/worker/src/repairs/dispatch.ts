@@ -6,6 +6,10 @@
  *
  * Pending attempts are taken per project, the oldest few of each, so a burst in
  * one project never holds another project's start until it is too old to run.
+ * Reproduced attempts of projects in the rollout are enqueued for verification
+ * the same way, each under one job id; the verification claim decides who runs it.
+ * Only the rollout's projects are read, so attempts that stay `reproduced` in other
+ * projects never crowd them out.
  *
  * Each tick also:
  *   - blocks pending attempts nobody is attending any more (older than the
@@ -25,6 +29,8 @@ import {
   INTERRUPTIBLE_REPAIR_STATES,
   interruptExpiredRepairAttempt,
   listExpiredRepairLeases,
+  repairAttemptProjectAllowlist,
+  repairAttemptsSwitchedOn,
   transitionRepairAttempt,
 } from "@traceroot/core/repair-attempts";
 import { startCronTick, type CronTickHandle } from "../scheduling/cron-tick.js";
@@ -35,6 +41,12 @@ import {
   type RepairReproduceJob,
   type RepairReproduceQueue,
 } from "../queues/repair-reproduce-queue.js";
+import {
+  createRepairVerifyQueue,
+  enqueueRepairVerification,
+  type RepairVerifyJob,
+  type RepairVerifyQueue,
+} from "../queues/repair-verify-queue.js";
 import { pendingBlockReason, repairDispatchCron } from "./config.js";
 
 const log = (message: string) => console.log(`[Repairs] ${message}`);
@@ -48,6 +60,8 @@ export interface DispatchDeps {
   db: typeof prisma;
   /** Opened on the first enqueue, so a tick with repairs off never connects a queue. */
   queue: () => RepairReproduceQueue;
+  /** The verification queue, opened on the first enqueue; without it no verification is enqueued. */
+  verifyQueue?: () => RepairVerifyQueue;
   env: NodeJS.ProcessEnv;
   listExpired: typeof listExpiredRepairLeases;
   interrupt: typeof interruptExpiredRepairAttempt;
@@ -87,13 +101,21 @@ async function interruptExpired(now: Date, deps: DispatchDeps): Promise<number> 
 }
 
 /**
- * Live projects' attempts in `state`: the projects whose oldest such attempt is
- * oldest come first (up to a batch), and each gives its oldest few. One grouped
- * query for the projects, limited in SQL (Prisma's `distinct` reads every row),
- * then one per project.
+ * Live projects' attempts in `state`, of the given projects only when listed: the
+ * projects whose oldest such attempt is oldest come first (up to a batch), and
+ * each gives its oldest few. One grouped query for the projects, limited in SQL
+ * (Prisma's `distinct` reads every row), then one per project.
  */
-async function listPerProject(db: DispatchDeps["db"], state: "pending") {
-  const where = { state, project: { deleteTime: null } };
+async function listPerProject(
+  db: DispatchDeps["db"],
+  state: "pending" | "reproduced",
+  projectIds?: string[],
+) {
+  const where = {
+    state,
+    project: { deleteTime: null },
+    ...(projectIds ? { projectId: { in: projectIds } } : {}),
+  };
   const projects = await db.repairAttempt.groupBy({
     by: ["projectId"],
     where,
@@ -154,6 +176,24 @@ export async function runRepairDispatchTick(
       logError(`dispatch failed attempt=${attempt.id}`, error);
     }
   }
+
+  // Reproduced attempts of projects in the rollout go on to verification.
+  if (deps.verifyQueue && repairAttemptsSwitchedOn(deps.env)) {
+    const rollout = [...repairAttemptProjectAllowlist(deps.env.REPAIR_ATTEMPTS_PROJECT_IDS)];
+    const reproduced =
+      rollout.length > 0 ? await listPerProject(deps.db, "reproduced", rollout) : [];
+    for (const attempt of reproduced) {
+      try {
+        await enqueueRepairVerification(deps.verifyQueue(), {
+          attemptId: attempt.id,
+          projectId: attempt.projectId,
+        });
+        result.enqueued += 1;
+      } catch (error) {
+        logError(`verification dispatch failed attempt=${attempt.id}`, error);
+      }
+    }
+  }
   return result;
 }
 
@@ -161,6 +201,12 @@ let queue: Queue<RepairReproduceJob> | undefined;
 function getQueue(): Queue<RepairReproduceJob> {
   queue ??= createRepairReproduceQueue(createRedisConnection({ maxRetriesPerRequest: 3 }));
   return queue;
+}
+
+let verifyQueue: Queue<RepairVerifyJob> | undefined;
+function getVerifyQueue(): Queue<RepairVerifyJob> {
+  verifyQueue ??= createRepairVerifyQueue(createRedisConnection({ maxRetriesPerRequest: 3 }));
+  return verifyQueue;
 }
 
 /** The tick, whatever the switch says; see the header for what it does while off. */
@@ -172,6 +218,7 @@ export function startRepairDispatch(): CronTickHandle {
       await runRepairDispatchTick(now, {
         db: prisma,
         queue: getQueue,
+        verifyQueue: getVerifyQueue,
         env: process.env,
         listExpired: listExpiredRepairLeases,
         interrupt: interruptExpiredRepairAttempt,
@@ -181,8 +228,10 @@ export function startRepairDispatch(): CronTickHandle {
   });
 }
 
-/** Close the producer connection on shutdown. */
+/** Close the producer connections on shutdown. */
 export async function closeRepairDispatchQueue(): Promise<void> {
   if (queue) await queue.close();
   queue = undefined;
+  if (verifyQueue) await verifyQueue.close();
+  verifyQueue = undefined;
 }

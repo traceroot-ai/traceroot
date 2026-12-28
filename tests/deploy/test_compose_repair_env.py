@@ -3,8 +3,9 @@
 docker-compose.prod.yml passes a container only the variables it lists. The web app,
 the detector worker and the agent service each read the repair rollout switch and
 project allowlist, so all three get both, off by default. The detector worker also
-reads the dispatch tick, the reproduction timeout and its concurrency; .env.example
-documents those with the worker's defaults (frontend/worker/src/repairs/config.ts).
+reads the dispatch tick, the reproduction and verification timeouts and their
+concurrency; .env.example documents those with the worker's defaults
+(frontend/worker/src/repairs/config.ts).
 The agent service also reads this deployment's id, its Daytona organisation's tier, the
 model that writes repair candidates and the synthetic fixture repositories, all empty by
 default.
@@ -20,6 +21,8 @@ WORKER_SETTINGS = {
     "REPAIR_DISPATCH_CRON": "*/15 * * * * *",
     "REPAIR_REPRODUCE_TIMEOUT_MS": "1200000",
     "REPAIR_REPRODUCE_CONCURRENCY": "2",
+    "REPAIR_VERIFY_TIMEOUT_MS": "3000000",
+    "REPAIR_VERIFY_CONCURRENCY": "1",
 }
 
 
