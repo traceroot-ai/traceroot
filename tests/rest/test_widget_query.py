@@ -1,5 +1,6 @@
 """Tests for the widget spec models and the spec-to-SQL compiler."""
 
+import json
 import re
 from datetime import UTC, datetime
 from typing import get_args
@@ -957,3 +958,55 @@ def test_additive_timeseries_metric_coalesces_fill_rows_to_zero():
     # Not a timeseries: no fill rows exist, so there is nothing to coalesce.
     sql, _ = compile_(make_spec(metric={"measure": "cost", "agg": "sum"}, display={"type": "bar"}))
     assert "ifNull(sum(cost), 0)" not in sql
+
+
+@pytest.mark.parametrize("raw_value", [True, False])
+@pytest.mark.parametrize(
+    "flt",
+    [
+        {"field": "duration_ms", "op": ">"},
+        {"field": "model_name", "op": "="},
+        {"field": "metadata", "op": "=", "key": "env"},
+    ],
+)
+def test_boolean_filter_value_rejected_by_schema(flt, raw_value):
+    """JSON booleans must not silently coerce through the float arm to 1.0/'1'."""
+    spec = make_spec(filters=[{**flt, "value": raw_value}], breakdown=None)
+    with pytest.raises(ValidationError, match="Filter value cannot be a boolean"):
+        WidgetSpec.model_validate(spec)
+
+    with pytest.raises(ValidationError, match="Filter value cannot be a boolean"):
+        WidgetSpec.model_validate_json(json.dumps(spec))
+
+
+@pytest.mark.parametrize(
+    "raw_value",
+    ["nan", "NaN", "inf", "-inf", "+inf", "Infinity", "-Infinity", "1e309", "-1e309"],
+)
+def test_non_finite_numeric_filter_string_rejected_at_compile(raw_value):
+    """String-encoded NaN/Infinity/overflow must not bypass allow_inf_nan=False."""
+    spec = make_spec(
+        filters=[{"field": "duration_ms", "op": ">", "value": raw_value}],
+        breakdown=None,
+    )
+    with pytest.raises(WidgetSpecError) as exc_info:
+        compile_(spec)
+    assert exc_info.value.step == "filters"
+    assert exc_info.value.message == "Value for 'duration_ms' must be finite"
+
+
+@pytest.mark.parametrize("raw_value", ["nan", "inf", "1e309"])
+def test_non_finite_looking_strings_allowed_on_string_and_keyed_fields(raw_value):
+    """String and metadata filters may legitimately match literal 'nan'/'inf' text."""
+    sql, params = compile_(
+        make_spec(
+            filters=[
+                {"field": "model_name", "op": "=", "value": raw_value},
+                {"field": "metadata", "op": "=", "key": "tag", "value": raw_value},
+            ],
+            breakdown=None,
+        )
+    )
+    assert params["f0"] == raw_value
+    assert params["f1"] == raw_value
+    assert "model_name = {f0:String}" in sql
