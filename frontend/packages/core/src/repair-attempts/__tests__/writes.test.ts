@@ -1,11 +1,13 @@
 /**
- * Who may create a repair attempt, without a database: the transaction client is a
- * stand-in that answers the project, membership, session and signal lookups.
- * repair-attempts.db.test.ts covers the same rules, and the races, on Postgres.
+ * Repair attempt writes without a database. Who may create an attempt: the transaction
+ * client is a stand-in that answers the project, membership, session and signal
+ * lookups. And what a recorded cancel does to the lease holder's finishing write.
+ * repair-attempts.db.test.ts and repair-cancel.db.test.ts cover the same rules, and
+ * the races, on Postgres.
  */
 import { describe, expect, it, vi } from "vitest";
 import type { PrismaClient } from "@prisma/client";
-import { createRepairAttempt } from "../writes.ts";
+import { createRepairAttempt, transitionRepairAttempt } from "../writes.ts";
 import { validCreateRequest, validInput } from "./fixtures.ts";
 
 interface World {
@@ -106,5 +108,96 @@ describe("createRepairAttempt authority", () => {
     const { fake, result } = create(live, { ...validCreateRequest(), projectId: "other" });
     expect(await result).toMatchObject({ ok: false, reason: "invalid_request" });
     expect(fake.tx.$queryRaw).not.toHaveBeenCalled();
+  });
+});
+
+describe("a cancel recorded while a stage runs", () => {
+  const now = new Date("2026-12-10T12:00:00Z");
+  const running = (cancelRequestedAt: Date | null) => ({
+    id: "att_1",
+    projectId: "proj-1",
+    state: "reproducing",
+    rowVersion: 1,
+    leaseOwner: "worker-a",
+    leaseExpiresAt: new Date(now.getTime() + 60_000),
+    cancelRequestedAt,
+    receipts: [],
+    project: { traceTtlDays: null },
+  });
+  /** Answers the reads in order; the write matches only while no unread cancel is recorded. */
+  const finish = async (reads: unknown[], counts: number[], to: "blocked" | "reproduced") => {
+    const findFirst = vi.fn();
+    for (const row of reads) findFirst.mockResolvedValueOnce(row);
+    const updateMany = vi.fn();
+    for (const count of counts) updateMany.mockResolvedValueOnce({ count });
+    const result = await transitionRepairAttempt(
+      { repairAttempt: { findFirst, updateMany } } as unknown as PrismaClient,
+      {
+        projectId: "proj-1",
+        attemptId: "att_1",
+        expectedRowVersion: 1,
+        to,
+        reason: to === "blocked" ? "task_error" : null,
+        leaseOwner: "worker-a",
+        now,
+      },
+    );
+    return { result, updateMany };
+  };
+
+  it("stores a blocked outcome as cancelled, whatever reason the holder gave", async () => {
+    const { result, updateMany } = await finish([running(now)], [1], "blocked");
+    expect(result).toMatchObject({ ok: true, attempt: { stateReason: "cancelled" } });
+    expect(updateMany.mock.calls[0][0].data).toMatchObject({
+      state: "blocked",
+      stateReason: "cancelled",
+    });
+  });
+
+  it("stores it as cancelled when the cancel lands between the read and the write", async () => {
+    const { result, updateMany } = await finish(
+      [running(null), { id: "att_1" }, running(now)],
+      [0, 1],
+      "blocked",
+    );
+    expect(updateMany.mock.calls[0][0].where).toMatchObject({ cancelRequestedAt: null });
+    expect(result).toMatchObject({ ok: true, attempt: { stateReason: "cancelled" } });
+  });
+
+  it("refuses any other outcome, and keeps the holder's reason without a cancel", async () => {
+    const refused = await finish([running(null), { id: "att_1" }, running(now)], [0], "reproduced");
+    expect(refused.result).toEqual({ ok: false, reason: "cancel_requested" });
+    const blocked = await finish([running(null)], [1], "blocked");
+    expect(blocked.result).toMatchObject({ ok: true, attempt: { stateReason: "task_error" } });
+    const stale = await finish([running(null), null], [0], "blocked");
+    expect(stale.result).toEqual({ ok: false, reason: "stale" });
+  });
+
+  describe("when the attempt's evidence has expired too", () => {
+    // Past its trace's retention, and past 90 days since its last change.
+    const expired = {
+      ...running(now),
+      lastStateChangeAt: new Date(now.getTime() - 91 * 24 * 60 * 60 * 1000),
+      sourceTraceStartTime: new Date(now.getTime() - 91 * 24 * 60 * 60 * 1000),
+      evidenceExpiredAt: null,
+      project: { traceTtlDays: 7 },
+    };
+
+    it("decides by the cancel, so the member sees it", async () => {
+      const blocked = await finish([expired], [1], "blocked");
+      expect(blocked.result).toMatchObject({ ok: true, attempt: { stateReason: "cancelled" } });
+      const finished = await finish([expired], [], "reproduced");
+      expect(finished.result).toEqual({ ok: false, reason: "cancel_requested" });
+      expect(finished.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("lets a holder whose lease ran out do neither: the attempt is interrupted", async () => {
+      const late = { ...expired, leaseExpiresAt: new Date(now.getTime() - 1) };
+      for (const to of ["blocked", "reproduced"] as const) {
+        const { result, updateMany } = await finish([late], [], to);
+        expect(result).toEqual({ ok: false, reason: "lease_not_held" });
+        expect(updateMany).not.toHaveBeenCalled();
+      }
+    });
   });
 });
