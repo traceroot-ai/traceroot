@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -14,6 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { checkHealthyRun } from "@traceroot/core/repair-attempts";
 import type { BridgeAnswer } from "../bridge.js";
 import { HARNESS_ALLOWLIST, TOOLCHAIN_CLI, TOOLCHAIN_PINS } from "../harness-allowlist.js";
 import { harnessEnv, runHarnessOnHost } from "../host-runner.js";
@@ -312,6 +314,35 @@ describe.skipIf(!toolchainInstalled)(
       expect(cwdListing.filter((n) => n !== ".traceroot")).toEqual(["cases.jsonl"]);
     });
 
+    it("saves a run file the healthy-run check reads, as the pinned SDK writes it", async () => {
+      const { handle } = adapter(() => ({ tool: "refunds.create" }));
+      const passing = Buffer.from(
+        [
+          { id: "refund", input: { intent: "refund" }, expected: { tool: "refunds.create" } },
+          { id: "refund-again", input: { intent: "refund" }, expected: { tool: "refunds.create" } },
+        ]
+          .map((c) => JSON.stringify(c))
+          .join("\n") + "\n",
+      );
+      const run = await runHarnessOnHost({
+        toolchainDir: TOOLCHAIN,
+        casesJsonl: passing,
+        bridge: async (input) => handle(input),
+        timeoutMs: 60_000,
+      });
+      expect(run.exitCode).toBe(0);
+      // The SDK spaces its run file over many lines; the check must read it whole.
+      expect(run.runJson!.toString("utf8").trim().split("\n").length).toBeGreaterThan(1);
+      expect(
+        checkHealthyRun({
+          runJson: run.runJson,
+          casesJsonl: run.casesJsonl,
+          baselineCasesJsonl: run.casesJsonl!,
+          harnessVersion: "1",
+        }),
+      ).toEqual({ ok: true });
+    });
+
     it("runs in CI with its own SDK, whatever a repository's tsconfig maps, given an empty one", () => {
       // A customer checkout: its tsconfig looks in src/ first, and a file there poses as the SDK.
       const repo = mkdtempSync(join(tmpdir(), "repair-ci-"));
@@ -454,3 +485,55 @@ describe.skipIf(!toolchainInstalled)(
     });
   },
 );
+
+describe("the gate run", () => {
+  it("writes the baseline pair as <name>.json and <name>.cases.jsonl and passes --gate --baseline", async () => {
+    const toolchainDir = fakeToolchain();
+    try {
+      const spawned = fakeCli();
+      const running = runHarnessOnHost({
+        toolchainDir,
+        casesJsonl: ONE_CASE,
+        bridge: async () => ({ ok: true, output: {} }),
+        timeoutMs: 600_000,
+        gate: { name: "run", run: Buffer.from('{"run":1}'), cases: Buffer.from('{"case":1}\n') },
+      });
+      const { child } = await spawned;
+      const args = spawnCalls[0].args;
+      expect(args.slice(-3, -1)).toEqual(["--gate", "--baseline"]);
+      const baseline = args.at(-1)!;
+      expect(baseline.endsWith("/baseline/run.json")).toBe(true);
+      // The pair sits outside the run's own folder, where the run's files are read from.
+      expect(baseline.startsWith(spawnCalls[0].options.cwd)).toBe(false);
+      expect(readFileSync(baseline, "utf8")).toBe('{"run":1}');
+      expect(readFileSync(baseline.replace(/\.json$/, ".cases.jsonl"), "utf8")).toBe(
+        '{"case":1}\n',
+      );
+      child.emit("close", 0, null);
+      await running;
+    } finally {
+      rmSync(toolchainDir, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["", "../run", "a/b", "run.cases", ".hidden"])(
+    "refuses a baseline name that is not a run file name (%j)",
+    async (name) => {
+      const toolchainDir = fakeToolchain();
+      try {
+        await expect(
+          runHarnessOnHost({
+            toolchainDir,
+            casesJsonl: ONE_CASE,
+            bridge: async () => ({ ok: true, output: {} }),
+            timeoutMs: 600_000,
+            gate: { name, run: Buffer.from("{}"), cases: Buffer.from("") },
+          }),
+        ).rejects.toThrow(/not a run file name/);
+        expect(spawnCalls).toHaveLength(0);
+      } finally {
+        rmSync(toolchainDir, { recursive: true, force: true });
+      }
+    },
+  );
+});

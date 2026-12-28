@@ -10,6 +10,10 @@ import { INTERNAL_SECRET_HEADER, SYSTEM_CALL_HEADER } from "@traceroot/core/agen
 import {
   agentSupportsRepair,
   RepairReproduceAnswerSchema,
+  RepairVerifyAnswerSchema,
+  REPAIR_VERIFY_EVIDENCE,
+  REPAIR_VERIFY_MAX_DEADLINE_MS,
+  REPAIR_VERIFY_MIN_DEADLINE_MS,
   RepairStartCheckSchema,
 } from "@traceroot/core/repair-attempts";
 import { requireInternalSecret } from "../internal-auth.js";
@@ -55,6 +59,7 @@ const REPRODUCED: ReproduceResult = {
 
 let row: Record<string, unknown> | null;
 let reproduce: ReturnType<typeof vi.fn>;
+let verify: ReturnType<typeof vi.fn>;
 let env: Record<string, string>;
 /** Whether proj_1 is soft-deleted: a query that asks for live projects does not find it. */
 let projectDeleted: boolean;
@@ -90,6 +95,8 @@ function app(overrides: Partial<RepairRouteDeps> = {}) {
     fetch: github.fetch,
     reproduceDeps: () => ({}) as never,
     reproduce: reproduce as never,
+    verifyDeps: () => ({}) as never,
+    verify: verify as never,
     env,
     ...overrides,
   };
@@ -126,6 +133,7 @@ beforeEach(() => {
   row = attemptRow();
   projectDeleted = false;
   reproduce = vi.fn(async () => REPRODUCED);
+  verify = vi.fn(async () => VERIFIED);
   env = { ...ENABLED, ...SANDBOXES };
 });
 afterEach(() => vi.unstubAllEnvs());
@@ -139,6 +147,7 @@ describe("repair capabilities", () => {
     const caps = await res.json();
     expect(agentSupportsRepair(caps, "reproduce")).toBe(true);
     expect(agentSupportsRepair(caps, "check")).toBe(true);
+    expect(agentSupportsRepair(caps, "verify")).toBe(true);
     expect(caps.repair.toolchain).toEqual({ cli: "0.10.0", sdk: "0.8.3", tsx: "4.21.0" });
   });
 });
@@ -364,5 +373,158 @@ describe("the start check route", () => {
       (await post(app(), CHECK, { headers: { [INTERNAL_SECRET_HEADER]: SECRET }, body: request }))
         .status,
     ).toBe(400);
+  });
+});
+
+const VERIFY = "/api/v1/projects/proj_1/repair-attempts/att_1/verify";
+const VERIFIED = {
+  outcome: "verified",
+  reason: null,
+  detail: "The candidate is verified",
+  seal: "e".repeat(64),
+  evidence: Object.fromEntries(
+    REPAIR_VERIFY_EVIDENCE.map((kind) => [kind, { sha256: "f".repeat(64), sizeBytes: 1 }]),
+  ),
+};
+const verifyingRow = (overrides: Record<string, unknown> = {}) =>
+  attemptRow({
+    state: "verifying",
+    rowVersion: 4,
+    cancelRequestedAt: null,
+    receipts: [
+      { kind: "reproduction_run", sha256: "1".repeat(64), expiredAt: null },
+      { kind: "reproduction_cases", sha256: "2".repeat(64), expiredAt: null },
+      { kind: "setup_output", sha256: "3".repeat(64), expiredAt: null },
+    ],
+    ...overrides,
+  });
+
+const verifyBody = (over: Record<string, unknown> = {}) =>
+  body({ rowVersion: 4, deadlineMs: REPAIR_VERIFY_MAX_DEADLINE_MS, ...over });
+
+describe("a verification request", () => {
+  beforeEach(() => {
+    row = verifyingRow();
+  });
+
+  it("is refused below the shortest verification deadline, before anything runs", async () => {
+    const short = await post(app(), VERIFY, {
+      body: verifyBody({ deadlineMs: REPAIR_VERIFY_MIN_DEADLINE_MS - 1 }),
+    });
+    expect(short.status).toBe(400);
+    expect(verify).not.toHaveBeenCalled();
+    const shortest = await post(app(), VERIFY, {
+      body: verifyBody({ deadlineMs: REPAIR_VERIFY_MIN_DEADLINE_MS }),
+    });
+    expect(shortest.status).toBe(200);
+    expect(verify.mock.calls[0][2]).toMatchObject({ deadlineMs: REPAIR_VERIFY_MIN_DEADLINE_MS });
+  });
+
+  it("runs for the lease holder with the retained reproduction, and answers for that claim", async () => {
+    const res = await post(app(), VERIFY, { body: verifyBody() });
+    expect(res.status).toBe(200);
+    const answer = RepairVerifyAnswerSchema.parse(await res.json());
+    expect(answer).toMatchObject({
+      attemptId: "att_1",
+      projectId: "proj_1",
+      leaseOwner: "worker:a",
+      rowVersion: 4,
+      outcome: "verified",
+      seal: VERIFIED.seal,
+    });
+    expect(verify.mock.calls[0][0]).toMatchObject({
+      state: "verifying",
+      reproduction: {
+        runSha256: "1".repeat(64),
+        casesSha256: "2".repeat(64),
+        setupSha256: "3".repeat(64),
+      },
+    });
+  });
+
+  it.each([
+    ["a reproducing attempt", { state: "reproducing" }, {}],
+    ["a reproduced attempt not yet claimed", { state: "reproduced" }, {}],
+    ["another row version", {}, { rowVersion: 3 }],
+    ["another lease owner", {}, { leaseOwner: "worker:b" }],
+    ["an expired lease", { leaseExpiresAt: new Date(Date.now() - 1000) }, {}],
+  ])("is refused for %s before anything runs", async (_label, rowOver, bodyOver) => {
+    row = verifyingRow(rowOver);
+    const res = await post(app(), VERIFY, { body: verifyBody(bodyOver) });
+    expect(res.status).toBe(409);
+    expect(verify).not.toHaveBeenCalled();
+  });
+
+  it("answers blocked, without running, when the reproduction is not retained", async () => {
+    row = verifyingRow({
+      receipts: [{ kind: "reproduction_run", sha256: "1".repeat(64), expiredAt: null }],
+    });
+    const answer = await (await post(app(), VERIFY, { body: verifyBody() })).json();
+    expect(answer).toMatchObject({
+      outcome: "blocked",
+      reason: "reproduction_missing",
+      seal: null,
+    });
+    expect(verify).not.toHaveBeenCalled();
+  });
+
+  it("answers blocked, without running, when repairs are off", async () => {
+    env = { ...SANDBOXES };
+    const answer = await (await post(app(), VERIFY, { body: verifyBody() })).json();
+    expect(answer).toMatchObject({ outcome: "blocked", reason: "repairs_disabled" });
+    expect(verify).not.toHaveBeenCalled();
+  });
+
+  it("gives the stage an authority that sees a cancel and a lost lease", async () => {
+    const seen: Array<string | null> = [];
+    verify = vi.fn(async (_a, _d, options: { authority: () => Promise<string | null> }) => {
+      seen.push(await options.authority());
+      row = verifyingRow({ cancelRequestedAt: new Date() });
+      seen.push(await options.authority());
+      row = verifyingRow({ leaseOwner: "worker:b" });
+      seen.push(await options.authority());
+      row = verifyingRow({ rowVersion: 5 });
+      seen.push(await options.authority());
+      row = verifyingRow({ state: "blocked" });
+      seen.push(await options.authority());
+      return VERIFIED;
+    });
+    await post(app(), VERIFY, { body: verifyBody() });
+    expect(seen).toEqual([null, "cancelled", "lease_lost", "lease_lost", "lease_lost"]);
+  });
+
+  it("is stopped by the agent's shutdown, which waits for the stage to end", async () => {
+    let ended = false;
+    verify = vi.fn(
+      (_a: unknown, _d: unknown, options: { signal: AbortSignal }) =>
+        new Promise((resolve) => {
+          options.signal.addEventListener("abort", () =>
+            setTimeout(() => {
+              ended = true;
+              resolve({ ...VERIFIED, outcome: "blocked", reason: "cancelled", seal: null });
+            }, 20),
+          );
+        }),
+    );
+    const pending = post(app(), VERIFY, { body: verifyBody() });
+    await vi.waitFor(() => expect(verify).toHaveBeenCalledTimes(1));
+    await stopRepairReproductions();
+    expect(ended).toBe(true);
+    expect(await (await pending).json()).toMatchObject({
+      outcome: "blocked",
+      reason: "agent_stopped",
+      seal: null,
+    });
+  });
+
+  it("refuses a second request while the first runs", async () => {
+    let release!: () => void;
+    verify = vi.fn(() => new Promise((resolve) => (release = () => resolve(VERIFIED))));
+    const hono = app();
+    const first = post(hono, VERIFY, { body: verifyBody() });
+    await vi.waitFor(() => expect(verify).toHaveBeenCalled());
+    expect((await post(hono, VERIFY, { body: verifyBody() })).status).toBe(409);
+    release();
+    expect((await first).status).toBe(200);
   });
 });
