@@ -43,6 +43,12 @@ describe("POST /api/billing/portal", () => {
     const res = await POST(req({ workspaceId: "ws-1" }));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ url: "https://portal.stripe.test/session" });
+    expect(findFirstMock).toHaveBeenCalledWith({
+      where: {
+        id: "ws-1",
+        members: { some: { userId: "user-1", role: "ADMIN" } },
+      },
+    });
     expect(portalCreateMock).toHaveBeenCalledWith(expect.objectContaining({ customer: "cus_1" }));
   });
 
