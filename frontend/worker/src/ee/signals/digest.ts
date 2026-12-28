@@ -418,36 +418,34 @@ export async function flushSignalDigest(
         }
       });
       // Every send failed: back off with a retry cap. Once retries are
-      // exhausted, escalate to console.error and record the digest so the
-      // sweeper does not retry a broken channel forever.
+      // exhausted, escalate to console.error, record the digest, and still
+      // deliver any enabled webhook once so a broken channel cannot drop it.
       const delivered = results.some((r) => r.status === "fulfilled" && r.value);
       if (!delivered && results.some((r) => r.status === "rejected")) {
         const prev = await readRetryState(projectId, now);
         const attempts = (prev?.attempts ?? 0) + 1;
-        if (attempts >= SIGNAL_DIGEST_MAX_RETRIES) {
-          console.error(
-            `[Digest] signals project=${projectId} failed after ${attempts} attempts; stopping retries`,
+        if (attempts < SIGNAL_DIGEST_MAX_RETRIES) {
+          const delayMs = nextRetryDelayMs(attempts);
+          await writeRetryState(projectId, { attempts, nextRetryAt: now + delayMs }, now);
+          console.warn(
+            `[Digest] signals project=${projectId} not sent (attempt ${attempts}/${SIGNAL_DIGEST_MAX_RETRIES}); retrying in ${Math.round(delayMs / 60_000)}m`,
           );
-          await clearRetryState(projectId);
-          await recordDigest(db, plan, new Date(now));
           return plan;
         }
-        const delayMs = nextRetryDelayMs(attempts);
-        await writeRetryState(projectId, { attempts, nextRetryAt: now + delayMs }, now);
-        console.warn(
-          `[Digest] signals project=${projectId} not sent (attempt ${attempts}/${SIGNAL_DIGEST_MAX_RETRIES}); retrying in ${Math.round(delayMs / 60_000)}m`,
+        console.error(
+          `[Digest] signals project=${projectId} failed after ${attempts} attempts; stopping retries`,
         );
-        return plan;
+      } else {
+        console.log(
+          `[Digest] sent signals project=${projectId} ` +
+            SECTION_KINDS.map((k) => `${k}=${plan.items.filter((i) => i.kind === k).length}`).join(
+              " ",
+            ),
+        );
       }
       // The webhook is sent after the digest is recorded, below: a retry of a
       // failed Slack or email send, or a failed record, then never repeats it.
       webhook = recipients.webhook;
-      console.log(
-        `[Digest] sent signals project=${projectId} ` +
-          SECTION_KINDS.map((k) => `${k}=${plan.items.filter((i) => i.kind === k).length}`).join(
-            " ",
-          ),
-      );
     }
   }
   await recordDigest(db, plan, new Date(now));

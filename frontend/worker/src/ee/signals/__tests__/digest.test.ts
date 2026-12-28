@@ -486,6 +486,7 @@ describe("flushSignalDigest", () => {
         const { db, updates } = fakeDb([sig()]);
         await flushSignalDigest("p1", now, db as never);
         expect(updates).toHaveLength(0);
+        expect(mockWebhook).not.toHaveBeenCalled();
         const expectedDelay = nextRetryDelayMs(attempt);
         expect(expectedDelay).toBe(SIGNAL_DIGEST_BACKOFF_BASE_MS * 2 ** (attempt - 1));
         expect(mockAdd).not.toHaveBeenCalled();
@@ -503,17 +504,60 @@ describe("flushSignalDigest", () => {
         now += expectedDelay;
       }
 
-      // Attempt 5 (SIGNAL_DIGEST_MAX_RETRIES): escalates to console.error, records digest, stops retrying.
+      // Attempt 5 (SIGNAL_DIGEST_MAX_RETRIES): escalates to console.error, records digest,
+      // delivers the enabled webhook once after recording, and stops retrying.
       mockAdd.mockClear();
+      const callOrder: string[] = [];
       const { db: finalDb, updates: finalUpdates } = fakeDb([sig()]);
+      const origTransaction = finalDb.$transaction;
+      finalDb.$transaction = vi.fn(async (fn: (tx: unknown) => unknown) => {
+        callOrder.push("recordDigest");
+        return origTransaction(fn);
+      });
+      mockWebhook.mockImplementationOnce(async () => {
+        callOrder.push("webhook");
+        return true;
+      });
       await flushSignalDigest("p1", now, finalDb as never);
       expect(finalUpdates).toHaveLength(1);
-      expect(mockWebhook).not.toHaveBeenCalled();
+      expect(mockWebhook).toHaveBeenCalledTimes(1);
+      expect(callOrder).toEqual(["recordDigest", "webhook"]);
       expect(mockAdd).not.toHaveBeenCalled();
       expect(errSpy).toHaveBeenCalledWith(
         expect.stringContaining(
           `[Digest] signals project=p1 failed after ${SIGNAL_DIGEST_MAX_RETRIES} attempts; stopping retries`,
         ),
+      );
+      expect(spies[0]).not.toHaveBeenCalledWith(expect.stringContaining("[Digest] sent signals"));
+
+      errSpy.mockRestore();
+      warnSpy.mockRestore();
+      spies.forEach((s) => s.mockRestore());
+    });
+
+    it("delivers the enabled webhook once on give-up when Slack fails and email is not configured", async () => {
+      mockRecipients.mockResolvedValue({ ...withHook, emailAddresses: [] });
+      mockSlack.mockRejectedValue(new Error("channel_archived"));
+      mockEmail.mockResolvedValue(false);
+      const spies = quiet();
+      const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+      let now = T0;
+      for (let attempt = 1; attempt < SIGNAL_DIGEST_MAX_RETRIES; attempt++) {
+        const { db, updates } = fakeDb([sig()]);
+        await flushSignalDigest("p1", now, db as never);
+        expect(updates).toHaveLength(0);
+        expect(mockWebhook).not.toHaveBeenCalled();
+        now += nextRetryDelayMs(attempt);
+      }
+
+      const { db: finalDb, updates: finalUpdates } = fakeDb([sig()]);
+      await flushSignalDigest("p1", now, finalDb as never);
+      expect(finalUpdates).toHaveLength(1);
+      expect(mockWebhook).toHaveBeenCalledTimes(1);
+      expect(mockWebhook).toHaveBeenCalledWith(
+        expect.objectContaining({ projectId: "p1", webhook: withHook.webhook }),
       );
 
       errSpy.mockRestore();
