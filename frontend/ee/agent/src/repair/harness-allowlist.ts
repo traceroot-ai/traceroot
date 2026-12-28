@@ -40,6 +40,59 @@ export const TOOLCHAIN_PINS: Readonly<Record<string, string>> = {
 };
 
 /**
+ * The first released CLI and SDK that carry the strict CI gate: `traceroot evals
+ * run --gate --baseline <run file>` in the CLI, and the run-file fields it reads
+ * (each scorer's policy) in the SDK. Fresh verification runs the healthy cases
+ * through that gate, so a candidate is worth making only when the pinned
+ * toolchain is at or above both.
+ *
+ * `null` until those releases exist. Then set it from the first actual
+ * releases (never a planned number), re-pin {@link TOOLCHAIN_PINS} and the
+ * toolchain lockfile to them, and regenerate the fixture's reviewed baseline
+ * with the policy-recording SDK. The CLI release waits on both SDKs (Python
+ * and TypeScript), so this waits on the later of them.
+ */
+export const GATE_CAPABLE_TOOLCHAIN: Readonly<{ cli: string; sdk: string }> | null = null;
+
+function atLeast(version: string | undefined, floor: string): boolean {
+  const parse = (v: string) => v.split(".").map((part) => Number(part));
+  if (!version || !/^\d+\.\d+\.\d+$/.test(version)) return false;
+  const [a, b] = [parse(version), parse(floor)];
+  for (let i = 0; i < 3; i += 1) {
+    if (a[i] !== b[i]) return a[i] > b[i];
+  }
+  return true;
+}
+
+/**
+ * Whether the pinned toolchain has the strict gate, or why not. A pre-release
+ * or any non-numeric version is never gate-capable.
+ */
+export function gateCapability(
+  pins: Readonly<Record<string, string>> = TOOLCHAIN_PINS,
+  gate: Readonly<{ cli: string; sdk: string }> | null = GATE_CAPABLE_TOOLCHAIN,
+): { ok: true } | { ok: false; reason: "gate_unreleased"; detail: string } {
+  if (gate === null) {
+    return {
+      ok: false,
+      reason: "gate_unreleased",
+      detail:
+        "No released TraceRoot CLI and SDK carry the strict CI gate yet; fresh verification waits on them",
+    };
+  }
+  const cli = pins["traceroot-cli"];
+  const sdk = pins["@traceroot-ai/traceroot"];
+  if (!atLeast(cli, gate.cli) || !atLeast(sdk, gate.sdk)) {
+    return {
+      ok: false,
+      reason: "gate_unreleased",
+      detail: `The host toolchain (CLI ${cli}, SDK ${sdk}) is older than the first with the strict gate (CLI ${gate.cli}, SDK ${gate.sdk})`,
+    };
+  }
+  return { ok: true };
+}
+
+/**
  * SHA-256 of the toolchain's `package-lock.json`. The image build installs
  * from it with integrity checks; the preflight refuses an installed toolchain
  * whose lockfile has changed since. Changing the lockfile changes this pin.

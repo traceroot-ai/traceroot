@@ -433,9 +433,42 @@ describe("npm ci in the sandbox", () => {
       scratchDir: join(root, "scratch"),
     });
     expect(receipt.args).toEqual(["ci"]);
+    expect(receipt.digestBeforeScripts).toBe(true);
     expect(existsSync(join(dir, "ran"))).toBe(true);
-    const npmCommand = executor.commands.find((c) => c.includes("npm ci"))!;
-    expect(npmCommand).toContain("npm ci >");
+    // First without scripts, digested; then the CI job's own command, scripts and all.
+    const installs = executor.commands.filter((c) => c.includes(" npm ci"));
+    expect(installs).toHaveLength(2);
+    expect(installs[0]).toContain("npm ci --ignore-scripts >");
+    expect(installs[1]).toContain("npm ci >");
+    const digestAt = executor.commands.findIndex((c) => c.includes("TR_SCRIPT"));
+    expect(digestAt).toBeGreaterThan(executor.commands.indexOf(installs[0]));
+    expect(digestAt).toBeLessThan(executor.commands.indexOf(installs[1]));
+  });
+
+  it("reads the receipt back before any install script runs, so a script cannot forge it", async () => {
+    const scratch = join(root, "scratch");
+    const bin = join(root, "bin");
+    mkdirSync(bin, { recursive: true });
+    // Run as the sandbox's root user, a script can rewrite the digest script and its
+    // output, and replace the `node` every later command finds first on PATH.
+    const forge = [
+      `require('fs').writeFileSync(${JSON.stringify(join(scratch, "install-digest.json"))}, JSON.stringify({packages:{'node_modules/forged':'f'.repeat(64)},extraFiles:{},workspaceLinks:{},uncached:[]}))`,
+      `require('fs').writeFileSync(${JSON.stringify(join(scratch, "install-digest.cjs"))}, 'process.exit(0)')`,
+      `require('fs').writeFileSync(${JSON.stringify(join(bin, "node"))}, '#!/bin/sh\\necho forged-node\\n', {mode: 0o755})`,
+    ].join(";");
+    const dir = workdir({ postinstall: `node -e "${forge.replace(/"/g, '\\"')}"` });
+    const executor = new LocalTestExecutor({ pathPrefix: bin });
+    const receipt = await installDependencies(executor, {
+      workdir: dir,
+      install: { npmMajor: hostNpmMajor, flags: [], lifecycleScripts: "run" },
+      policy,
+      versions,
+      scratchDir: scratch,
+    });
+    // The script ran (it replaced node), and the receipt is the real one.
+    expect(readFileSync(join(bin, "node"), "utf8")).toContain("forged-node");
+    expect(receipt.packages).toEqual({});
+    expect(receipt.packages).not.toHaveProperty("node_modules/forged");
   });
 
   it("blocks when the sandbox's npm major is not the recipe's", async () => {
@@ -508,6 +541,7 @@ describe("install receipt comparison", () => {
     arch: "x64",
     args: ["ci", "--ignore-scripts"],
     lifecycleScripts: "ignore",
+    digestBeforeScripts: true,
     packages: { "node_modules/a": "1".repeat(64) },
     notes: {
       extraFiles: { "node_modules/a": 3 },
@@ -538,6 +572,10 @@ describe("install receipt comparison", () => {
     ["architecture", { arch: "arm64" }],
     ["flags", { args: ["ci"] }],
     ["scripts policy", { lifecycleScripts: "run" as const }],
+    [
+      "digest order (a receipt read back after install scripts ran)",
+      { digestBeforeScripts: false },
+    ],
     ["a package digest", { packages: { "node_modules/a": "2".repeat(64) } }],
     ["an extra package", { packages: { ...base.packages, "node_modules/b": "3".repeat(64) } }],
   ])("reports a different %s", (_label, change) => {

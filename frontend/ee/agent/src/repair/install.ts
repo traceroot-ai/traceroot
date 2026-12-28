@@ -10,6 +10,12 @@
  * digest of registry-sourced files. Recorded as notes only: files install
  * scripts added, workspace link targets, and packages hashed without a cached
  * tarball.
+ *
+ * The receipt is read back before any install script runs. The sandbox runs as
+ * root, so a script could replace `node` or rewrite the digest's output. With the
+ * recipe's scripts policy `run`, the install is therefore `npm ci --ignore-scripts`
+ * first, then the digest, then the CI job's own `npm ci`, which re-installs from
+ * the same lockfile and warm cache and runs every script in npm's order.
  */
 import type { RepairExecutor } from "../executors/interface.js";
 import { describeJson, RepairBlocked } from "./blocked.js";
@@ -273,6 +279,8 @@ export interface InstallReceipt {
   arch: string;
   args: string[];
   lifecycleScripts: "run" | "ignore";
+  /** The digest was read back before any install script ran (always, since this was added). */
+  digestBeforeScripts: true;
   /** Lockfile key → SHA-256 of its registry-sourced files as installed (or "absent"). */
   packages: Record<string, string>;
   /** Recorded, never compared. */
@@ -383,24 +391,32 @@ export async function installDependencies(
     npm_config_update_notifier: "false",
     CI: "true",
   };
-  const install = await executor.exec(
-    `mkdir -p "$HOME" && cd "$TR_WORKDIR" && npm ${args.join(" ")} > "$TR_LOG" 2>&1`,
-    { env, timeout: options.timeoutSec ?? 900 },
-  );
   const readLog = (command: string) =>
     executor
       .exec(command, { env, timeout: 30 })
       .then((r) => r.stdout)
       .catch(() => "");
-  const logTail = await readLog('tail -c 4000 "$TR_LOG" 2>/dev/null');
-  if (install.code !== 0) {
-    // npm names the cause first; its usage text can follow for thousands of characters.
-    const cause = await readLog(`sed -n '/^npm error/,$p' "$TR_LOG" 2>/dev/null | head -c 1500`);
-    throw new InstallBlockedError(
-      "install_failed",
-      `npm ci exited with ${install.code}: ${cause || logTail.slice(-1500)}`,
+  /** One `npm ci`; blocks with npm's own error when it fails. Returns the log's tail. */
+  const runNpmCi = async (npmArgs: readonly string[]): Promise<string> => {
+    const install = await executor.exec(
+      `mkdir -p "$HOME" && cd "$TR_WORKDIR" && npm ${npmArgs.join(" ")} > "$TR_LOG" 2>&1`,
+      { env, timeout: options.timeoutSec ?? 900 },
     );
-  }
+    const tail = await readLog('tail -c 4000 "$TR_LOG" 2>/dev/null');
+    if (install.code !== 0) {
+      // npm names the cause first; its usage text can follow for thousands of characters.
+      const cause = await readLog(`sed -n '/^npm error/,$p' "$TR_LOG" 2>/dev/null | head -c 1500`);
+      throw new InstallBlockedError(
+        "install_failed",
+        `npm ci exited with ${install.code}: ${cause || tail.slice(-1500)}`,
+      );
+    }
+    return tail;
+  };
+  // No install script runs before the digest is back on the host.
+  const scriptsRun = options.install.lifecycleScripts === "run";
+  const withoutScripts = scriptsRun ? ["ci", "--ignore-scripts", ...args.slice(1)] : args;
+  let logTail = await runNpmCi(withoutScripts);
 
   const scriptPath = `${scratch}/install-digest.cjs`;
   const outPath = `${scratch}/install-digest.json`;
@@ -430,12 +446,15 @@ export async function installDependencies(
       throw new InstallBlockedError("digest_failed", `${key} has no installed digest`);
     }
   }
+  // The CI job's own command, scripts and all; what it adds is a note, never compared.
+  if (scriptsRun) logTail = await runNpmCi(args);
 
   return {
     lockfileSha256: options.policy.lockfileSha256,
     ...versions,
     args,
     lifecycleScripts: options.install.lifecycleScripts,
+    digestBeforeScripts: true,
     packages: digest.packages,
     notes: {
       extraFiles: digest.extraFiles,
@@ -452,7 +471,14 @@ export async function installDependencies(
  */
 export function compareInstallReceipts(a: InstallReceipt, b: InstallReceipt): string[] {
   const differences: string[] = [];
-  for (const field of ["lockfileSha256", "node", "npm", "arch", "lifecycleScripts"] as const) {
+  for (const field of [
+    "lockfileSha256",
+    "node",
+    "npm",
+    "arch",
+    "lifecycleScripts",
+    "digestBeforeScripts",
+  ] as const) {
     if (a[field] !== b[field]) differences.push(`${field}: ${a[field]} != ${b[field]}`);
   }
   if (a.args.join(" ") !== b.args.join(" "))
