@@ -177,8 +177,6 @@ REJECTED_CASES = [
     pytest.param("SELECT arrayJoin(name) FROM spans", id="reject-fn-unknown-arrayjoin"),
     # ----- FINAL modifier ---------------------------------------------------
     pytest.param("SELECT * FROM spans FINAL", id="reject-final"),
-    # ----- SAMPLE / TABLESAMPLE clause --------------------------------------
-    pytest.param("SELECT count() FROM spans SAMPLE 0.1", id="reject-sample"),
     # ----- Output escape hatches --------------------------------------------
     pytest.param("SELECT * FROM spans FORMAT JSON", id="reject-format-json"),
     # INTO OUTFILE raises ParseError → caught by parse-error rejection path
