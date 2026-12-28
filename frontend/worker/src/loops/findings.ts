@@ -35,7 +35,11 @@ export function loopFindingRunId(
   return hash32(`${projectId}:${traceId}:${detectorId}:${key}`);
 }
 
-/** (finding, trace) hits written at once; a run has up to findingsPerRun × tracesPerFinding. */
+/**
+ * (finding, trace) hits written at once. A capped run has up to findingsPerRun ×
+ * tracesPerFinding; an uncapped one (First look) up to its record-call budget
+ * (LOOP_LIMITS.toolCalls) × tracesPerFinding.
+ */
 export const HIT_WRITE_CONCURRENCY = 10;
 
 /**

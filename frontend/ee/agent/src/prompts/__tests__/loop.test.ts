@@ -112,6 +112,27 @@ describe("getLoopSystemPrompt", () => {
     expect(run).not.toContain("Dry run");
   });
 
+  it("states a null new-key cap as no limit, never as null", () => {
+    const prompt = getLoopSystemPrompt({
+      ...CTX,
+      run: { seq: 1, trigger: "first_look" },
+      dryRun: false,
+      maxNewFindingKeys: null,
+    });
+    expect(prompt).toContain(
+      "A new key starts a new signal; there is no limit on new keys this run.",
+    );
+    expect(prompt).toContain("- New finding keys allowed this run: no limit.");
+    expect(prompt).not.toContain("null");
+    expect(prompt).not.toContain("at most null");
+  });
+
+  it("states a numeric new-key cap in the rule and the run's inputs", () => {
+    const prompt = getLoopSystemPrompt({ ...CTX, dryRun: false });
+    expect(prompt).toContain("A new key starts a new signal; at most 2 new keys per run.");
+    expect(prompt).toContain("- New finding keys allowed this run: 2.");
+  });
+
   it("says a dry run records no findings, and when a loop has no signals yet", () => {
     const prompt = getLoopSystemPrompt({ ...CTX, existingSignals: [] });
     expect(prompt).toContain("This loop's signals: none yet.");
