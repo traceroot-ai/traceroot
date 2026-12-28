@@ -1,0 +1,12 @@
+{
+  "name": "repair-fixture-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A synthetic support agent with deterministic tool routing, used to test repair reproduction.",
+  "type": "module",
+  "dependencies": {
+    "@traceroot-ai/traceroot": "0.8.3",
+    "traceroot-cli": "0.10.0",
+    "tsx": "4.21.0"
+  }
+}
