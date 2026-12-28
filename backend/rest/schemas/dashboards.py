@@ -16,6 +16,7 @@ from pydantic import (
     Field,
     StringConstraints,
     WithJsonSchema,
+    field_validator,
     model_validator,
 )
 
@@ -78,6 +79,14 @@ class WidgetFilter(_StrictModel):
     # Typed as an array for the same reason as value: an anyOf-only property
     # is rejected by some model providers' tool schemas.
     key: Annotated[str | None, WithJsonSchema({"type": "string"})] = None
+
+    @field_validator("value", mode="before")
+    @classmethod
+    def _reject_boolean_value(cls, value: Any) -> Any:
+        """Reject JSON booleans before Pydantic's float arm coerces them to 1.0/0.0."""
+        if isinstance(value, bool):
+            raise ValueError("Filter value cannot be a boolean")
+        return value
 
     @model_validator(mode="after")
     def _value_matches_op(self) -> "WidgetFilter":
