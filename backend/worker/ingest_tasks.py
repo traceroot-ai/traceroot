@@ -714,14 +714,14 @@ def backfill_eval_result_costs(batch_size: int = 500) -> dict:
     NOT-YET-DERIVED results (``cost_derived_at IS NULL``), grouped by project. Because
     derivation stamps ``cost_derived_at`` regardless of the resulting cost, a zero-cost
     trace settles after one pass instead of being re-swept forever; bounded to
-    ``batch_size`` newest-first rows within a recent window (backed by the partial index
-    ``ix_eval_result_cost_backfill``), the next run picks up any remainder.
+    ``batch_size`` oldest-first rows within a recent window (backed by the partial index
+    ``ix_eval_result_cost_backfill``), each pass prioritizes results closest to aging out.
 
     The same sweep re-derives, at any age, every result created since the scorer columns
     were added that this derivation did not write last (the marker rule is on the stamp in
     ``_update_eval_result_costs``). Each derivation stamps whatever it finds, so once no
-    older worker runs, each pass shrinks that set by up to ``batch_size`` rows until it is
-    empty. Results from before the columns keep the cost they have.
+    older worker runs, each pass takes up to ``batch_size`` rows, oldest first.
+    Results from before the columns keep the cost they have.
 
     Requires a Celery *beat* process to be scheduled (see ``celery_app.beat_schedule``).
     """
@@ -741,16 +741,15 @@ def backfill_eval_result_costs(batch_size: int = 500) -> dict:
         with conn.cursor() as cur:
             # Candidates are NOT-YET-DERIVED results (cost_derived_at IS NULL), not
             # `cost IS NULL` — the latter also matches zero-cost traces that were already
-            # derived, which would be re-swept every tick and could starve a genuinely
-            # late row behind them. ORDER BY create_time DESC processes the newest (most
-            # likely still-arriving) candidates first so no row is indefinitely skipped;
-            # the recent-window bound keeps the scan on the partial index small. See
+            # derived, which would be re-swept every tick. Start with the oldest eligible
+            # rows so a full batch of new results cannot displace rows near the cutoff.
+            # The recent-window bound keeps the scan on the partial index small. See
             # migration ``ix_eval_result_cost_backfill``.
             cur.execute(
                 "SELECT project_id, trace_id FROM evaluation_results "
                 "WHERE cost_derived_at IS NULL AND trace_id IS NOT NULL "
                 "AND create_time > now() - interval '7 days' "
-                "ORDER BY create_time DESC "
+                "ORDER BY create_time ASC "
                 "LIMIT %s",
                 (batch_size,),
             )
@@ -758,7 +757,8 @@ def backfill_eval_result_costs(batch_size: int = 500) -> dict:
             # Results that the scorer split was never derived for, or that an older worker
             # rewrote after it was, but none from before the split's migration, which marked
             # those 1970-01-01. A separate query so each selection stays on its own partial
-            # index and a backlog of one cannot take the other's batch.
+            # index and a backlog of one cannot take the other's batch. Oldest first
+            # also keeps new rows from repeatedly displacing pending scorer work.
             # The markers are compared with <>, not >: an older worker stamps its own
             # transaction's start time, which can be earlier than the time a derivation
             # here stamped even when the older worker wrote last. The WHERE is the
@@ -771,7 +771,7 @@ def backfill_eval_result_costs(batch_size: int = 500) -> dict:
                 " AND (cost_derived_at <> scorer_metrics_derived_at"
                 " OR metrics_derived_at <> scorer_metrics_derived_at)))"
                 " AND trace_id IS NOT NULL "
-                "ORDER BY create_time DESC "
+                "ORDER BY create_time ASC "
                 "LIMIT %s",
                 (batch_size,),
             )

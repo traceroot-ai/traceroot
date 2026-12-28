@@ -790,9 +790,8 @@ class TestUpdateEvalResultCosts:
         # so an already-derived zero-cost row can't be re-swept forever.
         assert "cost_derived_at IS NULL" in select_sql
         assert "cost IS NULL" not in select_sql
-        # Bounded window + newest-first ordering: converges, and no late row is starved.
+        # The recent window keeps the scan bounded.
         assert "create_time >" in select_sql
-        assert "ORDER BY create_time DESC" in select_sql
 
     def test_backfill_also_derives_every_result_the_scorer_split_has_not_seen(self, monkeypatch):
         """Results that a worker without the scorer split stamped during a deploy are found
@@ -827,8 +826,48 @@ class TestUpdateEvalResultCosts:
         scorer_sql, scorer_params = selects[1]
         assert _null_checks(scorer_sql) == {"scorer_metrics_derived_at": True, "trace_id": False}
         assert "create_time >" not in scorer_sql
-        assert "ORDER BY create_time DESC" in scorer_sql
         assert scorer_params == (10,)
+
+    @pytest.mark.parametrize("needs_cost", [True, False], ids=["cost", "scorer"])
+    def test_backfill_takes_older_pending_result_when_newer_work_fills_batch(
+        self, monkeypatch, needs_cost
+    ):
+        from worker import ingest_tasks
+
+        now = datetime.now()
+        pending = [
+            {
+                "project_id": project,
+                "trace_id": trace,
+                "create_time": now - age,
+                "cost_derived_at": None if needs_cost else now,
+                "metrics_derived_at": None if needs_cost else now,
+                # The migration sentinel isolates the cost selector in that case.
+                "scorer_metrics_derived_at": datetime(1970, 1, 1) if needs_cost else None,
+            }
+            for project, trace, age in (
+                ("older-project", "older", timedelta(days=1)),
+                ("busy-project", "newer", timedelta(minutes=1)),
+            )
+        ]
+
+        class QueryCursor(FakeCursor):
+            def fetchall(self):
+                sql, (limit,) = self.executed[-1]
+                return execute(
+                    sql.replace("%s", str(limit)),
+                    read="postgres",
+                    tables={"evaluation_results": pending},
+                ).rows
+
+        self._patch_connect(monkeypatch, QueryCursor(fetchall_result=None))
+        derive = MagicMock()
+        monkeypatch.setattr(ingest_tasks, "_update_eval_result_costs", derive)
+        ch = MagicMock()
+        monkeypatch.setattr("db.clickhouse.client.get_clickhouse_client", lambda: ch)
+
+        assert ingest_tasks.backfill_eval_result_costs(batch_size=1) == {"projects": 1, "traces": 1}
+        derive.assert_called_once_with("older-project", {"older"}, ch)
 
     def test_backfill_selects_a_row_a_worker_without_the_scorer_split_stamped(self, monkeypatch):
         """Such a worker stamps `cost_derived_at` and `metrics_derived_at` but never the
