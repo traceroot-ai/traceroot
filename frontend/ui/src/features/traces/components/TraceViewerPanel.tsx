@@ -635,7 +635,15 @@ export function TraceViewerPanel({
                     ahead of the trace-load guards — a slow or failed *trace*
                     fetch must not hide independently-loaded detector data. */}
                   {viewMode === "detectors" && !detectorsHidden ? (
-                    <TraceDetectorsTab projectId={projectId} traceId={traceId} />
+                    <TraceDetectorsTab
+                      projectId={projectId}
+                      traceId={traceId}
+                      repairSeed={
+                        trace
+                          ? { gitRepo: trace.git_repo, gitRef: trace.git_ref, input: trace.input }
+                          : undefined
+                      }
+                    />
                   ) : isLoading ? (
                     <div className="flex h-full items-center justify-center">
                       <LoadingState label="Loading trace..." />

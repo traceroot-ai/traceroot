@@ -30,6 +30,12 @@ vi.mock("@/lib/auth-helpers", () => ({
   errorResponse: (error: string, status: number) => Response.json({ error }, { status }),
 }));
 
+const agent = vi.hoisted(() => ({ checkAgentOperations: vi.fn() }));
+vi.mock("@/lib/repairs/agent", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/repairs/agent")>()),
+  checkAgentOperations: agent.checkAgentOperations,
+}));
+
 import { Role } from "@traceroot/core";
 import { REPAIR_APPROVE_BODY_MAX_BYTES } from "@traceroot/core/repair-attempts";
 import { POST } from "./route";
@@ -72,6 +78,7 @@ beforeEach(() => {
   repair.approveRepairAttempt
     .mockReset()
     .mockResolvedValue({ ok: true, approval: APPROVAL, rowVersion: 8 });
+  agent.checkAgentOperations.mockReset().mockResolvedValue({ ok: true });
 });
 
 describe("POST /api/projects/[projectId]/repair-attempts/[attemptId]/approve", () => {
@@ -96,6 +103,25 @@ describe("POST /api/projects/[projectId]/repair-attempts/[attemptId]/approve", (
       request: { ...BODY, sessionId: "s1" },
     });
   });
+
+  it("asks the agent, as the member, whether it can publish before recording anything", async () => {
+    await post(BODY);
+    expect(agent.checkAgentOperations).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "user-1", workspaceId: "ws-1" }),
+      ["publish"],
+    );
+  });
+
+  it.each(["agent_unsupported", "agent_unavailable"])(
+    "refuses with 503 and writes nothing when the agent is %s",
+    async (reason) => {
+      agent.checkAgentOperations.mockResolvedValue({ ok: false, reason, detail: "no publish" });
+      const res = await post(BODY);
+      expect(res.status).toBe(503);
+      expect(await res.json()).toEqual({ status: "unavailable", reason, detail: "no publish" });
+      expect(repair.approveRepairAttempt).not.toHaveBeenCalled();
+    },
+  );
 
   it("refuses an unauthenticated caller with 401 before anything else", async () => {
     auth.requireAuth.mockResolvedValue({

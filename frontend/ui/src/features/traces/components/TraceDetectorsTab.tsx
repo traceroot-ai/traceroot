@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
 import { signalDeepLinkPath } from "@traceroot/core/signals";
 import { cn, formatDate, buildUrlWithFilters, parseAsUTC } from "@/lib/utils";
 import {
@@ -20,6 +21,10 @@ import {
   type DetectorSignalSetting,
   type TraceSignalHit,
 } from "@/ee/features/signals/hooks";
+import { useRepairAvailability } from "@/features/repairs/hooks";
+import { RepairAction } from "@/features/repairs/components/RepairAction";
+import { StartRepairDialog } from "@/features/repairs/components/StartRepairDialog";
+import type { RepairSeed, RepairSource } from "@/features/repairs/start-form";
 
 /** A run is "identified" when it produced a finding. */
 function isIdentified(run: BackendRun): boolean {
@@ -75,6 +80,8 @@ export function sortDetectorRuns(runs: BackendRun[]): BackendRun[] {
 interface TraceDetectorsTabProps {
   projectId: string;
   traceId: string;
+  /** What the trace offers a repair's start form; repairs are offered only when given. */
+  repairSeed?: RepairSeed;
 }
 
 /**
@@ -85,10 +92,14 @@ interface TraceDetectorsTabProps {
  * self-traced run deep-links straight to the run's own trace there. The Signal
  * column links a hit to the signal it was grouped into, or says the hit is
  * waiting for assignment or that its detector did not group it. Fetches its own
- * data by traceId, independent of the trace fetch in the parent panel.
+ * data by traceId, independent of the trace fetch in the parent panel. When the
+ * member can start a repair, each finding gets a Repair action.
  */
-export function TraceDetectorsTab({ projectId, traceId }: TraceDetectorsTabProps) {
+export function TraceDetectorsTab({ projectId, traceId, repairSeed }: TraceDetectorsTabProps) {
   const { data, isLoading, error } = useTraceDetectorRuns(projectId, traceId);
+  const availability = useRepairAvailability(projectId, repairSeed !== undefined);
+  const canRepair = repairSeed !== undefined && availability.data?.actions.start === true;
+  const [repairSource, setRepairSource] = useState<RepairSource | null>(null);
   const {
     data: signalsData,
     isPending: signalsPending,
@@ -140,7 +151,12 @@ export function TraceDetectorsTab({ projectId, traceId }: TraceDetectorsTabProps
             <th className={cn(DETECTOR_TH, "w-[150px]")}>Timestamp</th>
             <th className={cn(DETECTOR_TH, "w-[80px]")}>Identified</th>
             <th className={DETECTOR_TH}>Summary</th>
-            <th className={cn(DETECTOR_TH, "w-[220px] border-r-0")}>Signal</th>
+            <th className={cn(DETECTOR_TH, "w-[220px]", !canRepair && "border-r-0")}>Signal</th>
+            {canRepair && (
+              <th className={cn(DETECTOR_TH, "w-[96px] border-r-0")}>
+                <span className="sr-only">Repair</span>
+              </th>
+            )}
           </tr>
         </thead>
         <tbody>
@@ -186,7 +202,7 @@ export function TraceDetectorsTab({ projectId, traceId }: TraceDetectorsTabProps
                 <td className={cn(DETECTOR_TD, "text-foreground")}>
                   <SummaryText summary={r.summary} />
                 </td>
-                <td className={cn(DETECTOR_TD, "border-r-0 text-foreground")}>
+                <td className={cn(DETECTOR_TD, "text-foreground", !canRepair && "border-r-0")}>
                   {signal.kind === "signal" ? (
                     <Link
                       href={signalDeepLinkPath(projectId, signal.hit.signalId)}
@@ -214,11 +230,37 @@ export function TraceDetectorsTab({ projectId, traceId }: TraceDetectorsTabProps
                     <span className="text-muted-foreground">—</span>
                   )}
                 </td>
+                {canRepair && (
+                  <td className={cn(DETECTOR_TD, "border-r-0")}>
+                    {r.finding_id && (
+                      <RepairAction
+                        label={`Repair the failure ${runName(r)} found`}
+                        onClick={() =>
+                          setRepairSource({
+                            traceId,
+                            findingId: r.finding_id,
+                            signalId: signal.kind === "signal" ? signal.hit.signalId : null,
+                          })
+                        }
+                      />
+                    )}
+                  </td>
+                )}
               </tr>
             );
           })}
         </tbody>
       </table>
+      {repairSource && (
+        <StartRepairDialog
+          key={repairSource.findingId ?? repairSource.traceId}
+          open
+          onOpenChange={(open) => !open && setRepairSource(null)}
+          projectId={projectId}
+          source={repairSource}
+          seed={repairSeed}
+        />
+      )}
     </div>
   );
 }

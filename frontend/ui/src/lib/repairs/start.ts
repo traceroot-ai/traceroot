@@ -4,20 +4,19 @@
  *
  * The agent service owns the repair recipe, the harness allowlist and the toolchain
  * pins, so it checks a start; this web app only forwards the member's request. An
- * agent built before repairs (no capability route, or another protocol) makes the
- * start unavailable: there is no fallback to a chat session.
+ * agent built before repairs (no capability route, or another protocol), or one
+ * missing any stage's operation, makes the start unavailable: there is no fallback
+ * to a chat session.
  */
 import { agentRequestHeaders } from "@traceroot/core/agent-service";
 import {
-  agentSupportsRepair,
-  REPAIR_CAPABILITIES_PATH,
-  REPAIR_CHECK_OPERATION,
   RepairStartCheckSchema,
   type RepairAttemptInputV1,
   type RepairStartCheck,
   type RepairStartCheckRequest,
 } from "@traceroot/core/repair-attempts";
 import { env } from "@/env";
+import { checkAgentOperations, REPAIR_START_OPERATIONS } from "@/lib/repairs/agent";
 
 const AGENT_SERVICE_URL = () => process.env.AGENT_SERVICE_URL || "http://localhost:8100";
 const BACKEND_URL = () => process.env.BACKEND_INTERNAL_URL || "http://localhost:8000";
@@ -35,42 +34,20 @@ const unavailable = (detail: string): AgentStartCheck => ({
   detail,
 });
 
-/** Ask the agent service to check a start at a base commit, for this member. */
+/**
+ * Ask the agent service to check a start at a base commit, for this member. An agent
+ * that cannot carry the attempt through every stage makes the start unavailable.
+ */
 export async function checkStartWithAgent(params: {
   projectId: string;
   userId: string;
   workspaceId: string;
   request: RepairStartCheckRequest;
 }): Promise<AgentStartCheck> {
-  const headers = agentRequestHeaders({ userId: params.userId, workspaceId: params.workspaceId });
-  let caps: Response;
-  try {
-    caps = await fetch(`${AGENT_SERVICE_URL()}${REPAIR_CAPABILITIES_PATH}`, {
-      headers,
-      signal: AbortSignal.timeout(15_000),
-    });
-  } catch {
-    return unavailable("The agent service is unreachable");
-  }
-  // An agent built before repairs has no such route; any other failure is an outage.
-  if (!caps.ok && caps.status !== 404) {
-    return unavailable(`The agent service answered HTTP ${caps.status} for its capabilities`);
-  }
-  let supported = false;
-  if (caps.ok) {
-    try {
-      supported = agentSupportsRepair(await caps.json(), REPAIR_CHECK_OPERATION);
-    } catch {
-      return unavailable("The agent service's capabilities are unreadable");
-    }
-  }
-  if (!supported) {
-    return {
-      kind: "unavailable",
-      reason: "agent_unsupported",
-      detail: "The agent service does not support repairs",
-    };
-  }
+  const identity = { userId: params.userId, workspaceId: params.workspaceId };
+  const headers = agentRequestHeaders(identity);
+  const caps = await checkAgentOperations(identity, REPAIR_START_OPERATIONS);
+  if (!caps.ok) return { kind: "unavailable", reason: caps.reason, detail: caps.detail };
   let res: Response;
   try {
     res = await fetch(

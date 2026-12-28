@@ -9,6 +9,11 @@ import {
 } from "@traceroot/core/repair-attempts";
 import { errorResponse } from "@/lib/auth-helpers";
 import { readJsonLimited } from "@/lib/read-json-limited";
+import {
+  agentUnavailableResponse,
+  checkAgentOperations,
+  REPAIR_APPROVE_OPERATIONS,
+} from "@/lib/repairs/agent";
 import { requireRepairWriteRoute } from "@/lib/repairs/write-route";
 
 type RouteParams = { params: Promise<{ projectId: string; attemptId: string }> };
@@ -32,7 +37,8 @@ const CONFLICTS: Record<string, string> = {
 // (already decided, not found). Any member of the project (MEMBER or above) can
 // approve, and only as a signed-in person: never a demo viewer, a staff member
 // impersonating, a system session or another member's chat, and only while repairs
-// are enabled for the project.
+// are enabled for the project and the agent service can publish the approval (503
+// otherwise, with nothing written).
 async function handlePOST(req: NextRequest, { params }: RouteParams) {
   const writer = await requireRepairWriteRoute(params, Role.MEMBER);
   if (writer.error) return writer.error;
@@ -40,6 +46,8 @@ async function handlePOST(req: NextRequest, { params }: RouteParams) {
   if (!isRepairId(attemptId)) return errorResponse("Invalid repair attempt ID", 400);
   const body = await readJsonLimited(req, REPAIR_APPROVE_BODY_MAX_BYTES);
   if (!body.ok) return errorResponse(body.error, body.status);
+  const agent = await checkAgentOperations(writer, REPAIR_APPROVE_OPERATIONS);
+  if (!agent.ok) return agentUnavailableResponse(agent);
 
   const result = await approveRepairAttempt(prisma, {
     projectId,

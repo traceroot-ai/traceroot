@@ -13,6 +13,7 @@ import {
   RepairReceiptReadSchema,
   RowVersionSchema,
   repairAttemptLink,
+  repairAttemptPagePath,
 } from "../contracts.ts";
 import { validCreateRequest, validInput } from "./fixtures.ts";
 
@@ -258,5 +259,9 @@ describe("chat link", () => {
     expect(
       RepairAttemptLinkSchema.safeParse({ ...link, statusPath: "https://evil.example/x" }).success,
     ).toBe(false);
+  });
+
+  it("names the attempt's page in the web app apart from its API path", () => {
+    expect(repairAttemptPagePath("proj-1", "att_1")).toBe("/projects/proj-1/repairs/att_1");
   });
 });

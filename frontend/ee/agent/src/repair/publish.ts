@@ -36,7 +36,7 @@ import {
   parseStoredRepairPublication,
   REPAIR_PUBLICATION_STEPS,
   repairApprovalBinding,
-  repairAttemptStatusPath,
+  repairAttemptPagePath,
   repairPublicationBranch,
   RepairEvidenceError,
   RepairPublicationSchema,
@@ -711,7 +711,7 @@ export function withdrawnPublicationText(
   publicUrl: string,
   headSha: string,
 ): string {
-  const attemptUrl = `${publicUrl.replace(/\/+$/, "")}${repairAttemptStatusPath(
+  const attemptUrl = `${publicUrl.replace(/\/+$/, "")}${repairAttemptPagePath(
     attempt.projectId,
     attempt.attemptId,
   )}`;
@@ -733,7 +733,7 @@ export function publicationText(
 ): { title: string; body: string; commitMessage: string } {
   const { input, projectId, attemptId } = attempt;
   const origin = publicUrl.replace(/\/+$/, "");
-  const attemptUrl = `${origin}${repairAttemptStatusPath(projectId, attemptId)}`;
+  const attemptUrl = `${origin}${repairAttemptPagePath(projectId, attemptId)}`;
   const traceUrl = `${origin}/projects/${projectId}/traces?traceId=${encodeURIComponent(
     input.source.traceId,
   )}`;

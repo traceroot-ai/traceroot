@@ -653,6 +653,11 @@ export function repairAttemptStatusPath(projectId: string, attemptId: string): s
   return `/api/projects/${projectId}/repair-attempts/${attemptId}`;
 }
 
+/** The attempt's page in the web app, where a member follows and reviews it. */
+export function repairAttemptPagePath(projectId: string, attemptId: string): string {
+  return `/projects/${projectId}/repairs/${attemptId}`;
+}
+
 export function repairAttemptLink(attempt: {
   id: string;
   projectId: string;
