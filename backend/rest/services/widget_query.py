@@ -113,22 +113,27 @@ def _keyed_condition(f: FieldDef, flt: WidgetFilter, index: int, params: dict[st
     kname = f"f{index}k"
     params[kname] = flt.key
     pname = f"f{index}"
+    if isinstance(flt.value, list):
+        raise WidgetSpecError("filters", f"Op '{flt.op}' does not take a list value")
     text = _string_value_text(flt.value)
     # ILIKE for contains, with `%`/`_` escaped as on the unkeyed string path below.
     params[pname] = f"%{escape_ilike(text)}%" if flt.op == "contains" else text
     return keyed_map_match(f.expr, f"{{{kname}:String}}", f"{{{pname}:String}}", flt.op)
 
 
-def _string_value_text(value: str | float) -> str:
+def _string_value_text(value: str | int | float) -> str:
     """A value's spelling on any String comparison, keyed or unkeyed.
 
-    ``WidgetFilter`` lets pydantic coerce a JSON ``5`` to ``5.0``, whose ``str()`` is
-    ``"5.0"`` and matches a stored ``"5"`` nowhere. The alert filter schema accepts a number
-    for any field, so every String comparison routes through this one spelling.
+    ``int`` values pass through ``str()`` directly so integers past ``2**53`` are not
+    rounded through ``float``. Upstream float-coercing schemas or callers passing a
+    whole-valued float like ``5.0`` still normalize to ``"5"`` rather than ``"5.0"``.
     """
-    if isinstance(value, float) and value.is_integer():
-        return str(int(value))
-    return str(value)
+    try:
+        if isinstance(value, float) and value.is_integer():
+            return str(int(value))
+        return str(value)
+    except ValueError:
+        raise WidgetSpecError("filters", "Filter value exceeds maximum integer length") from None
 
 
 def _base_relation(view: ViewDef, keyed_exprs: list[str]) -> str:
@@ -267,7 +272,10 @@ def compile_widget_query(
             keyed_exprs.append(f.expr)
             continue
         pname = f"f{i}"
-        if f.type == "string" and isinstance(flt.value, list):  # `in`
+        param_value: str | float | list[str]
+        if isinstance(flt.value, list):  # `in`
+            if f.type != "string":
+                raise WidgetSpecError("filters", f"Op '{flt.op}' requires a string field")
             ch_type = "String"
             param_value = flt.value
         elif f.type == "string":
@@ -282,11 +290,14 @@ def compile_widget_query(
         else:
             ch_type = "Float64"
             try:
-                param_value = float(flt.value)
-            except (ValueError, TypeError):
+                num_value = float(flt.value)
+            except (ValueError, TypeError, OverflowError):
                 raise WidgetSpecError(
                     "filters", f"Value for '{flt.field}' must be numeric"
                 ) from None
+            if not math.isfinite(num_value):
+                raise WidgetSpecError("filters", f"Value for '{flt.field}' must be numeric")
+            param_value = num_value
         conditions.append(_OP_SQL[flt.op].format(expr=f.expr, p=pname, t=ch_type))
         params[pname] = param_value
     where = f"WHERE {' AND '.join(conditions)}" if conditions else ""

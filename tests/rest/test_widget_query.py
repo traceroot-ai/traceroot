@@ -1,5 +1,6 @@
 """Tests for the widget spec models and the spec-to-SQL compiler."""
 
+import json
 import re
 from datetime import UTC, datetime
 from typing import get_args
@@ -957,3 +958,335 @@ def test_additive_timeseries_metric_coalesces_fill_rows_to_zero():
     # Not a timeseries: no fill rows exist, so there is nothing to coalesce.
     sql, _ = compile_(make_spec(metric={"measure": "cost", "agg": "sum"}, display={"type": "bar"}))
     assert "ifNull(sum(cost), 0)" not in sql
+
+
+def test_integer_user_and_session_id_past_2_53_are_not_rounded(monkeypatch):
+    """JSON integers past 2**53 (e.g. 64-bit snowflake IDs) must not be coerced to float."""
+    from rest.schemas.alerts import AlertEvaluationSpec
+
+    for big_id in (2**53 + 1, -(2**53 + 1), 9_223_372_036_854_775_807):
+        for field in ("user_id", "session_id"):
+            raw = json.dumps(
+                make_spec(
+                    view="traces",
+                    breakdown=None,
+                    filters=[{"field": field, "op": "=", "value": big_id}],
+                )
+            )
+            spec = WidgetSpec.model_validate_json(raw)
+            assert isinstance(spec.filters[0].value, int)
+            assert spec.filters[0].value == big_id
+
+            _, params = wq.compile_widget_query(
+                spec,
+                project_id="p1",
+                start_time=START,
+                end_time=END,
+            )
+            assert params["f0"] == str(big_id)
+
+            contains_raw = json.dumps(
+                make_spec(
+                    view="traces",
+                    breakdown=None,
+                    filters=[{"field": field, "op": "contains", "value": big_id}],
+                )
+            )
+            _, contains_params = wq.compile_widget_query(
+                WidgetSpec.model_validate_json(contains_raw),
+                project_id="p1",
+                start_time=START,
+                end_time=END,
+            )
+            assert contains_params["f0"] == f"%{big_id}%"
+
+    # Execution binds exact unrounded string parameter to the ClickHouse client.
+    fake_result = MagicMock(column_names=["value"], result_rows=[[1]])
+    fake_client = MagicMock()
+    fake_client.query.return_value = fake_result
+    monkeypatch.setattr(wq, "get_clickhouse_client", lambda: fake_client)
+
+    wq.run_widget_query(
+        spec=WidgetSpec.model_validate_json(
+            json.dumps(
+                make_spec(
+                    view="traces",
+                    breakdown=None,
+                    filters=[{"field": "user_id", "op": "=", "value": 9_007_199_254_740_993}],
+                )
+            )
+        ),
+        project_id="p1",
+        start_time=START,
+        end_time=END,
+    )
+    bound_params = fake_client.query.call_args.kwargs["parameters"]
+    assert bound_params["f0"] == "9007199254740993"
+    assert type(bound_params["f0"]) is str
+
+    # Keyed metadata filters and alert evaluation specs share WidgetFilter.
+    big_id = 2**53 + 1
+    meta_raw = json.dumps(
+        make_spec(
+            view="spans",
+            breakdown=None,
+            filters=[{"field": "metadata", "key": "account_id", "op": "=", "value": big_id}],
+        )
+    )
+    _, meta_params = wq.compile_widget_query(
+        WidgetSpec.model_validate_json(meta_raw),
+        project_id="p1",
+        start_time=START,
+        end_time=END,
+    )
+    assert meta_params["f0"] == str(big_id)
+
+    alert_raw = json.dumps(
+        {
+            "alert_id": "a1",
+            "view": "spans",
+            "measure": "cost",
+            "aggregation": "sum",
+            "filters": [{"field": "metadata", "key": "account_id", "op": "=", "value": big_id}],
+        }
+    )
+    alert_spec = AlertEvaluationSpec.model_validate_json(alert_raw)
+    assert isinstance(alert_spec.filters[0].value, int)
+    assert alert_spec.filters[0].value == big_id
+
+    _, alert_params = wq.compile_widget_query(
+        WidgetSpec(
+            view=alert_spec.view,
+            metric={"measure": alert_spec.measure, "agg": alert_spec.aggregation},
+            filters=alert_spec.filters,
+            breakdown=None,
+            display={"type": "number"},
+        ),
+        project_id="p1",
+        start_time=START,
+        end_time=END,
+        include_row_count=True,
+    )
+    assert alert_params["f0k"] == "account_id"
+    assert alert_params["f0"] == str(big_id)
+
+
+def test_whole_float_string_filter_and_overflow_numeric_filter():
+    """Whole floats keep integer text on string fields; unrepresentable numbers 422 cleanly."""
+    for value, expected in (
+        (0, "0"),
+        (-0.0, "0"),
+        (5.0, "5"),
+        (5.5, "5.5"),
+        (1e20, "100000000000000000000"),
+    ):
+        raw = json.dumps(
+            make_spec(
+                view="traces",
+                breakdown=None,
+                filters=[{"field": "user_id", "op": "=", "value": value}],
+            )
+        )
+        _, params = wq.compile_widget_query(
+            WidgetSpec.model_validate_json(raw),
+            project_id="p1",
+            start_time=START,
+            end_time=END,
+        )
+        assert params["f0"] == expected
+
+    huge_int = 10**400
+    huge_str_raw = json.dumps(
+        make_spec(
+            view="traces",
+            breakdown=None,
+            filters=[{"field": "user_id", "op": "=", "value": huge_int}],
+        )
+    )
+    _, huge_str_params = wq.compile_widget_query(
+        WidgetSpec.model_validate_json(huge_str_raw),
+        project_id="p1",
+        start_time=START,
+        end_time=END,
+    )
+    assert huge_str_params["f0"] == str(huge_int)
+
+    huge_num_raw = json.dumps(
+        make_spec(
+            view="spans",
+            breakdown=None,
+            filters=[{"field": "duration_ms", "op": ">", "value": huge_int}],
+        )
+    )
+    with pytest.raises(WidgetSpecError) as exc:
+        wq.compile_widget_query(
+            WidgetSpec.model_validate_json(huge_num_raw),
+            project_id="p1",
+            start_time=START,
+            end_time=END,
+        )
+    assert exc.value.step == "filters"
+
+    # Direct Python construction past sys.get_int_max_str_digits raises WidgetSpecError cleanly.
+    for huge_spec_kw in (
+        {
+            "view": "traces",
+            "breakdown": None,
+            "filters": [{"field": "user_id", "op": "=", "value": 10**4300}],
+        },
+        {
+            "view": "spans",
+            "breakdown": None,
+            "filters": [{"field": "metadata", "key": "k", "op": "=", "value": 10**4300}],
+        },
+    ):
+        huge_spec = WidgetSpec.model_validate(make_spec(**huge_spec_kw))
+        with pytest.raises(WidgetSpecError) as huge_exc:
+            wq.compile_widget_query(
+                huge_spec,
+                project_id="p1",
+                start_time=START,
+                end_time=END,
+            )
+        assert huge_exc.value.step == "filters"
+
+    # Booleans are rejected at schema validation rather than coerced via lax float to "1"/"0".
+    for flag in (True, False):
+        for view, field in (("traces", "user_id"), ("spans", "duration_ms")):
+            bad_spec = make_spec(
+                view=view,
+                breakdown=None,
+                filters=[{"field": field, "op": "=", "value": flag}],
+            )
+            with pytest.raises(ValidationError):
+                WidgetSpec.model_validate(bad_spec)
+            with pytest.raises(ValidationError):
+                WidgetSpec.model_validate_json(json.dumps(bad_spec))
+
+    ok_num_raw = json.dumps(
+        make_spec(
+            view="spans",
+            breakdown=None,
+            filters=[{"field": "duration_ms", "op": ">", "value": 100}],
+        )
+    )
+    _, ok_num_params = wq.compile_widget_query(
+        WidgetSpec.model_validate_json(ok_num_raw),
+        project_id="p1",
+        start_time=START,
+        end_time=END,
+    )
+    assert ok_num_params["f0"] == 100.0
+    assert isinstance(ok_num_params["f0"], float)
+
+    for bad_num in ("1e400", "inf", "-inf", "nan"):
+        bad_raw = json.dumps(
+            make_spec(
+                view="spans",
+                breakdown=None,
+                filters=[{"field": "duration_ms", "op": ">", "value": bad_num}],
+            )
+        )
+        with pytest.raises(WidgetSpecError) as bad_exc:
+            wq.compile_widget_query(
+                WidgetSpec.model_validate_json(bad_raw),
+                project_id="p1",
+                start_time=START,
+                end_time=END,
+            )
+        assert bad_exc.value.step == "filters"
+
+
+def test_integer_filter_round_trip_keyed_contains_and_max_str_digits_boundary() -> None:
+    """Round-trip JSON, keyed metadata contains, max str digits boundary, and defensive list guards."""
+    big_pos = 2**53 + 1
+    big_neg = -(2**53 + 1)
+
+    traces_spec = WidgetSpec.model_validate_json(
+        WidgetSpec.model_validate(
+            make_spec(
+                view="traces",
+                breakdown=None,
+                filters=[
+                    {"field": "user_id", "op": "=", "value": big_pos},
+                    {"field": "session_id", "op": "=", "value": big_neg},
+                ],
+            )
+        ).model_dump_json()
+    )
+    assert traces_spec.filters[0].value == big_pos
+    assert isinstance(traces_spec.filters[0].value, int)
+    assert traces_spec.filters[1].value == big_neg
+    assert isinstance(traces_spec.filters[1].value, int)
+
+    _, traces_params = wq.compile_widget_query(
+        traces_spec, project_id="p1", start_time=START, end_time=END
+    )
+    assert traces_params["f0"] == "9007199254740993"
+    assert traces_params["f1"] == "-9007199254740993"
+
+    spans_meta_spec = WidgetSpec.model_validate_json(
+        WidgetSpec.model_validate(
+            make_spec(
+                view="spans",
+                breakdown=None,
+                filters=[
+                    {"field": "metadata", "key": "acct", "op": "contains", "value": big_pos},
+                ],
+            )
+        ).model_dump_json()
+    )
+    assert spans_meta_spec.filters[0].value == big_pos
+    assert isinstance(spans_meta_spec.filters[0].value, int)
+    _, meta_params = wq.compile_widget_query(
+        spans_meta_spec, project_id="p1", start_time=START, end_time=END
+    )
+    assert meta_params["f0"] == "%9007199254740993%"
+
+    # Python default int_max_str_digits (4300): 10**4299 (4300 digits) succeeds.
+    max_ok = 10**4299
+    _, ok_params = wq.compile_widget_query(
+        WidgetSpec.model_validate(
+            make_spec(
+                view="traces",
+                breakdown=None,
+                filters=[{"field": "user_id", "op": "=", "value": max_ok}],
+            )
+        ),
+        project_id="p1",
+        start_time=START,
+        end_time=END,
+    )
+    assert len(ok_params["f0"]) == 4300
+    assert ok_params["f0"] == "1" + "0" * 4299
+
+    # Large int (401 digits) on a numeric Float64 field overflows float() cleanly into WidgetSpecError.
+    huge_num_spec = WidgetSpec.model_validate(
+        make_spec(
+            view="spans",
+            breakdown=None,
+            filters=[{"field": "duration_ms", "op": ">", "value": 10**400}],
+        )
+    )
+    with pytest.raises(WidgetSpecError) as num_exc:
+        wq.compile_widget_query(huge_num_spec, project_id="p1", start_time=START, end_time=END)
+    assert num_exc.value.step == "filters"
+
+    # Defensive list guards on keyed / numeric filters (bypassing schema validation via model_copy).
+    keyed_list_spec = spans_meta_spec.model_copy(
+        update={
+            "filters": [spans_meta_spec.filters[0].model_copy(update={"value": ["a"]})],
+        }
+    )
+    with pytest.raises(WidgetSpecError) as keyed_exc:
+        wq.compile_widget_query(keyed_list_spec, project_id="p1", start_time=START, end_time=END)
+    assert keyed_exc.value.step == "filters"
+
+    num_list_spec = huge_num_spec.model_copy(
+        update={
+            "filters": [huge_num_spec.filters[0].model_copy(update={"value": ["1"]})],
+        }
+    )
+    with pytest.raises(WidgetSpecError) as num_list_exc:
+        wq.compile_widget_query(num_list_spec, project_id="p1", start_time=START, end_time=END)
+    assert num_list_exc.value.step == "filters"
