@@ -5,8 +5,8 @@
 
 export type FirstLookCopyVariant = "findings" | "healthy" | "neutral";
 
-/** The command that adds a Loop, spelled as the CLI's README runs it without installing. */
-export const LOOPS_CREATE_COMMAND = "npx -y traceroot-cli@latest loops create";
+/** Show the CLI options for setting up a Loop. */
+export const LOOPS_CREATE_COMMAND = "npx -y traceroot-cli@latest loops create --help";
 
 const scanOpening = (project: string) =>
   `TraceRoot is a self-improving layer for your agent. When your first runs arrived in ${project}, a Loop called First look scanned them automatically. This first scan is complimentary from TraceRoot.`;
@@ -33,10 +33,9 @@ export const FIRST_LOOK_COPY = {
     viewResultsButton: "View the results",
     /** Every variant's last paragraph, around the CLI command; the Loops link follows it. */
     closing: {
-      before:
-        "First look is auto-triggered and runs only once. You can add more Loops with the TraceRoot CLI (",
+      before: "First look is auto-triggered and runs only once. For Loop setup instructions, run ",
       command: LOOPS_CREATE_COMMAND,
-      after: "), or here:",
+      after: " in your terminal. You can also use the web app:",
     },
     setUpLoopLink: "Set up a Loop",
     /** Items the report did not list. */

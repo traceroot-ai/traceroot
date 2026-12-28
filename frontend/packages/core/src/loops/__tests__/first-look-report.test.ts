@@ -33,6 +33,57 @@ describe("plainReportText and parseReport", () => {
     ]);
   });
 
+  it.each([
+    ["LF", "\n", ""],
+    ["CRLF", "\r\n", " \t "],
+  ])("keeps a separated prompt with its finding (%s)", (_, newline, blank) => {
+    const summary = [
+      "Head",
+      "1. [Speed] Repeated reads.",
+      blank,
+      "Fix prompt: Cache repeated reads.",
+      "2. [Setup] No session.",
+      "Fix prompt: Add session.",
+    ].join(newline);
+    expect(parseReport(plainReportText(summary))).toEqual([
+      { kind: "headline", text: "Head" },
+      {
+        kind: "item",
+        item: {
+          number: "1",
+          area: "Speed",
+          lines: ["Repeated reads."],
+          fix: ["Cache repeated reads."],
+        },
+      },
+      {
+        kind: "item",
+        item: { number: "2", area: "Setup", lines: ["No session."], fix: ["Add session."] },
+      },
+    ]);
+  });
+
+  it("keeps blank-separated prompt lines together until the next label", () => {
+    const summary = "Head\n1. Slow.\nFix prompt:\n\nCache.\n\nRetry.\n\nMain limit: one run.";
+    expect(parseReport(plainReportText(summary))).toMatchObject([
+      { kind: "headline" },
+      { kind: "item", item: { lines: ["Slow."], fix: ["Cache.", "Retry."] } },
+      { kind: "paragraph", lines: ["Main limit: one run."] },
+    ]);
+  });
+
+  it("respects headings after empty prompts and paragraph breaks outside prompts", () => {
+    const summary =
+      "Head\n1. Slow.\n\nFix prompt:\n\nWhat to fix first:\n2. No session.\n\nOne run.";
+    expect(parseReport(plainReportText(summary))).toMatchObject([
+      { kind: "headline" },
+      { kind: "item", item: { lines: ["Slow."], fix: [] } },
+      { kind: "heading", text: "What to fix first" },
+      { kind: "item", item: { lines: ["No session."], fix: [] } },
+      { kind: "paragraph", lines: ["One run."] },
+    ]);
+  });
+
   it("keeps the main limit separate after an empty fix prompt", () => {
     const summary = "Head\n1. [Bug] Retry failed.\nFix prompt:\nMain limit: one session.";
     expect(parseReport(plainReportText(summary))).toEqual([

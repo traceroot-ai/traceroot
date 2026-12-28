@@ -8,10 +8,10 @@
  */
 
 /**
- * Unlike plainFindingText, the tag matcher preserves comparisons
+ * Unlike plainFindingText, this matches tags narrowly so comparisons
  * such as "a < b" survive. URL removal stops before quotes, brackets and
- * parentheses, keeping those delimiters. We also strip heading
- * prefixes, bold markers (**) and backticks, and normalize line breaks.
+ * parentheses. We also strip heading prefixes, bold markers (**) and
+ * backticks, and normalize line breaks.
  * Renderers still need to escape the resulting text.
  */
 export function plainReportText(value: unknown): string {
@@ -90,12 +90,17 @@ export function parseReport(summary: string): ReportBlock[] {
     else fixOpened.add(target);
   };
 
+  let blankAfterItem = false;
   for (const raw of summary.split("\n")) {
     const line = raw.trim();
     if (!line) {
-      close();
+      // A prompt can start or continue after a blank line.
+      if (item) blankAfterItem = !inFixPrompt(item);
+      else close();
       continue;
     }
+    if (blankAfterItem && line.search(FIX_PROMPT) !== 0) close();
+    blankAfterItem = false;
     if (blocks.length === 0 && !item && !paragraph) {
       blocks.push({ kind: "headline", text: line });
       continue;

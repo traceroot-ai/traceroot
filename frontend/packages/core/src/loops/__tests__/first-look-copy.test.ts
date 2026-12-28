@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FIRST_LOOK_COPY } from "../first-look-copy";
+import { FIRST_LOOK_COPY, LOOPS_CREATE_COMMAND } from "../first-look-copy";
 
 describe("First look email copy", () => {
   const { subject, opening, greeting, more } = FIRST_LOOK_COPY.email;
@@ -21,6 +21,14 @@ describe("First look email copy", () => {
     expect(opening.healthy("Atlas")).toBe(
       "TraceRoot is a self-improving layer for your agent. When your first runs arrived in Atlas, a Loop called First look scanned them automatically. This first scan is complimentary from TraceRoot. It checked your tracing setup, cost, speed, noise and errors, and found nothing worth fixing yet.",
     );
+  });
+
+  it("points readers to CLI setup help and the web app", () => {
+    const { closing, setUpLoopLink } = FIRST_LOOK_COPY.email;
+    expect(`${closing.before}${closing.command}${closing.after}\n${setUpLoopLink}`).toBe(
+      "First look is auto-triggered and runs only once. For Loop setup instructions, run npx -y traceroot-cli@latest loops create --help in your terminal. You can also use the web app:\nSet up a Loop",
+    );
+    expect(LOOPS_CREATE_COMMAND).toBe("npx -y traceroot-cli@latest loops create --help");
   });
 
   it("greets the reader by name when available", () => {
