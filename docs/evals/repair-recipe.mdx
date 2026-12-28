@@ -1,0 +1,242 @@
+---
+title: Make a Repository Repairable with the Repair Recipe
+sidebarTitle: Repair Recipe
+description: "The versioned contract a repository follows for verified repairs: a model-free adapter, the recipe config, the committed harness, toolchain pins, a reviewed baseline pair and the repair gate workflow."
+---
+
+The repair recipe is a versioned integration contract between your repository and traceroot. traceroot reads it at the base commit before every [repair](/evals/repairs), and blocks the start with a reason when anything differs from this page. This page describes recipe version 1 with harness version 1. A new harness version, a new toolchain pin or a new repair sandbox Node version is a recipe change: you update the files below, and for a new harness or toolchain pin you also record and commit a new reviewed baseline pair.
+
+A repairable repository has:
+
+- an **adapter** that runs one case of your agent;
+- the **recipe config**, `.traceroot/repair.json`;
+- a committed copy of the **repair harness**;
+- **toolchain pins** in `package.json` and `package-lock.json`;
+- a **healthy dataset** and its **reviewed baseline pair**;
+- the **repair gate workflow**, whose job is a required check on the target branch.
+
+## The adapter
+
+The harness runs your adapter once per case as `node <entry> <input-file>`, from the repository root.
+
+- It reads the case's `input` as JSON from the file named by its first argument. Nothing else from the case reaches it.
+- It writes exactly one JSON document to stdout, at most 1 MiB, and exits `0`. stderr is ignored.
+- It is deterministic and model-free. Stub or replay every model call from fixtures committed in the repository. No model provider credential ever reaches it: in CI the harness runs it with only `PATH`, `HOME` and `TMPDIR` set.
+- Each case finishes within 60 seconds.
+- Write integers beyond ±(2^53 − 1), such as 64-bit ids, as strings. The harness refuses numbers JSON can't carry exactly.
+
+```js repair/adapter.mjs
+import { readFileSync } from "node:fs";
+import { route } from "../src/router.mjs";
+
+const input = JSON.parse(readFileSync(process.argv[2], "utf8"));
+process.stdout.write(JSON.stringify(route(input)));
+```
+
+The harness scores each output against the case's `expected` value with a subset match: every key of an expected object must be in the output with a matching value, and the output may have more keys. Arrays match element by element, at the same length, and anything else must be strictly equal. An expected value that is itself an empty object or array is an error, never a pass. An empty object nested inside one matches any object.
+
+## Recipe config
+
+Commit `.traceroot/repair.json` with exactly these fields. Unknown fields fail, and so do `env`, `environment`, `secrets`, `provider` and `providers`: the recipe runs with no environment or provider key.
+
+| Field | Description |
+| :-- | :-- |
+| `version` | `1` |
+| `entry` | The adapter's path |
+| `sourceRoots` | Folders a repair may change, 1 to 16. Never the repository root |
+| `harness` | The committed harness copy's path |
+| `healthyDataset` | The JSONL cases the gate runs |
+| `baseline.run` | The reviewed baseline run file, ending in `.json` |
+| `baseline.cases` | Its cases file: `baseline.run` with `.json` replaced by `.cases.jsonl` |
+| `workflow` | The gate workflow's path, a file in `.github/workflows/` |
+| `requiredCheck` | The gate job's literal `name`: printable ASCII, at most 128 characters |
+| `install.npmMajor` | The repair sandbox's npm major version |
+| `install.flags` | Extra `npm ci` flags, exactly as the gate job passes them |
+| `install.lifecycleScripts` | `"run"`, or `"ignore"` to add `--ignore-scripts` |
+
+```json .traceroot/repair.json
+{
+  "version": 1,
+  "entry": "repair/adapter.mjs",
+  "sourceRoots": ["src"],
+  "harness": "evals/repair-harness-v1.eval.ts",
+  "healthyDataset": "evals/healthy.jsonl",
+  "baseline": {
+    "run": "evals/baseline/run.json",
+    "cases": "evals/baseline/run.cases.jsonl"
+  },
+  "workflow": ".github/workflows/repair-gate.yml",
+  "requiredCheck": "TraceRoot repair gate",
+  "install": { "npmMajor": 11, "flags": [], "lifecycleScripts": "ignore" }
+}
+```
+
+Every path is relative to the repository root, at most 512 characters, and uses only letters, digits and `. _ - / @ +`, with no empty, `.` or `..` part and no leading `-`. The recipe config, harness, dataset, baseline files and `package-lock.json` must be regular files, not links.
+
+`install.flags` takes only `--legacy-peer-deps`, `--strict-peer-deps`, `--omit=dev`, `--omit=optional`, `--omit=peer`, `--include=dev`, `--include=optional`, `--include=peer`, `--no-audit`, `--no-fund` and `--foreground-scripts`. `install.npmMajor` is `11` while the repair sandbox carries npm 11; the start check names the version it needs when they differ.
+
+## The harness
+
+Commit the repair harness byte for byte. traceroot hashes the committed copy's git blob, so line-ending settings can't change it, and refuses a copy whose SHA-256 isn't on its allowlist.
+
+| Version | File | SHA-256 |
+| :-- | :-- | :-- |
+| 1 | `repair-harness-v1.eval.ts` | `d036a8fc260f3395dc3060e30231607dc02675752b257f12469639af2f423260` |
+
+Each harness version will be published as a raw file at a release tag of the traceroot repository, `repair-harness-v<N>`. Until a version's tag exists, its reference copy is `frontend/ee/agent/repair-toolchain/harness/` in that repository, checked against the SHA-256 above. Once the tag is published, download the file and check it:
+
+```bash
+curl -fsSLo evals/repair-harness-v1.eval.ts \
+  https://raw.githubusercontent.com/traceroot-ai/traceroot/repair-harness-v1/frontend/ee/agent/repair-toolchain/harness/repair-harness-v1.eval.ts
+echo "d036a8fc260f3395dc3060e30231607dc02675752b257f12469639af2f423260  evals/repair-harness-v1.eval.ts" | sha256sum -c -
+```
+
+A harness version never changes once released. A new one has its own file and SHA-256, and older versions stay on the allowlist while recipes use them. To upgrade, in one reviewed pull request: commit the new file, point `harness` and the gate step at it, and commit a new baseline pair recorded with it. A pair records the harness version as its scorer's version, so the old pair no longer matches.
+
+## Toolchain pins and the lockfile
+
+The gate runs your repository's own CLI, SDK and `tsx`. Pin each in `package.json`, and let `package-lock.json` resolve it at the top level to exactly the version traceroot's repair toolchain runs:
+
+| Package | Requirement |
+| :-- | :-- |
+| `traceroot-cli` | A release that includes `traceroot evals run --gate` |
+| `@traceroot-ai/traceroot` | A release whose run files record each scorer's policy |
+| `tsx` | The version the repair toolchain runs |
+
+When the lockfile resolves another version, the start check blocks the start and names the version traceroot runs. If you pin them as `devDependencies`, don't pass `--omit=dev`.
+
+The lockfile rules:
+
+- The only lockfile is npm's `package-lock.json` at the repository root, version 2 or 3. A `yarn.lock`, `pnpm-lock.yaml`, `bun.lock`, `bun.lockb` or `npm-shrinkwrap.json` anywhere in the tree blocks the start.
+- Every package resolves from `https://registry.npmjs.org/` with an integrity hash. Private registries aren't supported.
+- No `.npmrc` names a registry other than the public one, a credential, a proxy, a certificate or another config file. It also has no `[section]`, no per-registry `//…` line and no `${VAR}` reference.
+- No `.gitattributes` sets `export-ignore` or `export-subst`, which would make GitHub's archive differ from the commit.
+- The base commit stays within 100,000 entries, a 64 MiB archive, 128 MiB unpacked and 1,024-byte paths.
+
+## What a repair may change
+
+A repair changes only files under `sourceRoots`. It may add, edit or delete files there, but never:
+
+- `.github/**`, `.traceroot/**`, or any file the recipe names, including the gate workflow;
+- `package.json`, a lockfile, `.npmrc`, `.yarnrc*`, `.pnpmfile.cjs`, `.nvmrc`, `.node-version`, any `tsconfig*` file, a file in the root `tsconfig.json`'s `extends` chain, or anything in a `patches/` folder, even inside a source root;
+- a link, an executable file or a mode change;
+- more than 50 files, 512 KiB in one file or 4 MiB in all, or a file that isn't UTF-8 text.
+
+So a source root can't be, contain or sit inside `.github`, `.traceroot`, `package.json`, `package-lock.json`, the entry, the harness, the dataset or the baseline files, and it can't be in a `node_modules` folder. Keep the adapter outside the source roots.
+
+## The healthy dataset and reviewed baseline
+
+The healthy dataset is a JSONL file of cases that pass today, one per line, each with a unique string `id`, an `input` and an `expected` value:
+
+```json evals/healthy.jsonl
+{"id":"faq-shipping","input":{"intent":"faq","text":"How long does shipping take?"},"expected":{"tool":"faq.search"}}
+{"id":"order-status","input":{"intent":"order_status","orderId":"o-12"},"expected":{"tool":"orders.get","args":{"orderId":"o-12"}}}
+```
+
+The reviewed baseline pair is one full run of the committed harness over that dataset: a run file and its cases file beside it, named `<run without .json>.cases.jsonl`. Produce it in your CI the way the gate job runs the harness, on the same Node version and pins, for example from a separate, manually started workflow that keeps the two files:
+
+```bash
+TRACEROOT_REPAIR_MODE=local TRACEROOT_REPAIR_CASES=evals/healthy.jsonl \
+TRACEROOT_REPAIR_ENTRY=repair/adapter.mjs TSX_TSCONFIG_PATH=/dev/null \
+node node_modules/traceroot-cli/bin/traceroot.mjs evals run evals/repair-harness-v1.eval.ts
+```
+
+The run writes `.traceroot/eval/runs/<run id>.json` and `<run id>.cases.jsonl`. A person reviews every case's verdict in the cases file. Then copy both files to the recipe's baseline paths and commit them in a pull request to the protected target branch.
+
+traceroot checks the pair at every start: both files are one completed, final run of every case, with complete payloads, the harness's one score at its version on each case, every case passing, and exactly the dataset's cases with the same inputs and expected values. The committed files hold every case's input, output and expected value, so use synthetic or non-sensitive cases. A repair never changes the pair; the failing reproduction run is never a baseline.
+
+## The repair gate workflow
+
+The repair's pull request runs this job as its required check. It is the only shape the start check accepts. Change the paths, folder name and flags to your recipe's values.
+
+```yaml .github/workflows/repair-gate.yml
+name: TraceRoot repair gate
+
+on:
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  repair-gate:
+    name: TraceRoot repair gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      TRACEROOT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+      TRACEROOT_REPAIR_MODE: local
+      TRACEROOT_REPAIR_CASES: evals/healthy.jsonl
+      TRACEROOT_REPAIR_ENTRY: repair/adapter.mjs
+      TSX_TSCONFIG_PATH: /dev/null
+    steps:
+      - name: Check out the pull request
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require the base commit
+        run: test -n "$TRACEROOT_BASE_SHA"
+      - name: Check out the reviewed baseline from the base commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TRACEROOT_BASE_SHA }}
+          path: traceroot-base
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.23.0"
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+      - name: Run the repair gate
+        run: node node_modules/traceroot-cli/bin/traceroot.mjs evals run evals/repair-harness-v1.eval.ts --gate --baseline traceroot-base/evals/baseline/run.json
+```
+
+`TSX_TSCONFIG_PATH: /dev/null` gives the harness an empty TypeScript config, so a `tsconfig.json` whose `paths` reach a source folder can't replace its SDK import. The harness doesn't pass it on, so your adapter keeps its own path aliases.
+
+Then make `TraceRoot repair gate` a required check on the target branch in a ruleset. The job fails on any exit but `0`.
+
+### What the start check requires
+
+- **Triggers**: `pull_request`, optionally `merge_group`, and nothing else. No `paths` or `paths-ignore`. `types`, if set, include `opened`, `synchronize` and `reopened` (`checks_requested` for `merge_group`). `branches`, if set, lists the target branch without `!` patterns. `branches-ignore` names neither the target branch nor a pattern.
+- **One job, named literally**: its `name` equals `requiredCheck`, with no expression, matrix, `strategy`, `if`, `continue-on-error` or reusable workflow. No other job in any workflow can report that name, and every workflow file must be readable YAML with no anchors or repeated keys.
+- **Job keys**: only `name`, `runs-on`, `permissions`, `env`, `defaults`, `steps` and a literal `timeout-minutes`. `defaults` may set only `run: shell: bash`. Use a Linux or macOS runner: the check doesn't verify it, and the gate fails on Windows.
+- **Permissions**: exactly `contents: read`, on the job or on the workflow.
+- **Environment**: only the five variables above, each with exactly its value, wherever it is set. Without `merge_group`, `TRACEROOT_BASE_SHA` is `${{ github.event.pull_request.base.sha }}`.
+- **Six steps in this order, nothing else**: the pull request checkout at the workspace root, the empty-base guard, the base checkout into a folder that doesn't exist at the repository root, `actions/setup-node` with only `node-version` set to the repair sandbox's exact Node (`24.23.0` today), one `npm ci` with exactly the recipe's flags, and the gate line. Both checkouts set `persist-credentials: false`.
+- **The gate line**: one line running `node node_modules/traceroot-cli/bin/traceroot.mjs evals run <harness> --gate --baseline <folder>/<baseline.run>`, optionally with `--json`. The check also accepts `--summary-file "$GITHUB_STEP_SUMMARY"`, which runs only with a CLI release that has that option. No other argument, no pipe or redirect, and no global install or npm upgrade anywhere in the job.
+- **Every step**: only `name`, `id`, `env`, `timeout-minutes`, and its own `uses` and `with` or `run`, `shell: bash`; no `if`, `continue-on-error` or working directory; no expression in a name, id or timeout. The job holds at most 8,192 characters.
+- **On GitHub**: the workflow exists at the base commit and is active.
+
+The check reads the workflow file alone. It can't see what the runner image, a repository setting or install scripts add to the job.
+
+### How it differs from the CI gate example
+
+traceroot runs the same harness, CLI and SDK versions on its own host, and your adapter in the sandbox on the repair sandbox's Node, installed the way the gate installs, against the baseline from the base commit, with no model or provider key. The required check means the same thing only if CI runs that same workload, so this workflow is stricter than the general CI gate example:
+
+- It runs the repository's own CLI from `node_modules`, pinned by the lockfile, instead of installing a pinned CLI globally.
+- The SDK and `tsx` come from one `npm ci` with the recipe's flags, not from an extra `npm install --no-save`.
+- It is one job with a literal name, not a matrix job whose name holds an expression.
+- The pull request is checked out at the workspace root, not into a subfolder with `working-directory`.
+- The base commit comes from `TRACEROOT_BASE_SHA` and a `test -n` guard, not from a step output.
+- It always gates against the base commit's pair. There is no step that lets a pull request that replaces the pair be gated against its own.
+- `node-version` is the repair sandbox's exact version, not a major version, and `setup-node` takes no other input.
+- There is no Python setup, no version variables and no `PROJECT`, `EVAL_FILE` or `BASELINE` variables: only the five variables above.
+- There is no `--json` redirect, run-file check or artifact upload step, and no step with `if:`.
+- It runs on the default `pull_request` types; adding `edited` is accepted.
+- It takes no key and no `--upload`.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Verified Repairs" icon="wrench" href="/evals/repairs">
+    Start a repair, read its proof, approve it and follow its required check.
+  </Card>
+  <Card title="Datasets" icon="table" href="/evals/datasets">
+    Cases, JSONL files and dataset revisions.
+  </Card>
+</CardGroup>
