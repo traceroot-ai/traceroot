@@ -107,6 +107,7 @@ def test_integrations_overview_parity() -> None:
         "boxlite",
         "claude-code",
         "codex",
+        "camel",
         "harbor",
         "pi-cli",
         "exa",
