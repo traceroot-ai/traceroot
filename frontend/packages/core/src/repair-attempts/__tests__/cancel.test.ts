@@ -75,6 +75,17 @@ describe("cancelling a repair attempt", () => {
     });
   });
 
+  it("records a request for a verification, for its lease holder to act on", async () => {
+    const db = fakeDb([{ state: "verifying", rowVersion: 4, cancelRequestedAt: null }], [1]);
+    expect(await requestRepairAttemptCancel(db as never, params)).toEqual({
+      ok: true,
+      state: "cancelling",
+    });
+    expect(db.repairAttempt.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ state: "verifying" }) }),
+    );
+  });
+
   it("is idempotent for a running attempt already asked to stop", async () => {
     const db = fakeDb([{ state: "reproducing", rowVersion: 1, cancelRequestedAt: new Date() }]);
     expect(await requestRepairAttemptCancel(db as never, params)).toEqual({

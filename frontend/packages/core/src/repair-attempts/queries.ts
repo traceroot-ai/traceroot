@@ -10,6 +10,7 @@ import {
   type RepairAttemptInputV1,
   type RepairAttemptRead,
 } from "./contracts.ts";
+import { verifiedCandidate } from "./verification.ts";
 import { isRepairLeaseLive, repairApprovalReadiness, repairEvidenceExpiresAt } from "./rules.ts";
 
 /** Parse a stored input; an unknown version or shape reads as unsupported, never as valid. */
@@ -112,6 +113,16 @@ export function toRepairAttemptRead(
       expired: receipt.expiredAt !== null || evidence.expired,
     })),
     approval,
+    verification: verifiedCandidate(
+      {
+        id: attempt.id,
+        state: attempt.state,
+        inputSha256: attempt.inputSha256,
+        baseSha: stored.supported ? stored.input.repository.baseSha : null,
+      },
+      receipts,
+      evidence.expired,
+    ),
   });
 }
 
