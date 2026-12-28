@@ -8,6 +8,63 @@ import {
 } from "../first-look-report";
 
 describe("plainReportText and parseReport", () => {
+  it.each([null, undefined, "", "  \t\r\n "])("returns no blocks for %j", (summary) => {
+    expect(parseReport(plainReportText(summary))).toEqual([]);
+  });
+
+  it("keeps malformed and unnumbered findings as paragraphs separated by blank lines", () => {
+    const summary = "Head\n1.No space\n[Bug] No number\n\nOnly one session.";
+    expect(parseReport(plainReportText(summary))).toEqual([
+      { kind: "headline", text: "Head" },
+      { kind: "paragraph", lines: ["1.No space", "[Bug] No number"] },
+      { kind: "paragraph", lines: ["Only one session."] },
+    ]);
+  });
+
+  it("preserves comparisons and Unicode when cleaning a finding without an area or prompt", () => {
+    const summary =
+      "# **结果**\n1) <b>速度</b> a < b & c > d -> `run` [详情](https://example.org) www.example.org https://example.org end";
+    expect(parseReport(plainReportText(summary))).toEqual([
+      { kind: "headline", text: "结果" },
+      {
+        kind: "item",
+        item: { number: "1", area: null, lines: ["速度 a < b & c > d -> run 详情 end"], fix: [] },
+      },
+    ]);
+  });
+
+  it("keeps the main limit separate after an empty fix prompt", () => {
+    const summary = "Head\n1. [Bug] Retry failed.\nFix prompt:\nMain limit: one session.";
+    expect(parseReport(plainReportText(summary))).toEqual([
+      { kind: "headline", text: "Head" },
+      { kind: "item", item: { number: "1", area: "Bug", lines: ["Retry failed."], fix: [] } },
+      { kind: "paragraph", lines: ["Main limit: one session."] },
+    ]);
+  });
+
+  it("keeps multiline and inline prompts with their own findings and out of display text", () => {
+    const summary = [
+      "Head",
+      "## What to fix first:",
+      "1. [Bug] Retry failed.",
+      "Fix prompt:",
+      "Check the response.",
+      "Retry once.",
+      "2. [Cost] Duplicate calls. Fix prompt: Cache results.",
+      "Main limit: one session.",
+      "Looks healthy: Speed.",
+    ].join("\r\n");
+    const [, heading, first, second, limit, healthy] = parseReport(plainReportText(summary));
+    expect(heading).toEqual({ kind: "heading", text: "What to fix first" });
+    if (first?.kind !== "item" || second?.kind !== "item") throw new Error("Expected two findings");
+    expect(first.item.fix).toEqual(["Check the response.", "Retry once."]);
+    expect(reportItemText(first.item)).toBe("Retry failed.");
+    expect(second.item.fix).toEqual(["Cache results."]);
+    expect(reportItemText(second.item)).toBe("Duplicate calls.");
+    expect(limit).toEqual({ kind: "paragraph", lines: ["Main limit: one session."] });
+    expect(healthy).toEqual({ kind: "labelled", label: "Looks healthy", text: "Speed." });
+  });
+
   it("drops tags, links, bold and code marks, keeping link labels", () => {
     expect(
       plainReportText("**Fix** `run_job` in <b>x</b> [the docs](https://a.b/c) at http://x.y"),

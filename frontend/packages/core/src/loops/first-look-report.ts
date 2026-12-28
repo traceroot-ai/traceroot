@@ -8,10 +8,8 @@
  */
 
 /**
- * Plain text: no HTML tags, no links (a markdown link keeps its label), no
- * bold or code marks, trimmed. The cleaning finding text gets when a Loop
- * records it (plainFindingText in the agent's loop tools), except that a tag
- * must look like one, so "a < b" and "step -> step" in a long report survive.
+ * Strip tags, links and formatting while keeping link labels and comparisons.
+ * Renderers still need to escape the resulting text.
  */
 export function plainReportText(value: unknown): string {
   return (
@@ -65,6 +63,7 @@ export function parseReport(summary: string): ReportBlock[] {
   let paragraph: string[] | null = null;
   /** Items whose "Fix prompt:" ended its line: the prompt starts on the next one. */
   const fixOpened = new WeakSet<ReportItem>();
+  const inFixPrompt = (target: ReportItem) => target.fix.length > 0 || fixOpened.has(target);
   const close = () => {
     if (item) blocks.push({ kind: "item", item });
     if (paragraph) blocks.push({ kind: "paragraph", lines: paragraph });
@@ -72,7 +71,7 @@ export function parseReport(summary: string): ReportBlock[] {
     paragraph = null;
   };
   const addToItem = (target: ReportItem, line: string) => {
-    if (target.fix.length > 0 || fixOpened.has(target)) {
+    if (inFixPrompt(target)) {
       target.fix.push(line);
       return;
     }
@@ -124,7 +123,7 @@ export function parseReport(summary: string): ReportBlock[] {
       item = next;
       continue;
     }
-    if (item && item.fix.length > 0 && LABEL_LINE.test(line)) close();
+    if (item && inFixPrompt(item) && LABEL_LINE.test(line)) close();
     if (item) {
       addToItem(item, line);
       continue;
