@@ -98,6 +98,7 @@ function app(overrides: Partial<RepairRouteDeps> = {}) {
     verifyDeps: () => ({}) as never,
     verify: verify as never,
     publishTokens: () => github.tokens,
+    ciTokens: () => github.tokens,
     publishEvidence: () => ({}) as never,
     env,
     ...overrides,
@@ -151,6 +152,7 @@ describe("repair capabilities", () => {
     expect(agentSupportsRepair(caps, "check")).toBe(true);
     expect(agentSupportsRepair(caps, "verify")).toBe(true);
     expect(agentSupportsRepair(caps, "publish")).toBe(true);
+    expect(agentSupportsRepair(caps, "ci_status")).toBe(true);
     expect(caps.repair.toolchain).toEqual({ cli: "0.10.0", sdk: "0.8.3", tsx: "4.21.0" });
   });
 });

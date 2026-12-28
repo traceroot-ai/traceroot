@@ -335,8 +335,28 @@ describe("GET /api/github/token for a repair", () => {
     });
   });
 
+  it("gives the CI status read only read access, on the one repository", async () => {
+    const res = await GET(
+      makeRequest({ ...agent, repo: "acme/api", repoId: "990001", access: "repair_ci" }),
+    );
+    expect(res.status).toBe(200);
+    expect(getInstallationTokenMock).toHaveBeenCalledWith("1", "123456", "fake-key", {
+      permissions: {
+        checks: "read",
+        actions: "read",
+        contents: "read",
+        pull_requests: "read",
+        metadata: "read",
+      },
+      repository_ids: [990001],
+    });
+    getInstallationTokenMock.mockClear();
+    expect((await GET(makeRequest({ ...agent, access: "repair_ci" }))).status).toBe(400);
+    expect(getInstallationTokenMock).not.toHaveBeenCalled();
+  });
+
   it("scopes a repair token by the repository's id when the agent names it", async () => {
-    for (const access of ["repair", "repair_publish"]) {
+    for (const access of ["repair", "repair_publish", "repair_ci"]) {
       getInstallationTokenMock.mockClear();
       const res = await GET(makeRequest({ ...agent, repo: "acme/api", repoId: "990001", access }));
       expect(res.status).toBe(200);

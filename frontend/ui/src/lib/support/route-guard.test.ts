@@ -142,6 +142,7 @@ describe("support policy", () => {
       expect(impersonationDenial(path, "POST", role)).toMatch(/members themselves/);
     }
     expect(impersonationDenial("/api/projects/p/repair-attempts/a1", "GET", role)).toBeNull();
+    expect(impersonationDenial("/api/projects/p/repair-attempts/a1/ci", "GET", role)).toBeNull();
   });
   it("leaves other project routes readable while impersonating", () => {
     expect(impersonationDenial("/api/workspaces/w/projects/p", "GET", "support")).toBeNull();

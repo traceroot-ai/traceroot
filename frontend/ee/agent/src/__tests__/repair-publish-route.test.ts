@@ -88,6 +88,7 @@ function app(overrides: Partial<RepairRouteDeps> = {}) {
     } as never,
     tokens: () => github.tokens,
     publishTokens: publishTokens as never,
+    ciTokens: () => async () => ({ token: "ghs_ci_read", installationId: 4242 }),
     publishEvidence: () => ({ read: vi.fn() }),
     fetch: github.fetch,
     reproduceDeps: () => ({}) as never,

@@ -29,6 +29,12 @@
  *        the attempt under the lease. With repairs off for the project, or when the
  *        worker asks only to reconcile, it writes nothing new and records what
  *        exists. Answers with the outcome; the worker records the state.
+ *   GET  /api/v1/projects/:projectId/repair-attempts/:attemptId/ci
+ *        The required CI check of a published attempt's pull request, read from
+ *        this host (see repair/ci-status.ts) with a read-only token, never the
+ *        publish token. Works with repairs off, so turning repairs off keeps the
+ *        status readable. One attempt's answer is reused for 30 seconds, so page
+ *        loads and several viewers do not each read GitHub.
  */
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
@@ -58,6 +64,10 @@ import {
   REPAIR_PUBLISH_OPERATION,
   RepairPublishRequestSchema,
   type RepairPublishAnswer,
+  parseStoredRepairPublication,
+  REPAIR_CI_STATUS_OPERATION,
+  type RepairCiStatus,
+  unavailableRepairCiStatus,
 } from "@traceroot/core/repair-attempts";
 import { callerIdentity } from "./internal-auth.js";
 import { repairSandboxProvider } from "./executors/index.js";
@@ -68,6 +78,7 @@ import {
 } from "./executors/repair-profile.js";
 import { webAppInstallationTokens, type InstallationTokenSource } from "./repair/github-reader.js";
 import { publishRepairAttempt, type PublishResult } from "./repair/publish.js";
+import { BaseDriftCache, readRepairCiStatus } from "./repair/ci-status.js";
 import { publicUiUrl } from "./tools/origins.js";
 import { HARNESS_ALLOWLIST, TOOLCHAIN_PINS } from "./repair/harness-allowlist.js";
 import {
@@ -112,9 +123,12 @@ export interface RepairRouteDeps {
    * credential, used by the publisher on this host and never given to a sandbox.
    */
   publishTokens: (workspaceId: string) => InstallationTokenSource;
+  /** The CI status read's tokens of a workspace (`access=repair_ci`): read only. */
+  ciTokens: (workspaceId: string) => InstallationTokenSource;
   /** Where a publication reads the approved candidate back from. */
   publishEvidence: (projectId: string, attemptId: string) => Pick<EvidenceStore, "read">;
   publish?: typeof publishRepairAttempt;
+  ciStatus?: typeof readRepairCiStatus;
   env?: NodeJS.ProcessEnv;
 }
 
@@ -128,6 +142,7 @@ export function repairCapabilities(): RepairAgentCapabilities {
         REPAIR_REPRODUCE_OPERATION,
         REPAIR_VERIFY_OPERATION,
         REPAIR_PUBLISH_OPERATION,
+        REPAIR_CI_STATUS_OPERATION,
       ],
       harnessVersions: Object.keys(HARNESS_ALLOWLIST),
       toolchain: {
@@ -198,6 +213,13 @@ async function approverHasAccess(
   return !(demo && demo === workspaceId && member.role !== Role.ADMIN);
 }
 
+/** A status read runs the start check again when the base moved; it must still answer promptly. */
+const CI_STATUS_TIMEOUT_MS = 90_000;
+/** How long one attempt's CI status answer is reused. */
+const CI_STATUS_REUSE_MS = 30_000;
+/** At most this many answers are kept; the oldest go first. */
+const CI_STATUS_KEPT = 500;
+
 async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<unknown> {
   try {
     return await c.req.json();
@@ -209,6 +231,16 @@ async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<u
 export function createRepairRoute(deps: RepairRouteDeps): Hono {
   const route = new Hono();
   const env = () => deps.env ?? process.env;
+  /**
+   * Recent CI status reads by project, attempt, published commit and pull request,
+   * oldest first. A read in flight is shared; a read that threw is dropped.
+   */
+  const ciReads = new Map<
+    string,
+    { at: number; answer: Promise<RepairCiStatus>; signal: AbortSignal }
+  >();
+  /** Moved-base comparisons, kept longer than an answer: a status read re-pays none of them. */
+  const baseDrift = new BaseDriftCache();
 
   route.get(REPAIR_CAPABILITIES_PATH, (c) => c.json(repairCapabilities()));
 
@@ -623,6 +655,90 @@ export function createRepairRoute(deps: RepairRouteDeps): Hono {
     }
   });
 
+  route.get("/api/v1/projects/:projectId/repair-attempts/:attemptId/ci", async (c) => {
+    const projectId = c.req.param("projectId");
+    const attemptId = c.req.param("attemptId");
+    if (!callerIdentity(c, { allowSystem: true })) {
+      return c.json({ error: "a user or system identity is required" }, 400);
+    }
+    const attempt = await deps.db.repairAttempt.findFirst({
+      where: { id: attemptId, projectId, project: { deleteTime: null } },
+      select: {
+        id: true,
+        input: true,
+        inputVersion: true,
+        publication: true,
+        project: { select: { workspaceId: true } },
+      },
+    });
+    if (!attempt) return c.json({ error: "repair attempt not found" }, 404);
+    const publication = parseStoredRepairPublication(attempt.publication);
+    if (!publication?.pullRequest || !publication.commitSha) {
+      return c.json({ error: "repair attempt has no pull request", reason: "not_published" }, 409);
+    }
+    const pullRequest = {
+      number: publication.pullRequest.number,
+      url: publication.pullRequest.url,
+    };
+    const stored = parseStoredRepairInput(attempt.input, attempt.inputVersion);
+    if (!stored.supported) {
+      return c.json({ error: "this agent cannot read the attempt's pinned input version" }, 409);
+    }
+    const workspaceId = attempt.project.workspaceId;
+    const commitSha = publication.commitSha;
+    const key = JSON.stringify([projectId, attempt.id, commitSha, pullRequest.number]);
+    const now = Date.now();
+    for (const [old, read] of ciReads) {
+      if (now - read.at < CI_STATUS_REUSE_MS && ciReads.size <= CI_STATUS_KEPT) break;
+      ciReads.delete(old);
+    }
+    let read = ciReads.get(key);
+    if (!read) {
+      // Shared by every request in the window: only the deadline stops it, never one caller leaving.
+      const signal = AbortSignal.timeout(CI_STATUS_TIMEOUT_MS);
+      const answer = (deps.ciStatus ?? readRepairCiStatus)(
+        { projectId, attemptId: attempt.id, input: stored.input, commitSha, pullRequest },
+        {
+          check: { tokens: deps.tokens(workspaceId), fetch: deps.fetch, signal },
+          baseDrift,
+          tokens: deps.ciTokens(workspaceId),
+          fetch: deps.fetch,
+          signal,
+        },
+      );
+      const entry = { at: now, answer, signal };
+      ciReads.set(key, entry);
+      answer.catch(() => {
+        if (ciReads.get(key) === entry) ciReads.delete(key);
+      });
+      read = entry;
+    }
+    const signal = read.signal;
+    try {
+      return c.json(await read.answer);
+    } catch (error) {
+      console.error(`[Agent] Repair CI status ${attempt.id} failed:`, error);
+      const { workflow } = stored.input.recipe;
+      return c.json(
+        unavailableRepairCiStatus({
+          attemptId: attempt.id,
+          projectId,
+          commitSha: publication.commitSha,
+          pullRequest,
+          check: {
+            workflowPath: workflow.path,
+            workflowId: workflow.workflowId,
+            jobName: workflow.jobName,
+          },
+          pinnedBase: stored.input.repository.baseSha,
+          reason: signal.aborted ? "deadline" : "agent_error",
+          detail: "The agent service could not read the CI status",
+          now: new Date(),
+        }),
+      );
+    }
+  });
+
   return route;
 }
 
@@ -632,6 +748,8 @@ export const repairRoute = createRepairRoute({
   tokens: (workspaceId) => webAppInstallationTokens(workspaceId),
   publishTokens: (workspaceId) =>
     webAppInstallationTokens(workspaceId, (input, init) => fetch(input, init), "repair_publish"),
+  ciTokens: (workspaceId) =>
+    webAppInstallationTokens(workspaceId, (input, init) => fetch(input, init), "repair_ci"),
   publishEvidence: (projectId, attemptId) => backendEvidenceStore(projectId, attemptId),
   fetch: (input, init) => fetch(input, init),
   reproduceDeps: ({ projectId, attemptId, tokens, check }) => ({
