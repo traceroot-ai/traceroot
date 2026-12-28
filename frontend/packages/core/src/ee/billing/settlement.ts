@@ -3,7 +3,7 @@ import type Stripe from "stripe";
 import { prisma } from "../../lib/prisma.ts";
 import { getStripeOrThrow } from "./stripe.ts";
 import { OfferError } from "./offers.ts";
-import { mapPriceIdToPlan } from "./plans.ts";
+import { isUpgrade, mapPriceIdToPlan, planForSubscription, PlanType } from "./plans.ts";
 import { findPlanItem } from "./subscriptionItems.ts";
 
 function unpaid(invoice: Stripe.Invoice, sub: string) {
@@ -116,24 +116,42 @@ export async function reconcileSubscription(id: string) {
     billingPeriodEnd: new Date(sub.current_period_end * 1000),
   };
   if (row.subscriptionId === id && row.redeemedByWorkspaceId === workspaceId) {
-    // Keep plan changes and cancellations working without re-consuming the code.
-    await prisma.workspace.updateMany({
-      where: {
-        id: workspaceId,
-        billingSubscriptionId: id,
-        billingCustomerId: sub.customer as string,
-      },
-      data:
-        sub.status === "canceled"
-          ? {
-              billingSubscriptionId: null,
-              billingStatus: null,
-              billingPriceId: null,
-              billingPlan: "free",
-              billingPeriodStart: null,
-              billingPeriodEnd: null,
-            }
-          : billing,
+    // Keep plan changes, unpaid/dunning transitions, and cancellations serialized per workspace
+    // without re-consuming the code.
+    await prisma.$transaction(async (tx) => {
+      const [workspace] = await tx.$queryRaw<{ plan: PlanType }[]>`
+        SELECT billing_plan AS plan FROM workspaces
+        WHERE id = ${workspaceId}
+          AND billing_subscription_id = ${id}
+          AND billing_customer_id = ${sub.customer as string}
+        FOR NO KEY UPDATE
+      `;
+      if (!workspace) return;
+      const latest = await stripe.subscriptions.retrieve(id);
+      const latestPriceId = findPlanItem(latest.items.data)?.price.id ?? null;
+      const latestPlan = planForSubscription(latestPriceId, latest.status);
+      const isUnpaidUpgrade = latest.status === "past_due" && isUpgrade(workspace.plan, latestPlan);
+      await tx.workspace.update({
+        where: { id: workspaceId },
+        data:
+          latest.status === "canceled"
+            ? {
+                billingSubscriptionId: null,
+                billingStatus: null,
+                billingPriceId: null,
+                billingPlan: PlanType.FREE,
+                billingPeriodStart: null,
+                billingPeriodEnd: null,
+              }
+            : {
+                billingSubscriptionId: id,
+                ...(isUnpaidUpgrade ? {} : { billingPlan: latestPlan }),
+                billingStatus: latest.status,
+                billingPriceId: latestPriceId,
+                billingPeriodStart: new Date(latest.current_period_start * 1000),
+                billingPeriodEnd: new Date(latest.current_period_end * 1000),
+              },
+      });
     });
     return;
   }

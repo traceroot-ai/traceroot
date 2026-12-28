@@ -93,9 +93,13 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("settlement on PostgreSQL", () =
     expect(other.status).toBe("invalidated");
     expect((await workspace()).billingPlan).toBe("starter");
     await reconcileSubscription(id);
+    stripe.subscriptions.retrieve.mockResolvedValue({ ...sub, status: "unpaid" });
+    await reconcileSubscription(id);
+    expect((await workspace()).billingPlan).toBe("free");
     stripe.subscriptions.retrieve.mockResolvedValue({ ...sub, status: "canceled" });
     await reconcileSubscription(id);
     expect((await workspace()).billingPlan).toBe("free");
+    expect((await workspace()).billingSubscriptionId).toBeNull();
     expect((await rows())[0].redeemedAt).toEqual(winner.redeemedAt);
   });
   it("releases verified unpaid expiry and ignores replay", async () => {
