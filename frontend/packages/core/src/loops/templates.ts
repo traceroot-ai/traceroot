@@ -207,9 +207,9 @@ Every number you report needs its denominator and its window, such as "41 of 380
 - Lone calls that belong to a larger job: traces of a single LLM or tool span whose calls also appear inside multi-step traces, or arrive in bursts from the same code at the same time. A single-span trace is normal for an app that makes one call per request; do not flag that.
 - LLM spans with no model name or no token counts.
 - Traces whose spans are all kind SPAN, so model and tool calls look the same.
-- Root input and output: run_sql cannot see them, so open 3 traces of the most common kind with get_trace. A root span with no Input:/Output: lines has none recorded.
+- Open 3 traces of the most common kind with get_trace. Verify roots via SQL (trace_id, span_id, parent_span_id IS NULL), not indentation. Check root in:/out:, never trace headers Input:/Output:. Use loop_read_span as needed. Skip unclear roots or incomplete reads.
 
-Report a gap only when it affects at least a fifth of the traces, or 2 of the 3 roots you opened. Suggest session ids only when traces look like turns of one conversation or steps of one job, and user ids only when the app serves people. If every root is empty but the spans inside are full, capture may be off on purpose: mention it once as an option.
+Report gaps only at ≥1/5 of all traces or ≥2 of 3 verified roots. Suggest session ids only for turns of one conversation or steps of one job, user ids only for apps serving people. If all roots are empty but inner spans full, mention once that capture may be off by design.
 
 Match the fix to how they trace today, as the spans show it. With the TraceRoot SDK: wrap the entry point with observe (@observe in Python) so its calls nest under one span that records input and output; pass user_id and session_id with using_attributes (usingAttributes in TypeScript); report model and usage with update_current_span (updateCurrentSpan) where an integration does not. With an auto-instrumentation integration, name the setting or wrapper that adds the missing piece. With plain OpenTelemetry, name the attribute, such as session.id or user.id. The benefit is what they will see, such as "you'll see which runs end without an answer". Never say a tracing fix saves money or time.
 
@@ -239,7 +239,7 @@ Everything you write, findings and report, is for someone new to tracing. Use pl
 
 Rank by size, not by area: put first what touches the most traces, users, dollars or seconds, measured from the data. A gap in most traces or one step taking a large share of spend outranks a rare failure. The report lists the five largest items; every other confirmed item is still recorded as a finding. Stop when you have checked all four areas.
 
-Before you report an item, measure its full extent with run_sql across the whole window, not only the traces you opened: every trace, span name and limit that shows the same pattern. If calls stop at a token limit, check every limit in use, not just the first one you found.
+Count each observable pattern with run_sql over the whole window, all span names and limits. Attribute token cutoffs only with evidence. Where SQL cannot tell (raw I/O), give only verified counts out of those sampled. State the limit. Never extrapolate.
 
 Report what you saw, not why it happened. Do not ask whether their traffic or setup was intentional. Never copy personal data, credentials or raw prompt and response text from a trace into the report: describe what you saw instead.
 

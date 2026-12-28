@@ -24,6 +24,7 @@ import {
   InvalidProviderUrlError,
   providerFetch,
   assertPublicProviderUrl,
+  trimTrailingSlashes,
 } from "../provider-url.ts";
 
 const fetchMock = vi.fn();
@@ -295,5 +296,27 @@ describe("providerFetch", () => {
       callback(new Error("DNS unavailable")),
     );
     await expect(lookupAddress()).rejects.toThrow("DNS unavailable");
+  });
+});
+
+describe("trimTrailingSlashes", () => {
+  it.each([
+    ["", ""],
+    ["/", ""],
+    ["///", ""],
+    ["https://h.example/v1", "https://h.example/v1"],
+    ["https://h.example/v1///", "https://h.example/v1"],
+    ["https://h.example/a//b//", "https://h.example/a//b"],
+    ["//x", "//x"],
+  ])("trims %j to %j", (value, expected) => {
+    expect(trimTrailingSlashes(value)).toBe(expected);
+  });
+
+  it("keeps everything before a long trailing run and leaves inner runs alone", () => {
+    const run = "/".repeat(100_000);
+    expect(trimTrailingSlashes(run)).toBe("");
+    expect(trimTrailingSlashes(`x${run}`)).toBe("x");
+    expect(trimTrailingSlashes(`${run}x`)).toBe(`${run}x`);
+    expect(trimTrailingSlashes(`${run}x${run}`)).toBe(`${run}x`);
   });
 });

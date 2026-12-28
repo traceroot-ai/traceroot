@@ -39,6 +39,7 @@ from rest.routers.public.account_write import (
     _write_service_error,
 )
 from rest.routers.public.deps import AccountStampedAuth
+from rest.routers.public.request_body import CappedBodyRoute
 from rest.schemas.eval import ErrorResponse
 from rest.schemas.public_write import (
     AlertRenotifyRequest,
@@ -50,7 +51,7 @@ from rest.schemas.public_write import (
     UpdateAlertResponse,
 )
 
-router = APIRouter(prefix="/public", tags=["Alerts"])
+router = APIRouter(prefix="/public", tags=["Alerts"], route_class=CappedBodyRoute)
 
 
 def _renotify_body(renotify: AlertRenotifyRequest) -> dict[str, Any]:
