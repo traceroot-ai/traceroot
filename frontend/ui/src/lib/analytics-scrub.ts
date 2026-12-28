@@ -5,7 +5,7 @@ import type { CaptureResult } from "posthog-js";
  * password reset link's `?token=` (whoever holds it can set the password until
  * it expires), and the same name wherever else a link carries one.
  */
-const SECRET_PARAMS = ["token"];
+const SECRET_PARAMS = ["token", "code", "promoCode", "promo_code"];
 
 function hasSecret(url: URL): boolean {
   return SECRET_PARAMS.some((name) => url.searchParams.has(name));
