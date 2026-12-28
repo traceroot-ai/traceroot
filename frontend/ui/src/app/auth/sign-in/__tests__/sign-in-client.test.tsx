@@ -397,3 +397,18 @@ it.each(["google", "github"] as const)(
     );
   },
 );
+
+it("passes the canonical redemption callback when resending email verification on sign-in", async () => {
+  setParams({ callbackUrl: "/redeem?code=ignored" });
+  mocks.signInEmail.mockResolvedValue({
+    error: { code: "EMAIL_NOT_VERIFIED", message: "Email not verified", status: 403 },
+  });
+
+  render(<SignInClient socialProviders={[]} />);
+  fillAndSubmit();
+
+  expect(await screen.findByText(/verify your email first\. check your inbox/i)).toBeTruthy();
+  expect(mocks.signInEmail).toHaveBeenCalledWith(
+    expect.objectContaining({ callbackURL: "/redeem" }),
+  );
+});
