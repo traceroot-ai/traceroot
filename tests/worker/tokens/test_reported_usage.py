@@ -67,3 +67,17 @@ def test_the_first_failing_check_names_the_reason(attrs, manual, net, reason):
 def test_counts_the_attributes_repeat_are_covered():
     manual = ReportedUsage(input_tokens=1000, output_tokens=50)
     assert resolve_usage(ATTRS, manual, None) == (ATTRS, None)
+
+
+def test_reported_keeps_explicit_zero_and_omits_missing_fields():
+    usage = ReportedUsage(input_tokens=0, cache_write_1h_tokens=12, reasoning_tokens=0)
+    assert usage.reported() == {
+        "input_tokens": 0,
+        "cache_write_1h_tokens": 12,
+        "reasoning_tokens": 0,
+    }
+
+
+@pytest.mark.parametrize("attrs", [ATTRS, ReportedUsage(), ReportedUsage(cache_read_tokens=7)])
+def test_empty_manual_usage_leaves_instrumentation_unchanged(attrs):
+    assert resolve_usage(attrs, ReportedUsage(), None) == (attrs, None)
