@@ -73,6 +73,7 @@ describe("requests without the internal credential", () => {
     ["POST", `${P}/repair/check`],
     ["POST", `${P}/repair-attempts/a1/reproduce`],
     ["POST", `${P}/repair-attempts/a1/verify`],
+    ["POST", `${P}/repair-attempts/a1/publish`],
   ];
 
   it("covers every route the service registers", () => {

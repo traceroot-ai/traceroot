@@ -5,8 +5,10 @@
  */
 import type { PrismaClient, RepairAttempt, RepairReceipt } from "@prisma/client";
 import {
+  RepairApprovalSchema,
   RepairAttemptInputSchema,
   RepairAttemptReadSchema,
+  RepairPublicationSchema,
   type RepairAttemptInputV1,
   type RepairAttemptRead,
 } from "./contracts.ts";
@@ -123,6 +125,9 @@ export function toRepairAttemptRead(
       receipts,
       evidence.expired,
     ),
+    // Stored as the agent and the approve route wrote them; unreadable reads as none.
+    approvalRecord: RepairApprovalSchema.safeParse(attempt.approval).data ?? null,
+    publication: RepairPublicationSchema.safeParse(attempt.publication).data ?? null,
   });
 }
 

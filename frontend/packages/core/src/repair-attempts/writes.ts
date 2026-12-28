@@ -22,7 +22,9 @@ import {
   RepairReasonCodeSchema,
   type RepairAttemptState,
 } from "./contracts.ts";
+import { approvalBindsCurrent, repairApprovalBinding } from "./approval.ts";
 import { repairInputSha256 } from "./digest.ts";
+import { parseStoredRepairPublication } from "./publication.ts";
 import { storedEvidenceExpiry, storedRepairApprovalReadiness } from "./queries.ts";
 import { canRepairTransition, holdsRepairLease, isRepairLeaseLive } from "./rules.ts";
 
@@ -203,7 +205,9 @@ async function findLiveAttempt(db: Db, projectId: string, attemptId: string) {
   return db.repairAttempt.findFirst({
     where: { id: attemptId, projectId, project: { deleteTime: null } },
     include: {
-      receipts: { select: { kind: true, expiredAt: true } },
+      receipts: {
+        select: { kind: true, sha256: true, sizeBytes: true, exitCode: true, expiredAt: true },
+      },
       project: { select: { traceTtlDays: true } },
     },
   });
@@ -216,7 +220,8 @@ async function findLiveAttempt(db: Db, projectId: string, attemptId: string) {
  * the owner may only block the attempt (`cancel_requested` otherwise), which stores
  * the reason `cancelled` whatever the owner gave. Leased states are entered only
  * through `claimRepairAttemptLease`, and `interrupted` only through
- * `interruptExpiredRepairAttempt`.
+ * `interruptExpiredRepairAttempt`. `published` needs a stored publication with its
+ * pull request.
  */
 export async function transitionRepairAttempt(
   db: Db,
@@ -253,6 +258,13 @@ export async function transitionRepairAttempt(
     storedEvidenceExpiry(current, current.project.traceTtlDays, now).expired
   ) {
     return EVIDENCE_EXPIRED;
+  }
+  // Published means a pull request exists on the approved commit, and says which.
+  if (
+    params.to === "published" &&
+    !parseStoredRepairPublication(current.publication)?.pullRequest
+  ) {
+    return { ok: false, reason: "not_ready", blockers: ["publication_incomplete"] };
   }
   // A cancel recorded while the stage runs fences its holder: it can only block.
   const cancelled = leased && current.cancelRequestedAt !== null;
@@ -315,8 +327,9 @@ export async function transitionRepairAttempt(
 /**
  * Enter a leased state as `owner`, until `now + ttlMs`. Compare-and-set like every
  * transition, so of two claimers exactly one wins. `publishing` is entered only when
- * approval readiness holds, and is re-entered (same state, new owner) only once the
- * previous publisher's lease has run out, so it reconciles what was published.
+ * approval readiness holds and a member's approval binds exactly the result the
+ * attempt holds, and is re-entered (same state, new owner) only once the previous
+ * publisher's lease has run out, so it reconciles what was published.
  */
 export async function claimRepairAttemptLease(
   db: Db,
@@ -350,6 +363,15 @@ export async function claimRepairAttemptLease(
       now,
     );
     if (!readiness.ready) return { ok: false, reason: "not_ready", blockers: readiness.blockers };
+    // Only the result a member approved is published, and only while the attempt
+    // still holds exactly that result.
+    if (current.approvedAt === null) {
+      return { ok: false, reason: "not_ready", blockers: ["not_approved"] };
+    }
+    const binding = repairApprovalBinding(current, current.receipts, false);
+    if (!approvalBindsCurrent(current.approval, binding)) {
+      return { ok: false, reason: "not_ready", blockers: ["approval_stale"] };
+    }
   } else if (!reclaim && storedEvidenceExpiry(current, current.project.traceTtlDays, now).expired) {
     return EVIDENCE_EXPIRED;
   }
@@ -483,10 +505,18 @@ export interface ExpiredRepairLease {
  * states only, never inputs or evidence. With `states`, only attempts in those
  * states are listed, so a caller that acts on some states never has its batch
  * filled by the others (expired `publishing` leases ahead of expired reproductions).
+ * With `liveProjects`, soft-deleted projects' attempts are left out, so a caller that
+ * can only act on live projects (publication) never has its batch filled by rows it
+ * will skip forever.
  */
 export async function listExpiredRepairLeases(
   db: Pick<PrismaClient, "repairAttempt">,
-  params: { now?: Date; limit?: number; states?: readonly LeasedRepairState[] } = {},
+  params: {
+    now?: Date;
+    limit?: number;
+    states?: readonly LeasedRepairState[];
+    liveProjects?: boolean;
+  } = {},
 ): Promise<ExpiredRepairLease[]> {
   const now = params.now ?? new Date();
   const limit = Math.min(Math.max(params.limit ?? 100, 1), 1000);
@@ -495,6 +525,7 @@ export async function listExpiredRepairLeases(
       leaseOwner: { not: null },
       leaseExpiresAt: { lte: now },
       ...(params.states ? { state: { in: [...params.states] } } : {}),
+      ...(params.liveProjects ? { project: { deleteTime: null } } : {}),
     },
     orderBy: { leaseExpiresAt: "asc" },
     take: limit,

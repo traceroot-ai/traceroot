@@ -1846,6 +1846,14 @@ model RepairAttempt {
   // A member asked to stop the running stage; its lease holder stops and blocks it.
   cancelRequestedAt DateTime? @map("cancel_requested_at") @db.Timestamp(6)
   cancelRequestedBy String?   @map("cancel_requested_by") @db.VarChar
+  // The member who approved the verified result, and when. `approval` binds what
+  // they approved: the seal, base, manifest, input and repository (RepairApprovalSchema).
+  approvedBy        String?   @map("approved_by") @db.VarChar
+  approvedAt        DateTime? @map("approved_at") @db.Timestamp(6)
+  approval          Json?     @db.JsonB
+  // What publishing wrote to GitHub, step by step: tree, commit, branch and pull
+  // request (RepairPublicationSchema).
+  publication       Json?     @db.JsonB
 
   project  Project         @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   session  AISession?      @relation(fields: [sessionId], references: [id], onDelete: SetNull, onUpdate: NoAction)

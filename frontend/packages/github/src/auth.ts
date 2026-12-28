@@ -34,6 +34,8 @@ async function refusal(res: Response): Promise<GitHubApiError> {
 export interface InstallationTokenScope {
   /** Repository names (without owner) the token may access. Omit for every repository of the installation. */
   repositories?: string[];
+  /** Repository ids the token may access, instead of names: an id never moves to another repository. */
+  repository_ids?: number[];
   /** Permission name to access level. Omit for every permission the installation grants. */
   permissions?: Record<string, "read" | "write">;
 }

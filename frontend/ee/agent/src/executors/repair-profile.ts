@@ -14,6 +14,8 @@ export const REPAIR_NODE_IMAGE =
   "node:24.23.0-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f";
 /** The exact Node version baked into {@link REPAIR_NODE_IMAGE}; preflight requires it. */
 export const REPAIR_NODE_VERSION = "24.23.0";
+/** The npm major bundled with {@link REPAIR_NODE_IMAGE}'s Node. */
+export const REPAIR_NPM_MAJOR = 11;
 
 /** Marks a sandbox as a repair sandbox. Never set on chat-session sandboxes. */
 export const REPAIR_LABEL = "traceroot.repair";

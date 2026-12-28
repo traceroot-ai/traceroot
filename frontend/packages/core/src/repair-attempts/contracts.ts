@@ -475,6 +475,109 @@ export const RepairVerifiedCandidateSchema = z
   .strict();
 export type RepairVerifiedCandidate = z.infer<typeof RepairVerifiedCandidateSchema>;
 
+// ---------------------------------------------------------------------------
+// Approval and publication
+// ---------------------------------------------------------------------------
+
+/**
+ * What an approval binds: the verified result's seal, the pinned base, the
+ * candidate manifest's digest, the pinned input's digest and the repository it
+ * may be published to. Computed from the attempt and its receipts by
+ * `repairApprovalBinding`; an approval is valid only while it still equals that.
+ */
+export const RepairApprovalBindingSchema = z
+  .object({
+    seal: Sha256Schema,
+    baseSha: GitShaSchema,
+    manifestSha256: Sha256Schema,
+    inputSha256: Sha256Schema,
+    repository: RepairAttemptInputV1Schema.shape.repository
+      .pick({ installationId: true, repositoryId: true, owner: true, name: true, baseRef: true })
+      .strict(),
+  })
+  .strict();
+export type RepairApprovalBinding = z.infer<typeof RepairApprovalBindingSchema>;
+
+/** A member's approval as stored on the attempt (`approval` column). */
+export const RepairApprovalSchema = z
+  .object({
+    version: z.literal(1),
+    actorUserId: IdSchema,
+    approvedAt: z.iso.datetime(),
+    /** The row version the member saw and approved. */
+    approvedRowVersion: RowVersionSchema,
+    /** The member's own chat the approval came from, or null. */
+    sessionId: IdSchema.nullable(),
+    binding: RepairApprovalBindingSchema,
+  })
+  .strict();
+export type RepairApproval = z.infer<typeof RepairApprovalSchema>;
+
+/** Steps of a publication that found GitHub already holding what they would write. */
+export const REPAIR_PUBLICATION_STEPS = ["tree", "commit", "ref", "pull_request"] as const;
+
+const PullRequestUrlSchema = z
+  .string()
+  .max(512)
+  .regex(/^https:\/\/[A-Za-z0-9.-]+\/[^\s]+$/, "must be an https URL");
+
+/**
+ * What publishing wrote to GitHub, as stored on the attempt (`publication`
+ * column) after each step: the tree, the commit on the pinned base, the branch
+ * owned by the attempt and the pull request. Each step needs the one before it,
+ * and the branch and pull request point at the stored commit.
+ *
+ * `mismatchedPullRequest` is a pull request TraceRoot opened from the attempt's
+ * branch that GitHub put on another head (someone pushed to the branch as it was
+ * opened): it is recorded before it is closed with its text replaced, and
+ * `closed` says whether that finished. It never counts as the publication's pull
+ * request.
+ */
+export const RepairPublicationSchema = z
+  .object({
+    version: z.literal(1),
+    branch: GitRefNameSchema,
+    treeSha: GitShaSchema.nullable(),
+    commitSha: GitShaSchema.nullable(),
+    ref: z
+      .object({ name: z.string().min(1).max(300), sha: GitShaSchema })
+      .strict()
+      .nullable(),
+    pullRequest: z
+      .object({
+        number: PositiveIntSchema,
+        url: PullRequestUrlSchema,
+        headSha: GitShaSchema,
+        baseRef: GitRefNameSchema,
+      })
+      .strict()
+      .nullable(),
+    mismatchedPullRequest: z
+      .object({
+        number: PositiveIntSchema,
+        url: PullRequestUrlSchema,
+        headSha: GitShaSchema,
+        baseRef: GitRefNameSchema,
+        closed: z.boolean(),
+      })
+      .strict()
+      .nullable()
+      .optional(),
+    reconciled: z.array(z.enum(REPAIR_PUBLICATION_STEPS)).max(REPAIR_PUBLICATION_STEPS.length),
+    updatedAt: z.iso.datetime(),
+  })
+  .strict()
+  .refine((p) => p.commitSha === null || p.treeSha !== null, "a commit needs its tree")
+  .refine(
+    (p) => p.ref === null || (p.commitSha !== null && p.ref.sha === p.commitSha),
+    "the branch must point at the stored commit",
+  )
+  .refine(
+    (p) => p.pullRequest === null || (p.ref !== null && p.pullRequest.headSha === p.commitSha),
+    "the pull request must be on the stored commit",
+  );
+export type RepairPublication = z.infer<typeof RepairPublicationSchema>;
+
 /** An attempt as the web app and services read it. No lease owner, no storage key. */
 export const RepairAttemptReadSchema = z
   .object({
@@ -505,6 +608,10 @@ export const RepairAttemptReadSchema = z
     approval: RepairApprovalReadinessSchema,
     /** The verified candidate, or null before `verified`, once blocked or once evidence expired. */
     verification: RepairVerifiedCandidateSchema.nullable(),
+    /** The member's approval, or null before one (or when it is unreadable). */
+    approvalRecord: RepairApprovalSchema.nullable(),
+    /** What publishing wrote to GitHub so far, or null before any write was recorded. */
+    publication: RepairPublicationSchema.nullable(),
   })
   .strict();
 export type RepairAttemptRead = z.infer<typeof RepairAttemptReadSchema>;

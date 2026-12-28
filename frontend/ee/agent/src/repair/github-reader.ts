@@ -11,7 +11,12 @@ import { createHash } from "node:crypto";
 import { agentInternalSecret } from "../internal-secret.js";
 import { internalUiUrl } from "../tools/origins.js";
 import { RepairBlocked } from "./blocked.js";
-import { GITHUB_API, githubHeaders, readBounded as readBody } from "./github-http.js";
+import {
+  GITHUB_API,
+  githubHeaders,
+  isRateLimited,
+  readBounded as readBody,
+} from "./github-http.js";
 
 export interface RepoRef {
   owner: string;
@@ -23,9 +28,15 @@ export interface InstallationToken {
   installationId: number;
 }
 
+/**
+ * The repository a token is asked for. With GitHub's numeric `id` (an attempt pins
+ * it) the token covers exactly that repository, even if another one takes its name.
+ */
+export type TokenRepository = RepoRef & { id?: number };
+
 /** Gives the installation token for a repository; the host's own credential, never a sandbox's. */
 export type InstallationTokenSource = (
-  repository: RepoRef,
+  repository: TokenRepository,
   signal?: AbortSignal,
 ) => Promise<InstallationToken>;
 
@@ -57,18 +68,45 @@ function within(ms: number, signal?: AbortSignal): AbortSignal {
 }
 
 /**
+ * The access a repair token asks the web app for: `repair` reads code, metadata and
+ * the repository's workflows (the start check, reproduction and verification);
+ * `repair_publish` also writes code and pull requests and reads checks, for the
+ * host-side publisher of an approved result and its gate check's status only.
+ */
+export type RepairTokenAccess = "repair" | "repair_publish";
+
+/** What a 403 from the token route means for each access. */
+const REFUSED: Record<RepairTokenAccess, { reason: string; message: string }> = {
+  repair: {
+    reason: "workflow_id_unavailable",
+    message:
+      "The GitHub App installation has not accepted Actions: read, which the start check needs to read the repository's workflows",
+  },
+  repair_publish: {
+    reason: "permissions_not_granted",
+    message:
+      "The GitHub App installation has not accepted the permissions a repair publication needs: Contents and Pull requests: write, Checks and Actions: read",
+  },
+};
+
+/**
  * The installation token the web app issues for a repository of this workspace,
  * through its internal route (the same one the chat agent's GitHub tools use),
- * with a repair's access: read code, metadata and the repository's workflows.
+ * with a repair's access (see RepairTokenAccess).
  */
 export function webAppInstallationTokens(
   workspaceId: string,
   fetchImpl: typeof fetch = fetch,
+  access: RepairTokenAccess = "repair",
 ): InstallationTokenSource {
   return async (repository, signal) => {
+    const id =
+      repository.id !== undefined && Number.isSafeInteger(repository.id) && repository.id > 0
+        ? `&repo_id=${repository.id}`
+        : "";
     const url = `${internalUiUrl()}/api/github/token?repo=${encodeURIComponent(
       `${repository.owner}/${repository.name}`,
-    )}&access=repair`;
+    )}${id}&access=${access}`;
     let res: Response;
     try {
       res = await fetchImpl(url, {
@@ -94,10 +132,7 @@ export function webAppInstallationTokens(
           );
     }
     if (res.status === 403) {
-      throw new GithubReadError(
-        "workflow_id_unavailable",
-        "The GitHub App installation has not accepted Actions: read, which the start check needs to read the repository's workflows",
-      );
+      throw new GithubReadError(REFUSED[access].reason, REFUSED[access].message);
     }
     if (!res.ok) {
       throw new GithubReadError(
@@ -400,6 +435,22 @@ export class RepoReader {
     const file = path.split("/").pop() ?? path;
     const res = await this.get(`/actions/workflows/${encodeURIComponent(file)}`);
     if (!res.ok) {
+      // GitHub answers a rate limit with 403 as well as 429: retry later, never a refusal.
+      const message =
+        res.status === 403 || res.status === 429
+          ? await res
+              .json()
+              .then((body: { message?: unknown } | null) =>
+                typeof body?.message === "string" ? body.message : "",
+              )
+              .catch(() => "")
+          : "";
+      if (isRateLimited(res.status, res.headers, message)) {
+        throw new GithubReadError(
+          "github_unavailable",
+          `GitHub's rate limit stopped the read of workflow ${file}`,
+        );
+      }
       throw new GithubReadError(
         "workflow_id_unavailable",
         res.status === 403

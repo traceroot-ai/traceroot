@@ -106,6 +106,43 @@ describe("installation tokens from the web app", () => {
     expect(error.message).toContain("Actions: read");
   });
 
+  it("asks for a publication's access only when told to, and names what is missing", async () => {
+    const tokens = webAppInstallationTokens(
+      "ws_1",
+      (async (input: string | URL, init?: RequestInit) => {
+        calls.push({ url: String(input), headers: new Headers(init?.headers) });
+        return Response.json({ error: "no", reason: "permissions_not_granted" }, { status: 403 });
+      }) as typeof fetch,
+      "repair_publish",
+    );
+    const error = (await tokens(repository).catch((e: unknown) => e)) as GithubReadError;
+    expect(error).toBeInstanceOf(GithubReadError);
+    expect(error.reason).toBe("permissions_not_granted");
+    expect(error.message).toContain("Pull requests: write");
+    expect(calls[0].url).toBe(
+      "http://web.test:3000/api/github/token?repo=acme%2Fsupport-agent&access=repair_publish",
+    );
+    // The default stays the read-only repair access.
+    await refusal(() => Response.json({}, { status: 500 }));
+    expect(calls[1].url).toContain("&access=repair");
+    expect(calls[1].url).not.toContain("repair_publish");
+  });
+
+  it("names the repository's id when it has one, so the token is scoped to that repository", async () => {
+    const tokens = webAppInstallationTokens(
+      "ws_1",
+      (async (input: string | URL, init?: RequestInit) => {
+        calls.push({ url: String(input), headers: new Headers(init?.headers) });
+        return Response.json({ token: "ghs_x", installation_id: "1" });
+      }) as typeof fetch,
+      "repair_publish",
+    );
+    await tokens({ ...repository, id: 990001 });
+    expect(calls[0].url).toBe(
+      "http://web.test:3000/api/github/token?repo=acme%2Fsupport-agent&repo_id=990001&access=repair_publish",
+    );
+  });
+
   it("is unavailable when the web app fails or cannot be reached", async () => {
     expect((await refusal(() => new Response("boom", { status: 500 }))).reason).toBe(
       "github_unavailable",

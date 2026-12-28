@@ -64,6 +64,7 @@ interface RequestInit {
   internalSecret?: boolean;
   workspaceIdQuery?: string | null;
   repo?: string | null;
+  repoId?: string | null;
   access?: string | null;
 }
 
@@ -72,6 +73,7 @@ function makeRequest({
   internalSecret = false,
   workspaceIdQuery = null,
   repo = null,
+  repoId = null,
   access = null,
 }: RequestInit = {}) {
   const headers: Record<string, string> = {};
@@ -81,6 +83,7 @@ function makeRequest({
   const params = new URLSearchParams();
   if (workspaceIdQuery) params.set("workspaceId", workspaceIdQuery);
   if (repo) params.set("repo", repo);
+  if (repoId) params.set("repo_id", repoId);
   if (access) params.set("access", access);
 
   return {
@@ -314,6 +317,75 @@ describe("GET /api/github/token for a repair", () => {
     requireAuthMock.mockResolvedValue({ user: { id: "u_1" } });
     requireMembershipMock.mockResolvedValue({ membership: { role: "MEMBER" } });
     await GET(makeRequest({ workspaceIdQuery: "ws_1", repo: "acme/api", access: "repair" }));
+    expect(getInstallationTokenMock).toHaveBeenCalledWith("1", "123456", "fake-key", undefined);
+  });
+
+  it("gives a publication write access to code and pull requests, and reads its checks", async () => {
+    const res = await GET(makeRequest({ ...agent, repo: "acme/api", access: "repair_publish" }));
+    expect(res.status).toBe(200);
+    expect(getInstallationTokenMock).toHaveBeenCalledWith("1", "123456", "fake-key", {
+      permissions: {
+        contents: "write",
+        pull_requests: "write",
+        checks: "read",
+        actions: "read",
+        metadata: "read",
+      },
+      repositories: ["api"],
+    });
+  });
+
+  it("scopes a repair token by the repository's id when the agent names it", async () => {
+    for (const access of ["repair", "repair_publish"]) {
+      getInstallationTokenMock.mockClear();
+      const res = await GET(makeRequest({ ...agent, repo: "acme/api", repoId: "990001", access }));
+      expect(res.status).toBe(200);
+      expect(getInstallationTokenMock).toHaveBeenCalledWith("1", "123456", "fake-key", {
+        permissions: expect.any(Object),
+        repository_ids: [990001],
+      });
+    }
+  });
+
+  it("refuses a malformed repository id, and ignores one outside a repair token", async () => {
+    for (const repoId of ["0", "-1", "1.5", "abc", "99999999999999999999"]) {
+      const res = await GET(
+        makeRequest({ ...agent, repo: "acme/api", repoId, access: "repair_publish" }),
+      );
+      expect(res.status).toBe(400);
+    }
+    expect(getInstallationTokenMock).not.toHaveBeenCalled();
+    await GET(makeRequest({ ...agent, repo: "acme/api", repoId: "990001" }));
+    expect(getInstallationTokenMock).toHaveBeenCalledWith("1", "123456", "fake-key", {
+      permissions: { contents: "read", pull_requests: "read", metadata: "read" },
+      repositories: ["api"],
+    });
+  });
+
+  it("refuses a publication token that names no repository", async () => {
+    const res = await GET(makeRequest({ ...agent, access: "repair_publish" }));
+    expect(res.status).toBe(400);
+    expect(getInstallationTokenMock).not.toHaveBeenCalled();
+  });
+
+  it("never gives write access for another access value", async () => {
+    for (const access of ["write", "REPAIR_PUBLISH", "repair_publish ", "toString", "__proto__"]) {
+      getInstallationTokenMock.mockClear();
+      await GET(makeRequest({ ...agent, repo: "acme/api", access }));
+      expect(getInstallationTokenMock).toHaveBeenCalledWith("1", "123456", "fake-key", {
+        permissions: { contents: "read", pull_requests: "read", metadata: "read" },
+        repositories: ["api"],
+      });
+    }
+  });
+
+  it("ignores the publication access on the signed-in path", async () => {
+    verifyInternalSecretMock.mockReturnValue(false);
+    requireAuthMock.mockResolvedValue({ user: { id: "u_1" } });
+    requireMembershipMock.mockResolvedValue({ membership: { role: "MEMBER" } });
+    await GET(
+      makeRequest({ workspaceIdQuery: "ws_1", repo: "acme/api", access: "repair_publish" }),
+    );
     expect(getInstallationTokenMock).toHaveBeenCalledWith("1", "123456", "fake-key", undefined);
   });
 

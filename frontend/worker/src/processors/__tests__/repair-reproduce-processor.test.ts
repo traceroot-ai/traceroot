@@ -531,7 +531,7 @@ describe("before the lease is claimed", () => {
     expect(run).toEqual({ status: "blocked_before_claim", reason: "evidence_expired" });
     expect(store.get()).toMatchObject({ state: "blocked", stateReason: "evidence_expired" });
     expect(reproduceCalls()).toHaveLength(0);
-    expect(await tick()).toEqual({ enqueued: 0, blocked: 0, interrupted: 0 });
+    expect(await tick()).toEqual({ enqueued: 0, blocked: 0, interrupted: 0, presented: 0 });
   });
 
   it("waits briefly for the original case, then blocks without it", async () => {

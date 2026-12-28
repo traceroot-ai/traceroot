@@ -107,6 +107,12 @@ export function repairVerifyConcurrency(): number {
   );
 }
 
+/**
+ * Publications one worker runs at once. Each is a few dozen GitHub calls from the
+ * agent's host and holds no sandbox, so this is not configurable.
+ */
+export const REPAIR_PUBLISH_CONCURRENCY = 2;
+
 /** At most 16 at once. */
 export function repairReproduceConcurrency(): number {
   return Math.min(

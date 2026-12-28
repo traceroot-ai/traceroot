@@ -36,7 +36,7 @@ import {
   type RepairStartCheckReady,
   type RepairStartCheckRequest,
 } from "@traceroot/core/repair-attempts";
-import { REPAIR_NODE_VERSION } from "../executors/repair-profile.js";
+import { REPAIR_NODE_VERSION, REPAIR_NPM_MAJOR } from "../executors/repair-profile.js";
 import { checkBaselinePair } from "./baseline-check.js";
 import { RepairBlocked } from "./blocked.js";
 import { RepoReader, type InstallationTokenSource, type TreeEntry } from "./github-reader.js";
@@ -50,7 +50,6 @@ import {
   RecipeConfigError,
   type RepairRecipeConfig,
 } from "./recipe.js";
-import { REPAIR_NPM_MAJOR } from "./runtime.js";
 import { checkGateWorkflow, type WorkflowFile } from "./workflow-check.js";
 
 export interface StartCheckDeps {
