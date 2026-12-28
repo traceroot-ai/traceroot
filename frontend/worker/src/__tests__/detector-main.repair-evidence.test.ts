@@ -12,6 +12,9 @@ const sweep = vi.hoisted(() => ({
   close: vi.fn(async () => undefined),
 }));
 
+// The last thing startup does; while it has not run, startup has not finished.
+const initEmitter = vi.hoisted(() => vi.fn());
+
 const closable = () => ({ close: vi.fn(async () => undefined) });
 
 vi.mock("@traceroot/core", () => ({
@@ -24,7 +27,7 @@ vi.mock("../processors/detector-digest-processor.js", () => ({
 }));
 vi.mock("../ee/signals/worker.js", () => ({ startSignalAssignWorker: closable }));
 vi.mock("../detection/self-trace-emitter.js", () => ({
-  initSelfTraceEmitter: () => undefined,
+  initSelfTraceEmitter: initEmitter,
   shutdownSelfTraceEmitter: async () => undefined,
 }));
 vi.mock("../alerts/scheduler.js", () => ({
@@ -57,6 +60,7 @@ vi.mock("../repair-evidence/repair-evidence.js", async (importOriginal) => ({
   closeRepairEvidenceWorker: sweep.close,
 }));
 vi.mock("../scheduling/cron-tick.js", () => ({ drainCronTicks: async () => undefined }));
+vi.mock("../repairs/startup.js", () => ({ startRepairReproductions: () => ({ dispatch: {} }) }));
 vi.mock("../loops/config.js", () => ({ isLoopSchedulerEnabled: () => false }));
 vi.mock("../loops/scheduler.js", () => ({
   closeLoopRunQueue: async () => undefined,
@@ -68,22 +72,22 @@ type Listener = (...args: unknown[]) => void;
 let added: Listener[] = [];
 let addedInt: Listener[] = [];
 
-/** Load the entry point afresh and wait until its startup has run. */
+/** Load the entry point afresh and wait until its startup has finished, without failing. */
 async function startEntryPoint() {
   const before = new Set([...process.listeners("SIGTERM"), ...process.listeners("SIGINT")]);
   vi.resetModules();
   await import("../detector-main.js");
   added = process.listeners("SIGTERM").filter((l) => !before.has(l)) as Listener[];
   addedInt = process.listeners("SIGINT").filter((l) => !before.has(l)) as Listener[];
-  await vi.waitFor(() => {
-    expect(sweep.start.mock.calls.length + sweep.remove.mock.calls.length).toBeGreaterThan(0);
-  });
+  await vi.waitFor(() => expect(initEmitter).toHaveBeenCalledTimes(1));
+  expect(process.exit).not.toHaveBeenCalled();
 }
 
 beforeEach(() => {
   sweep.start.mockReset().mockReturnValue(sweep.worker);
   sweep.remove.mockClear();
   sweep.close.mockClear();
+  initEmitter.mockClear();
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
 });

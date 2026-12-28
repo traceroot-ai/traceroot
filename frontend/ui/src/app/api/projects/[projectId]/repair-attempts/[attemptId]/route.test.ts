@@ -155,7 +155,9 @@ describe("support impersonation on this route", () => {
     expect(impersonationDenial(path, "GET", "admin")).toBeNull();
   });
 
-  it("refuses writes to support staff", () => {
-    expect(impersonationDenial(path, "POST", "support")).toBe("Read-only while impersonating");
+  it("refuses writes to support and admin staff alike", () => {
+    for (const role of ["support", "admin"]) {
+      expect(impersonationDenial(path, "POST", role)).toMatch(/members themselves/);
+    }
   });
 });
