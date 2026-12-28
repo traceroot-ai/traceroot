@@ -8,7 +8,7 @@ import { readyCheck } from "./__tests__/fixtures";
 const CAPS = {
   repair: {
     protocol: 1,
-    operations: ["check", "reproduce"],
+    operations: ["check", "reproduce", "verify", "publish", "ci_status"],
     harnessVersions: ["1"],
     toolchain: { cli: "0.10.0", sdk: "0.8.3", tsx: "4.21.0" },
     sandboxNode: "24.23.0",
@@ -66,6 +66,20 @@ describe("the agent's start check, from the web app", () => {
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it.each(["check", "reproduce", "verify", "publish", "ci_status"])(
+    "is unsupported when the agent lacks %s, which a started attempt needs",
+    async (missing) => {
+      const operations = CAPS.repair.operations.filter((op) => op !== missing);
+      fetchMock.mockResolvedValueOnce(Response.json({ repair: { ...CAPS.repair, operations } }));
+      expect(await checkStartWithAgent(params)).toEqual({
+        kind: "unavailable",
+        reason: "agent_unsupported",
+        detail: `The agent service does not support repair ${missing}`,
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("reports an outage or an unreadable answer apart from an agent without repairs", async () => {
     const outage = { kind: "unavailable", reason: "agent_unavailable" };
