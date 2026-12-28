@@ -226,9 +226,17 @@ def windowed_evaluation_exclusion(start_param: str, end_param: str) -> str:
     return f"trace_id NOT IN {_evaluation_trace_ids(start_param, end_param)}"
 
 
-def _floor_minute(dt: datetime | None) -> datetime | None:
-    """Truncate a datetime to the whole minute (for the distinct-values cache key)."""
-    return dt.replace(second=0, microsecond=0) if dt is not None else None
+def discovery_cache_window(
+    start: datetime, end: datetime | None
+) -> tuple[datetime, datetime | None]:
+    """Absorb render jitter without merging disjoint windows in the same minute."""
+    # Two windows at least a minute long with starts in the same minute overlap.
+    # For shorter scans, rounding both ends could cache an entirely unrelated answer.
+    if end is not None and end - start < timedelta(minutes=1):
+        return start, end
+    return start.replace(second=0, microsecond=0), (
+        end.replace(second=0, microsecond=0) if end is not None else None
+    )
 
 
 def default_lookback_start(normalized_end: datetime | None) -> datetime:
@@ -325,7 +333,7 @@ class TraceReaderService:
         # the image route and the live view read it from worker threads.
         self._trace_start_cache: dict[tuple[str, str, bool], tuple[float, datetime]] = {}
         self._trace_start_lock = threading.Lock()
-        # Distinct-value dropdown cache: (table, project, column, floor(start), floor(end))
+        # Distinct-value dropdown cache: (table, project, column, window start, window end)
         # -> (expiry, rows). Short TTL; bounded to DISTINCT_VALUES_CACHE_MAX entries.
         self._distinct_cache: dict[tuple, tuple[float, list[dict]]] = {}
 
@@ -437,16 +445,11 @@ class TraceReaderService:
         # always sends a window; this bounds a direct API caller that omits one.
         if normalized_start is None:
             normalized_start = default_lookback_start(normalized_end)
-        # Quantize the cache key to whole minutes so per-render jitter in the window
-        # bounds (the UI recomputes "now - duration" every render) can't trivially
-        # bypass the cache and force a fresh full-project GROUP BY on every open. The
-        # 30s TTL already accepts this much staleness in the returned option list.
         cache_key = (
             table,
             project_id,
             column,
-            _floor_minute(normalized_start),
-            _floor_minute(normalized_end),
+            *discovery_cache_window(normalized_start, normalized_end),
         )
         now = time.time()
         cached = self._distinct_cache.get(cache_key)

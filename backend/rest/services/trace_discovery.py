@@ -13,6 +13,7 @@ from rest.services.trace_reader import (
     _evaluation_exclusion,
     customer_traffic_only,
     default_lookback_start,
+    discovery_cache_window,
 )
 from rest.sql_utils import to_utc_naive
 
@@ -37,11 +38,6 @@ DISCOVERY_CACHE_MAX = 256
 _METADATA_KEYS_NAMESPACE = "metadata_keys"
 
 
-def _floor_minute(dt: datetime | None) -> datetime | None:
-    """Truncate a datetime to the whole minute (for the discovery cache key)."""
-    return dt.replace(second=0, microsecond=0) if dt is not None else None
-
-
 def _discovery_cache_key(
     namespace: str,
     project_id: str,
@@ -51,7 +47,7 @@ def _discovery_cache_key(
 ) -> tuple:
     """Cache key for one discovery answer.
 
-    Quantized to whole minutes so per-render jitter in the window bounds (the UI
+    Longer windows are quantized to whole minutes so per-render jitter in the window bounds (the UI
     recomputes "now - duration" every render) can't bypass the cache and force a fresh
     full-project GROUP BY on every open.
 
@@ -72,8 +68,7 @@ def _discovery_cache_key(
         namespace,
         project_id,
         subject,
-        _floor_minute(normalized_start),
-        _floor_minute(normalized_end),
+        *discovery_cache_window(normalized_start, normalized_end),
     )
 
 
