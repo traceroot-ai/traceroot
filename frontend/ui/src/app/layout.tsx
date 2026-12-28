@@ -4,6 +4,7 @@ import { headers } from "next/headers";
 import "./globals.css";
 import { Providers } from "./providers";
 import { AppLayout } from "@/components/layout/app-layout";
+import { isBillingEnabled } from "@traceroot/core";
 import { isLoopsEnabled } from "@/lib/loops-enabled";
 import { PHProvider } from "@/providers/posthog-provider";
 import { PostHogPageView } from "@/providers/posthog-pageview";
@@ -36,7 +37,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           </Suspense>
           <PostHogIdentifier />
           <Providers nonce={nonce}>
-            <AppLayout loopsEnabled={isLoopsEnabled()}>{children}</AppLayout>
+            <AppLayout billingEnabled={isBillingEnabled()} loopsEnabled={isLoopsEnabled()}>
+              {children}
+            </AppLayout>
           </Providers>
         </PHProvider>
       </body>

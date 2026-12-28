@@ -104,14 +104,14 @@ async function loopDueAt(nextRunAt: Date | null, status = "active", projectId = 
 
 async function runOf(
   loopId: string,
-  data: { status: "pending" | "running"; attempts?: number },
+  data: { status: "pending" | "running"; attempts?: number; trigger?: "schedule" | "first_look" },
   projectId = ids.project,
 ) {
   return prisma.$transaction((tx) =>
     createRun(tx, {
       loopId,
       projectId,
-      trigger: "schedule",
+      trigger: data.trigger ?? "schedule",
       status: data.status,
       data: {
         attempts: data.attempts ?? 1,
@@ -1121,20 +1121,20 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
     expect(mocks.writeDetectorFinding).not.toHaveBeenCalled();
   });
 
+  const overCapFindings = Array.from({ length: LOOP_LIMITS.findingsPerRun + 1 }, (_, i) => ({
+    key: `problem-${i + 1}`,
+    title: `Problem ${i + 1}`,
+    covers: "Traces that show the problem.",
+    summary: "Seen in two traces.",
+    traceIds: ["t1"],
+  }));
+
   it("ends a scheduled run's stored result with more findings than its cap allows as failed", async () => {
     const loop = await loopDueAt(null);
     const run = await runOf(loop.id, { status: "running" });
     await attemptOf(run, {
       deadline: new Date(Date.now() + 60_000),
-      result: stored(
-        Array.from({ length: LOOP_LIMITS.findingsPerRun + 1 }, (_, i) => ({
-          key: `problem-${i + 1}`,
-          title: `Problem ${i + 1}`,
-          covers: "Traces that show the problem.",
-          summary: "Seen in two traces.",
-          traceIds: ["t1"],
-        })),
-      ),
+      result: stored(overCapFindings),
     });
     await reconcileDurableRuns(new Date());
     expect(await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } })).toMatchObject({
@@ -1145,28 +1145,24 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
     expect(mocks.writeDetectorFinding).not.toHaveBeenCalled();
   });
 
-  it("ends a scheduled run's stored result with more findings than its cap allows as failed", async () => {
+  it("recovers and publishes a stored First look result above the scheduled cap", async () => {
     const loop = await loopDueAt(null);
-    const run = await runOf(loop.id, { status: "running" });
+    const run = await runOf(loop.id, { status: "running", trigger: "first_look" });
     await attemptOf(run, {
       deadline: new Date(Date.now() + 60_000),
-      result: stored(
-        Array.from({ length: LOOP_LIMITS.findingsPerRun + 1 }, (_, i) => ({
-          key: `problem-${i + 1}`,
-          title: `Problem ${i + 1}`,
-          covers: "Traces that show the problem.",
-          summary: "Seen in two traces.",
-          traceIds: ["t1"],
-        })),
-      ),
+      result: stored(overCapFindings),
     });
+
     await reconcileDurableRuns(new Date());
+
     expect(await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } })).toMatchObject({
-      status: "failed",
-      error: "The agent returned an invalid result.",
-      findingKeys: [],
+      status: "succeeded",
+      findingKeys: overCapFindings.map((finding) => finding.key),
     });
-    expect(mocks.writeDetectorFinding).not.toHaveBeenCalled();
+    expect(await pendingOf(run.id)).toBeUndefined();
+    expect(mocks.writeDetectorFinding).toHaveBeenCalledTimes(overCapFindings.length);
+    expect(mocks.writeDetectorRun).toHaveBeenCalledTimes(overCapFindings.length);
+    expect(mocks.enqueueSignalHits).toHaveBeenCalledTimes(1);
   });
 
   it("accepts and publishes a stored result's findings once over two ticks", async () => {
