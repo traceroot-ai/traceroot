@@ -6,7 +6,11 @@
  */
 import { beforeEach, describe, expect, it } from "vitest";
 import type { JobsOptions } from "bullmq";
-import { runRepairDispatchTick, type DispatchDeps } from "../dispatch.js";
+import {
+  REPAIR_DISPATCH_PER_PROJECT,
+  runRepairDispatchTick,
+  type DispatchDeps,
+} from "../dispatch.js";
 import type { RepairReproduceJob } from "../../queues/repair-reproduce-queue.js";
 import { repairReproduceJobId } from "../../queues/repair-reproduce-queue.js";
 import { FakeStore } from "./fake-store.js";
@@ -101,16 +105,82 @@ describe("the repair dispatch tick", () => {
     expect(store.get("att_ok").state).toBe("pending");
   });
 
-  it("takes live projects' attempts only, oldest first, up to its batch", async () => {
+  it("takes live projects' attempts only, oldest first, a few per project per tick", async () => {
     store.add({ id: "att_gone", projectId: "proj_gone" });
     store.deletedProjects.add("proj_gone");
     for (let n = 0; n < 201; n += 1) {
       store.add({ id: `att_${n}`, createTime: new Date(store.now.getTime() - n * 1000) });
     }
-    expect((await runRepairDispatchTick(store.now, deps())).enqueued).toBe(200);
+    expect((await runRepairDispatchTick(store.now, deps())).enqueued).toBe(
+      REPAIR_DISPATCH_PER_PROJECT,
+    );
     expect(queue.jobs.has(repairReproduceJobId("att_200"))).toBe(true);
     expect(queue.jobs.has(repairReproduceJobId("att_0"))).toBe(false);
     expect(queue.jobs.has(repairReproduceJobId("att_gone"))).toBe(false);
+  });
+
+  it("gives every project its turn, however many attempts another project started", async () => {
+    const env = { ...ENV, REPAIR_ATTEMPTS_PROJECT_IDS: "proj_1,proj_2" };
+    // proj_1 starts a burst first; proj_2's one start is the newest attempt of all.
+    for (let n = 0; n < 300; n += 1) {
+      store.add({ id: `att_burst_${n}`, createTime: new Date(store.now.getTime() - 600_000 + n) });
+    }
+    store.add({ id: "att_other", projectId: "proj_2" });
+    const result = await runRepairDispatchTick(store.now, deps(env));
+    expect(queue.jobs.has(repairReproduceJobId("att_other"))).toBe(true);
+    expect(result.enqueued).toBe(REPAIR_DISPATCH_PER_PROJECT + 1);
+    // The burst's oldest come first; the rest wait for later ticks, never ahead of proj_2.
+    expect(queue.jobs.has(repairReproduceJobId("att_burst_0"))).toBe(true);
+    expect(queue.jobs.has(repairReproduceJobId(`att_burst_${REPAIR_DISPATCH_PER_PROJECT}`))).toBe(
+      false,
+    );
+    // One query for the projects, one per project.
+    expect(store.findManyCalls).toBe(3);
+  });
+
+  it("reads a bounded number of rows per tick, however many attempts wait", async () => {
+    for (let n = 0; n < 1000; n += 1) {
+      store.add({ id: `att_wait_${n}`, createTime: new Date(store.now.getTime() - 600_000 + n) });
+    }
+    await runRepairDispatchTick(store.now, deps());
+    // The project list, then that project's oldest few: never every waiting row.
+    expect(store.rowsRead).toBe(1 + REPAIR_DISPATCH_PER_PROJECT);
+  });
+
+  it("interrupts an expired reproduction behind any number of expired publishing leases", async () => {
+    for (let n = 0; n < 250; n += 1) {
+      const id = `att_pub_${n}`;
+      store.add({ id });
+      Object.assign(store.get(id), {
+        state: "publishing",
+        leaseOwner: "publisher",
+        leaseExpiresAt: new Date(store.now.getTime() - 3_600_000 + n),
+      });
+    }
+    store.add({ id: "att_repro" });
+    await store.claim(null, {
+      projectId: "proj_1",
+      attemptId: "att_repro",
+      expectedRowVersion: 0,
+      to: "reproducing",
+      owner: "dead-worker",
+      ttlMs: 60_000,
+    });
+    const later = new Date(store.now.getTime() + 61_000);
+    expect((await runRepairDispatchTick(later, deps())).interrupted).toBe(1);
+    expect(store.get("att_repro")).toMatchObject({ state: "interrupted" });
+    expect(store.get("att_pub_0").state).toBe("publishing");
+  });
+
+  it("interrupts an expired verification too", async () => {
+    store.add();
+    Object.assign(store.get(), {
+      state: "verifying",
+      leaseOwner: "dead-worker",
+      leaseExpiresAt: new Date(store.now.getTime() - 1),
+    });
+    expect((await runRepairDispatchTick(store.now, deps())).interrupted).toBe(1);
+    expect(store.get()).toMatchObject({ state: "interrupted", stateReason: "lease_expired" });
   });
 
   it("interrupts the other expired leases when one cannot be", async () => {

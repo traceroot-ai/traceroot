@@ -8,3 +8,5 @@ export * from "./evidence-client.ts";
 export * from "./proof.ts";
 export * from "./reproduction.ts";
 export * from "./cancel.ts";
+export * from "./candidate.ts";
+export * from "./diff.ts";

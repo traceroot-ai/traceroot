@@ -146,6 +146,10 @@ export class FakeStore {
     return this.attempts.get(id)!;
   }
 
+  /** Queries the tick made, and the rows they returned, to bound its cost. */
+  findManyCalls = 0;
+  rowsRead = 0;
+
   private live(a: FakeAttempt, now: Date) {
     return a.leaseOwner !== null && a.leaseExpiresAt !== null && a.leaseExpiresAt > now;
   }
@@ -156,26 +160,76 @@ export class FakeStore {
         const a = this.attempts.get(where.id);
         return a && a.projectId === where.projectId ? structuredClone(a) : null;
       },
-      /** As the tick asks: one state, live projects only, oldest first, up to a limit. */
+      /**
+       * As the tick asks: one state (and project, when given), live projects only,
+       * oldest first, up to a limit. With `distinct`, the first row per project,
+       * read as Prisma does it: every matching row comes back, and the limit is
+       * applied in memory.
+       */
       findMany: async ({
         where,
         take,
+        distinct,
       }: {
-        where: { state: string; project: { deleteTime: null } };
+        where: { state: string; projectId?: string; project: { deleteTime: null } };
         take: number;
-      }) =>
-        [...this.attempts.values()]
-          .filter((a) => a.state === where.state && !this.deletedProjects.has(a.projectId))
-          .sort((a, b) => a.createTime.getTime() - b.createTime.getTime())
+        distinct?: ["projectId"];
+      }) => {
+        this.findManyCalls += 1;
+        const seen = new Set<string>();
+        const rows = this.matching(where);
+        this.rowsRead += distinct ? rows.length : Math.min(rows.length, take);
+        return rows
+          .filter((a) => {
+            if (!distinct) return true;
+            if (seen.has(a.projectId)) return false;
+            seen.add(a.projectId);
+            return true;
+          })
           .slice(0, take)
           .map((a) => ({
             id: a.id,
             projectId: a.projectId,
             rowVersion: a.rowVersion,
             createTime: a.createTime,
-          })),
+          }));
+      },
+      /** Projects with attempts matching `where`, by their oldest one, up to a limit (in SQL). */
+      groupBy: async ({
+        where,
+        take,
+      }: {
+        by: ["projectId"];
+        where: { state: string; projectId?: string; project: { deleteTime: null } };
+        _min: { createTime: true };
+        orderBy: { _min: { createTime: "asc" } };
+        take: number;
+      }) => {
+        this.findManyCalls += 1;
+        const oldest = new Map<string, Date>();
+        for (const a of this.matching(where)) {
+          if (!oldest.has(a.projectId)) oldest.set(a.projectId, a.createTime);
+        }
+        const groups = [...oldest.entries()]
+          .slice(0, take)
+          .map(([projectId, createTime]) => ({ projectId, _min: { createTime } }));
+        this.rowsRead += groups.length;
+        return groups;
+      },
     },
   };
+
+  /** Attempts matching the tick's filter, oldest first. */
+  private matching(where: { state: string; projectId?: string }): FakeAttempt[] {
+    return [...this.attempts.values()]
+      .filter(
+        (a) =>
+          a.state === where.state &&
+          (where.projectId === undefined || a.projectId === where.projectId) &&
+          !this.deletedProjects.has(a.projectId),
+      )
+      .sort((a, b) => a.createTime.getTime() - b.createTime.getTime());
+  }
 
   claim = async (
     _db: unknown,
@@ -266,9 +320,16 @@ export class FakeStore {
     this.attempts.get(p.attemptId)?.cancelRequestedAt != null;
 
   /** What a crashed worker leaves behind: the lease runs out, then the tick interrupts. */
-  listExpired = async (_db: unknown, p: { now?: Date }) =>
+  /** As the store lists them: expired leases, oldest first, of the given states only. */
+  listExpired = async (
+    _db: unknown,
+    p: { now?: Date; limit?: number; states?: readonly string[] },
+  ) =>
     [...this.attempts.values()]
       .filter((a) => a.leaseOwner && a.leaseExpiresAt && a.leaseExpiresAt <= (p.now ?? this.now))
+      .filter((a) => !p.states || p.states.includes(a.state))
+      .sort((a, b) => a.leaseExpiresAt!.getTime() - b.leaseExpiresAt!.getTime())
+      .slice(0, p.limit ?? 100)
       .map((a) => ({
         attemptId: a.id,
         projectId: a.projectId,
