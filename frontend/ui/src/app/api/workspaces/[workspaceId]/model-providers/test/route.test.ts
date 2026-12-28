@@ -27,6 +27,7 @@ vi.mock("@traceroot/core", () => ({
     MOONSHOT: "moonshot",
     ZAI: "zai",
     TYPESAFE: "typesafe",
+    MISTRAL: "mistral",
   },
   ADAPTER_DEFAULT_BASE_URL: {
     openai: "https://api.openai.com/v1",
@@ -38,6 +39,7 @@ vi.mock("@traceroot/core", () => ({
     moonshot: "https://api.moonshot.ai/v1",
     zai: "https://open.bigmodel.cn/api/paas/v4",
     typesafe: "https://api.typesafe.ai/v1",
+    mistral: "https://api.mistral.ai",
   },
   prisma: {
     modelProvider: {
@@ -490,6 +492,40 @@ describe("POST model-providers/test - error responses", () => {
     );
   });
 
+  it("mistral sends the key as a Bearer token to /v1/models", async () => {
+    fetchMock.mockResolvedValue(okResponse());
+    await POST(makeRequest({ adapter: "mistral", apiKey: "mistral-key" }), makeParams());
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://api.mistral.ai/v1/models",
+      expect.objectContaining({ headers: { Authorization: "Bearer mistral-key" } }),
+    );
+  });
+
+  it("mistral 401 maps to Invalid API key", async () => {
+    fetchMock.mockResolvedValue({
+      ok: false,
+      status: 401,
+      statusText: "Unauthorized",
+      json: async () => ({ detail: "Invalid API Key" }),
+    });
+    const res = await POST(makeRequest({ adapter: "mistral", apiKey: "bad" }), makeParams());
+    expect(await res.json()).toEqual({ success: false, error: "Invalid API key" });
+  });
+
+  it("mistral returns Connection failed without leaking error body on 400", async () => {
+    fetchMock.mockResolvedValue({
+      ok: false,
+      status: 400,
+      statusText: "Bad Request",
+      json: async () => ({ detail: "Invalid request payload" }),
+    });
+    const res = await POST(makeRequest({ adapter: "mistral", apiKey: "k" }), makeParams());
+    expect(await res.json()).toEqual({
+      success: false,
+      error: "Connection failed",
+    });
+  });
+
   it("anthropic 403 maps to API lacks permission", async () => {
     fetchMock.mockResolvedValue({ ok: false, status: 403, statusText: "Forbidden" });
     const res = await POST(makeRequest({ adapter: "anthropic", apiKey: "k" }), makeParams());
@@ -610,6 +646,7 @@ describe("POST model-providers/test - write-only stored credentials", () => {
     "moonshot",
     "zai",
     "typesafe",
+    "mistral",
   ])(
     "does not resolve a saved key for %s or send it to a supplied destination",
     async (adapter) => {
@@ -663,6 +700,28 @@ describe("POST model-providers/test - write-only stored credentials", () => {
     );
     expect(prismaFindFirstMock).not.toHaveBeenCalled();
     expect(decryptKeyMock).not.toHaveBeenCalled();
+  });
+
+  it("tests a changed baseUrl when the caller re-enters apiKey", async () => {
+    fetchMock.mockResolvedValue(okResponse());
+
+    const res = await POST(
+      makeRequest({
+        adapter: "mistral",
+        providerId: "prov-1",
+        apiKey: "reentered-key",
+        baseUrl: "https://new-mistral.example",
+      }),
+      makeParams(),
+    );
+
+    expect(await res.json()).toEqual({ success: true });
+    expect(prismaFindFirstMock).not.toHaveBeenCalled();
+    expect(decryptKeyMock).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://new-mistral.example/v1/models",
+      expect.objectContaining({ headers: { Authorization: "Bearer reentered-key" } }),
+    );
   });
 });
 

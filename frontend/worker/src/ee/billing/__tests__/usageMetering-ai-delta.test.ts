@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   workspaceUpdate: vi.fn(),
   meterEventsCreate: vi.fn(),
   aiRunCount: vi.fn(),
+  rcaRunCount: vi.fn(),
 }));
 
 vi.mock("stripe", () => ({
@@ -26,7 +27,7 @@ vi.mock("@traceroot/core", () => ({
       groupBy: vi.fn().mockResolvedValue([]),
       aggregate: vi.fn().mockResolvedValue({ _sum: { quantity: null } }),
     },
-    detectorRca: { count: vi.fn().mockResolvedValue(0) },
+    detectorRca: { count: mocks.rcaRunCount },
     aIMessage: {
       count: mocks.aiRunCount,
       aggregate: vi.fn().mockResolvedValue({ _sum: { cost: 0 }, _count: { id: 0 } }),
@@ -67,6 +68,8 @@ import { runBillingJob } from "../usageMetering.js";
 
 // currentUsage as the previous run saved it, fed back into the next run.
 let savedUsage: unknown = null;
+// Workspace fields that differ from the paid October workspace on the next run.
+let workspaceOverrides: Record<string, unknown> = {};
 
 // Meter events Stripe accepted: recorded only when create resolves.
 type MeterEvent = { event_name: string; payload: { value: string } };
@@ -75,7 +78,10 @@ const acceptedEvents: MeterEvent[] = [];
 beforeEach(() => {
   vi.clearAllMocks();
   savedUsage = null;
+  workspaceOverrides = {};
   acceptedEvents.length = 0;
+  mocks.aiRunCount.mockResolvedValue(0);
+  mocks.rcaRunCount.mockResolvedValue(0);
   mocks.meterEventsCreate.mockImplementation(async (event: MeterEvent) => {
     acceptedEvents.push(event);
     return {};
@@ -96,6 +102,7 @@ beforeEach(() => {
       detectorBlocked: false,
       currentUsage: savedUsage,
       projects: [{ id: "p1" }],
+      ...workspaceOverrides,
     },
   ]);
   mocks.workspaceUpdate.mockImplementation(
@@ -110,10 +117,14 @@ afterEach(() => {
   delete process.env.STRIPE_SECRET_KEY;
 });
 
-function acceptedAiUnits(): number {
+function acceptedUnits(eventName: string): number {
   return acceptedEvents
-    .filter((event) => event.event_name === "ai_usage")
+    .filter((event) => event.event_name === eventName)
     .reduce((sum, event) => sum + Number(event.payload.value), 0);
+}
+
+function acceptedAiUnits(): number {
+  return acceptedUnits("ai_usage");
 }
 
 describe("AI run overage delta after a failed Stripe report", () => {
@@ -135,3 +146,50 @@ describe("AI run overage delta after a failed Stripe report", () => {
     expect(acceptedAiUnits()).toBe(2000);
   });
 });
+
+function describeSkippedStripeRun(
+  meter: string,
+  eventName: string,
+  runCount: typeof mocks.aiRunCount,
+): void {
+  describe(`${meter} run overage baseline across a run that skips Stripe`, () => {
+    const november = {
+      billingPeriodStart: new Date("2026-11-01T00:00:00Z"),
+      billingPeriodEnd: new Date("2026-12-01T00:00:00Z"),
+    };
+
+    it("reports only the new delta once the workspace is billed again", async () => {
+      // 150 runs, 50 over the 100 included = 1 block = 1000 units.
+      runCount.mockResolvedValue(150);
+      await runBillingJob();
+      expect(acceptedUnits(eventName)).toBe(1000);
+
+      // No customer id this run, so nothing goes to Stripe.
+      workspaceOverrides = { billingCustomerId: null };
+      await runBillingJob();
+      expect(acceptedUnits(eventName)).toBe(1000);
+
+      // Billed again in the same period at 250 runs = 2000 units: 1000 are new.
+      workspaceOverrides = {};
+      runCount.mockResolvedValue(250);
+      await runBillingJob();
+      expect(acceptedUnits(eventName)).toBe(2000);
+    });
+
+    it("still starts a new period from zero", async () => {
+      runCount.mockResolvedValue(150);
+      await runBillingJob();
+
+      // The skipped run already falls in November.
+      workspaceOverrides = { ...november, billingCustomerId: null };
+      await runBillingJob();
+
+      workspaceOverrides = november;
+      await runBillingJob();
+      expect(acceptedUnits(eventName)).toBe(2000);
+    });
+  });
+}
+
+describeSkippedStripeRun("AI", "ai_usage", mocks.aiRunCount);
+describeSkippedStripeRun("RCA", "rca_usage", mocks.rcaRunCount);

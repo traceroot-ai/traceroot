@@ -376,6 +376,8 @@ def compile_widget_query(
             raise WidgetSpecError("breakdown", f"'{spec.breakdown}' is not groupable")
         # Top-N guard: keep the MAX_GROUPS largest groups, fold the rest into
         # 'other' so a high-cardinality breakdown can't return unbounded rows.
+        # Break metric ties by dimension both at the cutoff and in the displayed
+        # ranking so parallel aggregation cannot change which groups are shown.
         # Note: a genuine breakdown value named "other" will merge with this fold
         # bucket — accepted tradeoff for simplicity.
         # NULL breakdown values also fold into 'other': NULL fails the IN
@@ -389,7 +391,7 @@ def compile_widget_query(
         # NULL — NULLs fail the IN test and fold into 'other'.
         select_cols.append(
             f"ifNull(if({bd.expr} IN (SELECT {bd.expr} FROM {base} {where} "
-            f"GROUP BY {bd.expr} ORDER BY {metric_sql} DESC LIMIT {MAX_GROUPS}), "
+            f"GROUP BY {bd.expr} ORDER BY {metric_sql} DESC, {bd.expr} ASC LIMIT {MAX_GROUPS}), "
             f"toString({bd.expr}), 'other'), '') AS {spec.breakdown}"
         )
         group_cols.append(spec.breakdown)
@@ -401,7 +403,7 @@ def compile_widget_query(
             # treats as domain-only rows.
             order_by = f"ORDER BY bucket{fill}, {spec.breakdown}"
         else:
-            order_by = "ORDER BY value DESC"
+            order_by = f"ORDER BY value DESC, {spec.breakdown} ASC"
 
     select_cols.append(f"{metric_sql} AS value")
     if include_row_count:
