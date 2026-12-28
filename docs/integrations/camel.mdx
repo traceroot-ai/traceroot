@@ -22,12 +22,11 @@ Set these environment variables before importing CAMEL:
 
 ```bash
 export TRACEROOT_ENABLED=true
-export LANGFUSE_ENABLED=false
 export TRACEROOT_API_KEY="your-project-api-key"
 export OPENAI_API_KEY="your-openai-api-key"
 ```
 
-`ModelFactory.create()` initializes traceroot from the environment when tracing is enabled. Set `LANGFUSE_ENABLED=false` because that integration takes precedence if enabled.
+`ModelFactory.create()` initializes traceroot from the environment when tracing is enabled.
 
 ### Optional configuration
 
@@ -149,7 +148,9 @@ For a standalone agent step without an existing session, CAMEL uses the agent ID
 
 ### No traces arrive
 
-Check that `TRACEROOT_ENABLED=true` and `LANGFUSE_ENABLED=false` are set before importing CAMEL and that `TRACEROOT_API_KEY` is configured. After creating the model, inspect `get_traceroot_status()["reason"]` for the configuration state, such as `missing_api_key`, `sdk_unavailable`, or `disabled`. A `ready` status confirms local SDK configuration. Verify trace delivery in the traceroot UI.
+Set `TRACEROOT_ENABLED=true` and `TRACEROOT_API_KEY` before importing CAMEL. If you use another tracing integration, check [CAMEL's quick start](https://github.com/camel-ai/camel/blob/master/examples/observability/README_traceroot.md#quick-start) for conflicting settings.
+
+After creating the model, inspect `get_traceroot_status()["reason"]` for the configuration state, such as `missing_api_key`, `sdk_unavailable`, or `disabled`. A `ready` status confirms local SDK configuration. Verify trace delivery in the traceroot UI.
 
 ### No token counts or cost
 
