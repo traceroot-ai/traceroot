@@ -52,6 +52,10 @@ Sqlglot findings / surprises
   node.  ``INTO OUTFILE`` raises a ``ParseError`` (caught at parse step).
 * ``FINAL`` is represented as ``exp.Final`` wrapping the ``Table``; it is NOT
   stored as ``table.args["final"]``.
+- ``SAMPLE`` / ``TABLESAMPLE`` is represented as ``exp.TableSample`` (attached
+  to ``Table`` or ``Subquery``); blocked during the AST walk because curated
+  views do not support sampling and rewriting ``exp.Table`` otherwise drops
+  ``SAMPLE`` silently (or leaves a dangling ``OFFSET``).
 """
 
 from __future__ import annotations
@@ -491,6 +495,13 @@ def validate(sql: str) -> exp.Query:
         #     the Table node; it is NOT stored in table.args["final"].
         if isinstance(node, exp.Final):
             raise SqlValidationError("FINAL modifier is not allowed")
+
+        # 5a-2. SAMPLE / TABLESAMPLE — MergeTree-only; rewriting a public
+        #       table into a parameterised view silently drops SAMPLE (and
+        #       leaves a dangling OFFSET in `SAMPLE k OFFSET m`), while CTEs
+        #       and subqueries fail in ClickHouse with Code 141.
+        if isinstance(node, exp.TableSample):
+            raise SqlValidationError("SAMPLE clause is not allowed")
 
         # 5b. Table whitelist.
         if isinstance(node, exp.Table):
