@@ -349,6 +349,15 @@ class TestIsCompleteImage:
     def test_bytes_after_an_end_marker_are_not_complete(self, image, mime):
         assert is_complete_image(image + b"\x00", mime) is False
 
+    @pytest.mark.parametrize("image", [make_webp_vp8(), make_webp_vp8l(), make_webp_vp8x()])
+    def test_webp_first_chunk_must_fit_inside_the_declared_file(self, image):
+        # Trailing bytes are allowed, but cannot supply part of the first chunk.
+        shortened = image[:4] + struct.pack("<I", len(image) - 9) + image[8:]
+        assert is_complete_image(shortened, "image/webp") is False
+
+    def test_webp_missing_first_chunk_header_is_incomplete(self):
+        assert is_complete_image(b"RIFF\x04\x00\x00\x00WEBP", "image/webp") is False
+
     def test_a_webp_may_run_past_the_size_it_states(self):
         assert is_complete_image(make_webp_vp8l(8, 6) + b"\x00", "image/webp") is True
 

@@ -293,6 +293,12 @@ def is_complete_image(data: bytes, mime: str) -> bool:
     """
     if mime == "image/webp":
         # RIFF size(4) at offset 4, little-endian, counting everything after those 8 bytes.
-        return int.from_bytes(data[4:8], "little") + 8 <= len(data)
+        # The first chunk header follows the 12-byte RIFF/WEBP header. Bytes
+        # beyond the declared file end cannot complete this chunk.
+        if len(data) < 20:
+            return False
+        file_end = int.from_bytes(data[4:8], "little") + 8
+        chunk_end = 20 + int.from_bytes(data[16:20], "little")
+        return chunk_end <= file_end <= len(data)
     end = _IMAGE_END_MARKERS.get(mime)
     return end is not None and data.endswith(end)
