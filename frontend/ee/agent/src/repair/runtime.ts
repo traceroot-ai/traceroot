@@ -53,7 +53,7 @@ import {
   type InstallBlockedReason,
   type InstallReceipt,
 } from "./install.js";
-import type { RepairRecipeConfig } from "./recipe.js";
+import { RECIPE_CONFIG_PATH, type RepairRecipeConfig } from "./recipe.js";
 import {
   acquireBaseSource,
   type RepositoryRef,
@@ -62,6 +62,8 @@ import {
   type SourceLimits,
 } from "./source.js";
 import { SANDBOX_SCRATCH, uploadTreeVerified } from "./verified-transfer.js";
+import { tsconfigExtendsChain, type CandidateRules } from "@traceroot/core/repair-attempts";
+import type { SourceTree } from "./source.js";
 
 /** The npm major bundled with {@link REPAIR_NODE_IMAGE}'s Node. */
 export const REPAIR_NPM_MAJOR = 11;
@@ -154,6 +156,48 @@ const REQUIRED_TOOLS = [
   "npm",
 ];
 
+/**
+ * What a candidate is judged against, kept from the base for a `candidate`
+ * runtime only: the base's regular files under the source roots (the only
+ * files a candidate may change) and the change rules, whose protected paths
+ * include the recipe's files and the root tsconfig's `extends` chain.
+ */
+export interface CandidateBase {
+  baseSha: string;
+  file(path: string): Buffer | undefined;
+  rules: CandidateRules;
+}
+
+/** The candidate base of a source tree; see {@link CandidateBase}. */
+export function candidateBaseOf(tree: SourceTree): CandidateBase {
+  const { recipe } = tree;
+  const files = new Map<string, Buffer>();
+  for (const entry of tree.entries) {
+    if (entry.type !== "file") continue;
+    if (recipe.sourceRoots.some((root) => entry.path.startsWith(`${root}/`))) {
+      files.set(entry.path, entry.data ?? Buffer.alloc(0));
+    }
+  }
+  const chain = tsconfigExtendsChain((path) => tree.file(path));
+  return {
+    baseSha: tree.baseSha,
+    file: (path) => files.get(path),
+    rules: {
+      sourceRoots: [...recipe.sourceRoots],
+      protectedPaths: new Set([
+        RECIPE_CONFIG_PATH,
+        recipe.entry,
+        recipe.harness,
+        recipe.healthyDataset,
+        recipe.baseline.run,
+        recipe.baseline.cases,
+        recipe.workflow,
+        ...chain,
+      ]),
+    },
+  };
+}
+
 /** A prepared attempt sandbox. Host-only: no model tool or route ever holds one. */
 export class RepairRuntime {
   private destroyed = false;
@@ -168,7 +212,14 @@ export class RepairRuntime {
     readonly workdir: string,
     readonly recipe: RepairRecipeConfig,
     private readonly options: { toolchainDir: string; scratchDir: string; caseTimeoutSec: number },
+    /** Set for a `candidate` runtime only. */
+    readonly candidateBase: CandidateBase | null = null,
   ) {}
+
+  /** Sandbox folder for host-owned files. */
+  get scratchDir(): string {
+    return this.options.scratchDir;
+  }
 
   /** Run one case input through the adapter in the sandbox. */
   runCase(input: unknown): Promise<BridgeAnswer> {
@@ -362,9 +413,21 @@ async function prepare(
         throw blocked("transfer_failed", (error as Error).message);
       }
       checkSignal();
-      // What the rest needs from the tree; its file bytes end with this turn.
+      // What the rest needs from the tree; its file bytes end with this turn, except
+      // a candidate runtime's source-root files.
       const { recipe, baseSha, manifest, stripped, recipeSha256 } = tree;
-      return { recipe, baseSha, manifest, stripped, recipeSha256, policy, versions, workdir };
+      const candidateBase = request.kind === "candidate" ? candidateBaseOf(tree) : null;
+      return {
+        recipe,
+        baseSha,
+        manifest,
+        stripped,
+        recipeSha256,
+        policy,
+        versions,
+        workdir,
+        candidateBase,
+      };
     });
 
     const { versions, workdir } = base;
@@ -378,11 +441,13 @@ async function prepare(
     });
     checkSignal();
 
-    const runtime = new RepairRuntime(executor, workdir, base.recipe, {
-      toolchainDir,
-      scratchDir,
-      caseTimeoutSec: deps.caseTimeoutSec ?? 60,
-    });
+    const runtime = new RepairRuntime(
+      executor,
+      workdir,
+      base.recipe,
+      { toolchainDir, scratchDir, caseTimeoutSec: deps.caseTimeoutSec ?? 60 },
+      base.candidateBase,
+    );
     return {
       status: "ready",
       runtime,

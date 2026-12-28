@@ -180,3 +180,46 @@ for (const [key, meta] of Object.entries(lock.packages || {})) {
 }
 fs.writeFileSync(out, JSON.stringify(result));
 `;
+
+/**
+ * A listing of a working tree for capturing a repair candidate: one entry per
+ * regular file (SHA-256, size, whether any execute bit is set), link (its
+ * target, unread) and other entry, sorted by the UTF-8 bytes of the path.
+ * Folders named `node_modules` are not entered: they hold installed
+ * dependencies, and nothing under them can be part of a candidate. Stops with
+ * an error past `maxEntries`.
+ *
+ * Usage: node tree-list.cjs <root> <out.json> <maxEntries>
+ */
+export const TREE_LIST_SCRIPT = String.raw`"use strict";
+const fs = require("node:fs");
+const path = require("node:path");
+const crypto = require("node:crypto");
+const [root, out, maxText] = process.argv.slice(2);
+const max = Number(maxText);
+const entries = [];
+function add(entry) {
+  entries.push(entry);
+  if (entries.length > max) throw new Error("more than " + max + " entries");
+}
+function walk(dir, rel) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    const relPath = rel === "" ? entry.name : rel + "/" + entry.name;
+    const stat = fs.lstatSync(full);
+    if (stat.isSymbolicLink()) {
+      add([relPath, "symlink", fs.readlinkSync(full), 0, 0]);
+    } else if (stat.isDirectory()) {
+      if (entry.name !== "node_modules") walk(full, relPath);
+    } else if (stat.isFile()) {
+      const digest = crypto.createHash("sha256").update(fs.readFileSync(full)).digest("hex");
+      add([relPath, "file", digest, stat.size, (stat.mode & 0o111) ? 1 : 0]);
+    } else {
+      add([relPath, "other", "", 0, 0]);
+    }
+  }
+}
+walk(root, "");
+entries.sort((a, b) => Buffer.compare(Buffer.from(a[0]), Buffer.from(b[0])));
+fs.writeFileSync(out, JSON.stringify({ entries }));
+`;

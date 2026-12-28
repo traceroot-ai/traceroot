@@ -210,6 +210,21 @@ jobs:
           pnpm exec vitest run src/repair/__tests__/reproduce.test.ts --reporter=verbose --reporter=json --outputFile=repair-reproduce-results.json
           node -e 'const r = require("./repair-reproduce-results.json"); console.log(`repair reproduction tests: ${r.numPassedTests} passed, ${r.numFailedTests} failed, ${r.numPendingTests} skipped`); if (r.numPassedTests === 0 || r.numFailedTests > 0 || r.numPendingTests > 0) process.exit(1);'
 
+      # Candidate creation over the same fixture: a scripted stub model edits the
+      # code in a host-shell sandbox whose npm ci runs offline from the npm cache
+      # the toolchain step filled. The JSON report must show tests passed, none
+      # failed and none skipped.
+      - name: Run the agent's repair candidate tests
+        timeout-minutes: 15
+        env:
+          REPAIR_TOOLCHAIN_TESTS: "1"
+          TRACEROOT_ENABLED: "false"
+        run: |
+          set -euo pipefail
+          cd frontend/ee/agent
+          pnpm exec vitest run src/repair/__tests__/create-candidate.test.ts --reporter=verbose --reporter=json --outputFile=repair-candidate-results.json
+          node -e 'const r = require("./repair-candidate-results.json"); console.log(`repair candidate tests: ${r.numPassedTests} passed, ${r.numFailedTests} failed, ${r.numPendingTests} skipped`); if (r.numPassedTests === 0 || r.numFailedTests > 0 || r.numPendingTests > 0) process.exit(1);'
+
       - name: Fix lcov source paths and merge
         if: always()
         run: |

@@ -5,7 +5,9 @@ the detector worker and the agent service each read the repair rollout switch an
 project allowlist, so all three get both, off by default. The detector worker also
 reads the dispatch tick, the reproduction timeout and its concurrency; .env.example
 documents those with the worker's defaults (frontend/worker/src/repairs/config.ts).
-The agent service also reads this deployment's id and its Daytona organisation's tier.
+The agent service also reads this deployment's id, its Daytona organisation's tier, the
+model that writes repair candidates and the synthetic fixture repositories, all empty by
+default.
 """
 
 from pathlib import Path
@@ -33,8 +35,16 @@ def test_detector_gets_the_repair_worker_settings_with_their_defaults(compose_en
     assert compose_environment("detector")[name] == f"${{{name}:-{WORKER_SETTINGS[name]}}}"
 
 
-@pytest.mark.parametrize("name", ["REPAIR_DEPLOYMENT_ID", "DAYTONA_ORGANIZATION_TIER"])
-def test_agent_gets_the_repair_sandbox_settings_env_example_documents(compose_environment, name):
+@pytest.mark.parametrize(
+    "name",
+    [
+        "REPAIR_DEPLOYMENT_ID",
+        "DAYTONA_ORGANIZATION_TIER",
+        "REPAIR_CONTROLLER_MODEL",
+        "REPAIR_FIXTURE_REPOSITORY_IDS",
+    ],
+)
+def test_agent_gets_the_repair_settings_env_example_documents(compose_environment, name):
     assert compose_environment("agent")[name] == f"${{{name}:-}}"
     lines = (ROOT / ".env.example").read_text().splitlines()
     assert any(line.startswith((f"# {name}=", f"{name}=")) for line in lines)

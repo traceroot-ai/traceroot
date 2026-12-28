@@ -691,6 +691,11 @@ services:
       # each attempt records. See .env.example.
       REPAIR_DEPLOYMENT_ID: ${REPAIR_DEPLOYMENT_ID:-}
       DAYTONA_ORGANIZATION_TIER: ${DAYTONA_ORGANIZATION_TIER:-}
+      # The model that writes repair candidates (empty: the chat default), and the
+      # GitHub repository ids of this deployment's synthetic test repositories, the
+      # only ones that get a candidate while the sandbox can reach GitHub.
+      REPAIR_CONTROLLER_MODEL: ${REPAIR_CONTROLLER_MODEL:-}
+      REPAIR_FIXTURE_REPOSITORY_IDS: ${REPAIR_FIXTURE_REPOSITORY_IDS:-}
       # --- AI keys ---
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}

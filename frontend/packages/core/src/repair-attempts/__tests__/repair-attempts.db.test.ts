@@ -11,6 +11,7 @@ import {
   claimRepairAttemptLease,
   createRepairAttempt,
   findRepairAttemptByKey,
+  INTERRUPTIBLE_REPAIR_STATES,
   interruptExpiredRepairAttempt,
   listExpiredRepairLeases,
   renewRepairAttemptLease,
@@ -521,6 +522,47 @@ describe.skipIf(!url)("Repair attempts on Postgres", () => {
       expect(reclaim).toMatchObject({ ok: true });
       const stored = await db.repairAttempt.findUniqueOrThrow({ where: { id: attempt.id } });
       expect(stored).toMatchObject({ state: "publishing", leaseOwner: "publisher-b" });
+    });
+
+    it("lists only the states asked for, so expired publishing leases never fill the batch", async () => {
+      const publishing = await advance((await newAttempt()).id, "awaiting_approval");
+      await addReceipts(publishing.id, APPROVAL_REQUIRED_EVIDENCE);
+      const published = await claimRepairAttemptLease(db, {
+        projectId: ids.project,
+        attemptId: publishing.id,
+        expectedRowVersion: publishing.rowVersion,
+        to: "publishing",
+        owner: "publisher-a",
+        ttlMs: MINUTE,
+        now: new Date(NOW.getTime() - MINUTE),
+      });
+      if (!published.ok) throw new Error(`publishing claim failed: ${published.reason}`);
+      const reproducing = await newAttempt();
+      const claimed = await claimRepairAttemptLease(db, {
+        projectId: ids.project,
+        attemptId: reproducing.id,
+        expectedRowVersion: reproducing.rowVersion,
+        to: "reproducing",
+        owner: "worker-a",
+        ttlMs: MINUTE,
+        now: NOW,
+      });
+      if (!claimed.ok) throw new Error(`reproducing claim failed: ${claimed.reason}`);
+      const after = new Date(NOW.getTime() + 2 * MINUTE);
+      // The publishing lease expired first, so an unfiltered batch of one holds only it.
+      const unfiltered = await listExpiredRepairLeases(db, { now: after, limit: 1000 });
+      const ours = unfiltered.filter((e) => [publishing.id, reproducing.id].includes(e.attemptId));
+      expect(ours.map((e) => e.attemptId)).toEqual([publishing.id, reproducing.id]);
+      const filtered = await listExpiredRepairLeases(db, {
+        now: after,
+        limit: 1000,
+        states: INTERRUPTIBLE_REPAIR_STATES,
+      });
+      expect(filtered.map((e) => e.attemptId)).toContain(reproducing.id);
+      expect(filtered.map((e) => e.attemptId)).not.toContain(publishing.id);
+      expect(filtered.every((e) => e.state === "reproducing" || e.state === "verifying")).toBe(
+        true,
+      );
     });
   });
 

@@ -417,7 +417,7 @@ export async function renewRepairAttemptLease(
 }
 
 /** Running stages whose lease expiry moves them to `interrupted`. */
-const INTERRUPTIBLE_STATES = ["reproducing", "verifying"] as const;
+export const INTERRUPTIBLE_REPAIR_STATES = ["reproducing", "verifying"] as const;
 
 /**
  * Mark a reproducing or verifying attempt whose lease ran out as `interrupted`
@@ -433,7 +433,7 @@ export async function interruptExpiredRepairAttempt(
   const now = params.now ?? new Date();
   const current = await db.repairAttempt.findUnique({ where: { id: params.attemptId } });
   if (!current) return { ok: false, reason: "not_found" };
-  if (!(INTERRUPTIBLE_STATES as readonly string[]).includes(current.state)) {
+  if (!(INTERRUPTIBLE_REPAIR_STATES as readonly string[]).includes(current.state)) {
     return { ok: false, reason: "invalid_transition" };
   }
   if (isRepairLeaseLive(current, now)) return { ok: false, reason: "lease_held" };
@@ -480,16 +480,22 @@ export interface ExpiredRepairLease {
 /**
  * Attempts whose lease has run out, oldest first, for the repair reclaimer. Includes
  * soft-deleted projects, whose sandboxes still need destroying. Returns ids and
- * states only, never inputs or evidence.
+ * states only, never inputs or evidence. With `states`, only attempts in those
+ * states are listed, so a caller that acts on some states never has its batch
+ * filled by the others (expired `publishing` leases ahead of expired reproductions).
  */
 export async function listExpiredRepairLeases(
   db: Pick<PrismaClient, "repairAttempt">,
-  params: { now?: Date; limit?: number } = {},
+  params: { now?: Date; limit?: number; states?: readonly LeasedRepairState[] } = {},
 ): Promise<ExpiredRepairLease[]> {
   const now = params.now ?? new Date();
   const limit = Math.min(Math.max(params.limit ?? 100, 1), 1000);
   const rows = await db.repairAttempt.findMany({
-    where: { leaseOwner: { not: null }, leaseExpiresAt: { lte: now } },
+    where: {
+      leaseOwner: { not: null },
+      leaseExpiresAt: { lte: now },
+      ...(params.states ? { state: { in: [...params.states] } } : {}),
+    },
     orderBy: { leaseExpiresAt: "asc" },
     take: limit,
     select: {

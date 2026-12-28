@@ -7,7 +7,12 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import type { PrismaClient } from "@prisma/client";
-import { createRepairAttempt, transitionRepairAttempt } from "../writes.ts";
+import {
+  createRepairAttempt,
+  INTERRUPTIBLE_REPAIR_STATES,
+  listExpiredRepairLeases,
+  transitionRepairAttempt,
+} from "../writes.ts";
 import { validCreateRequest, validInput } from "./fixtures.ts";
 
 interface World {
@@ -199,5 +204,39 @@ describe("a cancel recorded while a stage runs", () => {
         expect(updateMany).not.toHaveBeenCalled();
       }
     });
+  });
+});
+
+describe("listExpiredRepairLeases", () => {
+  const capture = () => {
+    const findMany = vi.fn(async () => []);
+    return { db: { repairAttempt: { findMany } } as unknown as PrismaClient, findMany };
+  };
+  const now = new Date("2026-12-20T00:00:00Z");
+
+  it("filters by state in the query when states are given", async () => {
+    const { db, findMany } = capture();
+    await listExpiredRepairLeases(db, { now, limit: 200, states: INTERRUPTIBLE_REPAIR_STATES });
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          leaseOwner: { not: null },
+          leaseExpiresAt: { lte: now },
+          state: { in: ["reproducing", "verifying"] },
+        },
+        orderBy: { leaseExpiresAt: "asc" },
+        take: 200,
+      }),
+    );
+  });
+
+  it("lists every leased state without them, for the repair reclaimer", async () => {
+    const { db, findMany } = capture();
+    await listExpiredRepairLeases(db, { now });
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { leaseOwner: { not: null }, leaseExpiresAt: { lte: now } },
+      }),
+    );
   });
 });

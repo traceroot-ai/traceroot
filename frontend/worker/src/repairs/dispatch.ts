@@ -4,11 +4,16 @@
  * attempt, so a lost or failed enqueue only delays a reproduction until the next
  * tick. The processor's lease claim decides which worker runs it.
  *
+ * Pending attempts are taken per project, the oldest few of each, so a burst in
+ * one project never holds another project's start until it is too old to run.
+ *
  * Each tick also:
  *   - blocks pending attempts nobody is attending any more (older than the
  *     attended window) or whose project left the rollout;
- *   - interrupts reproductions whose lease ran out (their worker died), so they
- *     end as `interrupted` and the agent's repair reclaimer destroys their sandbox.
+ *   - interrupts reproductions and verifications whose lease ran out (their
+ *     worker died), so they end as `interrupted` and the agent's repair reclaimer
+ *     destroys their sandbox. Only those states are listed, so expired
+ *     `publishing` leases (reclaimed, never interrupted) never fill the batch.
  * The tick runs whether or not repairs are switched on: with them off it enqueues
  * nothing, but a reproduction cut off by the switch still ends `interrupted` and a
  * pending attempt still ends `blocked`, rather than showing a stage nothing runs.
@@ -17,6 +22,7 @@
 import type { Queue } from "bullmq";
 import { prisma } from "@traceroot/core";
 import {
+  INTERRUPTIBLE_REPAIR_STATES,
   interruptExpiredRepairAttempt,
   listExpiredRepairLeases,
   transitionRepairAttempt,
@@ -35,6 +41,8 @@ const log = (message: string) => console.log(`[Repairs] ${message}`);
 const logError = (message: string, error: unknown) => console.error(`[Repairs] ${message}`, error);
 
 const TICK_BATCH = 200;
+/** The most of one project's pending attempts a tick enqueues: at most this many wait in the queue. */
+export const REPAIR_DISPATCH_PER_PROJECT = 4;
 
 export interface DispatchDeps {
   db: typeof prisma;
@@ -52,12 +60,19 @@ export interface DispatchTickResult {
   interrupted: number;
 }
 
-/** Interrupt reproductions whose lease expired; a live or re-claimed lease is left alone. */
+/**
+ * Interrupt reproductions and verifications whose lease expired; a live or
+ * re-claimed lease is left alone.
+ */
 async function interruptExpired(now: Date, deps: DispatchDeps): Promise<number> {
-  const expired = await deps.listExpired(deps.db, { now, limit: TICK_BATCH });
+  const expired = await deps.listExpired(deps.db, {
+    now,
+    limit: TICK_BATCH,
+    states: INTERRUPTIBLE_REPAIR_STATES,
+  });
   let interrupted = 0;
   for (const lease of expired) {
-    if (lease.state !== "reproducing") continue;
+    if (!(INTERRUPTIBLE_REPAIR_STATES as readonly string[]).includes(lease.state)) continue;
     try {
       const result = await deps.interrupt(deps.db, { attemptId: lease.attemptId, now });
       if (result.ok) {
@@ -71,6 +86,35 @@ async function interruptExpired(now: Date, deps: DispatchDeps): Promise<number> 
   return interrupted;
 }
 
+/**
+ * Live projects' attempts in `state`: the projects whose oldest such attempt is
+ * oldest come first (up to a batch), and each gives its oldest few. One grouped
+ * query for the projects, limited in SQL (Prisma's `distinct` reads every row),
+ * then one per project.
+ */
+async function listPerProject(db: DispatchDeps["db"], state: "pending") {
+  const where = { state, project: { deleteTime: null } };
+  const projects = await db.repairAttempt.groupBy({
+    by: ["projectId"],
+    where,
+    _min: { createTime: true },
+    orderBy: { _min: { createTime: "asc" } },
+    take: TICK_BATCH,
+  });
+  const attempts = [];
+  for (const { projectId } of projects) {
+    attempts.push(
+      ...(await db.repairAttempt.findMany({
+        where: { ...where, projectId },
+        select: { id: true, projectId: true, rowVersion: true, createTime: true },
+        orderBy: { createTime: "asc" },
+        take: REPAIR_DISPATCH_PER_PROJECT,
+      })),
+    );
+  }
+  return attempts;
+}
+
 export async function runRepairDispatchTick(
   now: Date,
   deps: DispatchDeps,
@@ -82,12 +126,7 @@ export async function runRepairDispatchTick(
     logError("expired lease read failed", error);
   }
 
-  const pending = await deps.db.repairAttempt.findMany({
-    where: { state: "pending", project: { deleteTime: null } },
-    select: { id: true, projectId: true, rowVersion: true, createTime: true },
-    orderBy: { createTime: "asc" },
-    take: TICK_BATCH,
-  });
+  const pending = await listPerProject(deps.db, "pending");
   for (const attempt of pending) {
     try {
       const reason = pendingBlockReason(attempt, deps.env, now);
