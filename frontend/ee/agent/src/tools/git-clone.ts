@@ -245,7 +245,7 @@ export function createGitCloneTool(
         content: [
           {
             type: "text",
-            text: `Cloned ${params.repo} to ${clonePath}\n\nCommit: ${commit || "unknown"}\n${params.ref ? `Ref: ${params.ref}` : "(default branch)"}${warnings.length ? `\n\nWarning: ${warnings.join("; ")}. ${advice}` : ""}\n\nYou can now explore the code:\n  bash: ls ${clonePath}\n  bash: cat ${clonePath}/README.md\n  bash: git -C ${clonePath} log --oneline -10\n  github_pulls: repo ${params.repo}, state closed`,
+            text: `Cloned ${params.repo} to ${clonePath}\n\nCommit: ${commit || "unknown"}\n${params.ref ? `Ref: ${params.ref}` : "(default branch)"}${warnings.length ? `\n\nWarning: ${warnings.join(". Separately, ")}. ${advice}` : ""}\n\nYou can now explore the code:\n  bash: ls ${clonePath}\n  bash: cat ${clonePath}/README.md\n  bash: git -C ${clonePath} log --oneline -10\n  github_pulls: repo ${params.repo}, state closed`,
           },
         ],
         details: undefined,

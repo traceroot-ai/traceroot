@@ -368,6 +368,28 @@ describe("git_clone tool", () => {
     }
   });
 
+  it("reports two failed steps as separate problems", async () => {
+    const { executor } = stubExecutor();
+    const exec = vi.mocked(executor.exec).getMockImplementation()!;
+    vi.mocked(executor.exec).mockImplementation((command, options) =>
+      /git (log|config)/.test(command)
+        ? Promise.resolve({ stdout: "", stderr: "boom", code: 1 })
+        : exec(command, options),
+    );
+    stubTokenFetch();
+    const result = await createGitCloneTool(
+      "ws_1",
+      "http://ui.test",
+      executor,
+      () => cloneWorkers.get(executor)!,
+    ).execute("call", { label: "x", repo: "org/repo" });
+    const text = result.content.map((c) => ("text" in c ? c.text : "")).join("\n");
+
+    expect(text).toContain(
+      "Warning: the commit could not be read. Separately, the git identity could not be set. The checkout is available",
+    );
+  });
+
   it("does not warn about a clone whose follow-up steps succeed", async () => {
     const { text } = await run({ label: "x", repo: "org/repo" });
     expect(text).toContain("Commit: abc1234 initial commit");
