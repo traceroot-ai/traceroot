@@ -22,8 +22,30 @@ vi.hoisted(() => {
 
 const workspaceUpdateMock = vi.fn();
 const workspaceUpdateManyMock = vi.fn();
+const lockWorkspaceMock = vi.fn();
 const constructEventMock = vi.fn();
 const subscriptionRetrieveMock = vi.fn();
+
+// Stands in for the row lock: a transaction that selects the row waits for the one before it.
+let lastLock = Promise.resolve();
+async function transaction(run: (tx: unknown) => Promise<unknown>) {
+  let release = () => {};
+  const tx = {
+    $queryRaw: async (sql: TemplateStringsArray) => {
+      expect(sql.join("?")).toContain("FOR NO KEY UPDATE");
+      const previous = lastLock;
+      lastLock = new Promise<void>((resolve) => (release = resolve));
+      await previous;
+      return lockWorkspaceMock();
+    },
+    workspace: { update: (...args: unknown[]) => workspaceUpdateMock(...args) },
+  };
+  try {
+    return await run(tx);
+  } finally {
+    release();
+  }
+}
 
 vi.mock("@traceroot/core", async () => ({
   ...(await vi.importActual<
@@ -35,6 +57,7 @@ vi.mock("@traceroot/core", async () => ({
     >("../../../../../../packages/core/src/ee/billing/subscriptionItems.ts")
   ).findPlanItem,
   prisma: {
+    $transaction: (run: (tx: unknown) => Promise<unknown>) => transaction(run),
     workspace: {
       update: (...args: unknown[]) => workspaceUpdateMock(...args),
       updateMany: (...args: unknown[]) => workspaceUpdateManyMock(...args),
@@ -87,6 +110,7 @@ function makeRequest() {
 beforeEach(() => {
   workspaceUpdateMock.mockReset();
   workspaceUpdateManyMock.mockReset();
+  lockWorkspaceMock.mockReset();
   constructEventMock.mockReset();
   subscriptionRetrieveMock.mockReset();
   signatureHeader.value = "t=1,v1=sig";
@@ -96,6 +120,7 @@ beforeEach(() => {
     async () => constructEventMock.mock.results.at(-1)?.value.data.object,
   );
   // Default: the workspace exists.
+  lockWorkspaceMock.mockResolvedValue([{ plan: "free" }]);
   workspaceUpdateMock.mockResolvedValue({ id: "ws-1" });
   workspaceUpdateManyMock.mockResolvedValue({ count: 1 });
 });
@@ -103,8 +128,8 @@ beforeEach(() => {
 describe("POST /api/billing/webhook — unknown workspace", () => {
   it("acknowledges a subscription update whose workspace no longer exists", async () => {
     constructEventMock.mockReturnValue(subscriptionEvent("customer.subscription.updated"));
+    lockWorkspaceMock.mockResolvedValue([]);
     workspaceUpdateMock.mockRejectedValue(recordNotFound());
-    workspaceUpdateManyMock.mockResolvedValue({ count: 0 });
 
     const res = await POST(makeRequest());
 
@@ -144,7 +169,7 @@ describe("POST /api/billing/webhook — transient failures still retry", () => {
     const res = await POST(makeRequest());
 
     expect(res.status).toBe(500);
-    expect(workspaceUpdateManyMock).not.toHaveBeenCalled();
+    expect(workspaceUpdateMock).not.toHaveBeenCalled();
   });
 });
 
@@ -208,7 +233,15 @@ describe("POST /api/billing/webhook — healthy path", () => {
 
 describe("POST /api/billing/webhook — payment status decides the plan (#4386)", () => {
   type Row = { billingPlan: string; billingStatus?: string };
-  type Update = { where: { billingPlan?: { in: string[] } }; data: Partial<Row> };
+
+  function store(billingPlan: string) {
+    const row: Row = { billingPlan };
+    lockWorkspaceMock.mockImplementation(async () => [{ plan: row.billingPlan }]);
+    workspaceUpdateMock.mockImplementation(async ({ data }: { data: Partial<Row> }) =>
+      Object.assign(row, data),
+    );
+    return row;
+  }
 
   /**
    * Handles one event against a stored workspace and returns the row it leaves behind.
@@ -216,19 +249,9 @@ describe("POST /api/billing/webhook — payment status decides the plan (#4386)"
    */
   async function rowAfter(
     status: string,
-    {
-      stored = "pro",
-      priceId = "price_pro",
-      current = status,
-      beforeWrite = (_row: Row) => {},
-    } = {},
+    { stored = "pro", priceId = "price_pro", current = status } = {},
   ) {
-    const row: Row = { billingPlan: stored };
-    workspaceUpdateManyMock.mockImplementationOnce(async (args: Update) => {
-      beforeWrite(row);
-      return applyUpdate(row, args);
-    });
-    workspaceUpdateManyMock.mockImplementation(async (args: Update) => applyUpdate(row, args));
+    const row = store(stored);
     constructEventMock.mockReturnValue(
       subscriptionEvent("customer.subscription.updated", "ws-live", [priceId], status),
     );
@@ -239,12 +262,6 @@ describe("POST /api/billing/webhook — payment status decides the plan (#4386)"
     expect(res.status).toBe(200);
     expect(row.billingStatus).toBe(current);
     return row;
-  }
-
-  function applyUpdate(row: Row, { where, data }: Update) {
-    if (where.billingPlan && !where.billingPlan.in.includes(row.billingPlan)) return { count: 0 };
-    Object.assign(row, data);
-    return { count: 1 };
   }
 
   it.each(["unpaid", "canceled", "incomplete", "incomplete_expired", "paused"])(
@@ -274,14 +291,28 @@ describe("POST /api/billing/webhook — payment status decides the plan (#4386)"
     expect((await rowAfter("past_due", { stored: "starter" })).billingPlan).toBe("starter");
   });
 
-  it("does not undo an upgrade granted while the past_due event is being handled", async () => {
-    const row = await rowAfter("past_due", {
-      stored: "starter",
-      beforeWrite: (r) => {
-        r.billingPlan = "pro"; // an overlapping `active` event lands first
-      },
-    });
-    expect(row.billingPlan).toBe("pro");
+  it.each([
+    { was: ["price_starter", "past_due"], now: ["price_pro", "active"], plan: "pro" },
+    { was: ["price_pro", "active"], now: ["price_pro", "unpaid"], plan: "free" },
+  ])("keeps the newer state when two events overlap ($now.1)", async ({ was, now, plan }) => {
+    const row = store("starter");
+    const [older, newer] = [was, now].map(([price, status]) =>
+      subscriptionEvent("customer.subscription.updated", "ws-live", [price], status),
+    );
+    constructEventMock.mockReturnValueOnce(older).mockReturnValueOnce(newer);
+    let answerFirst = () => {};
+    subscriptionRetrieveMock
+      .mockImplementationOnce(
+        () => new Promise((resolve) => (answerFirst = () => resolve(older.data.object))),
+      )
+      .mockResolvedValue(newer.data.object);
+
+    const handled = [POST(makeRequest()), POST(makeRequest())];
+    await new Promise((resolve) => setTimeout(resolve));
+    answerFirst();
+
+    expect((await Promise.all(handled)).map((res) => res.status)).toEqual([200, 200]);
+    expect(row).toMatchObject({ billingPlan: plan, billingStatus: now[1] });
   });
 
   it("grants the upgrade once its payment succeeds", async () => {
@@ -293,7 +324,7 @@ describe("POST /api/billing/webhook — payment status decides the plan (#4386)"
   });
 
   it("acknowledges a past_due event whose workspace no longer exists", async () => {
-    workspaceUpdateManyMock.mockResolvedValue({ count: 0 });
+    lockWorkspaceMock.mockResolvedValue([]);
     constructEventMock.mockReturnValue(
       subscriptionEvent("customer.subscription.updated", "ws-gone", ["price_pro"], "past_due"),
     );
