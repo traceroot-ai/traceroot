@@ -4,7 +4,7 @@ sidebarTitle: CAMEL-AI
 description: "Trace CAMEL-AI agent steps, LLM calls, and tool executions in Python with OpenTelemetry and traceroot."
 ---
 
-traceroot traces [CAMEL-AI](https://www.camel-ai.org/) agents in Python. It captures synchronous, asynchronous, and streaming [`ChatAgent`](https://docs.camel-ai.org/key_modules/agents) steps, their inputs and outputs, LLM calls, tool executions, and latency. traceroot records model token usage when available and calculates cost for models in its [pricing table](/tracing/cost-tracking#pricing-coverage). Tracing is built on OpenTelemetry. Use [traceroot Cloud](https://app.traceroot.ai), including the free plan, or [self-host](/developer/self-hosting) it.
+traceroot traces [CAMEL-AI](https://www.camel-ai.org/) agents in Python. It captures synchronous, asynchronous, and streaming [`ChatAgent`](https://docs.camel-ai.org/key_modules/agents) steps, LLM calls, tool executions, and latency. traceroot records model token usage when available and calculates cost for models in its [pricing table](/tracing/cost-tracking#pricing-coverage). Tracing is built on OpenTelemetry. Use [traceroot Cloud](https://app.traceroot.ai), including the free plan, or [self-host](/developer/self-hosting) it.
 
 ## Install
 
@@ -130,13 +130,13 @@ traceroot status: ready
 
 ## What gets captured
 
-| Span type | Created for | What it records |
+| Span type | Created for | Typical fields |
 |---|---|---|
 | Agent | Each `ChatAgent.step()` or `ChatAgent.astep()` call | Agent ID and type, model type, step input and output, termination reasons when present |
 | LLM | Each traced model request | Model name, input messages, model output, and token usage when available |
 | Tool | Each instrumented tool execution | Tool name, arguments, output, and error status |
 
-Every span records its duration. CAMEL respects the `mask_tool_output` setting when recording tool results.
+Every span records its duration. Depending on the integration and [data capture settings](/tracing/data-capture), inputs and outputs may be omitted or redacted. CAMEL respects `mask_tool_output` for tool results.
 
 For a standalone agent step without an existing session, CAMEL uses the agent ID as the session ID. Use [`traceroot.using_attributes()`](/tracing/sessions) to assign a shared session ID across related agent runs. CAMEL also propagates user IDs, metadata, and tags from the active tracing context.
 
@@ -171,7 +171,7 @@ From the CAMEL repository root, follow the setup in `examples/observability/READ
 
 <AccordionGroup>
   <Accordion title="Is CAMEL tracing based on OpenTelemetry?">
-    Yes. CAMEL uses the traceroot Python SDK to record agent and tool executions as OpenTelemetry spans. LLM spans come from CAMEL's model instrumentation or enabled native provider instrumentation. The SDK exports spans to traceroot over OTLP so their parent-child relationships, inputs, outputs, and latency can be inspected together.
+    Yes. CAMEL uses the traceroot Python SDK to record agent and tool executions as OpenTelemetry spans. LLM spans come from CAMEL's model instrumentation or enabled native provider instrumentation. The SDK exports spans to traceroot over OTLP. In the example above, `ChatAgent.step` is the root span and has no parent. The LLM and tool spans are its children.
   </Accordion>
   <Accordion title="How is token cost calculated for CAMEL agents?">
     traceroot uses token counts recorded on LLM spans or estimates missing usage when possible. It calculates the cost for each model call by matching its model ID against the [pricing table](/tracing/cost-tracking#pricing-coverage). Models without a matching price can still have token usage recorded. See [Cost Tracking](/tracing/cost-tracking) for pricing coverage and calculation details.
