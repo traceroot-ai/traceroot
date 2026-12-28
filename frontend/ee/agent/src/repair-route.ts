@@ -22,10 +22,17 @@
  *        it. Every sandbox command and stage checks the stored lease again, and a
  *        member's cancel stops it. Answers with the outcome, the seal and the
  *        retained evidence's digests; the worker judges them again.
+ *   POST /api/v1/projects/:projectId/repair-attempts/:attemptId/publish
+ *        One publication of an approved result, for the worker holding the
+ *        attempt's `publishing` lease, refused the same way. Writes the branch and
+ *        pull request from this host with the publish token, recording each step on
+ *        the attempt under the lease. With repairs off for the project, or when the
+ *        worker asks only to reconcile, it writes nothing new and records what
+ *        exists. Answers with the outcome; the worker records the state.
  */
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
-import { prisma } from "@traceroot/core";
+import { hasMinRole, prisma, Role } from "@traceroot/core";
 import {
   isRepairLeaseLive,
   parseStoredRepairInput,
@@ -46,6 +53,11 @@ import {
   type RepairStartCheck,
   type RepairVerifyAnswer,
   REPAIR_VERIFY_EVIDENCE,
+  recordRepairPublication,
+  REPAIR_PUBLISH_MAX_DEADLINE_MS,
+  REPAIR_PUBLISH_OPERATION,
+  RepairPublishRequestSchema,
+  type RepairPublishAnswer,
 } from "@traceroot/core/repair-attempts";
 import { callerIdentity } from "./internal-auth.js";
 import { repairSandboxProvider } from "./executors/index.js";
@@ -55,9 +67,12 @@ import {
   RepairUnsupportedError,
 } from "./executors/repair-profile.js";
 import { webAppInstallationTokens, type InstallationTokenSource } from "./repair/github-reader.js";
+import { publishRepairAttempt, type PublishResult } from "./repair/publish.js";
+import { publicUiUrl } from "./tools/origins.js";
 import { HARNESS_ALLOWLIST, TOOLCHAIN_PINS } from "./repair/harness-allowlist.js";
 import {
   backendEvidenceStore,
+  type EvidenceStore,
   reproduceRepairAttempt,
   type ReproduceDeps,
   type ReproduceResult,
@@ -69,7 +84,7 @@ import {
   type RepairVerificationResult,
 } from "./repair/verify-attempt.js";
 
-type Db = Pick<typeof prisma, "project" | "repairAttempt">;
+type Db = Pick<typeof prisma, "project" | "repairAttempt" | "workspaceMember">;
 
 export interface RepairRouteDeps {
   db: Db;
@@ -92,6 +107,14 @@ export interface RepairRouteDeps {
     check: StartCheckDeps;
   }) => RepairVerificationDeps;
   verify?: typeof runRepairVerification;
+  /**
+   * The publish tokens of a workspace (`access=repair_publish`): the only write
+   * credential, used by the publisher on this host and never given to a sandbox.
+   */
+  publishTokens: (workspaceId: string) => InstallationTokenSource;
+  /** Where a publication reads the approved candidate back from. */
+  publishEvidence: (projectId: string, attemptId: string) => Pick<EvidenceStore, "read">;
+  publish?: typeof publishRepairAttempt;
   env?: NodeJS.ProcessEnv;
 }
 
@@ -100,7 +123,12 @@ export function repairCapabilities(): RepairAgentCapabilities {
   return {
     repair: {
       protocol: REPAIR_AGENT_PROTOCOL,
-      operations: [REPAIR_CHECK_OPERATION, REPAIR_REPRODUCE_OPERATION, REPAIR_VERIFY_OPERATION],
+      operations: [
+        REPAIR_CHECK_OPERATION,
+        REPAIR_REPRODUCE_OPERATION,
+        REPAIR_VERIFY_OPERATION,
+        REPAIR_PUBLISH_OPERATION,
+      ],
       harnessVersions: Object.keys(HARNESS_ALLOWLIST),
       toolchain: {
         cli: TOOLCHAIN_PINS["traceroot-cli"],
@@ -149,6 +177,25 @@ async function liveWorkspaceId(db: Db, projectId: string): Promise<string | null
     select: { workspaceId: true },
   });
   return project?.workspaceId ?? null;
+}
+
+/**
+ * Whether a member may still approve repairs in a workspace: MEMBER or above, and
+ * not a visitor of the demo workspace (anyone below ADMIN there).
+ */
+async function approverHasAccess(
+  db: Db,
+  workspaceId: string,
+  userId: string,
+  env: NodeJS.ProcessEnv,
+): Promise<boolean> {
+  const member = await db.workspaceMember.findUnique({
+    where: { workspaceId_userId: { workspaceId, userId } },
+    select: { role: true },
+  });
+  if (!member || !hasMinRole(member.role, Role.MEMBER)) return false;
+  const demo = env.DEMO_WORKSPACE_ID?.trim();
+  return !(demo && demo === workspaceId && member.role !== Role.ADMIN);
 }
 
 async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<unknown> {
@@ -419,6 +466,163 @@ export function createRepairRoute(deps: RepairRouteDeps): Hono {
     }
   });
 
+  route.post("/api/v1/projects/:projectId/repair-attempts/:attemptId/publish", async (c) => {
+    const projectId = c.req.param("projectId");
+    const attemptId = c.req.param("attemptId");
+    if (!callerIdentity(c, { allowSystem: true })?.system) {
+      return c.json({ error: "a system call is required" }, 400);
+    }
+    const parsed = RepairPublishRequestSchema.safeParse(await readJson(c));
+    if (!parsed.success) return c.json({ error: "invalid publish request" }, 400);
+    const request = parsed.data;
+    const select = {
+      id: true,
+      state: true,
+      rowVersion: true,
+      leaseOwner: true,
+      leaseExpiresAt: true,
+      inputSha256: true,
+      input: true,
+      inputVersion: true,
+      evidenceExpiredAt: true,
+      approval: true,
+      publication: true,
+      project: { select: { workspaceId: true } },
+      receipts: {
+        select: { kind: true, sha256: true, sizeBytes: true, exitCode: true, expiredAt: true },
+      },
+    } as const;
+    const read = () =>
+      deps.db.repairAttempt.findFirst({
+        where: { id: attemptId, projectId, project: { deleteTime: null } },
+        select,
+      });
+    const attempt = await read();
+    if (!attempt) return c.json({ error: "repair attempt not found" }, 404);
+    if (attempt.state !== "publishing") {
+      return c.json({ error: `repair attempt is ${attempt.state}, not publishing` }, 409);
+    }
+    if (attempt.rowVersion !== request.rowVersion) {
+      return c.json({ error: "repair attempt changed since the lease was claimed" }, 409);
+    }
+    if (attempt.leaseOwner !== request.leaseOwner || !isRepairLeaseLive(attempt, new Date())) {
+      return c.json({ error: "the caller does not hold this attempt's lease" }, 409);
+    }
+    if (running.has(attempt.id)) {
+      return c.json({ error: "this attempt is already being published" }, 409);
+    }
+
+    const answer = (result: PublishResult): RepairPublishAnswer => ({
+      protocol: REPAIR_AGENT_PROTOCOL,
+      attemptId: attempt.id,
+      projectId,
+      leaseOwner: request.leaseOwner,
+      rowVersion: request.rowVersion,
+      outcome: result.outcome,
+      reason: result.reason,
+      detail: boundedDetail(result.detail),
+      publication: result.publication,
+    });
+    // Something may have been written: an unknown outcome is retried, never blocked.
+    const unknown = (reason: string, detail: string) =>
+      c.json(answer({ outcome: "retry", reason, detail, publication: null }));
+
+    const stored = parseStoredRepairInput(attempt.input, attempt.inputVersion);
+    if (!stored.supported) {
+      return c.json(
+        answer({
+          outcome: "blocked",
+          reason: "input_unsupported",
+          detail: "This agent cannot read the attempt's pinned input version",
+          publication: null,
+        }),
+      );
+    }
+    // With repairs off, a publication only records what exists and writes nothing.
+    const reconcileReason = !repairAttemptsEnabledFor(projectId, env())
+      ? {
+          reason: "repairs_disabled",
+          detail: "Repairs are not enabled for this project; nothing new is written",
+        }
+      : request.mode === "reconcile"
+        ? {
+            reason: "publication_expired",
+            detail: "The publication ran too long; nothing new is written",
+          }
+        : undefined;
+
+    const authority = async (): Promise<string | null> => {
+      const now = await read();
+      return now?.state === "publishing" &&
+        now.rowVersion === request.rowVersion &&
+        now.leaseOwner === request.leaseOwner &&
+        isRepairLeaseLive(now, new Date())
+        ? null
+        : "lease_lost";
+    };
+    const stop = new AbortController();
+    let finished!: () => void;
+    running.set(attempt.id, { stop, done: new Promise((resolve) => (finished = resolve)) });
+    const request_ = c.req.raw.signal;
+    const onAbort = () => stop.abort("cancelled");
+    if (request_.aborted) onAbort();
+    request_.addEventListener("abort", onAbort, { once: true });
+    try {
+      const workspaceId = attempt.project.workspaceId;
+      const result = await (deps.publish ?? publishRepairAttempt)(
+        {
+          projectId,
+          attemptId: attempt.id,
+          state: attempt.state,
+          inputSha256: attempt.inputSha256,
+          inputVersion: attempt.inputVersion,
+          storedInput: attempt.input,
+          input: stored.input,
+          approval: attempt.approval,
+          publication: attempt.publication,
+          receipts: attempt.receipts,
+          evidenceExpired: attempt.evidenceExpiredAt !== null,
+        },
+        {
+          check: { tokens: deps.tokens(workspaceId), fetch: deps.fetch },
+          writeTokens: deps.publishTokens(workspaceId),
+          fetch: deps.fetch,
+          evidence: deps.publishEvidence(projectId, attempt.id),
+          approverHasAccess: (userId) => approverHasAccess(deps.db, workspaceId, userId, env()),
+          record: async (publication) =>
+            (
+              await recordRepairPublication(deps.db, {
+                projectId,
+                attemptId: attempt.id,
+                leaseOwner: request.leaseOwner,
+                rowVersion: request.rowVersion,
+                publication,
+              })
+            ).ok,
+          publicUrl: publicUiUrl(),
+        },
+        {
+          mode: reconcileReason ? "reconcile" : "publish",
+          reconcileReason,
+          deadlineMs: Math.min(request.deadlineMs, REPAIR_PUBLISH_MAX_DEADLINE_MS),
+          signal: stop.signal,
+          authority,
+        },
+      );
+      if (stop.signal.reason === "shutdown") {
+        return unknown("agent_stopped", "The agent service stopped during the publication");
+      }
+      return c.json(answer(result));
+    } catch (error) {
+      console.error(`[Agent] Repair publication ${attempt.id} failed:`, error);
+      return unknown("agent_error", "The agent service failed while publishing");
+    } finally {
+      request_.removeEventListener("abort", onAbort);
+      running.delete(attempt.id);
+      finished();
+    }
+  });
+
   return route;
 }
 
@@ -426,6 +630,9 @@ export function createRepairRoute(deps: RepairRouteDeps): Hono {
 export const repairRoute = createRepairRoute({
   db: prisma,
   tokens: (workspaceId) => webAppInstallationTokens(workspaceId),
+  publishTokens: (workspaceId) =>
+    webAppInstallationTokens(workspaceId, (input, init) => fetch(input, init), "repair_publish"),
+  publishEvidence: (projectId, attemptId) => backendEvidenceStore(projectId, attemptId),
   fetch: (input, init) => fetch(input, init),
   reproduceDeps: ({ projectId, attemptId, tokens, check }) => ({
     check,

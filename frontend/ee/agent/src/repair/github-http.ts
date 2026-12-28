@@ -19,6 +19,25 @@ export function githubHeaders(
   };
 }
 
+/** GitHub's words when a request was refused by a primary or secondary rate limit. */
+const RATE_LIMIT_MESSAGE = /rate limit/i;
+
+/**
+ * Whether GitHub refused a request because of a rate limit rather than a missing
+ * permission. GitHub answers both its primary and its secondary limits with 403 or
+ * 429: always 429, or 403 with `retry-after`, `x-ratelimit-remaining: 0` or a
+ * message naming the limit. The request was not performed; it can be sent again later.
+ */
+export function isRateLimited(status: number, headers: Headers, message: string): boolean {
+  if (status === 429) return true;
+  if (status !== 403) return false;
+  return (
+    headers.has("retry-after") ||
+    headers.get("x-ratelimit-remaining")?.trim() === "0" ||
+    RATE_LIMIT_MESSAGE.test(message)
+  );
+}
+
 /**
  * A response body's chunks, as they arrive. As soon as the body passes
  * `maxBytes` the stream is cancelled and `tooLarge()` is thrown.

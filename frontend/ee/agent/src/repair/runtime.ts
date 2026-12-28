@@ -31,6 +31,7 @@ import {
 import {
   REPAIR_NODE_IMAGE,
   REPAIR_NODE_VERSION,
+  REPAIR_NPM_MAJOR,
   repairDeploymentId,
   RepairUnsupportedError,
   type RepairSandboxKind,
@@ -65,9 +66,6 @@ import { SANDBOX_SCRATCH, uploadTreeVerified } from "./verified-transfer.js";
 import { tsconfigExtendsChain, type CandidateRules } from "@traceroot/core/repair-attempts";
 import type { SourceTree } from "./source.js";
 import type { PackEntry } from "./tar.js";
-
-/** The npm major bundled with {@link REPAIR_NODE_IMAGE}'s Node. */
-export const REPAIR_NPM_MAJOR = 11;
 
 export interface RepairRuntimeRequest {
   projectId: string;
