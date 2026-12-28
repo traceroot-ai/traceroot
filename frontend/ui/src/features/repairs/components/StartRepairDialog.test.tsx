@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const nav = vi.hoisted(() => ({ push: vi.fn() }));
@@ -131,7 +131,16 @@ describe("StartRepairDialog", () => {
     });
     expect(screen.getByText("evals/baseline/run.json")).toBeTruthy();
     const risk = screen.getByRole("note", { name: "Repair risk" });
-    expect(risk.textContent).toContain("*.githubusercontent.com");
+    expect(risk.textContent).toContain("can reach GitHub");
+    expect(risk.textContent).toContain("send your repository's source out of the sandbox");
+    expect(risk.textContent).toContain("makes no change for your repository");
+    expect(risk.textContent).toContain("stops as blocked before the model runs");
+    expect(risk.textContent).not.toMatch(/fixture/i);
+    const docs = within(risk).getByRole("link", { name: "Read about the sandbox network" });
+    expect(docs.getAttribute("href")).toBe(
+      "https://traceroot.ai/docs/evals/repairs#security-and-the-sandbox-network",
+    );
+    expect(docs.getAttribute("rel")).toBe("noopener noreferrer");
     expect(risk.textContent).toContain("send your repository's source");
 
     const start = screen.getByRole("button", { name: "Start repair" });

@@ -52,7 +52,7 @@ export function startRepairReproductions(
   const publishWorker = deps.startPublishWorker();
   if (!deps.enabled()) {
     deps.log(
-      '[Detector Worker] Repair reproductions off (set REPAIR_ATTEMPTS_ENABLED="true" to run them); the dispatch tick still ends expired leases and cut-off publications are reconciled',
+      '[Detector Worker] Repair attempts off (set REPAIR_ATTEMPTS_ENABLED="true" to reproduce, verify and publish them); the dispatch tick still ends expired leases and cut-off publications are reconciled',
     );
     return { dispatch, publishWorker };
   }

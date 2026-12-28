@@ -39,7 +39,7 @@ describe("starting repair reproductions", () => {
       expect(s.startWorker).not.toHaveBeenCalled();
       expect(s.startVerifyWorker).not.toHaveBeenCalled();
       expect(s.startDispatch).toHaveBeenCalledTimes(1);
-      expect(s.log).toHaveBeenCalledWith(expect.stringContaining("Repair reproductions off"));
+      expect(s.log).toHaveBeenCalledWith(expect.stringContaining("Repair attempts off"));
     },
   );
 

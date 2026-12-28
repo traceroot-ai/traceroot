@@ -1,0 +1,157 @@
+---
+title: Repair Failing Agent Cases with Verified Pull Requests
+sidebarTitle: Verified Repairs
+description: "Start a repair from a detector finding: traceroot reproduces the failing case, verifies one bounded code change against it and your healthy regression gate, and opens a pull request once a member approves."
+---
+
+A verified repair turns a detector finding into a GitHub pull request that traceroot has checked. traceroot reproduces the failing case in a sandbox, a model makes one bounded code change, and traceroot verifies that change in a fresh sandbox against the original case and your repository's healthy regression gate. A member approves the exact change, traceroot opens the pull request, and the attempt page shows the status of your required CI check.
+
+<Note>
+  Verified repairs are off by default, and self-hosted deployments don't support them yet. While the repair sandbox can reach GitHub, an attempt on your repository reproduces the failure and then stops before any change is made. See [Security and the sandbox network](#security-and-the-sandbox-network).
+</Note>
+
+## How a repair works
+
+<Steps>
+  <Step title="Start from a finding">
+    A member names the repository, the branch and the failing case. traceroot reads the repository's [repair recipe](/evals/repair-recipe) at the branch's head and pins the base commit, the recipe, the harness, the toolchain, the gate workflow and the reviewed baseline pair.
+  </Step>
+  <Step title="Reproduce the failure">
+    traceroot copies the base commit into a fresh sandbox, without `.git` and without the recipe, harness, healthy dataset or baseline files, and runs `npm ci` from the base lockfile. It then runs the failing case through your adapter with the committed harness. The case must run and score `false`. If it scores `true`, the attempt ends as not reproduced. If the adapter errors, times out or writes output the harness can't read, the attempt is blocked.
+  </Step>
+  <Step title="Make one change">
+    traceroot prepares a new sandbox the same way from the base commit. A model gets the case, the output your adapter gave, the source roots and a shell in that sandbox. It can make up to 60 tool calls in 20 minutes, and each command runs for at most 2 minutes. traceroot captures the files it changed and checks them against the recipe's [change rules](/evals/repair-recipe#what-a-repair-may-change).
+  </Step>
+  <Step title="Verify in a fresh sandbox">
+    traceroot applies exactly the captured files to the base commit in a new sandbox and installs again from the same lockfile. The original case must now pass, and the healthy cases must pass `traceroot evals run --gate` against the reviewed baseline pair. traceroot seals the result: the change, both runs and both verdicts.
+  </Step>
+  <Step title="Approve">
+    A member reads the exact retained diff and the proof, and approves that sealed result.
+  </Step>
+  <Step title="Open the pull request">
+    traceroot writes the change as one commit whose only parent is the pinned base, on a new branch `traceroot/repair/<attempt id>`, and opens a pull request to the target branch. It never writes to an existing branch, never force-pushes and never merges.
+  </Step>
+  <Step title="Follow the required check">
+    The attempt page shows the status of the gate job on the pull request's commit.
+  </Step>
+</Steps>
+
+## Before you start
+
+- The repository follows the [repair recipe](/evals/repair-recipe): an adapter, a committed harness copy, a healthy dataset, a reviewed baseline pair, toolchain pins and the repair gate workflow.
+- The workspace's [GitHub App](/ai-agent/github-integration) installation covers the repository, and an organization owner has accepted the [permissions](#github-app-permissions) repairs need.
+- A ruleset on the target branch requires the gate job's check. Without one, traceroot never shows the check as passing.
+- Repairs are turned on for the project.
+
+## Who can do what
+
+| Action | Who |
+| :-- | :-- |
+| Read attempts, diffs, proof and CI status | Any member of the project, viewers included. In the demo workspace, only admins can. |
+| Start, cancel or approve a repair | Members and admins. Never a viewer. |
+
+traceroot checks again before it publishes that the member who approved is still a member or admin of the workspace. Turning repairs off for a project stops new starts, cancels, approvals and publications, and stops reproductions and verifications already running. Every attempt stays readable.
+
+## Start a repair
+
+1. Open the trace and its **Detectors** tab. When you can start a repair, an identified finding's row has a **Repair** action.
+2. In the dialog, check the repository (`owner/name`) and the branch the pull request will target, which start from what the trace recorded, and write the failing case: its id, its input as JSON (it starts from the trace's input) and its expected value as JSON.
+3. Select **Check repository**. traceroot shows every pin it will hold, or the reason the start is blocked. Nothing is created yet.
+4. Confirm that the reviewed baseline pair it names, with the commit that last changed it, is a passing run your team reviewed.
+5. Select **Start repair**. The attempt's page opens.
+
+Write the failing case the way your healthy dataset writes cases: the input your adapter receives, and an expected value that the harness's subset match compares with its output. The case id starts with a letter or digit and uses letters, digits and `. _ : -`, up to 128 characters. The case comes from production trace content: traceroot keeps it as evidence and gives it to the model, so leave out anything that is not needed to show the failure.
+
+A trace past the project's trace retention, or within about an hour of it, can't start a repair. The start check runs again when you confirm, when the reproduction begins and before each later stage, including publishing, so an attempt never runs on pins traceroot no longer accepts.
+
+## The attempt page
+
+Each attempt has a page at `/projects/<project>/repairs/<attempt>`. It shows:
+
+- the progress, the reason when the attempt stopped, and the reproduction's outcome;
+- the exact retained diff, one section per file. Before showing it, traceroot checks it against the sealed change: every line it shows as added or kept is the change's own, and its removed lines rebuild the exact base the change was made from. Long lines wrap, and hidden or bidirectional Unicode characters show as their code points, such as `<U+202E>`, with a warning on the file and above the approve button;
+- **Approve and open a pull request**, which stays disabled until you have scrolled to the end of every changed file's diff. Long files start collapsed, so open them first. The page enforces this in your browser; traceroot records which sealed change you approved, not what you read;
+- the proof: the retained files of each run, opened as plain text, with the ones the approval binds marked as sealed;
+- the approval, the pull request's link, and the required check's status.
+
+The page reads the attempt from traceroot each time it loads, and again while the attempt can still change, so a reload always shows its stored state. The pull request's description links back to this page. You can cancel an attempt while it is pending, reproducing or verifying. Members who can't start, cancel or approve a repair, such as viewers, see the page without those actions.
+
+### What the proof is
+
+The proof is the harness run files that traceroot kept and sealed with the attempt. The original case scores `false` at reproduction and `true` after the change, read from the run files, never from an exit code alone. The healthy gate passes only on exit `0` with every check passing against the reviewed baseline. traceroot's own runs are never uploaded. A run you see in Evaluations, such as one your CI uploaded, is a separate record, and it is never a repair's proof.
+
+The pull request's required check re-runs the healthy gate only, not the original case. To keep the case covered after the merge, add it to your healthy dataset in a reviewed baseline update.
+
+## Required check status
+
+traceroot binds the check at the job level. It reads the workflow runs on the pull request's head commit, keeps those from the recorded gate workflow (its path and id) on the `pull_request` event for this pull request, and in each takes the job with the recorded name from the run's newest attempt and the check run that job points at. Every bound run must pass.
+
+| Status | Meaning |
+| :-- | :-- |
+| Passed | Every bound job passed. It shows as passing only when a ruleset requires the check, the pull request's head is still the published commit, and no other pull request comes from the repair branch. |
+| Pending | A bound job hasn't finished, and none failed or is blocked. |
+| Failed | A bound job failed, timed out or was cancelled. |
+| Blocked | A bound job can't pass without someone acting: it waits for approval to run, was skipped, or ended neutral. |
+| Missing | The gate workflow didn't run on the published commit, as after a merge conflict. |
+| Stale | The pull request's head is no longer the published commit. |
+| Base moved | The pull request now targets another branch, or the base the runs used no longer checks out to the attempt's pins or differs in a file the repair changed. |
+| CI status unavailable | traceroot can't read the status. The page still shows the pull request's link. |
+
+<Warning>
+  traceroot's job binding decides what traceroot shows. GitHub's merge rule matches checks by name. A check run with the same name from another workflow, an app or the API, or a commit status with that name, can satisfy GitHub while traceroot shows the check as not passing. traceroot counts same-named check runs it didn't bind and warns about them.
+</Warning>
+
+traceroot reads the requirement from rulesets only: a ruleset that requires the check's name from GitHub Actions, or from any source. It doesn't read classic branch protection, so a check that only classic protection requires never shows as passing, and neither does one a ruleset requires from another app. When the workflow also runs in a merge queue, the status shown is the pull request's run, not the merge queue's.
+
+## GitHub App permissions
+
+Repairs use the workspace's GitHub App. An organization owner accepts its Checks and Actions permissions once for each installation.
+
+| Permission | Access | What repairs use it for |
+| :-- | :-- | :-- |
+| Contents | Read and write | Read the base commit; create the attempt's branch and commit |
+| Pull requests | Read and write | Open the pull request |
+| Checks | Read | Confirm the check run each gate job points at, and find same-named check runs the binding ignored, to warn about them |
+| Actions | Read | Read the gate workflow's id and state, and bind the required check to the gate workflow's job |
+| Metadata | Read | Required by GitHub for every App |
+
+Actions read also makes workflow logs and artifacts in the installed repositories readable to the App. Repair code calls only the workflow, workflow run and job endpoints, never logs or artifacts. The write token never reaches a sandbox: only traceroot's publisher holds it, after an approval. The CI status read uses a read-only token.
+
+Without Actions read, a start is blocked. Without all four permissions, publishing is blocked. When the status can't be read after the pull request is open, such as after a permission is withdrawn, the page shows **CI status unavailable** with the pull request's link, never a passing check.
+
+## Security and the sandbox network
+
+The repair sandbox gets no GitHub, traceroot or model provider credential. Dependencies install with `npm ci` from the base lockfile, from the public npm registry, before the model gets any tool. traceroot keeps every token on its own host.
+
+The sandbox can still reach GitHub. How far its network reaches beyond that depends on the sandbox provider's settings. That leaves two risks:
+
+- The model reads the failing case, which comes from production trace content, and has a shell. A prompt-injected trace could make it send repository source to an attacker.
+- The model could download a public repository's healthy dataset and baseline from GitHub and write code that matches them, so the healthy gate would pass.
+
+So while the sandbox can reach GitHub, traceroot doesn't make a change for your repository: an attempt reproduces the failure and then stops before the model runs, and the attempt page says why.
+
+## Retention
+
+An attempt's evidence is the original case, its copy of the baseline pair, the captured change and its diff, the model's transcript, and the harness run files and process output. traceroot deletes it at the earlier of:
+
+- 90 days after the attempt's last state change;
+- when the source trace expires under the project's trace retention.
+
+After that, the attempt stays readable with its evidence digests, but it can't be approved. A pull request or branch already on GitHub stays there.
+
+## Availability
+
+Repairs are off by default on traceroot cloud, and traceroot turns them on per project. While the repair sandbox can reach GitHub, attempts on your repositories reproduce the failure and stop before any change, as described in [Security and the sandbox network](#security-and-the-sandbox-network).
+
+Self-hosted deployments don't support repairs yet. The agent refuses the Docker sandbox for real repair attempts, so turning repairs on in a self-hosted `.env` doesn't let a repair run in the stack's Docker sandbox.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Repair Recipe" icon="list-check" href="/evals/repair-recipe">
+    The adapter, recipe config, harness, baseline pair and gate workflow a repository needs.
+  </Card>
+  <Card title="Detectors" icon="shield-halved" href="/detectors/introduction">
+    How detectors record the findings a repair starts from.
+  </Card>
+</CardGroup>

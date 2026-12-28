@@ -9,7 +9,7 @@
  * - Loops: the Loop tick, the BullMQ worker running Loop runs, and the First look sweep
  *   (LOOP_SCHEDULER_ENABLED)
  * - Repair evidence: the daily sweep of expired repair evidence (on unless switched off)
- * - Repair reproductions: the dispatch tick (always), and the BullMQ worker running them (REPAIR_ATTEMPTS_ENABLED)
+ * - Repair attempts: the dispatch tick (always), and the BullMQ workers reproducing and verifying them (REPAIR_ATTEMPTS_ENABLED)
  * - Repair publications: the BullMQ worker publishing approved repairs (always, so cut-off publications are reconciled)
  */
 
@@ -250,9 +250,12 @@ async function main(): Promise<void> {
     console.log('[Detector Worker] Loops disabled (set LOOP_SCHEDULER_ENABLED="true" to run them)');
   }
 
-  // Repair reproductions: the worker running them, off unless REPAIR_ATTEMPTS_ENABLED
-  // is set (each attempt's project must also be on REPAIR_ATTEMPTS_PROJECT_IDS), and
-  // the dispatch tick, always on so expired leases end whatever the switch says.
+  // Repair attempts: the workers that reproduce and verify them, off unless
+  // REPAIR_ATTEMPTS_ENABLED is set (each attempt's project must also be on
+  // REPAIR_ATTEMPTS_PROJECT_IDS), which also gates presenting verified attempts for
+  // approval and publishing approved ones; the dispatch tick and the publication
+  // worker are always on, so expired leases end and cut-off publications are
+  // reconciled whatever the switch says.
   repairReproductions = startRepairReproductions();
 
   // Construct the self-trace emitter up front so the first detector run does
