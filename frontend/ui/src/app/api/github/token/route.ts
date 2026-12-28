@@ -30,8 +30,8 @@ const REPAIR_PERMISSIONS = {
 /**
  * Access a repair publication needs (`access=repair_publish`): write the approved
  * candidate's blobs, tree, commit and branch, open its pull request, and read the
- * gate check's runs on the head commit. Only the agent's host-side publisher asks
- * for it, after a member's approval; it never reaches a sandbox.
+ * gate check's runs on the head commit. Only the agent's host-side publisher
+ * asks for it, after a member's approval; it never reaches a sandbox.
  */
 const REPAIR_PUBLISH_PERMISSIONS = {
   contents: "write",
@@ -41,10 +41,24 @@ const REPAIR_PUBLISH_PERMISSIONS = {
   metadata: "read",
 } as const;
 
+/**
+ * Access a published repair's CI status needs (`access=repair_ci`): read only.
+ * Checks and Actions for the gate job's runs, contents and pull requests for the
+ * pull request, its base and the published change, metadata for the rulesets.
+ */
+const REPAIR_CI_PERMISSIONS = {
+  checks: "read",
+  actions: "read",
+  contents: "read",
+  pull_requests: "read",
+  metadata: "read",
+} as const;
+
 /** The internal path's `access` values and the permissions each asks for. */
 const INTERNAL_ACCESS = {
   repair: REPAIR_PERMISSIONS,
   repair_publish: REPAIR_PUBLISH_PERMISSIONS,
+  repair_ci: REPAIR_CI_PERMISSIONS,
 } as const;
 
 /** GitHub's message when a token asks for a permission the installation has not accepted. */
@@ -62,8 +76,10 @@ const REPO_ID_RE = /^[1-9][0-9]{0,15}$/;
  * Two auth paths:
  *   - Internal (agent tools): X-Internal-Secret + x-workspace-id header.
  *     `access=repair` with a repo gives the repair start check's access instead,
- *     and `access=repair_publish` with a repo a repair publication's. A repair
- *     token with `repo_id` is scoped by that repository id rather than the name.
+ *     `access=repair_publish` with a repo a repair publication's, and
+ *     `access=repair_ci` with a repo a published repair's CI status read (read
+ *     only). A repair token with `repo_id` is scoped by that repository id rather
+ *     than the name.
  *   - Browser/session: workspaceId query param + MEMBER role or higher.
  */
 async function handleGET(request: NextRequest) {
