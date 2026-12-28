@@ -20,6 +20,9 @@ const RELATIVE_BASE = "http://relative.invalid";
  * URL stays relative.
  */
 export function scrubUrl(value: unknown): unknown {
+  if (typeof value === "string") {
+    value = value.replace(/(\/share\/trace\/)[A-Za-z0-9_-]{43}/g, "$1[redacted]");
+  }
   // Only a value with a query can carry one. The query is parsed, not searched
   // as text, so an encoded name (`?%74oken=`) is read as the app reads it.
   if (typeof value !== "string" || !value.includes("?")) return value;
@@ -66,6 +69,7 @@ export function scrubCaptureResult(
   currentUrl: string = typeof window === "undefined" ? "" : window.location.href,
 ): CaptureResult | null {
   if (!result) return result;
+  if (currentUrl && /\/share\/trace\//.test(currentUrl)) return null;
   if (result.event === "$snapshot") {
     try {
       if (currentUrl && hasSecret(new URL(currentUrl))) return null;

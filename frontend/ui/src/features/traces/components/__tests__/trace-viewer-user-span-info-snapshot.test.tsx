@@ -82,6 +82,9 @@ vi.mock("@/components/ui/resizable", () => ({
   ResizableHandle: () => null,
 }));
 
+// The share dialog has its own interaction tests. Keep these snapshots focused on existing viewer chrome.
+vi.mock("../TraceShareButton", () => ({ TraceShareButton: () => null }));
+
 import { TraceViewerPanel } from "../TraceViewerPanel";
 
 describe("user-trace span panel (real SpanInfoPanel) is unchanged by agent-trace work", () => {

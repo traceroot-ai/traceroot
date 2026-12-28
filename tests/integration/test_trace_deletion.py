@@ -1638,3 +1638,29 @@ def test_a_follow_up_turn_written_after_the_count_goes_with_its_agent_trace(scen
         for table in ("traces", "spans")
     }
     assert left == dict.fromkeys(left, 0)
+
+
+def test_deleting_a_trace_revokes_only_its_snapshots(scene):
+    trace_id = f"{scene.project}-shared"
+    other_trace = f"{scene.project}-other"
+    _seed_user_trace(scene.admin, scene.project, trace_id, "u-share")
+    _seed_user_trace(scene.admin, scene.project, other_trace, "u-other")
+    with scene.conn.cursor() as cur:
+        for token, trace in [
+            (f"{scene.project}-deleted", trace_id),
+            (f"{scene.project}-other", other_trace),
+        ]:
+            cur.execute(
+                "INSERT INTO trace_snapshots "
+                "(token_hash, project_id, trace_id, snapshot, created_by, expires_at) "
+                "VALUES (%s, %s, %s, %s, %s, now() + interval '1 day')",
+                (token, scene.project, trace, Json({"spans": []}), "member"),
+            )
+    request_id = _request(scene.conn, scene.workspace, scene.project, "u-share")
+    _run_until_done(scene.ch, scene.conn, [request_id], RUN_AT)
+    with scene.conn.cursor() as cur:
+        cur.execute(
+            "SELECT token_hash FROM trace_snapshots WHERE project_id = %s ORDER BY token_hash",
+            (scene.project,),
+        )
+        assert cur.fetchall() == [(f"{scene.project}-other",)]

@@ -3,6 +3,7 @@ import { verifyInternalSecret } from "@/lib/auth-helpers";
 import { runFollowUps } from "@/lib/lifecycle/follow-up-job";
 import { runWelcomeFallback } from "@/lib/email/welcome/welcome-schedule";
 import { runNewsletterJob } from "@/lib/newsletter-job";
+import { cleanupTraceSnapshots } from "@/lib/trace-snapshot-cleanup";
 import { reportDailyTraceCounts } from "@/lib/trace-count";
 import { syncPendingEmailPreferences } from "@/lib/lifecycle/email-preference-sync";
 
@@ -23,6 +24,10 @@ export async function POST(request: NextRequest) {
   if (!verifyInternalSecret(request)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const snapshotCleanup = await cleanupTraceSnapshots().catch((error: unknown) => {
+    console.error(`[trace-snapshots] cleanup failed: ${String(error)}`);
+    return null;
+  });
   const traceCounts = await reportDailyTraceCounts().catch((error: unknown) => {
     console.error(`[trace-count] daily report failed: ${String(error)}`);
     return { error: "failed" as const };
@@ -48,5 +53,12 @@ export async function POST(request: NextRequest) {
     console.error(`[newsletter] scheduled run failed: ${String(error)}`);
     return { error: "failed" as const };
   });
-  return NextResponse.json({ traceCounts, welcomes, followUps, emailPreferences, newsletter });
+  return NextResponse.json({
+    snapshotCleanup,
+    traceCounts,
+    welcomes,
+    followUps,
+    emailPreferences,
+    newsletter,
+  });
 }

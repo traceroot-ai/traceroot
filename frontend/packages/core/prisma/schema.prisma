@@ -176,6 +176,7 @@ model TraceDeletion {
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@index([projectId], map: "ix_trace_deletion_project")
+  @@index([traceIds], type: Gin, map: "ix_trace_deletion_trace_ids")
   // A partial index ix_trace_deletion_open_queue on (update_time, requested_at, id)
   // WHERE status <> 'done' backs the tick's queue; it lives in the migration as raw SQL.
   @@map("trace_deletions")
@@ -298,6 +299,7 @@ model Project {
   dashboards            Dashboard[]
   alerts                Alert[]
   datasets              Dataset[]
+  traceSnapshots        TraceSnapshot[]
   traceDeletions        TraceDeletion[]
   evaluations           Evaluation[]
   labels                ProjectLabel[]
@@ -1843,4 +1845,19 @@ model OauthClientAssertion {
 
   @@index([expiresAt], map: "ix_oauth_client_assertion_expires_at")
   @@map("oauth_client_assertions")
+}
+
+model TraceSnapshot {
+  tokenHash String @id @map("token_hash")
+  projectId String @map("project_id") @db.VarChar
+  traceId String @map("trace_id")
+  snapshot Json
+  createdBy String @map("created_by")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  expiresAt DateTime @map("expires_at") @db.Timestamptz
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([expiresAt], map: "ix_trace_snapshots_expires_at")
+  @@index([projectId, traceId], map: "ix_trace_snapshots_project_trace")
+  @@map("trace_snapshots")
 }

@@ -24,6 +24,7 @@ import type { TraceDetail } from "@/types/api";
 import { isCustomerTraffic, type TraceSource } from "@/lib/api/traces";
 import { ApiError } from "@/lib/api/errors";
 import type { TraceSelection } from "../types";
+import { TraceShareButton } from "./TraceShareButton";
 import { SpanTreeView, type SpanTreeViewHandle } from "./SpanTreeView";
 import { SpanInfoPanel } from "./SpanInfoPanel";
 import { useLayout } from "@/components/layout/layout-context";
@@ -574,6 +575,9 @@ export function TraceViewerPanel({
           </div>
           <div className="flex items-center gap-1">
             {headerStatus}
+            {!traceOverride && isCustomerTraffic(source) && (
+              <TraceShareButton projectId={projectId} traceId={traceId} />
+            )}
             <Button
               variant="ghost"
               size="sm"

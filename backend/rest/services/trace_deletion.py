@@ -757,6 +757,16 @@ def _delete_postgres(conn, r: Request, now: datetime) -> bool:
         )
         labels = cur.rowcount
 
+        # Share creation locks the project before inserting a snapshot. Take the
+        # same lock so a concurrent create cannot insert after this purge using a
+        # trace response fetched before deletion.
+        cur.execute("SELECT id FROM projects WHERE id = %s FOR UPDATE", (r.project_id,))
+        cur.execute(
+            "DELETE FROM trace_snapshots WHERE project_id = %s AND trace_id = ANY(%s)",
+            (r.project_id, trace_ids),
+        )
+        snapshots = cur.rowcount
+
         # Read from the wall clock just before the step commits, like counted_at: every
         # row of the set written up to this time must be gone before the request is done.
         postgres_at = _naive(max(now, datetime.now(UTC)))
@@ -768,12 +778,13 @@ def _delete_postgres(conn, r: Request, now: datetime) -> bool:
     r.postgres_at, r.trace_ids = postgres_at, trace_ids
     r.finding_ids, r.session_ids = finding_ids, sessions
     logger.info(
-        "trace deletion %s deleted %d RCAs, %d signal hits and %d labels, "
+        "trace deletion %s deleted %d RCAs, %d signal hits, %d labels and %d snapshots, "
         "and blanked %d RCA sessions",
         r.id,
         rcas,
         hits,
         labels,
+        snapshots,
         len(sessions),
     )
     return True

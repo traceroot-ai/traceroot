@@ -83,7 +83,12 @@ const nextConfig = {
   // webpack-style extensionAlias. This alias stays as a safety net for
   // `next build --webpack` in case a NodeNext-style `.js` import sneaks back
   // in — webpack doesn't auto-resolve `.js` → `.ts` like tsx / vite-node do.
-  webpack: (config) => {
+  webpack: (config, { isServer }) => {
+    if (isServer) {
+      config.externals.push(({ request }, callback) =>
+        request === "@napi-rs/canvas" ? callback(null, "commonjs @napi-rs/canvas") : callback(),
+      );
+    }
     config.resolve.extensionAlias = {
       ".js": [".ts", ".tsx", ".js"],
     };

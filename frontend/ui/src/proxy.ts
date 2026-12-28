@@ -53,7 +53,12 @@ export function proxy(req: NextRequest) {
   let response: NextResponse;
   // Auth pages remain public. /device owns its sign-in round-trip, preserving
   // the user_code; approval still requires a session in its server handler.
-  if (!token && !req.nextUrl.pathname.startsWith("/auth/") && req.nextUrl.pathname !== "/device") {
+  if (
+    !token &&
+    !req.nextUrl.pathname.startsWith("/auth/") &&
+    req.nextUrl.pathname !== "/device" &&
+    !/^\/share\/trace\/[A-Za-z0-9_-]{43}$/.test(req.nextUrl.pathname)
+  ) {
     const signInUrl = new URL("/auth/sign-in", req.url);
     // The query is part of the destination, not decoration: /onboarding keeps
     // its pointer back to a waiting `traceroot setup` run in ?callbackUrl, so a
@@ -89,6 +94,10 @@ export function proxy(req: NextRequest) {
         sameSite: "lax",
         secure: req.nextUrl.protocol === "https:",
       });
+  }
+  if (req.nextUrl.pathname.startsWith("/share/trace/")) {
+    response.headers.set("Referrer-Policy", "no-referrer");
+    response.headers.set("Cache-Control", "private, no-store");
   }
   return response;
 }
