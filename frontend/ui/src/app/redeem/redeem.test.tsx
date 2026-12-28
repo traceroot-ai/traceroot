@@ -37,29 +37,47 @@ it("renders cents as dollars and continues without resending the code", async ()
   fireEvent.click(screen.getByText("Try another code"));
   expect((screen.getByLabelText("Promo code") as HTMLInputElement).value).toBe("");
 });
-it("excludes demo, disables members and requires a choice for multiple admins", async () => {
+it("excludes demo, shows ineligibility reasons only inside the dropdown, and requires a choice for multiple admins", async () => {
+  Element.prototype.scrollIntoView ??= () => {};
   mount(
-    [{}, {}],
+    [{}, {}, { error: "Already on Enterprise plan." }],
     [
+      { id: "three", role: "MEMBER", name: "Team" },
       admin,
       { ...admin, id: "two" },
+      { ...admin, id: "ent", name: "Enterprise Org" },
       { ...admin, id: "demo", is_demo: true },
-      { ...admin, id: "three", role: "MEMBER" },
     ],
   );
-  await screen.findByText(/Ask a workspace admin/);
+  const trigger = await screen.findByRole("combobox", { name: "Workspace" });
+  await waitFor(() => expect((trigger as HTMLButtonElement).disabled).toBe(false));
+  // Closed dropdown keeps ineligible explanations out of the card body.
+  expect(screen.queryByText("Admin role required.")).toBeNull();
+  expect(screen.queryByText("Already on Enterprise plan.")).toBeNull();
   expect(screen.queryByLabelText("Promo code")).toBeNull();
-  expect(
-    (screen.getByRole("option", { name: "Example · three" }) as HTMLOptionElement).disabled,
-  ).toBe(true);
+
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  await screen.findByText("Admin role required.");
+  screen.getByText("Already on Enterprise plan.");
   expect(screen.queryByText(/· demo/)).toBeNull();
-  fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "two" } });
-  screen.getByLabelText("Promo code");
+  const memberItem = screen.getByRole("option", { name: /Team/ });
+  const enterpriseItem = screen.getByRole("option", { name: /Enterprise Org/ });
+  expect(memberItem.getAttribute("data-disabled")).not.toBeNull();
+  expect(enterpriseItem.getAttribute("data-disabled")).not.toBeNull();
+
+  fireEvent.click(screen.getByRole("option", { name: "Example · two" }));
+  await screen.findByLabelText("Promo code");
   fireEvent.click(screen.getByText("Create a workspace"));
   api.createWorkspace.mockRejectedValueOnce(new Error());
   fireEvent.change(screen.getByLabelText("Workspace name"), { target: { value: "New" } });
   fireEvent.click(screen.getByText("Create"));
   await screen.findByText(/Could not create workspace/);
+});
+
+it("prompts to create a workspace when every existing workspace is ineligible", async () => {
+  mount([{ error: "Already on Enterprise plan." }], [{ ...admin, name: "Enterprise Org" }]);
+  await screen.findByText(/No eligible workspaces available/);
+  expect(screen.queryByLabelText("Promo code")).toBeNull();
 });
 it("resumes a zero-dollar checkout or releases it without another code", async () => {
   const post = mount([

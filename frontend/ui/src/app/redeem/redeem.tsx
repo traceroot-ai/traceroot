@@ -5,6 +5,13 @@ import { AccountLine } from "@/components/account-line";
 import { Logo } from "@/components/Logo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { StandaloneFrame } from "@/features/onboarding/components/standalone-frame";
 import { useSwitchAccount } from "@/features/onboarding/use-switch-account";
 import { getWorkspaces, createWorkspace } from "@/lib/api";
@@ -16,7 +23,7 @@ type Result = {
   url?: string;
   error?: string;
 };
-type Choice = { id: string; name: string; status: Result; admin: boolean };
+type Choice = { id: string; name: string; status: Result };
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 
 async function request(workspaceId: string, action: string, extra = {}): Promise<Result> {
@@ -57,15 +64,13 @@ export function Redeem({ email }: { email: string }) {
           const duplicate = workspaces.some((other) => other.id !== w.id && other.name === w.name);
           return {
             id: w.id,
-            admin,
             name: duplicate ? w.name + " · " + w.id : w.name,
-            status: admin
-              ? await request(w.id, "check")
-              : { error: "Ask a workspace admin to redeem this offer." },
+            status: admin ? await request(w.id, "check") : { error: "Admin role required." },
           };
         }),
       );
       if (!active) return;
+      options.sort((a, b) => Number(!!a.status.error) - Number(!!b.status.error));
       setChoices(options);
       const eligible = options.filter((o) => !o.status.error);
       if (eligible.length === 1) setSelected(eligible[0].id);
@@ -120,38 +125,55 @@ export function Redeem({ email }: { email: string }) {
             <label htmlFor="workspace" className="font-medium">
               Workspace
             </label>
-            <select
-              id="workspace"
-              className="h-10 w-full rounded-md border bg-background px-3"
+            <Select
               value={selected}
-              disabled={busy || switching}
-              onChange={(e) => {
+              disabled={busy || switching || !choices.length}
+              onValueChange={(value) => {
                 setReview(undefined);
                 setError("");
-                setSelected(e.target.value);
+                setSelected(value);
               }}
             >
-              <option value="">
-                {busy && !choices.length ? "Checking workspaces…" : "Choose a workspace"}
-              </option>
-              {choices.map((o) => (
-                <option key={o.id} value={o.id} disabled={!!o.status.error}>
-                  {o.name}
-                </option>
-              ))}
-            </select>
-            {choices
-              .filter((o) => o.status.error)
-              .map((o) => (
-                <p key={o.id} className="break-words text-xs text-muted-foreground">
-                  <strong>{o.name}</strong> · {o.status.error}{" "}
-                  {o.admin && (
-                    <a className="underline" href={"/workspaces/" + o.id + "/settings/billing"}>
-                      Manage billing
-                    </a>
-                  )}
-                </p>
-              ))}
+              <SelectTrigger
+                id="workspace"
+                aria-label="Workspace"
+                className="h-10 bg-background text-sm"
+              >
+                <SelectValue
+                  placeholder={
+                    busy && !choices.length ? "Checking workspaces…" : "Choose a workspace"
+                  }
+                />
+              </SelectTrigger>
+              <SelectContent className="w-[var(--radix-select-trigger-width)] max-w-[var(--radix-select-trigger-width)]">
+                {choices.map((o) => (
+                  <SelectItem
+                    key={o.id}
+                    value={o.id}
+                    disabled={!!o.status.error}
+                    className={
+                      o.status.error
+                        ? "h-auto items-start py-2 text-sm"
+                        : "h-auto min-h-9 py-1.5 text-sm"
+                    }
+                  >
+                    {o.status.error ? (
+                      <span className="flex min-w-0 flex-col gap-0.5 break-words text-left">
+                        <span>{o.name}</span>
+                        <span className="text-xs text-muted-foreground">{o.status.error}</span>
+                      </span>
+                    ) : (
+                      <span className="break-words text-left">{o.name}</span>
+                    )}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {!busy && choices.length > 0 && choices.every((o) => o.status.error) && (
+              <p className="text-xs text-muted-foreground">
+                No eligible workspaces available. Create a new workspace below to redeem this offer.
+              </p>
+            )}
           </div>
           {terms ? (
             <div className="space-y-4">

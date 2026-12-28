@@ -24,19 +24,38 @@ type Action =
   | { action: "resume"; attempt: string };
 const busy = () => new OfferError("Checkout pending. Resume it or try again later.");
 
+const PLAN_NAMES: Record<string, string> = {
+  starter: "Starter",
+  pro: "Pro",
+  enterprise: "Enterprise",
+};
+
+export function ineligibleReason(
+  workspace: { id: string; billingPlan: string; billingSubscriptionId: string | null } | null,
+  redeemedCount: number,
+): string | null {
+  if (!workspace || workspace.id === process.env.DEMO_WORKSPACE_ID?.trim())
+    return "Admin role required.";
+  if (workspace.billingPlan !== "free") {
+    const planName = PLAN_NAMES[workspace.billingPlan] ?? workspace.billingPlan;
+    return `Already on ${planName} plan.`;
+  }
+  if (workspace.billingSubscriptionId) return "Subscription already active.";
+  if (redeemedCount > 0) return "Offer already redeemed.";
+  return null;
+}
+
 async function eligible(db: Prisma.TransactionClient, { userId, workspaceId }: Actor) {
   const workspace = await db.workspace.findFirst({
     where: { id: workspaceId, members: { some: { userId, role: "ADMIN" } } },
   });
-  if (!workspace || workspace.id === process.env.DEMO_WORKSPACE_ID?.trim())
-    throw new OfferError("Ask a workspace admin to redeem this offer.");
-  if (
-    workspace.billingSubscriptionId ||
-    workspace.billingPlan !== "free" ||
-    (await db.promoCode.count({ where: { redeemedByWorkspaceId: workspaceId } }))
-  )
-    throw new OfferError("Choose another workspace or manage billing.");
-  return workspace.billingCustomerId;
+  const redeemedCount =
+    workspace && workspace.billingPlan === "free" && !workspace.billingSubscriptionId
+      ? await db.promoCode.count({ where: { redeemedByWorkspaceId: workspaceId } })
+      : 0;
+  const reason = ineligibleReason(workspace, redeemedCount);
+  if (reason) throw new OfferError(reason);
+  return workspace!.billingCustomerId;
 }
 
 function available(row: PromoCode) {
