@@ -106,7 +106,7 @@ export function captureDetectorReplayConfiguration(
     (detector.detectionModel != null &&
       detector.detectionModel !== DETECTOR_SYSTEM_DEFAULT_MODEL_ID)
   ) {
-    throw new Error("Detector replay V1 supports only the native system OpenAI detector model");
+    throw new Error("Detector replay supports only the native system OpenAI detector model");
   }
   const snapshot = DetectorSnapshotSchema.parse(
     JSON.parse(
