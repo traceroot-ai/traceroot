@@ -66,9 +66,15 @@ describe("middleware matcher exemptions", () => {
 
 function request(
   path: string,
-  opts?: { token?: boolean; cookies?: string; method?: string; origin?: string },
+  opts?: {
+    token?: boolean;
+    cookies?: string;
+    method?: string;
+    origin?: string;
+    headers?: Record<string, string>;
+  },
 ): NextRequest {
-  const headers = new Headers();
+  const headers = new Headers(opts?.headers);
   if (opts?.cookies) headers.set("cookie", opts.cookies);
   if (opts?.token) {
     headers.set("cookie", "better-auth.session_token=a-token");
@@ -146,6 +152,43 @@ describe("proxy middleware", () => {
       utm_content: "org-profile-cloud-en",
       utm_term: "agent debugging",
     });
+  });
+
+  it.each([
+    ["a fetch from the app", "GET", { "sec-fetch-mode": "cors", accept: "*/*" }],
+    ["a same-origin write", "POST", { "sec-fetch-mode": "same-origin", accept: "*/*" }],
+    ["a client without fetch metadata", "GET", { accept: "application/json" }],
+    ["a client sending no headers at all", "DELETE", {}],
+  ])(
+    "answers a signed-out API call from %s with 401, not a sign-in page",
+    async (_, method, headers) => {
+      // A redirect here sends a fetch to the sign-in page, which answers 200 with
+      // HTML: the caller sees a JSON parse error instead of the 401 that the
+      // route itself gives an expired session.
+      const res = proxy(request("/api/projects/p1/repair-attempts/prepare", { method, headers }));
+      expect(res.status).toBe(401);
+      expect(res.headers.get("location")).toBeNull();
+      expect(await res.json()).toEqual({ error: "Unauthorized" });
+    },
+  );
+
+  it.each([
+    ["a navigation", { "sec-fetch-mode": "navigate", accept: "text/html" }],
+    ["a navigation from a browser without fetch metadata", { accept: "text/html,*/*;q=0.8" }],
+  ])("still sends %s to an API route through sign-in and back", (_, headers) => {
+    // Some API routes are opened by the browser itself (GitHub and Slack
+    // installs): a signed-out visitor signs in and lands back on the route.
+    const res = proxy(request("/api/github/install?workspaceId=w1", { headers }));
+    expect(res.status).toBe(307);
+    expect(callback(res)).toBe("/api/github/install?workspaceId=w1");
+  });
+
+  it("lets a signed-in API call through", () => {
+    const res = proxy(
+      request("/api/projects/p1/traces", { token: true, headers: { "sec-fetch-mode": "cors" } }),
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get("location")).toBeNull();
   });
 
   it("allows a protected route when a session token is present", () => {

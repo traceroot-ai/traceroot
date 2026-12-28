@@ -43,6 +43,14 @@ function nextWithCsp(req: NextRequest): NextResponse {
   return response;
 }
 
+// The browser opening a URL itself, as it does for the GitHub and Slack install
+// routes. Browsers without fetch metadata still ask for HTML.
+function isNavigation(req: NextRequest): boolean {
+  const mode = req.headers.get("sec-fetch-mode");
+  if (mode) return mode === "navigate";
+  return req.headers.get("accept")?.includes("text/html") ?? false;
+}
+
 export function proxy(req: NextRequest) {
   // better-auth prefixes cookies with __Secure- in HTTPS environments
   const token =
@@ -53,7 +61,15 @@ export function proxy(req: NextRequest) {
   let response: NextResponse;
   // Auth pages remain public. /device owns its sign-in round-trip, preserving
   // the user_code; approval still requires a session in its server handler.
-  if (!token && !req.nextUrl.pathname.startsWith("/auth/") && req.nextUrl.pathname !== "/device") {
+  if (!token && req.nextUrl.pathname.startsWith("/api/") && !isNavigation(req)) {
+    // A fetch would follow a redirect to the sign-in page and get HTML with a
+    // 200; answer as the route itself answers an expired session.
+    response = NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  } else if (
+    !token &&
+    !req.nextUrl.pathname.startsWith("/auth/") &&
+    req.nextUrl.pathname !== "/device"
+  ) {
     const signInUrl = new URL("/auth/sign-in", req.url);
     // The query is part of the destination, not decoration: /onboarding keeps
     // its pointer back to a waiting `traceroot setup` run in ?callbackUrl, so a
