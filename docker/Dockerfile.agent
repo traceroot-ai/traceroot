@@ -45,6 +45,17 @@ RUN cd packages/core && \
 RUN cd packages/tools && pnpm build
 RUN cd ee/agent && pnpm build
 
+# The repair toolchain: its own npm project and lockfile, outside the pnpm
+# workspace, so the repair harness always runs with exactly the pinned CLI, SDK
+# and tsx. Installed with npm ci (no install scripts) and run with `node`, so
+# the runner below needs no npm.
+FROM node:24-alpine AS repair-toolchain
+WORKDIR /repair-toolchain
+COPY frontend/ee/agent/repair-toolchain/package.json frontend/ee/agent/repair-toolchain/package-lock.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund
+COPY frontend/ee/agent/repair-toolchain/tsconfig.harness.json ./tsconfig.harness.json
+COPY frontend/ee/agent/repair-toolchain/harness ./harness
+
 FROM node:24-alpine AS runner
 WORKDIR /app
 
@@ -69,6 +80,8 @@ COPY --from=builder /app/ee/agent/package.json ./ee/agent/package.json
 COPY --from=builder /app/ee/agent/node_modules ./ee/agent/node_modules
 # Copy Prisma engines
 COPY --from=builder /tmp/prisma-engines/.prisma ./node_modules/.prisma
+# The pinned repair toolchain and harness (src/repair/harness-allowlist.ts: DEFAULT_TOOLCHAIN_DIR)
+COPY --from=repair-toolchain /repair-toolchain ./repair-toolchain
 
 EXPOSE 8100
 
