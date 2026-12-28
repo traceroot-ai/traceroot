@@ -1,6 +1,7 @@
 // The repair write routes behind the real support route guard: no staff member,
-// support or admin, can prepare, start or cancel a repair while impersonating, since
-// a start records the member as the baseline's confirmer. route.test.ts covers the
+// support or admin, can prepare, start, cancel or approve a repair while
+// impersonating, since a start records the member as the baseline's confirmer and an
+// approval records the member as its actor. route.test.ts covers the
 // handlers themselves.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
@@ -15,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   createRepairAttempt: vi.fn(),
   writeRepairEvidence: vi.fn(),
   requestRepairAttemptCancel: vi.fn(),
+  approveRepairAttempt: vi.fn(),
   checkStartWithAgent: vi.fn(),
   checkRepairSource: vi.fn(),
 }));
@@ -34,6 +36,7 @@ vi.mock("@traceroot/core/repair-attempts", async (importOriginal) => ({
   createRepairAttempt: mocks.createRepairAttempt,
   writeRepairEvidence: mocks.writeRepairEvidence,
   requestRepairAttemptCancel: mocks.requestRepairAttemptCancel,
+  approveRepairAttempt: mocks.approveRepairAttempt,
 }));
 vi.mock("@/lib/repairs/start", () => ({
   checkStartWithAgent: mocks.checkStartWithAgent,
@@ -52,6 +55,7 @@ import { prepareBody, readyCheck, startBody } from "@/lib/repairs/__tests__/fixt
 import { POST as START } from "./route";
 import { POST as PREPARE } from "./prepare/route";
 import { POST as CANCEL } from "./[attemptId]/cancel/route";
+import { POST as APPROVE } from "./[attemptId]/approve/route";
 
 const BASE = "http://localhost/api/projects/proj-1/repair-attempts";
 const req = (path: string, body: unknown) =>
@@ -106,6 +110,14 @@ describe("repair writes while impersonating", () => {
     ["prepare", () => PREPARE(req("/prepare", prepareBody()), params)],
     ["start", () => START(req("", startBody()), params)],
     ["cancel", () => CANCEL(req("/att_1/cancel", {}), cancelParams)],
+    [
+      "approve",
+      () =>
+        APPROVE(
+          req("/att_1/approve", { rowVersion: 1, seal: "a".repeat(64), sessionId: null }),
+          cancelParams,
+        ),
+    ],
   ])("refuses support and admin staff on %s before anything runs", async (_name, call) => {
     for (const role of ["support", "admin"] as const) {
       staff(role);
@@ -118,6 +130,7 @@ describe("repair writes while impersonating", () => {
     expect(mocks.createRepairAttempt).not.toHaveBeenCalled();
     expect(mocks.writeRepairEvidence).not.toHaveBeenCalled();
     expect(mocks.requestRepairAttemptCancel).not.toHaveBeenCalled();
+    expect(mocks.approveRepairAttempt).not.toHaveBeenCalled();
     expect(order).toEqual([]);
   });
 

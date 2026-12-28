@@ -28,11 +28,12 @@ export function impersonationDenial(
   // save returns the signing secret. Neither staff tier may read or change it.
   if (/^\/api\/workspaces\/[^/]+\/projects\/[^/]+\/signal-webhook(\/|$)/.test(path))
     return "Webhook settings are unavailable while impersonating";
-  // A repair start records its member as the reviewed baseline's confirmer and reaches
-  // the workspace's GitHub installation. Any member of the project may start or cancel
-  // one, but staff never do it in a member's name.
+  // A repair start records its member as the reviewed baseline's confirmer, an approval
+  // records its member as the one who approved a write to the repository, and both reach
+  // the workspace's GitHub installation. Any member of the project may start, cancel or
+  // approve one, but staff never do it in a member's name.
   if (/^\/api\/projects\/[^/]+\/repair-attempts(\/|$)/.test(path) && !isRead(method))
-    return "Repairs are started and cancelled only by members themselves, never while impersonating";
+    return "Repairs are started, cancelled and approved only by members themselves, never while impersonating";
   if (role !== "admin" && !isRead(method)) return "Read-only while impersonating";
   return null;
 }

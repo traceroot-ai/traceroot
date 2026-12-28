@@ -35,6 +35,11 @@ export interface FakeAttempt {
   inputSha256?: string;
   cancelRequestedAt: Date | null;
   evidenceExpiredAt: Date | null;
+  lastStateChangeAt?: Date;
+  approvedAt?: Date | null;
+  /** Whether the stored approval binds the attempt's current result (the store recomputes it). */
+  approvalBinds?: boolean;
+  publication?: unknown;
 }
 
 export const ORIGINAL: RepairOriginalCase = {
@@ -143,6 +148,10 @@ export class FakeStore {
       receipts: [{ kind: "original_case", sha256: sha256(CASE_BYTES), expiredAt: null }],
       cancelRequestedAt: null,
       evidenceExpiredAt: null,
+      lastStateChangeAt: this.now,
+      approvedAt: null,
+      approvalBinds: true,
+      publication: null,
       ...overrides,
     };
     this.attempts.set(attempt.id, attempt);
@@ -182,6 +191,7 @@ export class FakeStore {
           state: string;
           projectId?: string | { in: string[] };
           project: { deleteTime: null };
+          approvedAt?: { not: null };
         };
         take: number;
         distinct?: ["projectId"];
@@ -215,6 +225,7 @@ export class FakeStore {
           state: string;
           projectId?: string | { in: string[] };
           project: { deleteTime: null };
+          approvedAt?: { not: null };
         };
         _min: { createTime: true };
         orderBy: { _min: { createTime: "asc" } };
@@ -235,7 +246,11 @@ export class FakeStore {
   };
 
   /** Attempts matching the tick's filter (one project, or a list of them), oldest first. */
-  private matching(where: { state: string; projectId?: string | { in: string[] } }): FakeAttempt[] {
+  private matching(where: {
+    state: string;
+    projectId?: string | { in: string[] };
+    approvedAt?: { not: null };
+  }): FakeAttempt[] {
     const { projectId } = where;
     const inProject = (id: string) =>
       projectId === undefined ||
@@ -245,6 +260,7 @@ export class FakeStore {
         (a) =>
           a.state === where.state &&
           inProject(a.projectId) &&
+          (where.approvedAt === undefined || a.approvedAt != null) &&
           !this.deletedProjects.has(a.projectId),
       )
       .sort((a, b) => a.createTime.getTime() - b.createTime.getTime());
@@ -270,9 +286,19 @@ export class FakeStore {
       return { ok: false as const, reason: "stale" as const };
     if (!canRepairTransition(a.state, p.to))
       return { ok: false as const, reason: "invalid_transition" as const };
+    // As in the store: a publication is re-entered only once its lease ran out, and
+    // keeps its stage clock.
+    const reclaim = a.state === p.to;
+    if (reclaim && this.live(a, now)) return { ok: false as const, reason: "lease_held" as const };
     // As in the store: an idle attempt whose evidence has expired can only end.
-    if (a.evidenceExpiredAt !== null) {
+    if (!reclaim && a.evidenceExpiredAt !== null) {
       return { ok: false as const, reason: "not_ready" as const, blockers: ["evidence_expired"] };
+    }
+    if (!reclaim && p.to === "publishing" && a.approvedAt == null) {
+      return { ok: false as const, reason: "not_ready" as const, blockers: ["not_approved"] };
+    }
+    if (!reclaim && p.to === "publishing" && a.approvalBinds === false) {
+      return { ok: false as const, reason: "not_ready" as const, blockers: ["approval_stale"] };
     }
     Object.assign(a, {
       state: p.to,
@@ -280,6 +306,7 @@ export class FakeStore {
       rowVersion: a.rowVersion + 1,
       leaseOwner: p.owner,
       leaseExpiresAt: new Date(now.getTime() + p.ttlMs),
+      ...(reclaim ? {} : { lastStateChangeAt: now }),
     });
     return { ok: true as const, attempt: structuredClone(a) as never };
   };
@@ -312,12 +339,22 @@ export class FakeStore {
     if (cancelled && p.to !== "blocked") {
       return { ok: false as const, reason: "cancel_requested" as const };
     }
+    // As in the store: published names the recorded pull request.
+    const recorded = a.publication as { pullRequest?: unknown } | null | undefined;
+    if (p.to === "published" && !recorded?.pullRequest) {
+      return {
+        ok: false as const,
+        reason: "not_ready" as const,
+        blockers: ["publication_incomplete"],
+      };
+    }
     Object.assign(a, {
       state: p.to,
       stateReason: cancelled ? "cancelled" : (p.reason ?? null),
       rowVersion: a.rowVersion + 1,
       leaseOwner: null,
       leaseExpiresAt: null,
+      lastStateChangeAt: now,
     });
     return { ok: true as const, attempt: structuredClone(a) as never };
   };
@@ -342,11 +379,12 @@ export class FakeStore {
   /** As the store lists them: expired leases, oldest first, of the given states only. */
   listExpired = async (
     _db: unknown,
-    p: { now?: Date; limit?: number; states?: readonly string[] },
+    p: { now?: Date; limit?: number; states?: readonly string[]; liveProjects?: boolean },
   ) =>
     [...this.attempts.values()]
       .filter((a) => a.leaseOwner && a.leaseExpiresAt && a.leaseExpiresAt <= (p.now ?? this.now))
       .filter((a) => !p.states || p.states.includes(a.state))
+      .filter((a) => !p.liveProjects || !this.deletedProjects.has(a.projectId))
       .sort((a, b) => a.leaseExpiresAt!.getTime() - b.leaseExpiresAt!.getTime())
       .slice(0, p.limit ?? 100)
       .map((a) => ({

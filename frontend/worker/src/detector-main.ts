@@ -10,6 +10,7 @@
  *   (LOOP_SCHEDULER_ENABLED)
  * - Repair evidence: the daily sweep of expired repair evidence (on unless switched off)
  * - Repair reproductions: the dispatch tick (always), and the BullMQ worker running them (REPAIR_ATTEMPTS_ENABLED)
+ * - Repair publications: the BullMQ worker publishing approved repairs (always, so cut-off publications are reconciled)
  */
 
 import { prisma } from "@traceroot/core";
@@ -111,6 +112,10 @@ async function shutdown(signal: string): Promise<void> {
     if (repairReproductions?.verifyWorker) {
       // The same for a verification, which can run far longer.
       await repairReproductions.verifyWorker.close(true);
+    }
+    if (repairReproductions?.publishWorker) {
+      // A publication cut short is reconciled by the next claim once its lease runs out.
+      await repairReproductions.publishWorker.close(true);
     }
     if (loopRunWorker) {
       // A run can take twenty minutes, far past the stop grace, so do not wait for

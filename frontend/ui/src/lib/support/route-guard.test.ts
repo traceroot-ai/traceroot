@@ -137,6 +137,7 @@ describe("support policy", () => {
       "/api/projects/p/repair-attempts",
       "/api/projects/p/repair-attempts/prepare",
       "/api/projects/p/repair-attempts/a1/cancel",
+      "/api/projects/p/repair-attempts/a1/approve",
     ]) {
       expect(impersonationDenial(path, "POST", role)).toMatch(/members themselves/);
     }

@@ -259,6 +259,7 @@ describe("the repair dispatch tick", () => {
       enqueued: 0,
       blocked: 1,
       interrupted: 1,
+      presented: 0,
     });
     expect(store.get("att_running")).toMatchObject({ state: "interrupted" });
     expect(store.get("att_pending")).toMatchObject({

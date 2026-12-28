@@ -27,10 +27,32 @@ const REPAIR_PERMISSIONS = {
   actions: "read",
 } as const;
 
+/**
+ * Access a repair publication needs (`access=repair_publish`): write the approved
+ * candidate's blobs, tree, commit and branch, open its pull request, and read the
+ * gate check's runs on the head commit. Only the agent's host-side publisher asks
+ * for it, after a member's approval; it never reaches a sandbox.
+ */
+const REPAIR_PUBLISH_PERMISSIONS = {
+  contents: "write",
+  pull_requests: "write",
+  checks: "read",
+  actions: "read",
+  metadata: "read",
+} as const;
+
+/** The internal path's `access` values and the permissions each asks for. */
+const INTERNAL_ACCESS = {
+  repair: REPAIR_PERMISSIONS,
+  repair_publish: REPAIR_PUBLISH_PERMISSIONS,
+} as const;
+
 /** GitHub's message when a token asks for a permission the installation has not accepted. */
 const PERMISSIONS_NOT_GRANTED = /permissions requested are not granted/i;
 
 const REPO_NAME_RE = /^[A-Za-z0-9._-]+$/;
+/** GitHub's numeric repository id, as the agent sends it for a repair token. */
+const REPO_ID_RE = /^[1-9][0-9]{0,15}$/;
 
 /**
  * Issue a short-lived GitHub App installation access token for a workspace's
@@ -39,7 +61,9 @@ const REPO_NAME_RE = /^[A-Za-z0-9._-]+$/;
  *
  * Two auth paths:
  *   - Internal (agent tools): X-Internal-Secret + x-workspace-id header.
- *     `access=repair` with a repo gives the repair start check's access instead.
+ *     `access=repair` with a repo gives the repair start check's access instead,
+ *     and `access=repair_publish` with a repo a repair publication's. A repair
+ *     token with `repo_id` is scoped by that repository id rather than the name.
  *   - Browser/session: workspaceId query param + MEMBER role or higher.
  */
 async function handleGET(request: NextRequest) {
@@ -103,20 +127,34 @@ async function handleGET(request: NextRequest) {
 
     // The agent only reads: its token is limited to read access on the one
     // requested repository (every repository of the installation when no repo
-    // is named, as for a status check). A repair token always names its repository.
+    // is named, as for a status check). A repair token always names its repository,
+    // and so does the one write token, a repair publication's.
     let scope: InstallationTokenScope | undefined;
     if (isInternal) {
-      const forRepair = request.nextUrl.searchParams.get("access") === "repair";
+      // Any other `access` value gets the agent's read-only access, as before.
+      const access = request.nextUrl.searchParams.get("access");
+      const forRepair = access !== null && Object.hasOwn(INTERNAL_ACCESS, access);
       if (forRepair && !repo) {
         return NextResponse.json({ error: "A repair token needs a repo" }, { status: 400 });
       }
-      scope = { permissions: { ...(forRepair ? REPAIR_PERMISSIONS : AGENT_PERMISSIONS) } };
+      const permissions = forRepair
+        ? INTERNAL_ACCESS[access as keyof typeof INTERNAL_ACCESS]
+        : AGENT_PERMISSIONS;
+      scope = { permissions: { ...permissions } };
       if (repo) {
         const repoName = repo.split("/")[1];
         if (!repoName || !REPO_NAME_RE.test(repoName)) {
           return NextResponse.json({ error: "Invalid repo" }, { status: 400 });
         }
-        scope.repositories = [repoName];
+        const repoId = forRepair ? request.nextUrl.searchParams.get("repo_id") : null;
+        if (repoId === null) {
+          scope.repositories = [repoName];
+        } else if (REPO_ID_RE.test(repoId) && Number.isSafeInteger(Number(repoId))) {
+          // The id the attempt pinned: a renamed or transferred name never widens the token.
+          scope.repository_ids = [Number(repoId)];
+        } else {
+          return NextResponse.json({ error: "Invalid repo_id" }, { status: 400 });
+        }
       }
     }
 
