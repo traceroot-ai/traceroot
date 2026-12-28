@@ -8,7 +8,10 @@
  */
 
 /**
- * Strip tags, links and formatting while keeping link labels and comparisons.
+ * Unlike plainFindingText, the tag matcher preserves comparisons
+ * such as "a < b" survive. URL removal stops before quotes, brackets and
+ * parentheses, keeping those delimiters. We also strip heading
+ * prefixes, bold markers (**) and backticks, and normalize line breaks.
  * Renderers still need to escape the resulting text.
  */
 export function plainReportText(value: unknown): string {

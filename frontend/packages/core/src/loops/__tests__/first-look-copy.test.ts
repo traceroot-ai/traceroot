@@ -19,7 +19,7 @@ describe("First look email copy", () => {
   it("qualifies a healthy result with what the scan checked", () => {
     expect(subject.healthy).toBe("TraceRoot's first scan: your agent looks healthy");
     expect(opening.healthy("Atlas")).toBe(
-      "TraceRoot is a self-improving layer for your agent. When your first runs arrived in Atlas, a Loop called First look scanned them automatically, complimentary from TraceRoot. It checked your tracing setup, cost, speed, noise and errors, and found nothing worth fixing yet.",
+      "TraceRoot is a self-improving layer for your agent. When your first runs arrived in Atlas, a Loop called First look scanned them automatically. This first scan is complimentary from TraceRoot. It checked your tracing setup, cost, speed, noise and errors, and found nothing worth fixing yet.",
     );
   });
 
