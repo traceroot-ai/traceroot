@@ -6,9 +6,9 @@ LiteLLM's model_prices_and_context_window.json and models.dev's api.json, and re
 - flagged prices: an input, output, cache read or cache write rate that differs from
   ours by more than 3% in every catalog that lists the model under the same ID, or that
   our row leaves out while every such catalog charges for it. A catalog model that a
-  row prices through its matchPattern, such as a newer version an older row's pattern
-  also matches, is compared with that row's rates, and so is the dash spelling of a
-  dotted version, such as gpt-5-5 for gpt-5.5, which gateways send;
+  row of its provider prices through its matchPattern, such as a newer version an older
+  row's pattern also matches, is compared with that row's rates, and so is the dash
+  spelling of a dotted version, such as gpt-5-5 for gpt-5.5, which gateways send;
 - missing models: text models a catalog prices for one of our providers that no row
   matches (exact model name first, then matchPattern, the order production uses),
   leaving out models either catalog marks as retired;

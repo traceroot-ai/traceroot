@@ -186,6 +186,17 @@ def test_no_metadata_when_no_extra_attributes():
             "gen_ai.usage.cache_write.input_tokens",
             "gen_ai.usage.reasoning.output_tokens",
         ),
+        # pydantic-ai names for Gemini, then Claude.
+        (
+            "gen_ai.usage.details.cache_read_tokens",
+            "gen_ai.usage.details.cache_write_tokens",
+            "gen_ai.usage.details.thoughts_tokens",
+        ),
+        (
+            "gen_ai.usage.details.cache_read_input_tokens",
+            "gen_ai.usage.details.cache_creation_input_tokens",
+            "gen_ai.usage.details.thinking_tokens",
+        ),
     ],
 )
 def test_cache_and_reasoning_tokens_persisted_in_usage_details(
@@ -275,9 +286,21 @@ def test_bool_reasoning_attr_alone_is_not_counted():
     assert spans[0]["usage_details"]["reasoning_tokens"] == 0
 
 
-def test_reasoning_tokens_do_not_change_cost():
+@pytest.mark.parametrize(
+    "reasoning_key",
+    [
+        "gen_ai.usage.reasoning_tokens",
+        "gen_ai.usage.details.thoughts_tokens",
+        "gen_ai.usage.details.thinking_tokens",
+    ],
+)
+def test_reasoning_tokens_do_not_change_cost(monkeypatch, reasoning_key):
     """Reasoning is a subset of output, already priced at the output rate, so it
     must be display-only — the cost must be identical with and without it."""
+    monkeypatch.setattr(
+        "worker.tokens.pricing.get_model_price",
+        lambda model: {"input": 0.000003, "output": 0.000015},
+    )
     base_attrs = [
         _attr("llm.model_name", "claude-3-5-sonnet-20241022"),
         _attr("gen_ai.usage.input_tokens", 1000),
@@ -290,16 +313,37 @@ def test_reasoning_tokens_do_not_change_cost():
         _otel_payload(base_attrs), project_id="proj-1"
     )
     _t2, spans_with = transform_otel_to_clickhouse(
-        _otel_payload(base_attrs + [_attr("gen_ai.usage.reasoning_tokens", 120)]),
+        _otel_payload(base_attrs + [_attr(reasoning_key, 120)]),
         project_id="proj-1",
     )
 
     # Reasoning is recorded for display...
     assert spans_with[0]["usage_details"]["reasoning_tokens"] == 120
-    # ...but does not perturb the cost vs. the same span without reasoning.
-    # (.get so the assertion holds whether or not pricing data is available —
-    # both sides are equal either way; what matters is reasoning can't change it.)
-    assert spans_with[0].get("cost") == spans_without[0].get("cost")
+    # ...but changes neither the token totals nor the cost.
+    for field in ("input_tokens", "output_tokens", "total_tokens", "cost"):
+        assert spans_with[0][field] == spans_without[0][field]
+    assert spans_with[0]["cost"] is not None
+
+
+@pytest.mark.parametrize(
+    "alias_key",
+    ["gen_ai.usage.details.thoughts_tokens", "gen_ai.usage.details.thinking_tokens"],
+)
+def test_canonical_reasoning_key_wins_over_pydantic_ai_alias(alias_key):
+    """When a canonical reasoning key is also present, it takes precedence."""
+    payload = _otel_payload(
+        [
+            _attr("llm.model_name", "claude-sonnet-4-5"),
+            _attr("gen_ai.usage.input_tokens", 1000),
+            _attr("gen_ai.usage.output_tokens", 300),
+            _attr("gen_ai.usage.details.reasoning_tokens", 120),
+            _attr(alias_key, 250),
+        ]
+    )
+
+    _traces, spans = transform_otel_to_clickhouse(payload, project_id="proj-1")
+
+    assert spans[0]["usage_details"]["reasoning_tokens"] == 120
 
 
 def test_cache_columns_are_stored_uncapped():
