@@ -490,14 +490,14 @@ it("sends only the bare redemption path through signup while preserving campaign
   vi.stubEnv("NEXT_PUBLIC_POSTHOG_HOST", "https://analytics.example.com");
   try {
     const untagged = new NextRequest("https://example.org/redeem?code=ignored");
-    expect(proxy(untagged).headers.get("location")).toBe(
+    expect(middleware(untagged).headers.get("location")).toBe(
       "https://example.org/auth/sign-up?callbackUrl=%2Fredeem",
     );
 
     const tagged = new NextRequest(
       "https://example.org/redeem?utm_source=sample&utm_campaign=partner&code=ignored",
     );
-    const signedOut = proxy(tagged);
+    const signedOut = middleware(tagged);
     expect(signedOut.headers.get("location")).toBe(
       "https://example.org/auth/sign-up?callbackUrl=%2Fredeem&utm_source=sample&utm_campaign=partner",
     );
@@ -507,7 +507,7 @@ it("sends only the bare redemption path through signup while preserving campaign
     });
 
     tagged.cookies.set("better-auth.session_token", "stale");
-    expect(proxy(tagged).headers.get("location")).toBe("https://example.org/redeem");
+    expect(middleware(tagged).headers.get("location")).toBe("https://example.org/redeem");
   } finally {
     vi.unstubAllEnvs();
   }
