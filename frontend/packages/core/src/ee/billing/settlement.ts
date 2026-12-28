@@ -17,7 +17,7 @@ function unpaid(invoice: Stripe.Invoice, sub: string) {
 }
 
 export async function firstPayment(stripe: Stripe, customer: string) {
-  const ineligible = new OfferError("Choose a workspace with no previous subscription or invoice.");
+  const ineligible = new OfferError("Has prior billing history.");
   const account = await stripe.customers.retrieve(customer);
   if (account.deleted || account.discount || account.balance) throw ineligible;
   const expired = new Map<string, string>();

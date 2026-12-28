@@ -1,6 +1,8 @@
-import { it, expect } from "vitest";
-import { matchesQuote } from "../redeem.ts";
+import { afterEach, it, expect, vi } from "vitest";
+import { ineligibleReason, matchesQuote } from "../redeem.ts";
 import type Stripe from "stripe";
+
+afterEach(() => vi.unstubAllEnvs());
 
 const checkout = {
   status: "open",
@@ -46,4 +48,33 @@ it("fails closed on a missing, replaced or ineffective discount", () => {
     { status: "complete" },
   ])
     expect(match(bad)).toBe(false);
+});
+
+it("explains workspace ineligibility with plan-specific and role-specific messages", () => {
+  vi.stubEnv("DEMO_WORKSPACE_ID", "demo-ws");
+  expect(ineligibleReason(null, 0)).toBe("Admin role required.");
+  expect(
+    ineligibleReason({ id: "demo-ws", billingPlan: "free", billingSubscriptionId: null }, 0),
+  ).toBe("Admin role required.");
+  expect(
+    ineligibleReason({ id: "w1", billingPlan: "enterprise", billingSubscriptionId: null }, 0),
+  ).toBe("Already on Enterprise plan.");
+  expect(
+    ineligibleReason({ id: "w1", billingPlan: "pro", billingSubscriptionId: "sub_1" }, 0),
+  ).toBe("Already on Pro plan.");
+  expect(
+    ineligibleReason({ id: "w1", billingPlan: "starter", billingSubscriptionId: "sub_1" }, 0),
+  ).toBe("Already on Starter plan.");
+  expect(
+    ineligibleReason({ id: "w1", billingPlan: "custom", billingSubscriptionId: null }, 0),
+  ).toBe("Already on custom plan.");
+  expect(
+    ineligibleReason({ id: "w1", billingPlan: "free", billingSubscriptionId: "sub_1" }, 0),
+  ).toBe("Subscription already active.");
+  expect(ineligibleReason({ id: "w1", billingPlan: "free", billingSubscriptionId: null }, 1)).toBe(
+    "Offer already redeemed.",
+  );
+  expect(
+    ineligibleReason({ id: "w1", billingPlan: "free", billingSubscriptionId: null }, 0),
+  ).toBeNull();
 });
