@@ -16,6 +16,12 @@
  *        under the live lease the worker names; anything else is refused before any
  *        side effect. The worker owns the attempt's state: this route never writes
  *        it, and answers with the outcome and the retained evidence's digests.
+ *   POST /api/v1/projects/:projectId/repair-attempts/:attemptId/verify
+ *        One verification, for the worker holding the attempt's `verifying` lease,
+ *        refused the same way: one bounded candidate, then fresh verification of
+ *        it. Every sandbox command and stage checks the stored lease again, and a
+ *        member's cancel stops it. Answers with the outcome, the seal and the
+ *        retained evidence's digests; the worker judges them again.
  */
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
@@ -28,13 +34,18 @@ import {
   REPAIR_CHECK_OPERATION,
   REPAIR_REPRODUCE_MAX_DEADLINE_MS,
   REPAIR_REPRODUCE_OPERATION,
+  REPAIR_VERIFY_MAX_DEADLINE_MS,
+  REPAIR_VERIFY_OPERATION,
   RepairReproduceRequestSchema,
+  RepairVerifyRequestSchema,
   RepairStartCheckRequestSchema,
   repairAttemptsEnabledFor,
   boundedDetail,
   type RepairAgentCapabilities,
   type RepairReproduceAnswer,
   type RepairStartCheck,
+  type RepairVerifyAnswer,
+  REPAIR_VERIFY_EVIDENCE,
 } from "@traceroot/core/repair-attempts";
 import { callerIdentity } from "./internal-auth.js";
 import { repairSandboxProvider } from "./executors/index.js";
@@ -52,6 +63,11 @@ import {
   type ReproduceResult,
 } from "./repair/reproduce.js";
 import { checkRepairStart, publicStartCheck, type StartCheckDeps } from "./repair/start-check.js";
+import {
+  runRepairVerification,
+  type RepairVerificationDeps,
+  type RepairVerificationResult,
+} from "./repair/verify-attempt.js";
 
 type Db = Pick<typeof prisma, "project" | "repairAttempt">;
 
@@ -68,6 +84,14 @@ export interface RepairRouteDeps {
     check: StartCheckDeps;
   }) => ReproduceDeps;
   reproduce?: typeof reproduceRepairAttempt;
+  /** Builds a verification's dependencies; tests replace the sandbox, evidence store and model. */
+  verifyDeps: (params: {
+    projectId: string;
+    attemptId: string;
+    tokens: InstallationTokenSource;
+    check: StartCheckDeps;
+  }) => RepairVerificationDeps;
+  verify?: typeof runRepairVerification;
   env?: NodeJS.ProcessEnv;
 }
 
@@ -76,7 +100,7 @@ export function repairCapabilities(): RepairAgentCapabilities {
   return {
     repair: {
       protocol: REPAIR_AGENT_PROTOCOL,
-      operations: [REPAIR_CHECK_OPERATION, REPAIR_REPRODUCE_OPERATION],
+      operations: [REPAIR_CHECK_OPERATION, REPAIR_REPRODUCE_OPERATION, REPAIR_VERIFY_OPERATION],
       harnessVersions: Object.keys(HARNESS_ALLOWLIST),
       toolchain: {
         cli: TOOLCHAIN_PINS["traceroot-cli"],
@@ -105,7 +129,7 @@ function withoutSandboxes(env: NodeJS.ProcessEnv): RepairStartCheck | null {
 
 const INSTANCE = `agent-repair:${randomUUID()}`;
 
-/** Attempts this process is reproducing now; a second request for one is refused. */
+/** Attempts this process is reproducing or verifying now; a second request for one is refused. */
 const running = new Map<string, { stop: AbortController; done: Promise<void> }>();
 
 /**
@@ -268,6 +292,133 @@ export function createRepairRoute(deps: RepairRouteDeps): Hono {
     }
   });
 
+  route.post("/api/v1/projects/:projectId/repair-attempts/:attemptId/verify", async (c) => {
+    const projectId = c.req.param("projectId");
+    const attemptId = c.req.param("attemptId");
+    if (!callerIdentity(c, { allowSystem: true })?.system) {
+      return c.json({ error: "a system call is required" }, 400);
+    }
+    const parsed = RepairVerifyRequestSchema.safeParse(await readJson(c));
+    if (!parsed.success) return c.json({ error: "invalid verify request" }, 400);
+    const request = parsed.data;
+    const select = {
+      id: true,
+      state: true,
+      rowVersion: true,
+      leaseOwner: true,
+      leaseExpiresAt: true,
+      cancelRequestedAt: true,
+      input: true,
+      inputVersion: true,
+      project: { select: { workspaceId: true } },
+      receipts: { select: { kind: true, sha256: true, expiredAt: true } },
+    } as const;
+    const read = () =>
+      deps.db.repairAttempt.findFirst({
+        where: { id: attemptId, projectId, project: { deleteTime: null } },
+        select,
+      });
+    const attempt = await read();
+    if (!attempt) return c.json({ error: "repair attempt not found" }, 404);
+    if (attempt.state !== "verifying") {
+      return c.json({ error: `repair attempt is ${attempt.state}, not verifying` }, 409);
+    }
+    if (attempt.rowVersion !== request.rowVersion) {
+      return c.json({ error: "repair attempt changed since the lease was claimed" }, 409);
+    }
+    if (attempt.leaseOwner !== request.leaseOwner || !isRepairLeaseLive(attempt, new Date())) {
+      return c.json({ error: "the caller does not hold this attempt's lease" }, 409);
+    }
+    if (running.has(attempt.id)) {
+      return c.json({ error: "this attempt is already being verified" }, 409);
+    }
+
+    const answer = (result: RepairVerificationResult): RepairVerifyAnswer => ({
+      protocol: REPAIR_AGENT_PROTOCOL,
+      attemptId: attempt.id,
+      projectId,
+      leaseOwner: request.leaseOwner,
+      rowVersion: request.rowVersion,
+      outcome: result.outcome,
+      reason: result.reason,
+      detail: boundedDetail(result.detail),
+      seal: result.seal,
+      evidence: result.evidence,
+    });
+    const none = Object.fromEntries(
+      REPAIR_VERIFY_EVIDENCE.map((kind) => [kind, null]),
+    ) as RepairVerificationResult["evidence"];
+    const refuse = (reason: string, detail: string) =>
+      c.json(answer({ outcome: "blocked", reason, detail, seal: null, evidence: none }));
+
+    if (!repairAttemptsEnabledFor(projectId, env())) {
+      return refuse("repairs_disabled", "Repairs are not enabled for this project");
+    }
+    const stored = parseStoredRepairInput(attempt.input, attempt.inputVersion);
+    if (!stored.supported) {
+      return refuse(
+        "input_unsupported",
+        "This agent cannot read the attempt's pinned input version",
+      );
+    }
+    const live = (kind: string) =>
+      attempt.receipts.find((r) => r.kind === kind && r.expiredAt === null)?.sha256 ?? null;
+    const runSha256 = live("reproduction_run");
+    const casesSha256 = live("reproduction_cases");
+    if (!runSha256 || !casesSha256) {
+      return refuse("reproduction_missing", "The attempt holds no retained reproduction");
+    }
+
+    // The stored attempt, read again before every sandbox command and stage.
+    const authority = async (): Promise<"lease_lost" | "cancelled" | null> => {
+      const now = await read();
+      if (now?.cancelRequestedAt) return "cancelled";
+      return now?.state === "verifying" &&
+        now.rowVersion === request.rowVersion &&
+        now.leaseOwner === request.leaseOwner &&
+        isRepairLeaseLive(now, new Date())
+        ? null
+        : "lease_lost";
+    };
+    const stop = new AbortController();
+    let finished!: () => void;
+    running.set(attempt.id, { stop, done: new Promise((resolve) => (finished = resolve)) });
+    const request_ = c.req.raw.signal;
+    const onAbort = () => stop.abort("cancelled");
+    if (request_.aborted) onAbort();
+    request_.addEventListener("abort", onAbort, { once: true });
+    try {
+      const tokens = deps.tokens(attempt.project.workspaceId);
+      const check: StartCheckDeps = { tokens, fetch: deps.fetch };
+      const result = await (deps.verify ?? runRepairVerification)(
+        {
+          projectId,
+          attemptId: attempt.id,
+          state: attempt.state,
+          input: stored.input,
+          reproduction: { runSha256, casesSha256, setupSha256: live("setup_output") },
+        },
+        deps.verifyDeps({ projectId, attemptId: attempt.id, tokens, check }),
+        {
+          deadlineMs: Math.min(request.deadlineMs, REPAIR_VERIFY_MAX_DEADLINE_MS),
+          signal: stop.signal,
+          authority,
+        },
+      );
+      if (stop.signal.reason === "shutdown") {
+        return refuse("agent_stopped", "The agent service stopped during the verification");
+      }
+      return c.json(answer(result));
+    } catch (error) {
+      console.error(`[Agent] Repair verification ${attempt.id} failed:`, error);
+      return refuse("agent_error", "The agent service failed while verifying");
+    } finally {
+      request_.removeEventListener("abort", onAbort);
+      running.delete(attempt.id);
+      finished();
+    }
+  });
+
   return route;
 }
 
@@ -288,4 +439,18 @@ export const repairRoute = createRepairRoute({
       ownerId: INSTANCE,
     },
   }),
+  verifyDeps: ({ projectId, attemptId, tokens, check }) => {
+    const evidence = backendEvidenceStore(projectId, attemptId);
+    const runtime = {
+      source: {
+        fetch: (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) =>
+          fetch(input, init),
+        token: async (repository: Parameters<InstallationTokenSource>[0]) =>
+          (await tokens(repository)).token,
+      },
+      env: process.env,
+      ownerId: INSTANCE,
+    };
+    return { candidate: { check, runtime, evidence }, verify: { check, runtime, evidence } };
+  },
 });

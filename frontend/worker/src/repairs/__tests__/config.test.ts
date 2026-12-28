@@ -2,14 +2,21 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  REPAIR_VERIFY_MAX_DEADLINE_MS,
+  REPAIR_VERIFY_MIN_DEADLINE_MS,
+} from "@traceroot/core/repair-attempts";
+import {
   DEFAULT_REPAIR_DISPATCH_CRON,
   DEFAULT_REPAIR_REPRODUCE_CONCURRENCY,
   DEFAULT_REPAIR_REPRODUCE_TIMEOUT_MS,
+  DEFAULT_REPAIR_VERIFY_CONCURRENCY,
   isRepairWorkerEnabled,
   pendingBlockReason,
   repairDispatchCron,
   repairReproduceConcurrency,
   repairReproduceTimeoutMs,
+  repairVerifyConcurrency,
+  repairVerifyTimeoutMs,
 } from "../config.js";
 
 const ROOT = join(import.meta.dirname, "../../../../..");
@@ -45,6 +52,20 @@ describe("repair worker settings", () => {
     expect(repairReproduceTimeoutMs()).toBe(60_000);
     vi.stubEnv("REPAIR_REPRODUCE_TIMEOUT_MS", "90000");
     expect(repairReproduceTimeoutMs()).toBe(90_000);
+  });
+
+  it("gives a verification at least the shortest deadline the agent takes, and at most its limit", () => {
+    expect(repairVerifyTimeoutMs()).toBe(REPAIR_VERIFY_MAX_DEADLINE_MS);
+    for (const short of ["1", "60000", "900000", String(REPAIR_VERIFY_MIN_DEADLINE_MS - 1)]) {
+      vi.stubEnv("REPAIR_VERIFY_TIMEOUT_MS", short);
+      expect(repairVerifyTimeoutMs()).toBe(REPAIR_VERIFY_MIN_DEADLINE_MS);
+    }
+    vi.stubEnv("REPAIR_VERIFY_TIMEOUT_MS", String(REPAIR_VERIFY_MIN_DEADLINE_MS));
+    expect(repairVerifyTimeoutMs()).toBe(REPAIR_VERIFY_MIN_DEADLINE_MS);
+    vi.stubEnv("REPAIR_VERIFY_TIMEOUT_MS", "99999999");
+    expect(repairVerifyTimeoutMs()).toBe(REPAIR_VERIFY_MAX_DEADLINE_MS);
+    vi.stubEnv("REPAIR_VERIFY_TIMEOUT_MS", "abc");
+    expect(repairVerifyTimeoutMs()).toBe(REPAIR_VERIFY_MAX_DEADLINE_MS);
   });
 
   it("reads only plain decimal numbers", () => {
@@ -94,6 +115,18 @@ describe("repair worker concurrency", () => {
       expect(repairReproduceConcurrency()).toBe(16);
     }
   });
+
+  it("runs one verification at a time unless set, and at most 8", () => {
+    expect(repairVerifyConcurrency()).toBe(DEFAULT_REPAIR_VERIFY_CONCURRENCY);
+    vi.stubEnv("REPAIR_VERIFY_CONCURRENCY", "3");
+    expect(repairVerifyConcurrency()).toBe(3);
+    vi.stubEnv("REPAIR_VERIFY_CONCURRENCY", "99");
+    expect(repairVerifyConcurrency()).toBe(8);
+    for (const bad of ["0", "-1", "2.5", "0x2", "x"]) {
+      vi.stubEnv("REPAIR_VERIFY_CONCURRENCY", bad);
+      expect(repairVerifyConcurrency()).toBe(DEFAULT_REPAIR_VERIFY_CONCURRENCY);
+    }
+  });
 });
 
 describe("the documented repair worker defaults", () => {
@@ -104,12 +137,29 @@ describe("the documented repair worker defaults", () => {
       REPAIR_DISPATCH_CRON: DEFAULT_REPAIR_DISPATCH_CRON,
       REPAIR_REPRODUCE_TIMEOUT_MS: String(DEFAULT_REPAIR_REPRODUCE_TIMEOUT_MS),
       REPAIR_REPRODUCE_CONCURRENCY: String(DEFAULT_REPAIR_REPRODUCE_CONCURRENCY),
+      REPAIR_VERIFY_TIMEOUT_MS: String(REPAIR_VERIFY_MAX_DEADLINE_MS),
+      REPAIR_VERIFY_CONCURRENCY: String(DEFAULT_REPAIR_VERIFY_CONCURRENCY),
     };
     for (const [name, value] of Object.entries(defaults)) {
       const quoted = value.includes(" ") ? `"${value}"` : value;
       expect(example).toMatch(new RegExp(`^# ${name}=${escape(quoted)}\\s`, "m"));
       expect(compose).toContain(`${name}: \${${name}:-${value}}`);
     }
+  });
+
+  it("give a verification's shortest and longest deadline in minutes, as the code does", () => {
+    const example = readFileSync(join(ROOT, ".env.example"), "utf8");
+    const compose = readFileSync(join(ROOT, "docker-compose.prod.yml"), "utf8");
+    const least = REPAIR_VERIFY_MIN_DEADLINE_MS / 60_000;
+    const most = REPAIR_VERIFY_MAX_DEADLINE_MS / 60_000;
+    expect(example).toMatch(
+      new RegExp(
+        `^# REPAIR_VERIFY_TIMEOUT_MS=.*at least ${least} minutes, at most ${most}\\)`,
+        "m",
+      ),
+    );
+    expect(compose).toContain(`at least ${least},`);
+    expect(compose).toMatch(new RegExp(`at least ${least},\\s+# at most ${most}\\)`));
   });
 });
 

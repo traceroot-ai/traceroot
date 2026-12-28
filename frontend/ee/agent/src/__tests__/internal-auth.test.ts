@@ -72,6 +72,7 @@ describe("requests without the internal credential", () => {
     ["GET", "/api/v1/repair/capabilities"],
     ["POST", `${P}/repair/check`],
     ["POST", `${P}/repair-attempts/a1/reproduce`],
+    ["POST", `${P}/repair-attempts/a1/verify`],
   ];
 
   it("covers every route the service registers", () => {

@@ -13,6 +13,7 @@
  * version or an oversized body is refused, never ignored.
  */
 import { z } from "zod";
+import { REPAIR_SEALED_EVIDENCE, type RepairSealedEvidenceKind } from "./gate.ts";
 
 // ---------------------------------------------------------------------------
 // States
@@ -443,6 +444,37 @@ export const RepairApprovalReadinessSchema = z
   .strict();
 export type RepairApprovalReadiness = z.infer<typeof RepairApprovalReadinessSchema>;
 
+/**
+ * A verified candidate as readers see it (see `verifiedCandidate`): the pinned
+ * base and input, the manifest's digest, the receipts of everything sealed, both
+ * verdicts and the seal recomputed from those receipts.
+ */
+const SealedReceiptSchema = z
+  .object({
+    sha256: Sha256Schema,
+    sizeBytes: z.number().int().min(0),
+    exitCode: z.number().int().nullable(),
+  })
+  .strict();
+
+export const RepairVerifiedCandidateSchema = z
+  .object({
+    baseSha: z.string().regex(/^[0-9a-f]{40}$/),
+    inputSha256: Sha256Schema,
+    manifest: z.object({ sha256: Sha256Schema, sizeBytes: z.number().int().min(0) }).strict(),
+    receipts: z
+      .object(
+        Object.fromEntries(REPAIR_SEALED_EVIDENCE.map((k) => [k, SealedReceiptSchema])) as {
+          [K in RepairSealedEvidenceKind]: typeof SealedReceiptSchema;
+        },
+      )
+      .strict(),
+    verdicts: z.object({ original: z.literal("passed"), healthy: z.literal("passed") }).strict(),
+    seal: Sha256Schema,
+  })
+  .strict();
+export type RepairVerifiedCandidate = z.infer<typeof RepairVerifiedCandidateSchema>;
+
 /** An attempt as the web app and services read it. No lease owner, no storage key. */
 export const RepairAttemptReadSchema = z
   .object({
@@ -471,6 +503,8 @@ export const RepairAttemptReadSchema = z
     createTime: IsoTimeSchema,
     receipts: z.array(RepairReceiptReadSchema),
     approval: RepairApprovalReadinessSchema,
+    /** The verified candidate, or null before `verified`, once blocked or once evidence expired. */
+    verification: RepairVerifiedCandidateSchema.nullable(),
   })
   .strict();
 export type RepairAttemptRead = z.infer<typeof RepairAttemptReadSchema>;

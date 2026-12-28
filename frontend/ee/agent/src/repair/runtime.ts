@@ -45,7 +45,7 @@ import {
   verifyHarnessFile,
   type ToolchainReceipt,
 } from "./harness-allowlist.js";
-import { runHarnessOnHost, type HostHarnessRun } from "./host-runner.js";
+import { runHarnessOnHost, type HostGateBaseline, type HostHarnessRun } from "./host-runner.js";
 import {
   checkInstallPolicy,
   installDependencies,
@@ -64,6 +64,7 @@ import {
 import { SANDBOX_SCRATCH, uploadTreeVerified } from "./verified-transfer.js";
 import { tsconfigExtendsChain, type CandidateRules } from "@traceroot/core/repair-attempts";
 import type { SourceTree } from "./source.js";
+import type { PackEntry } from "./tar.js";
 
 /** The npm major bundled with {@link REPAIR_NODE_IMAGE}'s Node. */
 export const REPAIR_NPM_MAJOR = 11;
@@ -76,7 +77,17 @@ export interface RepairRuntimeRequest {
   baseSha: string;
   /** The attempt controller's deadline for this runtime, from now. */
   deadlineMs: number;
+  /**
+   * A `verification` runtime's candidate: given the pinned base, the tree to
+   * upload instead (the base with the candidate's files applied), or why the
+   * candidate cannot apply to it. Applied on the host, before upload.
+   */
+  overlay?: (tree: SourceTree) => TreeOverlay;
 }
+
+export type TreeOverlay =
+  | { ok: true; entries: PackEntry[]; manifest: { sha256: string; count: number } }
+  | { ok: false; detail: string };
 
 export interface RepairRuntimeDeps {
   source: SourceDeps;
@@ -110,6 +121,7 @@ export type RepairBlockedReason =
   | "image_unavailable"
   | "preflight_failed"
   | "transfer_failed"
+  | "candidate_invalid"
   | "deadline"
   | "cancelled";
 
@@ -237,11 +249,14 @@ export class RepairRuntime {
     casesJsonl: Buffer;
     timeoutMs: number;
     signal?: AbortSignal;
+    /** Run through the strict gate against this baseline pair. */
+    gate?: HostGateBaseline;
   }): Promise<HostHarnessRun> {
     if (this.destroyed) throw new Error("Repair runtime is destroyed");
     return runHarnessOnHost({
       toolchainDir: this.options.toolchainDir,
       casesJsonl: options.casesJsonl,
+      gate: options.gate,
       bridge: (input) => this.runCase(input),
       timeoutMs: options.timeoutMs,
       signal: options.signal,
@@ -407,8 +422,10 @@ async function prepare(
       checkSignal();
 
       const workdir = `${sandbox.getWorkspacePath()}/repo`;
+      const upload = request.overlay ? request.overlay(tree) : { ok: true as const, ...tree };
+      if (!upload.ok) throw blocked("candidate_invalid", upload.detail);
       try {
-        await uploadTreeVerified(sandbox, tree.entries, workdir, tree.manifest, scratchDir);
+        await uploadTreeVerified(sandbox, upload.entries, workdir, upload.manifest, scratchDir);
       } catch (error) {
         throw blocked("transfer_failed", (error as Error).message);
       }

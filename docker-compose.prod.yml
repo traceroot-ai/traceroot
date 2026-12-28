@@ -635,6 +635,10 @@ services:
       REPAIR_DISPATCH_CRON: ${REPAIR_DISPATCH_CRON:-*/15 * * * * *}
       REPAIR_REPRODUCE_TIMEOUT_MS: ${REPAIR_REPRODUCE_TIMEOUT_MS:-1200000}
       REPAIR_REPRODUCE_CONCURRENCY: ${REPAIR_REPRODUCE_CONCURRENCY:-2}
+      # Verifying a candidate: one verification's deadline (50 minutes, at least 25,
+      # at most 50) and how many one worker runs at once (at most 8).
+      REPAIR_VERIFY_TIMEOUT_MS: ${REPAIR_VERIFY_TIMEOUT_MS:-3000000}
+      REPAIR_VERIFY_CONCURRENCY: ${REPAIR_VERIFY_CONCURRENCY:-1}
     depends_on:
       preflight:
         condition: service_completed_successfully

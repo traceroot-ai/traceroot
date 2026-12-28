@@ -43,7 +43,22 @@ export interface HostHarnessOptions {
   /** The Node that runs the CLI; defaults to the agent's own. */
   nodePath?: string;
   caseTimeoutMs?: number;
+  /** Run through the strict gate (`--gate --baseline`) against this reviewed baseline pair. */
+  gate?: HostGateBaseline;
 }
+
+/**
+ * A baseline pair for the gate. The CLI names a baseline by its run file's name
+ * without `.json` and reads its cases from `<name>.cases.jsonl` beside it, so
+ * the pair is written as exactly those two files, outside the run's own folder.
+ */
+export interface HostGateBaseline {
+  name: string;
+  run: Buffer;
+  cases: Buffer;
+}
+
+const BASELINE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 
 export interface HostHarnessRun {
   exitCode: number | null;
@@ -103,6 +118,18 @@ export async function runHarnessOnHost(options: HostHarnessOptions): Promise<Hos
     }
     const cases = join(cwd, "cases.jsonl");
     await writeFile(cases, options.casesJsonl);
+    const gateArgs: string[] = [];
+    if (options.gate) {
+      const { name } = options.gate;
+      if (!BASELINE_NAME.test(name) || name.endsWith(".cases")) {
+        throw new Error(`The baseline name ${JSON.stringify(name)} is not a run file name`);
+      }
+      const dir = join(root, "baseline");
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, `${name}.json`), options.gate.run);
+      await writeFile(join(dir, `${name}.cases.jsonl`), options.gate.cases);
+      gateArgs.push("--gate", "--baseline", join(dir, `${name}.json`));
+    }
 
     const env = harnessEnv({
       nodePath,
@@ -116,7 +143,14 @@ export async function runHarnessOnHost(options: HostHarnessOptions): Promise<Hos
     const bridge = serveFileBridge(bridgeDir, options.bridge);
     const child = spawn(
       nodePath,
-      [join(options.toolchainDir, TOOLCHAIN_CLI), "evals", "run", harness.path, "--json"],
+      [
+        join(options.toolchainDir, TOOLCHAIN_CLI),
+        "evals",
+        "run",
+        harness.path,
+        "--json",
+        ...gateArgs,
+      ],
       // The CLI's stderr is not kept: its outcome is the `--json` document and the run files.
       { cwd, env, detached: true, stdio: ["ignore", "pipe", "ignore"] },
     );

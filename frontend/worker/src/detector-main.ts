@@ -108,6 +108,10 @@ async function shutdown(signal: string): Promise<void> {
       // and the dispatch tick of a live worker marks it interrupted.
       await repairReproductions.worker.close(true);
     }
+    if (repairReproductions?.verifyWorker) {
+      // The same for a verification, which can run far longer.
+      await repairReproductions.verifyWorker.close(true);
+    }
     if (loopRunWorker) {
       // A run can take twenty minutes, far past the stop grace, so do not wait for
       // it: a run cut short stays "running" until a tick reclaims it.

@@ -225,6 +225,21 @@ jobs:
           pnpm exec vitest run src/repair/__tests__/create-candidate.test.ts --reporter=verbose --reporter=json --outputFile=repair-candidate-results.json
           node -e 'const r = require("./repair-candidate-results.json"); console.log(`repair candidate tests: ${r.numPassedTests} passed, ${r.numFailedTests} failed, ${r.numPendingTests} skipped`); if (r.numPassedTests === 0 || r.numFailedTests > 0 || r.numPendingTests > 0) process.exit(1);'
 
+      # Fresh verification of a retained candidate: a new sandbox from the base plus
+      # the candidate, the original case, then the healthy dataset through a stand-in
+      # gate-capable CLI, with npm ci offline from the same cache. The JSON report
+      # must show tests passed, none failed and none skipped.
+      - name: Run the agent's repair verification tests
+        timeout-minutes: 20
+        env:
+          REPAIR_TOOLCHAIN_TESTS: "1"
+          TRACEROOT_ENABLED: "false"
+        run: |
+          set -euo pipefail
+          cd frontend/ee/agent
+          pnpm exec vitest run src/repair/__tests__/verify.test.ts --reporter=verbose --reporter=json --outputFile=repair-verify-results.json
+          node -e 'const r = require("./repair-verify-results.json"); console.log(`repair verification tests: ${r.numPassedTests} passed, ${r.numFailedTests} failed, ${r.numPendingTests} skipped`); if (r.numPassedTests === 0 || r.numFailedTests > 0 || r.numPendingTests > 0) process.exit(1);'
+
       - name: Fix lcov source paths and merge
         if: always()
         run: |

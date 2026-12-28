@@ -21,7 +21,7 @@ export type RepairCancelResult =
   | { ok: false; reason: "not_found" | "not_cancellable" };
 
 /** States whose lease holder stops on a recorded cancel. */
-export const CANCELLABLE_RUNNING_STATES = ["reproducing"] as const;
+export const CANCELLABLE_RUNNING_STATES = ["reproducing", "verifying"] as const;
 
 /**
  * Cancel an attempt for `userId`, who the caller has already authorized. Safe to
