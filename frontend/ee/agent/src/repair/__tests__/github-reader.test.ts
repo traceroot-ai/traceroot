@@ -128,6 +128,27 @@ describe("installation tokens from the web app", () => {
     expect(calls[1].url).not.toContain("repair_publish");
   });
 
+  it("asks for the CI status read's access, read-only, and names what is missing", async () => {
+    const tokens = webAppInstallationTokens(
+      "ws_1",
+      (async (input: string | URL, init?: RequestInit) => {
+        calls.push({ url: String(input), headers: new Headers(init?.headers) });
+        return Response.json({ error: "no", reason: "permissions_not_granted" }, { status: 403 });
+      }) as typeof fetch,
+      "repair_ci",
+    );
+    const error = (await tokens({ ...repository, id: 990001 }).catch(
+      (e: unknown) => e,
+    )) as GithubReadError;
+    expect(error).toBeInstanceOf(GithubReadError);
+    expect(error.reason).toBe("permissions_not_granted");
+    expect(error.message).toContain("Checks and Actions: read");
+    expect(error.message).not.toContain("write");
+    expect(calls[0].url).toBe(
+      "http://web.test:3000/api/github/token?repo=acme%2Fsupport-agent&repo_id=990001&access=repair_ci",
+    );
+  });
+
   it("names the repository's id when it has one, so the token is scoped to that repository", async () => {
     const tokens = webAppInstallationTokens(
       "ws_1",

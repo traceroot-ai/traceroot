@@ -870,7 +870,7 @@ describe("where the publish token can go", () => {
     /^(executors\/(?!interface\.ts$|repair-profile\.ts$)|repair\/(runtime|host-runner)\.ts$)/;
 
   it("is used by modules that load no sandbox code, directly or through what they import", () => {
-    for (const path of ["repair/publish.ts", "repair/github-writer.ts"]) {
+    for (const path of ["repair/publish.ts", "repair/github-writer.ts", "repair/ci-status.ts"]) {
       const modules = loaded(path);
       expect(modules.filter((name) => STARTS_SANDBOX.test(name))).toEqual([]);
     }

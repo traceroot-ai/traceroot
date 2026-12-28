@@ -71,9 +71,10 @@ function within(ms: number, signal?: AbortSignal): AbortSignal {
  * The access a repair token asks the web app for: `repair` reads code, metadata and
  * the repository's workflows (the start check, reproduction and verification);
  * `repair_publish` also writes code and pull requests and reads checks, for the
- * host-side publisher of an approved result and its gate check's status only.
+ * host-side publisher of an approved result only; `repair_ci` only reads (checks,
+ * Actions, code, pull requests and metadata), for a published repair's CI status.
  */
-export type RepairTokenAccess = "repair" | "repair_publish";
+export type RepairTokenAccess = "repair" | "repair_publish" | "repair_ci";
 
 /** What a 403 from the token route means for each access. */
 const REFUSED: Record<RepairTokenAccess, { reason: string; message: string }> = {
@@ -86,6 +87,11 @@ const REFUSED: Record<RepairTokenAccess, { reason: string; message: string }> = 
     reason: "permissions_not_granted",
     message:
       "The GitHub App installation has not accepted the permissions a repair publication needs: Contents and Pull requests: write, Checks and Actions: read",
+  },
+  repair_ci: {
+    reason: "permissions_not_granted",
+    message:
+      "The GitHub App installation has not accepted the permissions a repair's CI status needs: Checks and Actions: read",
   },
 };
 
