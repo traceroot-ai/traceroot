@@ -78,7 +78,8 @@ export default function AlertsPage() {
     (meta?.total ?? 0) === 0 &&
     !state.keyword &&
     !queryOptions.search_query;
-  const isEmptySearch = !isLoading && !error && alerts.length === 0 && !!state.keyword;
+  const isEmptySearch =
+    !isLoading && !error && !isPlaceholderData && alerts.length === 0 && !!state.keyword;
   // The onboarding splash is the whole page for a project with no alerts, so
   // the search bar and the header action stay out of its way.
   const showListChrome = !isLoading && !error && !isEmptyProject;

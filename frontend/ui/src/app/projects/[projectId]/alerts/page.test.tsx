@@ -270,6 +270,17 @@ describe("AlertsPage", () => {
     expect(screen.getByText("Loading alerts...")).toBeTruthy();
   });
 
+  it("shows loading instead of 'No alerts match' while switching from an empty search to a new keyword", () => {
+    mocks.keyword = "latency";
+    mocks.searchQuery = "latency";
+    mocks.useAlertList.mockReturnValue({ ...emptyList, isPlaceholderData: true });
+
+    render(<AlertsPage />);
+
+    expect(screen.queryByText(/No alerts match/)).toBeNull();
+    expect(screen.getByText("Loading alerts...")).toBeTruthy();
+  });
+
   it("shows a loading state instead of the empty splash while the list is in flight", () => {
     mocks.useAlertList.mockReturnValue({ data: undefined, isLoading: true, error: null });
 
