@@ -5,7 +5,13 @@ import type { LoopRunDto } from "./contracts.ts";
 // Markup is a known HTML element, or any tag that carries an attribute. A bare
 // <void> or <order_id> is not: generics and placeholders are code the reader needs.
 const HTML_ELEMENTS =
-  "a|b|blockquote|br|code|del|details|div|em|h[1-6]|hr|i|iframe|img|li|ol|p|pre|s|script|span|strong|style|sub|sup|svg|table|tbody|td|th|thead|tr|u|ul";
+  "a|abbr|address|area|article|aside|audio|b|base|bdi|bdo|blockquote|body|br|button|canvas|" +
+  "caption|cite|code|col|colgroup|data|datalist|dd|del|details|dfn|dialog|div|dl|dt|em|embed|" +
+  "fieldset|figcaption|figure|footer|form|h[1-6]|head|header|hgroup|hr|html|i|iframe|img|input|" +
+  "ins|kbd|label|legend|li|link|main|map|mark|menu|meta|meter|nav|noscript|object|ol|optgroup|" +
+  "option|output|p|picture|pre|progress|q|rp|rt|ruby|s|samp|script|search|section|select|slot|" +
+  "small|source|span|strong|style|sub|summary|sup|svg|table|tbody|td|template|textarea|tfoot|" +
+  "th|thead|time|title|tr|track|u|ul|var|video|wbr";
 const MARKUP = new RegExp(
   `</?(?:${HTML_ELEMENTS})(?![\\w:-])\\s*/?>|</?[a-zA-Z][\\w:-]*\\s+[a-zA-Z_:][\\w:.-]*\\s*=[^<>]*>`,
   "g",

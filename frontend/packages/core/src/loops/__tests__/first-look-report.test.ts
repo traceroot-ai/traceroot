@@ -301,6 +301,7 @@ describe("plainReportText and parseReport", () => {
     expect(
       plainReportText('a<br>b <br/> c </div> <iframe> <p class="x">d</p> <x-y data-a="1">e'),
     ).toBe("a b c d e");
+    expect(plainReportText("<section>a</section> <input> <button>b</button> <video>")).toBe("a b");
   });
 
   it("removes bare www hosts, which mail clients link, and keeps the text around them", () => {
