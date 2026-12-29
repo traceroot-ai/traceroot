@@ -104,8 +104,9 @@ vi.mock("@/components/ui/select", () => ({
   ),
 }));
 
+let projectName = "support-bot";
 vi.mock("@/features/projects/hooks", () => ({
-  useProject: () => ({ data: { id: "p1", name: "support-bot" } }),
+  useProject: () => ({ data: { id: "p1", name: projectName } }),
 }));
 
 import {
@@ -422,5 +423,36 @@ describe("SpanDatasetChip", () => {
     mount(<SpanDatasetChip projectId="p1" traceId="t1" spanId="root" />);
     fireEvent.click(await screen.findByTitle("In dataset Billing routing"));
     expect((await screen.findAllByText("1 case")).length).toBeGreaterThan(0);
+  });
+
+  it("escapes quotes, backslashes, and control characters in generated SDK snippets", async () => {
+    projectName = 'My "Prod"\\Proj\n';
+    traceTestCases = [
+      {
+        ...CASE,
+        datasetClientId: 'ds\\"a\nnewline',
+        datasetVersionLabel: 'v1 "beta"\\rc',
+      },
+    ];
+    try {
+      mount(<SpanDatasetChip projectId="p1" traceId="t1" spanId="root" />);
+      fireEvent.click(await screen.findByTitle("In dataset Billing routing"));
+
+      await screen.findAllByRole("button", { name: "Python" });
+      const card = screen
+        .getAllByRole("button", { name: "Python" })[0]
+        .closest("[data-radix-popper-content-wrapper], [role='dialog']") as HTMLElement;
+      expect(card.textContent).toContain('traceroot.init_dataset("My \\"Prod\\"\\\\Proj"');
+      expect(card.textContent).toContain('"dataset": "ds\\\\\\"anewline"');
+      expect(card.textContent).toContain('"version": "v1 \\"beta\\"\\\\rc"');
+
+      fireEvent.click(screen.getAllByRole("button", { name: "TypeScript" })[0]);
+      await waitFor(() => expect(card.textContent).toContain("traceroot.initDataset"));
+      expect(card.textContent).toContain('traceroot.initDataset("My \\"Prod\\"\\\\Proj"');
+      expect(card.textContent).toContain('dataset: "ds\\\\\\"anewline"');
+      expect(card.textContent).toContain('version: "v1 \\"beta\\"\\\\rc"');
+    } finally {
+      projectName = "support-bot";
+    }
   });
 });
