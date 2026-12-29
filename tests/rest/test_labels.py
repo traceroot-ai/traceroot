@@ -14,6 +14,7 @@ from httpx import ReadTimeout, Response
 from rest.main import app
 from rest.routers.labels_common import (
     LabeledTraceIds,
+    fetch_label_feed_page,
     find_labeled_trace_ids,
     resolve_labeled_trace_ids,
 )
@@ -241,3 +242,37 @@ async def test_label_lookup_rejects_a_repeated_page_from_an_older_control_plane(
     assert exc.value.status_code == 503
     assert lookup.await_count == 2
     match_batch.assert_called_once_with(["trace"])
+
+
+@respx.mock
+async def test_empty_trace_ids_short_circuits_without_project_wide_lookup(monkeypatch):
+    """Passing trace_ids=[] restricts to zero traces rather than removing the filter."""
+    lookup_route = respx.get(f"{settings.traceroot_ui_url.rstrip('/')}/api/internal/labels").mock(
+        return_value=Response(200, json={"traceIds": ["unrelated"], "overflow": False})
+    )
+    feed_route = respx.get(
+        f"{settings.traceroot_ui_url.rstrip('/')}/api/internal/labels/feed"
+    ).mock(return_value=Response(200, json={"labels": [], "hasMore": False}))
+
+    ids = await find_labeled_trace_ids("project", "review", trace_ids=[])
+    assert ids.trace_ids == []
+    assert ids.overflow is False
+
+    unfiltered = await find_labeled_trace_ids("project", "review", trace_ids=None)
+    assert unfiltered.trace_ids == ["unrelated"]
+    assert "traceId" not in lookup_route.calls.last.request.url.params
+
+    page = await fetch_label_feed_page("project", limit=10, trace_ids=[])
+    assert page.labels == []
+    assert page.has_more is False
+
+    assert lookup_route.call_count == 1
+    assert feed_route.call_count == 0
+
+    lookup_spy = AsyncMock()
+    monkeypatch.setattr("rest.routers.labels_common.find_labeled_trace_ids", lookup_spy)
+    match_batch = MagicMock()
+    resolved = await resolve_labeled_trace_ids("project", "review", [], 100, match_batch)
+    assert resolved == []
+    lookup_spy.assert_not_awaited()
+    match_batch.assert_not_called()
