@@ -565,6 +565,7 @@ describe("StreamPersister", () => {
 
     expect(landed).toEqual(["assistant"]);
     expect(stored).toEqual(USAGE);
+    expect(append).toHaveBeenLastCalledWith("assistant", "Done.", undefined, stored);
     errorSpy.mockRestore();
   });
 
