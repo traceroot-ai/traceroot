@@ -63,7 +63,7 @@ const REPORT_FOOTER = /^(?:also recorded|main limit|limitations?):/i;
 const PROMPT_MARKER = /\bfix[\s_-]*prompts?\s*[:：–—-]|^fix[\s_-]*prompts?$/im;
 // An unlabelled scope note may follow a prompt without the usual healthy section.
 const SCOPE_NOTE =
-  /(?:^|[.!?]\s+)\s*(?:only (?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|a few|a single)\b|(?:this|the) (?:review|sample|scope|window|coverage|evidence)\b)/i;
+  /(?:^|[.!?]\s+)(?:only (?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|a few|a single)\b|(?:this|the) (?:review|sample|scope|window|coverage|evidence)\b)/i;
 const ambiguousPromptLine = (line: string) =>
   PROMPT_MARKER.test(line) || ITEM_START.test(line) || SCOPE_NOTE.test(line.trim());
 

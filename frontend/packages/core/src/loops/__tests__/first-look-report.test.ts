@@ -397,3 +397,16 @@ it.each(
   }
   expect(first.item.fix).toEqual(fix);
 });
+
+it("recognizes scope notes after long whitespace without dropping valid instructions", () => {
+  const prefix = "Test it!" + " ".repeat(100_000);
+  const blocks = ["Only two repositories.", "Verify the result."].map((suffix, index) => ({
+    kind: "item",
+    item: { number: String(index + 1), area: "Setup", lines: ["Slow."], fix: [prefix + suffix] },
+  }));
+  const metadata = { reportV1: { version: 1, blocks } };
+  expect(readFirstLookReport({ summary: null, metadata })).toMatchObject([
+    { item: { fix: [] } },
+    { item: { fix: [prefix + "Verify the result."] } },
+  ]);
+});

@@ -105,3 +105,17 @@ it("ignores a pending copy after the button unmounts", async () => {
   await act(async () => resolveCopy());
   expect(onCopy).not.toHaveBeenCalled();
 });
+
+it.each([
+  [{}, "Copy", "Copy"],
+  [{ label: "Copy fix" }, "Copy fix", "Copy fix"],
+  [{ label: "Copy fix", title: "Copy selected fix" }, "Copy selected fix", "Copy selected fix"],
+  [
+    { label: "Copy fix", title: "Copy selected fix", "aria-label": "Copy retry fix" },
+    "Copy retry fix",
+    "Copy selected fix",
+  ],
+] as const)("uses contextual names before the visible label for %o", (props, name, title) => {
+  render(<CopyButton value="example" {...props} />);
+  expect(screen.getByRole("button", { name }).title).toBe(title);
+});
