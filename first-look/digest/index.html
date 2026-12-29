@@ -1,0 +1,60 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Signal digests · Delivery checks</title>
+<style>body{max-width:1150px;margin:4vw auto;padding:0 16px;color:#1c2931;font:16px/1.55 system-ui;background:#f7f8fa}h1,h2{letter-spacing:-.03em;line-height:1.1}h2{margin-top:2em}strong,a{color:#00675f}table{width:100%;border-collapse:collapse;background:white}td,th{border-bottom:1px solid #ddd;padding:10px;text-align:left}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:14px}video,img{display:block;width:100%;margin:8px 0}summary{cursor:pointer;padding:10px 0;font-weight:bold}p{max-width:78ch}</style>
+<strong>TraceRoot · #4177 · c4e2a1fd3</strong>
+<h1>When does a Signal digest retry?</h1>
+<p>Record the digest after any successful email or Slack delivery. A temporary refusal can leave a reader without this update. Retrying the batch would repeat the successful sends.</p>
+<h2>Three sweeps per case</h2>
+<p>Local PostgreSQL 17 and the worker’s SMTP sender with a loopback server. Fixtures mark A as covered and list B twice with different casing. Only B and C reached SMTP, once each per attempted sweep. Slack, recipient lookup, queue and webhook used test doubles. Each case recorded once, invoked the webhook once and had no work on sweep three.</p>
+<table><tr><th>SMTP replies</th><th>Slack</th><th>Recorded</th></tr>
+<tr><td>250 + 451</td><td>Off</td><td>Sweep 1</td></tr>
+<tr><td>451 + 451</td><td>Sent once</td><td>Sweep 1</td></tr>
+<tr><td>451 + 451 → 250 + 250</td><td>Off</td><td>Sweep 2</td></tr>
+<tr><td>550 + 550</td><td>Off</td><td>Sweep 1</td></tr>
+<tr><td>550 + 451 → 250 + 250</td><td>Off</td><td>Sweep 2</td></tr></table>
+<details open><summary>Accepted message from the 250 + 451 case</summary><img style="max-width:600px" src="receipt.png" alt="One Signal update accepted by local SMTP and displayed in Chromium"></details>
+<h2>Fixture-backed visual evidence</h2>
+<p>Matching Signal email fixtures on main (a156c371c) and #4177 (c4e2a1fd3). Both videos show light then simulated dark at 1280 × 720. The screenshots compare template rendering. The delivery policy is tested separately above.</p>
+<section><div>Before · main<video controls muted src="main.webm"></video></div><div>After · #4177<video controls muted src="pr.webm"></video></div></section>
+<h2>Rendering criteria</h2>
+<p>All eight pairs have zero changed pixels and zero horizontal overflow. Red marks differences. The email has no navigation drawer. Chromium contrast minima for the Signal fixture exceed 4.5 to 1 for text and 3 to 1 for controls.</p>
+<table><tr><th>Theme</th><th>Text</th><th>Button</th></tr><tr><td>Light</td><td>5.96</td><td>7.74</td></tr><tr><td>Simulated dark</td><td>7.90</td><td>6.64</td></tr></table>
+<details><summary>1440 × 900 · light</summary><section>
+<a href='main1440light.png'>main<img src='main1440light.png' alt='main 1440 light'></a>
+<a href='pr1440light.png'>pr<img src='pr1440light.png' alt='pr 1440 light'></a>
+<a href='diff1440light.png'>diff<img src='diff1440light.png' alt='diff 1440 light'></a>
+</section></details>
+<details><summary>1440 × 900 · dark</summary><section>
+<a href='main1440dark.png'>main<img src='main1440dark.png' alt='main 1440 dark'></a>
+<a href='pr1440dark.png'>pr<img src='pr1440dark.png' alt='pr 1440 dark'></a>
+<a href='diff1440dark.png'>diff<img src='diff1440dark.png' alt='diff 1440 dark'></a>
+</section></details>
+<details><summary>1024 × 900 · light</summary><section>
+<a href='main1024light.png'>main<img src='main1024light.png' alt='main 1024 light'></a>
+<a href='pr1024light.png'>pr<img src='pr1024light.png' alt='pr 1024 light'></a>
+<a href='diff1024light.png'>diff<img src='diff1024light.png' alt='diff 1024 light'></a>
+</section></details>
+<details><summary>1024 × 900 · dark</summary><section>
+<a href='main1024dark.png'>main<img src='main1024dark.png' alt='main 1024 dark'></a>
+<a href='pr1024dark.png'>pr<img src='pr1024dark.png' alt='pr 1024 dark'></a>
+<a href='diff1024dark.png'>diff<img src='diff1024dark.png' alt='diff 1024 dark'></a>
+</section></details>
+<details><summary>768 × 900 · light</summary><section>
+<a href='main768light.png'>main<img src='main768light.png' alt='main 768 light'></a>
+<a href='pr768light.png'>pr<img src='pr768light.png' alt='pr 768 light'></a>
+<a href='diff768light.png'>diff<img src='diff768light.png' alt='diff 768 light'></a>
+</section></details>
+<details><summary>768 × 900 · dark</summary><section>
+<a href='main768dark.png'>main<img src='main768dark.png' alt='main 768 dark'></a>
+<a href='pr768dark.png'>pr<img src='pr768dark.png' alt='pr 768 dark'></a>
+<a href='diff768dark.png'>diff<img src='diff768dark.png' alt='diff 768 dark'></a>
+</section></details>
+<details><summary>390 × 900 · light</summary><section>
+<a href='main390light.png'>main<img src='main390light.png' alt='main 390 light'></a>
+<a href='pr390light.png'>pr<img src='pr390light.png' alt='pr 390 light'></a>
+<a href='diff390light.png'>diff<img src='diff390light.png' alt='diff 390 light'></a>
+</section></details>
+<details><summary>390 × 900 · dark</summary><section>
+<a href='main390dark.png'>main<img src='main390dark.png' alt='main 390 dark'></a>
+<a href='pr390dark.png'>pr<img src='pr390dark.png' alt='pr 390 dark'></a>
+<a href='diff390dark.png'>diff<img src='diff390dark.png' alt='diff 390 dark'></a>
+</section></details>
