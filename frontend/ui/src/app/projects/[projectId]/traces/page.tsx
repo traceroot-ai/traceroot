@@ -512,6 +512,7 @@ export default function TracesPage() {
       <SaveTestCaseDrawer
         projectId={projectId}
         traceId={selectedTraceId}
+        source={selectedSource}
         spanId={saveSpanId}
         open={saveOpen}
         onOpenChange={setSaveOpen}
