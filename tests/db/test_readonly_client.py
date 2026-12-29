@@ -1,6 +1,7 @@
 """Tests for the read-only ClickHouse client + settings forwarding."""
 
 import logging
+import threading
 from unittest.mock import MagicMock
 
 import pytest
@@ -220,3 +221,90 @@ class TestReadonlyClient:
         sent = internal.query.call_args.kwargs["settings"]
         assert sent["use_query_cache"] == 0
         assert sent["query_id"] == "p:id"
+
+    def test_concurrent_init_creates_single_ro_client(self, monkeypatch):
+        ch = ch_client_mod.settings.clickhouse
+        monkeypatch.setattr(ch, "ro_user", "sql_gateway_ro", raising=False)
+        monkeypatch.setattr(ch, "ro_password", "ro-secret", raising=False)
+
+        thread_count = 8
+        start = threading.Barrier(thread_count)
+        entered = threading.Barrier(2)
+        calls = 0
+        calls_lock = threading.Lock()
+
+        def build_client():
+            nonlocal calls
+            with calls_lock:
+                calls += 1
+            # Without _ro_client_lock, multiple threads enter concurrently and break through
+            # together; with the lock, the first times out cleanly while the rest wait.
+            try:
+                entered.wait(timeout=0.05)
+            except threading.BrokenBarrierError:
+                pass
+            return MagicMock(name=f"ro-client-{calls}")
+
+        monkeypatch.setattr(ClickHouseClient, "readonly_from_settings", staticmethod(build_client))
+
+        results: list[object] = []
+        results_lock = threading.Lock()
+
+        def worker():
+            start.wait()
+            client = ch_client_mod.get_readonly_clickhouse_client()
+            with results_lock:
+                results.append(client)
+
+        threads = [threading.Thread(target=worker) for _ in range(thread_count)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=5)
+            assert not t.is_alive()
+
+        assert calls == 1
+        assert len({id(c) for c in results}) == 1
+
+    def test_concurrent_fallback_init_does_not_deadlock(self, monkeypatch):
+        ch = ch_client_mod.settings.clickhouse
+        monkeypatch.setattr(ch, "ro_user", None, raising=False)
+        monkeypatch.setenv("ENABLE_BILLING", "false")
+        monkeypatch.setattr(ch_client_mod, "_client", None)
+
+        thread_count = 4
+        start = threading.Barrier(thread_count)
+        default_calls = 0
+        default_calls_lock = threading.Lock()
+        default_entered = threading.Barrier(2)
+
+        def build_default():
+            nonlocal default_calls
+            with default_calls_lock:
+                default_calls += 1
+            try:
+                default_entered.wait(timeout=0.05)
+            except threading.BrokenBarrierError:
+                pass
+            return ClickHouseClient(MagicMock(name=f"default-{default_calls}"))
+
+        monkeypatch.setattr(ClickHouseClient, "from_settings", staticmethod(build_default))
+
+        results: list[object] = []
+        results_lock = threading.Lock()
+
+        def worker():
+            start.wait()
+            client = ch_client_mod.get_readonly_clickhouse_client()
+            with results_lock:
+                results.append(client)
+
+        threads = [threading.Thread(target=worker) for _ in range(thread_count)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=5)
+            assert not t.is_alive()
+
+        assert default_calls == 1
+        assert len({id(c) for c in results}) == 1
