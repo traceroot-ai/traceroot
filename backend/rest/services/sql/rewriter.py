@@ -547,20 +547,28 @@ def _is_scope_constant(expr: exp.Expression, constant_with: set[str]) -> bool:
 
 
 def _constant_with_aliases(select: exp.Expression) -> set[str]:
-    """Return lowercase aliases of column-free ClickHouse scalar ``WITH`` items on *select*.
+    """Return lowercase aliases of column-free ClickHouse scalar ``WITH`` items in scope.
 
-    Resolves transitively so chained aliases like ``cutoff1 -> cutoff2`` are treated
-    as constants too.
+    Walks *select* and its enclosing ``Select`` ancestors so nested ``JOIN`` subqueries
+    inherit outer scalar ``WITH`` constants, and resolves transitively so chained aliases
+    like ``cutoff1 -> cutoff2`` are treated as constants too.
     """
+    candidates: list[tuple[str, exp.Expression]] = []
+    seen_names: set[str] = set()
+    node: exp.Expression | None = select
+    while node is not None:
+        if isinstance(node, exp.Select):
+            with_clause = node.args.get("with")
+            if isinstance(with_clause, exp.With):
+                for cte in with_clause.expressions:
+                    if isinstance(cte, exp.CTE) and cte.args.get("scalar") and cte.alias:
+                        name = cte.alias.lower()
+                        if name not in seen_names:
+                            seen_names.add(name)
+                            candidates.append((name, cte.this))
+        node = node.parent
+
     aliases: set[str] = set()
-    with_clause = select.args.get("with")
-    if not isinstance(with_clause, exp.With):
-        return aliases
-    candidates = [
-        (cte.alias.lower(), cte.this)
-        for cte in with_clause.expressions
-        if isinstance(cte, exp.CTE) and cte.args.get("scalar") and cte.alias
-    ]
     changed = True
     while changed:
         changed = False

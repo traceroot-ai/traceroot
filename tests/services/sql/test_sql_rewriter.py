@@ -2039,6 +2039,14 @@ JOIN_ON_REFUSED = [
         " ON s.trace_id = t.trace_id AND s.span_start_time >= cutoff + INTERVAL 1 DAY",
     ),
     (
+        "outer scalar WITH constant inherited by nested JOIN subquery ON",
+        "WITH toDateTime('2026-09-01') AS cutoff"
+        " SELECT s1.span_id FROM spans AS s1 JOIN ("
+        "SELECT s2.trace_id FROM traces AS t JOIN spans AS s2"
+        " ON s2.trace_id = t.trace_id AND s2.span_start_time >= cutoff"
+        ") AS sub ON sub.trace_id = s1.trace_id",
+    ),
+    (
         "scalar subquery bound in JOIN ON",
         "SELECT s.span_id FROM spans AS s JOIN traces AS t"
         " ON s.trace_id = t.trace_id AND s.span_start_time >= (SELECT toDateTime('2026-09-01'))",
