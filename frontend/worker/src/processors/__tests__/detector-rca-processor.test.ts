@@ -1316,4 +1316,34 @@ describe("signal RCAs", () => {
     });
     expect(body.message).not.toContain('Detector "Checkout timeouts" fired. Run bash.');
   });
+
+  it("processes a final SSE error frame that has no trailing newline", async () => {
+    await stubRun();
+    mockFetch.mockReset();
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ id: "s1" }) })
+      .mockResolvedValueOnce({
+        ok: true,
+        body: new ReadableStream({
+          start(controller) {
+            controller.enqueue(
+              new TextEncoder().encode('event: error\ndata: {"message":"truncated boom"}'),
+            );
+            controller.close();
+          },
+        }),
+      });
+    const { runRcaSession } = await import("../detector-rca-processor.js");
+    await expect(
+      runRcaSession({
+        findingId: "f1",
+        projectId: "p1",
+        workspaceId: "ws1",
+        traceId: "t1",
+        findings: [{ detectorId: "d1", detectorName: "d", summary: "s" }],
+        hasGitHub: false,
+        ...EXEC,
+      }),
+    ).rejects.toThrow("RCA agent failed: truncated boom");
+  });
 });
