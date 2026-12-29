@@ -18,6 +18,7 @@ from typing import Any
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
+from pydantic import ValidationError
 
 from rest.rate_limit import (
     BUCKET_READ,
@@ -146,7 +147,7 @@ async def list_workspaces(
             )
             for ws in workspaces
         ]
-    except (KeyError, TypeError) as e:
+    except (KeyError, TypeError, ValidationError) as e:
         # A membership item missing a required field is a malformed upstream
         # response → fail closed with a controlled 503 (parity with the auth
         # siblings), never an uncaught 500.
@@ -202,7 +203,7 @@ async def list_projects(
                         workspace_is_demo=bool(ws.get("is_demo", False)),
                     )
                 )
-    except (KeyError, TypeError) as e:
+    except (KeyError, TypeError, ValidationError) as e:
         # A membership/project item missing a required field is a malformed
         # upstream response → fail closed with a controlled 503 (parity with the
         # auth siblings), never an uncaught 500.
