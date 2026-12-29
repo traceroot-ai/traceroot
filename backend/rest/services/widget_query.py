@@ -385,14 +385,15 @@ def compile_widget_query(
         # NULL breakdown values also fold into 'other': NULL fails the IN
         # membership test so the outer if() takes the else branch. Intentional —
         # surfacing a separate NULL bucket would require extra special-casing for
-        # little benefit on the dashboard.
+        # little benefit on the dashboard. Exclude NULL from the top-N subquery
+        # so a dominant NULL group cannot consume one of the MAX_GROUPS slots.
         # ifNull pins the column type to plain String: for a Nullable
         # breakdown expr the if() supertype would be Nullable(String), making
         # WITH FILL's synthesized rows carry NULL instead of the '' the
-        # frontend pivot recognizes as a gap row. Runtime values are never
-        # NULL — NULLs fail the IN test and fold into 'other'.
+        # frontend pivot recognizes as a gap row.
+        top_n_where = f"WHERE {' AND '.join([*conditions, f'{bd.expr} IS NOT NULL'])}"
         select_cols.append(
-            f"ifNull(if({bd.expr} IN (SELECT {bd.expr} FROM {base} {where} "
+            f"ifNull(if({bd.expr} IN (SELECT {bd.expr} FROM {base} {top_n_where} "
             f"GROUP BY {bd.expr} ORDER BY {metric_sql} DESC, {bd.expr} ASC LIMIT {MAX_GROUPS}), "
             f"toString({bd.expr}), 'other'), '') AS {spec.breakdown}"
         )
