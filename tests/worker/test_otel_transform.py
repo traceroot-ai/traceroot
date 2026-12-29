@@ -1352,6 +1352,12 @@ class TestGetSpanKindGenAI:
     def test_gen_ai_operation_name_invoke_agent_is_agent(self):
         assert get_span_kind({"gen_ai.operation.name": "invoke_agent"}, None) == "AGENT"
 
+    def test_gen_ai_operation_name_framework_is_span(self):
+        wrapper = {"gen_ai.operation.name": "framework", "gen_ai.system": "spring_ai"}
+        assert get_span_kind({**wrapper, "spring.ai.kind": "chat_client"}, None) == "SPAN"
+        assert get_span_kind({**wrapper, "spring.ai.kind": "advisor"}, None) == "SPAN"
+        assert get_span_kind({"gen_ai.operation.name": "FRAMEWORK"}, None) == "SPAN"
+
     def test_mcp_method_name_tools_call_is_tool(self):
         assert get_span_kind({"mcp.method.name": "tools/call"}, None) == "TOOL"
 
