@@ -736,9 +736,12 @@ def get_span_kind(attrs: dict[str, Any], otel_kind: int | str | None) -> str:
     if operation_name == "invoke_agent":
         return SpanKind.AGENT
 
-    # Infer from LLM-related attributes
+    # Infer from LLM-related attributes. Strands Agents stamps gen_ai.system
+    # with its framework name on every span, including step spans that are not
+    # model calls, so don't treat that value as a sign of an LLM call.
+    gen_ai_system = attrs.get("gen_ai.system")
     if (
-        attrs.get("gen_ai.system")
+        (gen_ai_system and str_attr(gen_ai_system) != "strands-agents")
         or attrs.get("gen_ai.request.model")
         or attrs.get("llm.model_name")
         or attrs.get("traceroot.llm.model")
