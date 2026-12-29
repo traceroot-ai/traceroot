@@ -66,7 +66,12 @@ export function runToDto(run: LoopRun): LoopRunDto {
     findingKeys: run.findingKeys,
     tracesRead: run.tracesRead,
     error: run.error,
-    metadata: (run.metadata as Record<string, unknown> | null) ?? null,
+    // Delivery leases and recipient fingerprints are private worker state.
+    metadata: run.metadata
+      ? Object.fromEntries(
+          Object.entries(run.metadata).filter(([key]) => !key.startsWith("firstLookEmail")),
+        )
+      : null,
     costUsd: run.costUsd === null ? null : Number(run.costUsd),
     createTime: run.createTime.toISOString(),
   };

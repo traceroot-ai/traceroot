@@ -212,7 +212,10 @@ export async function sendEmail(
     fetchImpl: options.fetchImpl ?? fetch,
     headers,
   });
-  if (!result.ok) throw new Error(`Resend send failed ${describeFailure(result)}`);
+  if (!result.ok)
+    throw Object.assign(new Error(`Resend send failed ${describeFailure(result)}`), {
+      status: result.status,
+    });
   const payload = result.body as { id?: string } | null;
   if (!payload?.id) throw new Error("Resend send succeeded without an email id");
   return { sent: true, id: payload.id };

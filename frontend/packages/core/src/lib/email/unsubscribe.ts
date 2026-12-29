@@ -79,11 +79,13 @@ export function verifyUnsubscribeToken(
 /** RFC 8058 pair. `url` must be https and accept a POST of ONE_CLICK_UNSUBSCRIBE_BODY. */
 export function unsubscribeHeaders(params: {
   url: string;
-  mailto: string;
+  mailto?: string;
 }): Record<string, string> {
   return {
     // The mailto stays alongside because some clients only act on mailto.
-    "List-Unsubscribe": `<mailto:${params.mailto}?subject=unsubscribe>, <${params.url}>`,
+    "List-Unsubscribe": params.mailto
+      ? `<mailto:${params.mailto}?subject=unsubscribe>, <${params.url}>`
+      : `<${params.url}>`,
     "List-Unsubscribe-Post": ONE_CLICK_UNSUBSCRIBE_BODY,
   };
 }

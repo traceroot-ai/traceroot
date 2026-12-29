@@ -53,6 +53,8 @@ const cases = {
 // Keep an example fixture for each so no new sender silently bypasses this suite.
 const senders = {
   "worker/src/loops/first-look-email-render.ts#buildFirstLookEmail": "first-look-findings",
+  "worker/src/loops/first-look-email.ts#deliver": "first-look-findings",
+  "worker/src/loops/first-look-email.ts#sendFirstLookEmail": "first-look-findings",
   "ui/src/lib/email/founder-email.ts#renderFounderEmail": "welcome-generic",
   "ui/src/lib/email/welcome/render.ts#renderWelcome": "welcome-self-hosted",
   "ui/src/lib/email/welcome/send-welcome-email.ts#sendWelcomeEmail": "welcome-exploring",
