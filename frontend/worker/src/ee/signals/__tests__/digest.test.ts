@@ -440,16 +440,49 @@ describe("First look's own email", () => {
       expect(mockWebhook.mock.calls[0][0].items).toHaveLength(4);
     });
 
-    it("records the digest after a permanent rejection when another channel delivered it", async () => {
+    it.each([
+      { slack: "disabled", records: 1 },
+      { slack: "delivered", records: 1 },
+      { slack: "failed", records: 0 },
+    ])("handles a filtered SMTP 550 with Slack $slack", async ({ slack, records }) => {
       mockRecipients.mockResolvedValue({
         ...recipients,
+        slackChannelId: slack === "disabled" ? null : recipients.slackChannelId,
         emailAddresses: ["a@example.com", "team@example.com"],
       });
       const { db, updates } = fakeDb([loopSig()], marked);
       vi.spyOn(console, "error").mockImplementation(() => {});
+      if (slack === "failed") mockSlack.mockRejectedValueOnce(new Error("Slack unavailable"));
       mockEmail.mockRejectedValueOnce({ responseCode: 550 });
       await flushSignalDigest("p1", T0, withLoop(db) as never);
-      expect(mockEmail.mock.calls[0][0].to).toEqual(["team@example.com"]);
+      expect(mockEmail.mock.calls.map(([mail]) => mail.to)).toEqual([["team@example.com"]]);
+      expect(mockSlack).toHaveBeenCalledTimes(slack === "disabled" ? 0 : 1);
+      expect(updates).toHaveLength(records);
+      expect(mockWebhook).toHaveBeenCalledTimes(records);
+    });
+
+    it("keeps a mixed 550 and 451 pending until only permanent refusals remain", async () => {
+      mockRecipients.mockResolvedValue({
+        ...recipients,
+        slackChannelId: null,
+        emailAddresses: ["a@example.com", "b@example.com", "c@example.com"],
+      });
+      const { db, updates } = fakeDb([loopSig()], marked);
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      mockEmail
+        .mockRejectedValueOnce({ responseCode: 550 })
+        .mockRejectedValueOnce({ responseCode: 451 });
+      await flushSignalDigest("p1", T0, withLoop(db) as never);
+      expect(mockEmail.mock.calls.map(([mail]) => mail.to)).toEqual([
+        ["b@example.com"],
+        ["c@example.com"],
+      ]);
+      expect(updates).toHaveLength(0);
+      expect(mockWebhook).not.toHaveBeenCalled();
+
+      mockEmail.mockClear().mockRejectedValue({ responseCode: 550 });
+      await flushSignalDigest("p1", T0 + MIN, withLoop(db) as never);
+      expect(mockEmail).toHaveBeenCalledWith(expect.objectContaining({ to: ["c@example.com"] }));
       expect(updates).toHaveLength(1);
       expect(mockWebhook).toHaveBeenCalledTimes(1);
     });
