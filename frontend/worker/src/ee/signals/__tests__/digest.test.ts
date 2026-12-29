@@ -500,32 +500,38 @@ describe("First look's own email", () => {
       expect(mockWebhook).toHaveBeenCalledTimes(1);
     });
 
-    it("retries a 451 for the third reader when the other two accepted", async () => {
-      mockRecipients.mockResolvedValue({
-        ...recipients,
-        emailAddresses: ["a@example.com", "b@example.com", "team@example.com"],
-      });
-      const { db, updates } = fakeDb([loopSig({ id: "fl" }), sig({ id: "other" })], marked);
-      const log = vi.spyOn(console, "error").mockImplementation(() => {});
-      mockEmail
-        .mockResolvedValueOnce(true)
-        .mockResolvedValueOnce(true)
-        .mockRejectedValueOnce(
+    it.each([
+      { slack: true, email: false, records: 1 },
+      { slack: false, email: true, records: 1 },
+      { slack: false, email: false, records: 0 },
+    ])(
+      "handles a filtered 451 with Slack success=$slack and email success=$email",
+      async ({ slack, email, records }) => {
+        mockRecipients.mockResolvedValue({
+          ...recipients,
+          emailAddresses: ["a@example.com", "b@example.com", "B@example.com", "team@example.com"],
+        });
+        const { db, updates } = fakeDb([loopSig()], marked);
+        const log = vi.spyOn(console, "error").mockImplementation(() => {});
+        if (!slack) mockSlack.mockRejectedValueOnce(new Error("Slack unavailable"));
+        if (email) mockEmail.mockResolvedValueOnce(true);
+        else mockEmail.mockRejectedValueOnce({ responseCode: 451 });
+        mockEmail.mockRejectedValueOnce(
           Object.assign(new Error("team@example.com temporarily unavailable"), {
             responseCode: 451,
           }),
         );
-      await flushSignalDigest("p1", T0, withLoop(db) as never);
-      expect(JSON.stringify(log.mock.calls)).not.toContain("team@example.com");
-      expect(updates).toHaveLength(0);
-      expect(mockWebhook).not.toHaveBeenCalled();
-      await flushSignalDigest("p1", T0, withLoop(db) as never);
-      expect(
-        mockEmail.mock.calls.filter(([mail]) => mail.to[0] === "team@example.com"),
-      ).toHaveLength(2);
-      expect(updates).toHaveLength(2);
-      expect(mockWebhook).toHaveBeenCalledTimes(1);
-    });
+        await flushSignalDigest("p1", T0, withLoop(db) as never);
+        expect(JSON.stringify(log.mock.calls)).not.toContain("team@example.com");
+        expect(mockEmail.mock.calls.map(([mail]) => mail.to)).toEqual([
+          ["b@example.com"],
+          ["team@example.com"],
+        ]);
+        expect(mockSlack).toHaveBeenCalledTimes(1);
+        expect(updates).toHaveLength(records);
+        expect(mockWebhook).toHaveBeenCalledTimes(records);
+      },
+    );
 
     it.each(["pending", "sending"])(
       "uses the shared claim for a %s review before the digest and rereads receipts",

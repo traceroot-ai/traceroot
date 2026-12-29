@@ -398,8 +398,8 @@ export async function sweepSignalDigests(
  * Build and send the project's signal digest, then record what it reported.
  * A project with no alert channels (no Slack, email or enabled webhook) still records its changes as reported, so
  * configuring a channel later does not flood it with old announcements.
- * A temporary failure in a filtered email batch keeps the digest pending.
- * Slack and unfiltered email retry on failure only if nothing was delivered.
+ * Retry only when nothing was delivered. Replaying a partial success would
+ * repeat successful email or Slack sends.
  */
 export async function flushSignalDigest(
   projectId: string,
@@ -459,17 +459,15 @@ export async function flushSignalDigest(
         }
       });
       const delivered = results.some((r) => r.status === "fulfilled" && r.value);
-      const retry = results.some((result, i) => {
+      const retryable = results.some((result, i) => {
         if (result.status !== "rejected") return false;
+        // A permanent refusal of an individual filtered copy cannot benefit from a retry.
         if (plan.emailOmitted.length > 0 && sends[i].channel === "email") {
-          // A temporary refusal for one reader matters even if another received
-          // the digest. A permanent refusal cannot be fixed by another sweep.
           return !isPermanentEmailError(result.reason);
         }
-        // Keep the existing all-channels-failed rule for Slack and unfiltered mail.
-        return !delivered;
+        return true;
       });
-      if (retry) {
+      if (!delivered && retryable) {
         console.log(`[Digest] signals project=${projectId} not sent; retrying later`);
         return plan;
       }

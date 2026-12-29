@@ -150,6 +150,7 @@ describe.skipIf(!url)("First look email on Postgres", () => {
       emailAddresses: [OWNER.toUpperCase(), OUT],
     });
     mocks.sendEmail.mockReset().mockResolvedValue(true);
+    mocks.webhook.mockClear();
   });
 
   it("sends a run once when two senders race, and keeps the rest of its metadata", async () => {
@@ -318,7 +319,7 @@ describe.skipIf(!url)("First look email on Postgres", () => {
       },
     });
 
-  it("records a filtered 550 once and leaves no work for repeated digest sweeps", async () => {
+  it.each([550, 451])("no repeat sweep after filtered %i", async (code) => {
     vi.stubEnv("OPENAI_API_KEY", "sk-test");
     const loop = await newLoop();
     await finishedRun(loop.id, {
@@ -329,12 +330,14 @@ describe.skipIf(!url)("First look email on Postgres", () => {
       },
     });
     const item = await signal(loop.detectorId, "loop:no-session-ids");
+    const readers = code === 451 ? [OUT, "retry@example.test"] : [OUT];
     mocks.resolveRecipients.mockResolvedValue({
       projectName: "p",
-      emailAddresses: [OWNER, OUT],
+      emailAddresses: [OWNER, ...readers],
       webhook: { url: "https://example.test/hook", encryptedSecret: "enc" },
     });
-    mocks.sendEmail.mockRejectedValue({ responseCode: 550 });
+    if (code === 451) mocks.sendEmail.mockResolvedValueOnce(true);
+    mocks.sendEmail.mockRejectedValue({ responseCode: code });
     const due = item.updateTime.getTime() + 60 * MIN;
     const sweep = async (now: number) => {
       mocks.enqueue.mockClear();
@@ -343,11 +346,11 @@ describe.skipIf(!url)("First look email on Postgres", () => {
     };
     expect(await sweep(due)).toBe(true);
     await flushSignalDigest(ids.project, due, prisma);
-    expect(mocks.sendEmail.mock.calls.map(([mail]) => mail.to)).toEqual([[OUT]]);
+    expect(mocks.sendEmail.mock.calls.map(([mail]) => mail.to)).toEqual(readers.map((r) => [r]));
     expect(await sweep(due + MIN)).toBe(false);
     expect(await sweep(due + 2 * MIN)).toBe(false);
     expect(await flushSignalDigest(ids.project, due + 2 * MIN, prisma)).toBeNull();
-    expect(mocks.sendEmail).toHaveBeenCalledTimes(1);
+    expect(mocks.sendEmail).toHaveBeenCalledTimes(readers.length);
     expect(mocks.webhook).toHaveBeenCalledTimes(1);
     expect(mocks.webhook.mock.calls[0][0].items).toMatchObject([{ signalId: item.id }]);
   });
