@@ -63,7 +63,9 @@ _REDACTED_TRACE_FIELDS = ("input", "output", "metadata", "git_repo")
 # aggregated onto a few result spans). Skip text-based estimation for them, else the
 # deliberately-empty spans get fabricated counts. Python only — the TypeScript scope
 # ("@traceroot-ai/claude-agent-sdk") puts usage on every LLM span and is excluded.
-_SKIP_TEXT_TOKEN_ESTIMATION_SCOPES = frozenset({"traceroot.claude-agent-sdk"})
+# LangSmith's input and output are LangChain's JSON objects, so an estimate would
+# count their field names as tokens.
+_SKIP_TEXT_TOKEN_ESTIMATION_SCOPES = frozenset({"traceroot.claude-agent-sdk", "langsmith"})
 
 # The Anthropic instrumentations record the free token-counting endpoint as an LLM span
 # with the model and the prompt, but it generates nothing and costs nothing.
@@ -718,6 +720,16 @@ def get_span_kind(attrs: dict[str, Any], otel_kind: int | str | None) -> str:
     elif openinference_type == "CHAIN":
         return SpanKind.SPAN
 
+    # LangSmith states each run's type. Its gen_ai.* attributes can't be used for that:
+    # chains carry gen_ai.system, and prompts and retrievers carry a model operation name.
+    langsmith_kind = str_attr(attrs.get("langsmith.span.kind")).lower()
+    if langsmith_kind in ("llm", "embedding"):
+        return SpanKind.LLM
+    if langsmith_kind == "tool":
+        return SpanKind.TOOL
+    if langsmith_kind in ("chain", "prompt", "retriever", "parser"):
+        return SpanKind.SPAN
+
     # OTel MCP semantic conventions: tools/call spans (client or server) represent tool executions.
     if str_attr(attrs.get("mcp.method.name")).lower() == "tools/call":
         return SpanKind.TOOL
@@ -967,6 +979,7 @@ def transform_otel_to_clickhouse(
                         "tool.parameters",  # 2. OpenInference tool input (pydantic-ai tool_arguments mapped here)
                         "gen_ai.input.messages",  # 3. GenAI semconv LLM input messages
                         "gen_ai.tool.call.arguments",  # 3. GenAI semconv tool-call arguments
+                        "gen_ai.prompt",  # 3. LangSmith: raw run input
                         "tool_arguments",  # 4. Raw pydantic-ai/Logfire attr before OpenInference normalization
                     ],
                 )
@@ -977,6 +990,7 @@ def transform_otel_to_clickhouse(
                         "output.value",  # 2. OpenInference normalized output (LLM/chain/tool)
                         "gen_ai.output.messages",  # 3. GenAI semconv LLM output messages
                         "gen_ai.tool.call.result",  # 3. GenAI semconv tool-call result
+                        "gen_ai.completion",  # 3. LangSmith: raw run output
                         "tool_response",  # 4. Raw pydantic-ai/Logfire attr before OpenInference normalization
                     ],
                 )

@@ -1389,6 +1389,157 @@ class TestGetSpanKindGenAI:
         )
 
 
+class TestLangSmithSpanKind:
+    """LangSmith stamps every span with its own langsmith.span.kind. Chains, prompts,
+    retrievers, parsers and tools carry gen_ai.system="langchain"; model calls carry
+    their provider, for example "openai". A prompt's operation name is "chat" and a
+    retriever's is "embeddings", so its own kind must win over those shared
+    attributes. Attribute triples below are copied from real LangSmith OTel spans of
+    LangGraph runs."""
+
+    def test_chain_is_span(self):
+        # LangGraph chains, graph nodes and the RunnableSequence.
+        assert (
+            get_span_kind(
+                {
+                    "langsmith.span.kind": "chain",
+                    "gen_ai.system": "langchain",
+                    "gen_ai.operation.name": "chain",
+                },
+                None,
+            )
+            == "SPAN"
+        )
+
+    def test_prompt_is_span(self):
+        # A ChatPromptTemplate: LangSmith maps run type "prompt" to "chat".
+        assert (
+            get_span_kind(
+                {
+                    "langsmith.span.kind": "prompt",
+                    "gen_ai.system": "langchain",
+                    "gen_ai.operation.name": "chat",
+                },
+                None,
+            )
+            == "SPAN"
+        )
+
+    def test_retriever_is_span(self):
+        # A SimpleRetriever: LangSmith maps run type "retriever" to "embeddings".
+        assert (
+            get_span_kind(
+                {
+                    "langsmith.span.kind": "retriever",
+                    "gen_ai.system": "langchain",
+                    "gen_ai.operation.name": "embeddings",
+                },
+                None,
+            )
+            == "SPAN"
+        )
+
+    def test_parser_is_span(self):
+        # A StrOutputParser: the operation name is the run type itself.
+        assert (
+            get_span_kind(
+                {
+                    "langsmith.span.kind": "parser",
+                    "gen_ai.system": "langchain",
+                    "gen_ai.operation.name": "parser",
+                },
+                None,
+            )
+            == "SPAN"
+        )
+
+    def test_llm_is_llm(self):
+        assert (
+            get_span_kind(
+                {
+                    "langsmith.span.kind": "llm",
+                    "gen_ai.system": "openai",
+                    "gen_ai.operation.name": "chat",
+                },
+                None,
+            )
+            == "LLM"
+        )
+
+    def test_embedding_is_llm(self):
+        assert (
+            get_span_kind(
+                {
+                    "langsmith.span.kind": "embedding",
+                    "gen_ai.system": "langchain",
+                    "gen_ai.operation.name": "embeddings",
+                },
+                None,
+            )
+            == "LLM"
+        )
+
+    def test_tool_is_tool(self):
+        # A LangChain tool span (a @traceable tool): gen_ai.system is "langchain".
+        assert (
+            get_span_kind(
+                {
+                    "langsmith.span.kind": "tool",
+                    "gen_ai.system": "langchain",
+                    "gen_ai.operation.name": "execute_tool",
+                },
+                None,
+            )
+            == "TOOL"
+        )
+
+    def test_traceroot_type_wins_over_langsmith_kind(self):
+        assert (
+            get_span_kind({"traceroot.span.type": "SPAN", "langsmith.span.kind": "llm"}, None)
+            == "SPAN"
+        )
+        assert (
+            get_span_kind({"traceroot.span.type": "LLM", "langsmith.span.kind": "chain"}, None)
+            == "LLM"
+        )
+
+    def test_openinference_kind_wins_over_langsmith_kind(self):
+        assert (
+            get_span_kind({"openinference.span.kind": "AGENT", "langsmith.span.kind": "llm"}, None)
+            == "AGENT"
+        )
+        assert (
+            get_span_kind({"openinference.span.kind": "LLM", "langsmith.span.kind": "chain"}, None)
+            == "LLM"
+        )
+
+    def test_unknown_langsmith_kind_falls_through(self):
+        assert (
+            get_span_kind(
+                {
+                    "langsmith.span.kind": "mystery",
+                    "gen_ai.system": "openai",
+                    "gen_ai.operation.name": "chat",
+                },
+                None,
+            )
+            == "LLM"
+        )
+        assert (
+            get_span_kind({"langsmith.span.kind": "mystery", "gen_ai.system": "langchain"}, None)
+            == "LLM"
+        )
+        assert get_span_kind({"langsmith.span.kind": "mystery"}, None) == "SPAN"
+
+    def test_non_string_langsmith_kind_changes_nothing(self):
+        for value in (42, 1.5, True, ["llm"], {"kind": "llm"}, None):
+            assert (
+                get_span_kind({"langsmith.span.kind": value, "gen_ai.system": "langchain"}, None)
+                == "LLM"
+            )
+            assert get_span_kind({"langsmith.span.kind": value}, None) == "SPAN"
+
+
 # ── Vercel AI SDK semconv emitter (tracer scope "gen_ai") ──────────────
 
 
@@ -1837,6 +1988,143 @@ class TestGenAIInputOutputFallback:
         )
         _, spans = transform_otel_to_clickhouse(payload, "proj-1")
         assert spans[0]["name"] == "chat gpt-4o-mini"
+
+
+class TestLangSmithInputOutput:
+    """LangSmith sends every run's input in gen_ai.prompt and its output in
+    gen_ai.completion. Values below are copied from real LangSmith OTel spans: a
+    LangChain tool span (record_answer) and a failed ChatOpenAI call."""
+
+    def _transform(self, attributes):
+        payload = make_otel_payload([make_span("aa" * 16, "bb" * 8, attributes=attributes)])
+        _, spans = transform_otel_to_clickhouse(payload, "proj-1")
+        return spans[0]
+
+    def test_gen_ai_prompt_stored_as_input(self):
+        span = self._transform([make_attr("gen_ai.prompt", '{"answer":"final answer"}')])
+        assert span["input"] == '{"answer":"final answer"}'
+
+    def test_gen_ai_completion_stored_as_output(self):
+        span = self._transform(
+            [make_attr("gen_ai.completion", '{"output":"recorded: final answer"}')]
+        )
+        assert span["output"] == '{"output":"recorded: final answer"}'
+
+    def test_gen_ai_input_messages_wins_over_gen_ai_prompt(self):
+        span = self._transform(
+            [
+                make_attr("gen_ai.input.messages", '[{"role":"user","content":"hi"}]'),
+                make_attr("gen_ai.prompt", '{"answer":"final answer"}'),
+            ]
+        )
+        assert span["input"] == '[{"role":"user","content":"hi"}]'
+
+    def test_gen_ai_output_messages_wins_over_gen_ai_completion(self):
+        span = self._transform(
+            [
+                make_attr("gen_ai.output.messages", '[{"role":"assistant","content":"hello"}]'),
+                make_attr("gen_ai.completion", '{"output":"recorded: final answer"}'),
+            ]
+        )
+        assert span["output"] == '[{"role":"assistant","content":"hello"}]'
+
+    # Real attribute values copied from the LangSmith OTel spans of LangGraph runs.
+    E_PROMPT = """{"messages":[[{"lc":1,"type":"constructor","id":["langchain","schema","messages","SystemMessage"],"kwargs":{"content":"Answer briefly. Context: It is sunny in NYC.","type":"system","id":"lc_42644f23-7d22-489f-96e6-f815a7cdbe5e"}},{"lc":1,"type":"constructor","id":["langchain","schema","messages","HumanMessage"],"kwargs":{"content":"What is the weather in NYC?","type":"human","id":"lc_75ef4f7d-7759-46c9-9860-ac580903ba07"}}]]}"""
+    E_COMPLETION = """{"generations":[[{"text":"final answer","generation_info":{"finish_reason":"stop","logprobs":null,"normalized_finish_reason":"stop"},"type":"ChatGeneration","message":{"lc":1,"type":"constructor","id":["langchain","schema","messages","AIMessage"],"kwargs":{"content":"final answer","additional_kwargs":{"refusal":null},"response_metadata":{"token_usage":{"completion_tokens":100,"prompt_tokens":1000,"total_tokens":1100,"completion_tokens_details":{"accepted_prediction_tokens":null,"audio_tokens":null,"reasoning_tokens":40,"rejected_prediction_tokens":null,"text_tokens":null},"prompt_tokens_details":{"audio_tokens":null,"cache_write_tokens":null,"cached_tokens":400,"image_tokens":null,"text_tokens":null}},"model_provider":"openai","model_name":"gpt-4o-mini","system_fingerprint":null,"id":"chatcmpl-fake","finish_reason":"stop","logprobs":null,"normalized_finish_reason":"stop"},"type":"ai","id":"lc_run--01a2c339-9f9a-714a-871b-38387dc0d00f-0","usage_metadata":{"input_tokens":1000,"output_tokens":100,"total_tokens":1100,"input_token_details":{"cache_read":400},"output_token_details":{"reasoning":40}},"tool_calls":[],"invalid_tool_calls":[]}}}]],"llm_output":{"token_usage":{"completion_tokens":100,"prompt_tokens":1000,"total_tokens":1100,"completion_tokens_details":{"accepted_prediction_tokens":null,"audio_tokens":null,"reasoning_tokens":40,"rejected_prediction_tokens":null,"text_tokens":null},"prompt_tokens_details":{"audio_tokens":null,"cache_write_tokens":null,"cached_tokens":400,"image_tokens":null,"text_tokens":null}},"model_provider":"openai","model_name":"gpt-4o-mini","system_fingerprint":null,"id":"chatcmpl-fake"},"run":null,"type":"LLMResult"}"""
+    F_PROMPT = """{"messages":[[{"lc":1,"type":"constructor","id":["langchain","schema","messages","HumanMessage"],"kwargs":{"content":"What is the weather in NYC?","type":"human","id":"lc_4b0429f5-5433-41c0-b7e3-7486b10545ae"}}]]}"""
+    F_COMPLETION = """{"generations":[[{"text":"","generation_info":null,"type":"ChatGeneration","message":{"lc":1,"type":"constructor","id":["langchain","schema","messages","AIMessage"],"kwargs":{"content":"","response_metadata":{"body":{"error":{"message":"fake server error","type":"server_error","code":500}},"headers":{"server":"BaseHTTP/0.6 Python/3.13.18","date":"Tue, 29 Dec 2026 19:14:44 GMT","content-type":"application/json","content-length":"80"},"status_code":500,"request_id":null},"type":"ai","id":"lc_6a262b6b-e089-476c-9ef2-3c5ef6b1d9a2","tool_calls":[],"invalid_tool_calls":[]}}}]],"llm_output":null,"run":null,"type":"LLMResult"}"""
+
+    def test_failed_llm_call_keeps_io_and_gets_no_estimated_tokens(self):
+        # A ChatOpenAI call answered with HTTP 500: LangSmith records the model,
+        # the prompt, and a completion holding the error response, and no usage.
+        # Estimation must not price LangChain's JSON.
+        from unittest.mock import patch
+
+        span = make_span(
+            "aa" * 16,
+            "bb" * 8,
+            name="ChatOpenAI",
+            status_code=2,
+            attributes=[
+                make_attr("langsmith.span.kind", "llm"),
+                make_attr("gen_ai.system", "openai"),
+                make_attr("gen_ai.operation.name", "chat"),
+                make_attr("gen_ai.request.model", "gpt-4o-mini"),
+                make_attr("gen_ai.prompt", self.F_PROMPT),
+                make_attr("gen_ai.completion", self.F_COMPLETION),
+            ],
+        )
+        payload = make_otel_payload([span], scope_name="langsmith")
+        prices = {"input": 0.000003, "output": 0.000015, "cacheRead": 0.0, "cacheWrite": 0.0}
+        with patch("worker.tokens.pricing.get_model_price", return_value=prices):
+            _, spans = transform_otel_to_clickhouse(payload, "proj-1")
+        assert spans[0]["span_kind"] == "LLM"
+        assert spans[0]["input"] == self.F_PROMPT
+        assert spans[0]["output"] == self.F_COMPLETION
+        assert spans[0].get("input_tokens") is None
+        assert spans[0].get("output_tokens") is None
+        assert spans[0].get("total_tokens") is None
+        assert spans[0].get("cost") is None
+
+    def test_successful_langsmith_llm_span_without_usage_gets_no_estimated_tokens(self):
+        # A successful ChatOpenAI span minus its gen_ai.usage.* attributes: a
+        # LangSmith span with input and output but no reported usage.
+        from unittest.mock import patch
+
+        span = make_span(
+            "aa" * 16,
+            "bb" * 8,
+            name="ChatOpenAI",
+            attributes=[
+                make_attr("langsmith.span.kind", "llm"),
+                make_attr("gen_ai.system", "openai"),
+                make_attr("gen_ai.operation.name", "chat"),
+                make_attr("gen_ai.request.model", "gpt-4o-mini"),
+                make_attr("gen_ai.prompt", self.E_PROMPT),
+                make_attr("gen_ai.completion", self.E_COMPLETION),
+            ],
+        )
+        payload = make_otel_payload([span], scope_name="langsmith")
+        prices = {"input": 0.000003, "output": 0.000015, "cacheRead": 0.0, "cacheWrite": 0.0}
+        with patch("worker.tokens.pricing.get_model_price", return_value=prices):
+            _, spans = transform_otel_to_clickhouse(payload, "proj-1")
+        assert spans[0]["span_kind"] == "LLM"
+        assert spans[0]["input"] == self.E_PROMPT
+        assert spans[0]["output"] == self.E_COMPLETION
+        assert spans[0].get("input_tokens") is None
+        assert spans[0].get("output_tokens") is None
+        assert spans[0].get("total_tokens") is None
+        assert spans[0].get("cost") is None
+
+    def test_same_span_under_other_scope_is_still_estimated(self):
+        # The skip is scoped to LangSmith's tracer ("langsmith"); the same
+        # span from any other scope keeps text-based estimation.
+        from unittest.mock import patch
+
+        span = make_span(
+            "aa" * 16,
+            "bb" * 8,
+            name="ChatOpenAI",
+            attributes=[
+                make_attr("langsmith.span.kind", "llm"),
+                make_attr("gen_ai.system", "openai"),
+                make_attr("gen_ai.operation.name", "chat"),
+                make_attr("gen_ai.request.model", "gpt-4o-mini"),
+                make_attr("gen_ai.prompt", self.E_PROMPT),
+                make_attr("gen_ai.completion", self.E_COMPLETION),
+            ],
+        )
+        payload = make_otel_payload([span], scope_name="other")
+        prices = {"input": 0.000003, "output": 0.000015, "cacheRead": 0.0, "cacheWrite": 0.0}
+        with patch("worker.tokens.pricing.get_model_price", return_value=prices):
+            _, spans = transform_otel_to_clickhouse(payload, "proj-1")
+        assert spans[0]["span_kind"] == "LLM"
+        assert spans[0].get("input_tokens")
+        assert spans[0].get("output_tokens")
+        assert spans[0].get("total_tokens") == (
+            spans[0]["input_tokens"] + spans[0]["output_tokens"]
+        )
+        assert spans[0].get("cost")
 
 
 # ── Falsy-but-present precedence ────────────────────────────────────────
