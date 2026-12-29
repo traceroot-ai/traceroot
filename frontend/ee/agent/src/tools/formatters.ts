@@ -61,6 +61,25 @@ function truncate(value: string, max: number): string {
 }
 
 /**
+ * Characters shown of a value the agent can edit: a detector's prompt, a widget's spec.
+ * An update replaces such a value whole, so the read has to show it whole.
+ */
+const EDITABLE_VALUE_CHARS = 16_000;
+
+/**
+ * A value the agent can edit, whole up to EDITABLE_VALUE_CHARS. A longer one says it was
+ * cut: an unmarked cut reads as the full value, and an edit built on it deletes the rest.
+ */
+function editableValue(value: string): string {
+  const shown = truncate(value, EDITABLE_VALUE_CHARS);
+  if (shown === value) return value;
+  return (
+    `${shown}… (cut: ${value.length - shown.length} more characters not shown; ` +
+    "an update replaces the whole value, so do not send one built from this text)"
+  );
+}
+
+/**
  * Render a session detail response as the overview plus per-trace I/O text.
  * Given `time`, each trace also says when it started.
  */
@@ -152,13 +171,13 @@ export function formatDetectorDetail(data: unknown): string {
     `Detection: ${detection} (${source}) | created ${d.created_at || "unknown"} | updated ${d.updated_at || "unknown"}`,
   ];
 
-  const prompt = d.prompt ? truncate(d.prompt, 1000) : "(none)";
+  const prompt = d.prompt ? editableValue(d.prompt) : "(none)";
   const schema =
-    d.output_schema != null ? truncate(JSON.stringify(d.output_schema), 400) : "(none)";
+    d.output_schema != null ? editableValue(JSON.stringify(d.output_schema)) : "(none)";
   // No trigger row means the detector gates on nothing beyond its sample rate.
   const trigger =
     d.trigger_conditions != null
-      ? truncate(JSON.stringify(d.trigger_conditions), 400)
+      ? editableValue(JSON.stringify(d.trigger_conditions))
       : "(none — runs on every sampled trace)";
 
   return [
@@ -262,7 +281,11 @@ export function formatDashboardDetail(data: unknown): string {
   }
 
   const widgetLines = widgets.map((w: any, i: number) => {
-    const spec = w.spec != null ? truncate(JSON.stringify(w.spec), 500) : "(none)";
+    const full = w.spec != null ? JSON.stringify(w.spec) : "(none)";
+    const shown = truncate(full, 500);
+    // A summary line, not the text to edit from: a cut spec names the read that has it whole.
+    const spec =
+      shown === full ? full : `${shown}… (cut: get_widget with widget_id ${w.id} shows it whole)`;
     return `#${i + 1} ${w.id} | ${w.title || "(untitled)"} | type: ${w.type ?? "unknown"}\n   Spec: ${spec}`;
   });
 
@@ -689,9 +712,9 @@ export function formatDashboardData(data: unknown, options: DashboardDataOptions
 /** Render a widget detail response: the definition as stored, with its dashboard. */
 export function formatWidgetDetail(data: unknown): string {
   const w = (data ?? {}) as any;
-  const spec = w.spec != null ? truncate(JSON.stringify(w.spec), 1000) : "(none)";
+  const spec = w.spec != null ? editableValue(JSON.stringify(w.spec)) : "(none)";
   const display =
-    w.display_config != null ? truncate(JSON.stringify(w.display_config), 500) : "(none)";
+    w.display_config != null ? editableValue(JSON.stringify(w.display_config)) : "(none)";
   return [
     `Widget: ${w.id ?? "?"} | ${w.title || "(untitled)"} | type: ${w.type ?? "unknown"}`,
     `Dashboard: ${w.dashboard_id ?? "?"} | ${w.dashboard_name || "(unnamed)"}`,
@@ -793,7 +816,7 @@ export function formatAlertDetail(data: unknown): string {
   const lines = [
     `Alert: ${a.id} | ${a.name || "(unnamed)"}`,
     `Rule: ${describeAlertRule(a)} on ${a.view ?? "unknown"} | no-data: ${a.no_data_mode ?? "unknown"} | renotify: ${renotify}`,
-    `Filters: ${filters.length === 0 ? "(none)" : truncate(JSON.stringify(filters), 500)}`,
+    `Filters: ${filters.length === 0 ? "(none)" : editableValue(JSON.stringify(filters))}`,
     `State: ${a.status ?? "unknown"} | severity: ${a.severity ?? "unknown"} (since ${a.severity_changed_at ?? "unknown"}) | alerted ${a.alerted_at ?? "never"} | last evaluated ${a.last_evaluated_at ?? "never"}`,
     `Created by ${a.creator ?? "unknown"} | created ${a.create_time ?? "unknown"} | updated ${a.update_time ?? "unknown"}`,
   ];

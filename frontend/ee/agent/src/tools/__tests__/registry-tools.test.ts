@@ -831,6 +831,14 @@ describe("createRegistryReadTools", () => {
       "Error calling get_detector: API error 404: Detector not found",
     );
   });
+
+  it("get_detector shows a long prompt whole, so an edit can keep all of it", async () => {
+    const prompt = `${"Flag refunds over the limit. ".repeat(100)}Never flag test accounts.`;
+    stubFetch({ detector_id: "det-3", name: "n", prompt, sample_rate: 50 });
+    const tool = createRegistryReadTools("p1", "u1").find((t) => t.name === "get_detector")!;
+    const result = await tool.execute("id", { label: "x", detector_id: "det-3" });
+    expect((result.content[0] as { text: string }).text).toContain(`Prompt: ${prompt}\n`);
+  });
 });
 
 describe("createTools", () => {
@@ -1236,15 +1244,43 @@ describe("formatters", () => {
     expect(text).toContain("Trigger conditions: (none — runs on every sampled trace)");
   });
 
-  it("formatDetectorDetail truncates a long prompt to 1000 chars", () => {
-    const text = formatDetectorDetail({
-      detector_id: "det-3",
-      name: "n",
-      prompt: "p".repeat(1200),
-      sample_rate: 50,
+  it("formatDetectorDetail shows a long schema and trigger whole", () => {
+    const output_schema = Array.from({ length: 30 }, (_, i) => ({ name: `f${i}`, type: "string" }));
+    const trigger_conditions = Array.from({ length: 12 }, (_, i) => ({
+      field: "metadata",
+      key: `key${i}`,
+      op: "=",
+      value: "x".repeat(20),
+    }));
+    const text = formatDetectorDetail({ detector_id: "d", output_schema, trigger_conditions });
+    expect(text).toContain(`Output schema: ${JSON.stringify(output_schema)}\n`);
+    expect(text).toContain(`Trigger conditions: ${JSON.stringify(trigger_conditions)}`);
+  });
+
+  it("formatDetectorDetail says so when a prompt is too long to show whole", () => {
+    const text = formatDetectorDetail({ detector_id: "d", prompt: "p".repeat(16_200) });
+    expect(text).toContain(`${"p".repeat(16_000)}… (cut: 200 more characters not shown;`);
+    expect(text).not.toContain("p".repeat(16_001));
+  });
+
+  it("formatDashboardDetail says when a widget spec is cut and which read has it whole", () => {
+    const text = formatDashboardDetail({
+      id: "d1",
+      widgets: [{ id: "w1", title: "t", type: "query", spec: { note: "x".repeat(600) } }],
     });
-    expect(text).toContain("p".repeat(1000));
-    expect(text).not.toContain("p".repeat(1001));
+    expect(text).toContain("… (cut: get_widget with widget_id w1 shows it whole)");
+  });
+
+  it("formatAlertDetail shows long filters whole", () => {
+    const filters = Array.from({ length: 12 }, (_, i) => ({
+      field: "metadata",
+      key: `key${i}`,
+      op: "=",
+      value: "x".repeat(20),
+    }));
+    expect(formatAlertDetail({ id: "a1", filters })).toContain(
+      `Filters: ${JSON.stringify(filters)}\n`,
+    );
   });
 
   it("formatFindingList renders rows with truncated summaries and the empty state", () => {

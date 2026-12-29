@@ -32,14 +32,14 @@ describe("formatWidgetDetail", () => {
     ]);
   });
 
-  it("states missing pieces explicitly and truncates a long spec", () => {
-    const out = formatWidgetDetail({ id: "w1", spec: { note: "x".repeat(2000) } });
+  it("states missing pieces explicitly and shows a long spec whole", () => {
+    const spec = { note: "x".repeat(2000) };
+    const out = formatWidgetDetail({ id: "w1", spec });
     expect(out).toContain("Widget: w1 | (untitled) | type: unknown");
     expect(out).toContain("Dashboard: ? | (unnamed)");
     expect(out).toContain("Created unknown | updated unknown");
     expect(out).toContain("Display config: (none)");
-    const specLine = out.split("\n").find((line) => line.startsWith("Spec: "))!;
-    expect(specLine.length).toBe("Spec: ".length + 1000);
+    expect(out).toContain(`Spec: ${JSON.stringify(spec)}\n`);
   });
 });
 
