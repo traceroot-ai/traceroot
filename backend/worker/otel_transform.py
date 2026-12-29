@@ -157,7 +157,10 @@ def _span_aggregates_child_usage(
 def _is_adk_call_llm_step(scope_name: Any, span_name: Any, scope_version: Any) -> bool:
     """ADK 1.24 to <2.13's `call_llm` step: it restates its model call's usage."""
     parts = scope_version.split(".")[:2] if isinstance(scope_version, str) else []
-    nums = tuple(map(int, parts)) if all(p.isascii() and p.isdigit() for p in parts) else ()
+    # A part over 4 digits is not a version number; int() would raise past 4300 digits.
+    if not all(p.isascii() and p.isdigit() and len(p) <= 4 for p in parts):
+        parts = ()
+    nums = tuple(map(int, parts))
     return (
         span_name == "call_llm"
         and len(nums) == 2

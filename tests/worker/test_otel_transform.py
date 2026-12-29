@@ -1763,10 +1763,11 @@ class TestGoogleAdkDuplicateModelSpans:
         assert call_llm["total_tokens"] == 1100
         assert call_llm["cost"] == pytest.approx(self.CALL_COST)
 
-    @pytest.mark.parametrize("scope_version", [None, "", "latest"])
-    def test_call_llm_with_missing_or_non_numeric_scope_version_is_still_counted(
-        self, scope_version
-    ):
+    @pytest.mark.parametrize(
+        "scope_version",
+        [None, "", "latest", pytest.param("1." + "9" * 5000, id="oversized")],
+    )
+    def test_call_llm_with_unusable_scope_version_is_still_counted(self, scope_version):
         spans = self._transform(self._payload([_adk_call_llm_span()], scope_version=scope_version))
         (call_llm,) = spans
         assert call_llm["span_kind"] == "LLM"
