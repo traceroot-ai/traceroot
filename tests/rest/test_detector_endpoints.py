@@ -116,7 +116,7 @@ class TestListDetectorRuns:
         # row, not raw unmerged rows (a reassigned hit must no longer read gave-up).
         assert "GROUP BY detector_id, run_id" in data_sql
         assert "HAVING argMax(signal_id, assigned_at) = ''" in data_sql
-        assert "AND signal_id = ''" not in data_sql
+        assert "signal_id = ''" not in data_sql
         assert "AS signal_gave_up" in data_sql
 
     def test_search_query_hits_trace_id_and_joined_summary(self, client, mock_ch, secret):
