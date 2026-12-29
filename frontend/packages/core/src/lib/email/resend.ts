@@ -5,6 +5,7 @@
 
 import type { EmailHeader } from "../email-header.ts";
 import { prepareEmailHeader } from "./prepare-header.ts";
+import { emailRecipientsAllowed, isStagingMail } from "./recipient-policy.ts";
 import { normalizeEmail, unsubscribeSecrets } from "./unsubscribe.ts";
 
 const RESEND_API_URL = "https://api.resend.com";
@@ -37,11 +38,18 @@ export function resendConfig(
     const from = smtpFrom && !smtpFrom.includes("<") ? `traceroot <${smtpFrom}>` : smtpFrom;
     return { apiKey, from: from ?? updatesFrom };
   }
+  // Never fall back to the old shared topic, even while rolling out the staging config.
+  const topic = nonBlank(env.RESEND_PRODUCT_TOPIC_ID);
+  let productTopicId = topic;
+  if (isStagingMail(env)) {
+    productTopicId = nonBlank(env.RESEND_STAGING_PRODUCT_TOPIC_ID);
+    if (productTopicId?.toLowerCase() === topic?.toLowerCase()) productTopicId = undefined;
+  }
   return {
     apiKey,
     from: updatesFrom ?? smtpFrom,
     replyTo: nonBlank(env.TRACEROOT_UPDATES_EMAIL_REPLY_TO),
-    productTopicId: nonBlank(env.RESEND_PRODUCT_TOPIC_ID),
+    productTopicId,
   };
 }
 
@@ -146,6 +154,7 @@ function withProductFooter(email: Pick<OutboundEmail, "text" | "html">): {
 }
 
 export type SendSkipReason =
+  | "recipient-blocked"
   | "no-api-key"
   | "no-sender"
   | "product-requires-topic"
@@ -158,6 +167,8 @@ export async function sendEmail(
   email: OutboundEmail,
   options: ResendOptions = {},
 ): Promise<SendResult> {
+  if (!emailRecipientsAllowed([email.to], options.env))
+    return { sent: false, reason: "recipient-blocked" };
   const config = resendConfig(options.env, email.kind);
   const replyTo = nonBlank(email.replyTo) ?? config.replyTo;
   if (!config.apiKey) return { sent: false, reason: "no-api-key" };
@@ -230,8 +241,10 @@ export async function ensureContact(
   input: { email: string; name?: string | null },
   options: ResendOptions = {},
 ): Promise<{ ok: boolean }> {
+  if (!emailRecipientsAllowed([input.email], options.env)) return { ok: false };
   const config = resendConfig(options.env);
-  if (!config.apiKey) return { ok: false };
+  if (!config.apiKey || (isStagingMail(options.env) && !config.productTopicId))
+    return { ok: false };
   const opts = { apiKey: config.apiKey, fetchImpl: options.fetchImpl ?? fetch };
   const email = normalizeEmail(input.email);
 
@@ -241,6 +254,9 @@ export async function ensureContact(
     warn("contact lookup", existing);
     return { ok: false };
   }
+
+  // New contacts inherit live topic defaults. Provision internal testers on the private topic first.
+  if (isStagingMail(options.env)) return { ok: false };
 
   const { first, last } = splitName(input.name);
   const body: Record<string, unknown> = { email };
@@ -266,10 +282,11 @@ export async function setTopicSubscription(
   subscription: TopicSubscription,
   options: ResendOptions = {},
 ): Promise<{ ok: boolean; rejected?: boolean }> {
+  if (!emailRecipientsAllowed([email], options.env)) return { ok: false, rejected: true };
   const config = resendConfig(options.env);
   if (!config.apiKey || !config.productTopicId) {
     console.warn(
-      "[resend] topic update skipped: RESEND_API_KEY and RESEND_PRODUCT_TOPIC_ID are both required",
+      "[resend] topic update skipped: an API key and a separate product topic for this environment are required",
     );
     return { ok: false, rejected: true };
   }

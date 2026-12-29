@@ -40,8 +40,9 @@ export async function sendDigestAlertEmail(params: {
   entries: DigestEntry[];
   summary?: string;
 }): Promise<void> {
-  const transport = createTransport();
-  if (!transport || params.to.length === 0) return;
+  const delivery = createTransport(params.to);
+  if (!delivery) return;
+  const { transport, to } = delivery;
 
   const { projectId, projectName, windowStart, windowEnd, total, entries } = params;
   const noun = total === 1 ? "finding" : "findings";
@@ -167,7 +168,7 @@ ${htmlRows}
 
   await transport.sendMail({
     from: SMTP_FROM,
-    to: params.to.join(", "),
+    to,
     subject: `[traceroot Alert] ${total} ${noun} — ${projectName}`,
     text: textParts.join("\n"),
     ...(await prepareEmailHeader({ html, header })),
@@ -220,8 +221,9 @@ export async function sendUsageQuotaEmail(params: {
   used: number;
   cap: number;
 }): Promise<boolean> {
-  const transport = createTransport();
-  if (!transport || params.to.length === 0) return false;
+  const delivery = createTransport(params.to);
+  if (!delivery) return false;
+  const { transport, to } = delivery;
 
   const { kind, meter, workspaceId, workspaceName, used, cap } = params;
   const copy = USAGE_METER_COPY[meter];
@@ -271,7 +273,7 @@ export async function sendUsageQuotaEmail(params: {
   try {
     const info = await transport.sendMail({
       from: SMTP_FROM,
-      to: params.to.join(", "),
+      to,
       subject,
       text,
       ...(await prepareEmailHeader({ html, header })),

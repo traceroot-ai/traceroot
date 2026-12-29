@@ -27,7 +27,7 @@ const user = { id: "sample", email: to, name: "Sam" };
 Object.assign(process.env, {
   BETTER_AUTH_URL: app,
   NEXT_PUBLIC_APP_URL: app,
-  TRACEROOT_CLOUD_ENV: "staging",
+  TRACEROOT_CLOUD_ENV: "production",
   BETTER_AUTH_SECRET: "fixture",
   INTERNAL_API_SECRET: "fixture",
   TRACEROOT_SMTP_URL: "smtp://192.0.2.1:2525",
@@ -327,7 +327,7 @@ async function capture(
 }
 
 for (const variant of ["generic", "exploring", "self-hosted"] as const) {
-  env.TRACEROOT_CLOUD_ENV = variant === "self-hosted" ? undefined : "staging";
+  env.TRACEROOT_CLOUD_ENV = variant === "self-hosted" ? undefined : "production";
   await capture(
     "welcome-" + variant,
     () =>
@@ -344,7 +344,7 @@ for (const variant of ["generic", "exploring", "self-hosted"] as const) {
     variant === "exploring" ? app + "/projects/demo/traces" : app,
   );
 }
-env.TRACEROOT_CLOUD_ENV = "staging";
+env.TRACEROOT_CLOUD_ENV = "production";
 const followUps = {
   setup_help: ["Open setup", app + "/projects/p1/traces"],
   last_note: ["Open the demo project", app + "/projects/demo/traces"],
