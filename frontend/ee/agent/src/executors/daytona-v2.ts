@@ -48,6 +48,12 @@ export async function closeDaytonaV2Client(): Promise<void> {
 const IMAGE = "daytona-base";
 
 /**
+ * The v0 executor's target. Without a region, v2 uses the project's default,
+ * then the organization's, then "earth", which can run outside the US.
+ */
+const REGION = "us";
+
+/**
  * A fixed shape: v2 bills `cpu`/`memory` as a floor and caps the sandbox at
  * `cpuMax`/`memoryMax`, which default to the platform maximum (32 vCPUs).
  * CPU is in cores; 1 core is 2 vCPUs.
@@ -154,6 +160,7 @@ export class DaytonaV2Executor implements Executor {
         "traceroot.session": "true",
         ...(this.options.sessionId ? { "traceroot.session_id": this.options.sessionId } : {}),
       },
+      region: REGION,
       resources: RESOURCES,
       lifecyclePolicy: LIFECYCLE,
       waitSeconds: 60,

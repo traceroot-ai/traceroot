@@ -50,7 +50,7 @@ type SignUpClientProps = {
 // Flows waiting on a new account's first project: a CLI device login and an
 // assistant's authorization. Matched by exact path, not prefix, so an unrelated
 // route like /device-settings is never funnelled into them.
-const RESUMES_AFTER_ONBOARDING = new Set(["/device", CONTINUE_PATH]);
+const RESUMES_AFTER_ONBOARDING = new Set(["/device", "/redeem", CONTINUE_PATH]);
 
 // A workspace invitation returns to the recipient-checked accept route. A CLI
 // signup first needs a workspace and project before its waiting terminal resumes.
@@ -63,7 +63,7 @@ function postSignUpDestination(callbackUrl: string): string {
   }
   const [path, query = ""] = callbackUrl.split("?");
   if (RESUMES_AFTER_ONBOARDING.has(path)) {
-    return `/onboarding?callbackUrl=${encodeURIComponent(callbackUrl)}`;
+    return `/onboarding?callbackUrl=${encodeURIComponent(path === "/redeem" ? path : callbackUrl)}`;
   }
   // Back from "Not you? Sign out" on a sign-up step: /onboarding already carries
   // the terminal's hand-back, if there is one. Kept, or a terminal sign-up that
@@ -72,7 +72,7 @@ function postSignUpDestination(callbackUrl: string): string {
     const handBack = new URLSearchParams(query).get("callbackUrl");
     const [handBackPath] = (handBack ?? "").split("?");
     if (handBack && RESUMES_AFTER_ONBOARDING.has(handBackPath)) {
-      return `/onboarding?callbackUrl=${encodeURIComponent(handBack)}`;
+      return `/onboarding?callbackUrl=${encodeURIComponent(handBackPath === "/redeem" ? handBackPath : handBack)}`;
     }
   }
   return "/onboarding";
@@ -86,7 +86,8 @@ function SignUpContent({
   const router = useRouter();
   const searchParams = useSearchParams();
   // Attacker-suppliable query param; only same-origin destinations may pass.
-  const callbackUrl = safeCallbackUrl(searchParams.get("callbackUrl"));
+  const rawCallbackUrl = safeCallbackUrl(searchParams.get("callbackUrl"));
+  const callbackUrl = rawCallbackUrl.split("?")[0] === "/redeem" ? "/redeem" : rawCallbackUrl;
   const destination = postSignUpDestination(callbackUrl);
   const signInHref =
     callbackUrl !== "/"
@@ -94,6 +95,7 @@ function SignUpContent({
       : "/auth/sign-in";
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [pendingEmail, setPendingEmail] = useState<string | null>(null);
   const hydrated = useHydrated();
 
   const {
@@ -110,13 +112,16 @@ function SignUpContent({
     setError(null);
 
     try {
-      const { error } = await authClient.signUp.email({
+      const { data: result, error } = await authClient.signUp.email({
         name: data.name,
         email: data.email,
         password: data.password,
+        callbackURL: destination,
       });
       if (error) {
         setError(error.message || "Failed to create account");
+      } else if (!result?.token) {
+        setPendingEmail(data.email);
       } else {
         router.push(destination);
         router.refresh();
@@ -129,6 +134,28 @@ function SignUpContent({
   }
 
   const social = useSocialSignIn(socialProviders, destination, setError);
+
+  if (pendingEmail) {
+    return (
+      <AuthLayout>
+        <AuthHeader
+          title="Check your inbox"
+          subtitle="If you receive a verification email, open the link to finish signing up."
+        />
+        <p className="mt-2 text-sm font-medium [overflow-wrap:anywhere]">{pendingEmail}</p>
+        <p className="mt-5 text-[13px] text-muted-foreground">
+          Already have an account or need a new link?{" "}
+          <Link
+            href={`/auth/sign-in?callbackUrl=${encodeURIComponent(destination)}`}
+            className="font-medium text-brand hover:underline"
+          >
+            Sign in
+          </Link>
+          .
+        </p>
+      </AuthLayout>
+    );
+  }
 
   const field = "h-10 pl-[13px] text-[14px]";
 

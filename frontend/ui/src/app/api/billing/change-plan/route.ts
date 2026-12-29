@@ -6,6 +6,7 @@ import {
   getStripeOrThrow,
   getPlanConfig,
   isUpgrade,
+  isEntitledStatus,
   PlanType,
   METERED_PRICE_ENV_VARS,
   getMeteredPriceIds,
@@ -162,6 +163,9 @@ async function handlePOST(req: NextRequest) {
           },
         ],
         proration_behavior: "always_invoice",
+        // Stripe applies the upgrade only once its invoice is paid. Otherwise it switches
+        // the price first, and a retry after a declined card invoices $0 and looks paid.
+        payment_behavior: "pending_if_incomplete",
         // Reset billing cycle to upgrade moment so usage quotas start fresh on
         // the new plan. Matches Free→Paid behavior. Stripe handles money
         // symmetrically via proration — customer pays full new-plan price
@@ -184,17 +188,30 @@ async function handlePOST(req: NextRequest) {
         currentPriceId: findPlanItem(updatedSub.items.data, meteredPriceIds)?.price.id,
       });
 
-      // Update database immediately for better UX (webhook will also update, but may be delayed)
+      // Update database immediately for better UX (webhook will also update, but may be delayed).
+      // An unpaid upgrade stays in `pending_update` while the status can still be `active`.
+      // The webhook grants the new plan once payment succeeds.
+      const paid =
+        !updatedSub.pending_update &&
+        (updatedSub.status === "active" || updatedSub.status === "trialing");
+      const keepsCurrentPlan = !paid && isEntitledStatus(updatedSub.status);
       await prisma.workspace.update({
         where: { id: workspaceId },
         data: {
-          billingPriceId: newPlanConfig.billingPriceId,
-          billingPlan: newPlan,
+          ...(paid ? { billingPriceId: newPlanConfig.billingPriceId } : {}),
+          ...(keepsCurrentPlan ? {} : { billingPlan: paid ? newPlan : PlanType.FREE }),
           billingStatus: updatedSub.status,
         },
       });
 
-      return NextResponse.json({ success: true, message: "Upgraded immediately" });
+      return NextResponse.json(
+        paid
+          ? { success: true, message: "Upgraded immediately" }
+          : {
+              success: false,
+              message: "Upgrade is pending — the payment has not gone through yet.",
+            },
+      );
     } else {
       // DOWNGRADE to lower paid plan: Schedule change at period end
       // First, release any existing schedule (release just detaches, cancel can affect subscription)

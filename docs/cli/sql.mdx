@@ -147,7 +147,7 @@ The gateway rejects:
 - multiple statements, writes, DDL, and control statements;
 - tables other than `spans` and `traces`, including table functions;
 - database-qualified names and the internal view names;
-- `FINAL`, `SETTINGS`, and `FORMAT` clauses;
+- `FINAL`, `SAMPLE`, `SETTINGS`, and `FORMAT` clauses;
 - a clause written twice in one `SELECT`, such as two `WHERE` clauses, except `LIMIT n BY columns` followed by a plain `LIMIT`;
 - any reference or alias named `project_id`;
 - a CTE named `spans` or `traces`;

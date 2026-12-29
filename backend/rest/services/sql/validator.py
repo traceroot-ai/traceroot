@@ -26,7 +26,7 @@ Policy summary
 5.  Every ``exp.Table`` node must reference a bare whitelisted public table name
     (``spans`` or ``traces``), or a CTE alias defined in the same query.
     Rejected: table functions, database/catalog-qualified names, internal view
-    names (``spans_public_v1`` / ``traces_public_v1``), FINAL modifier.
+    names (``spans_public_v1`` / ``traces_public_v1``), FINAL and SAMPLE modifiers.
     Note: ARRAY JOIN right-hand sides do not produce Table nodes in sqlglot
     (they appear as ``Alias(Column(...))`` inside a ``Join``), so no special
     ARRAY JOIN skip logic is required.
@@ -52,6 +52,7 @@ Sqlglot findings / surprises
   node.  ``INTO OUTFILE`` raises a ``ParseError`` (caught at parse step).
 * ``FINAL`` is represented as ``exp.Final`` wrapping the ``Table``; it is NOT
   stored as ``table.args["final"]``.
+* ``SAMPLE`` / ``TABLESAMPLE`` both parse to ``exp.TableSample``.
 """
 
 from __future__ import annotations
@@ -430,8 +431,7 @@ def validate(sql: str) -> exp.Query:
     #    public schema, in a position no allowlist here can see. Only a data-typed
     #    placeholder is a value; anything else (a bare `{name}`, or the raw
     #    `Identifier` kind, which sqlglot models as a plain string rather than an
-    #    exp.DataType) is rejected. This runs BEFORE the table walk, which would
-    #    otherwise meet a Var where it expects a table name.
+    #    exp.DataType) is rejected.
     for placeholder in tree.find_all(exp.Placeholder):
         if not isinstance(placeholder.args.get("kind"), exp.DataType):
             raise SqlValidationError("Query parameters must be typed as values")
@@ -472,7 +472,7 @@ def validate(sql: str) -> exp.Query:
     for scope in root_scope.traverse():
         visible_cte_names = {name.lower() for name in scope.cte_sources}
         for table in scope.tables:
-            if table.name.lower() in visible_cte_names:
+            if isinstance(table.this, exp.Identifier) and table.name.lower() in visible_cte_names:
                 cte_ref_ids.add(id(table))
 
     # Walk the full AST (including subqueries, CTEs, window bodies) for all
@@ -494,11 +494,15 @@ def validate(sql: str) -> exp.Query:
         if isinstance(node, exp.Final):
             raise SqlValidationError("FINAL modifier is not allowed")
 
+        # SAMPLE: views cannot be sampled, and the rewriter would silently drop it.
+        if isinstance(node, exp.TableSample):
+            raise SqlValidationError("SAMPLE clause is not allowed")
+
         # 5b. Table whitelist.
         if isinstance(node, exp.Table):
             table_this = node.args.get("this")
 
-            # Table functions: table.this is not an exp.Identifier
+            # Table functions and placeholders: table.this is not an exp.Identifier
             # (e.g. url(), s3(), numbers() appear as exp.Anonymous here).
             if not isinstance(table_this, exp.Identifier):
                 raise SqlValidationError("Table-valued functions are not allowed")
