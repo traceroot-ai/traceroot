@@ -193,3 +193,28 @@ function describeSkippedStripeRun(
 
 describeSkippedStripeRun("AI", "ai_usage", mocks.aiRunCount);
 describeSkippedStripeRun("RCA", "rca_usage", mocks.rcaRunCount);
+
+describe("paid-plan fallback calendar month when billingPeriodStart is null", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("resets the AI overage delta across UTC month rollover", async () => {
+    vi.useFakeTimers();
+    workspaceOverrides = { billingPeriodStart: null, billingPeriodEnd: null };
+
+    vi.setSystemTime(new Date("2026-10-15T12:00:00Z"));
+    mocks.aiRunCount.mockResolvedValue(150);
+    await runBillingJob();
+    expect(acceptedAiUnits()).toBe(1000);
+
+    // Month 2: same 150 runs = 1000 units for November; must not be suppressed by null === null.
+    vi.setSystemTime(new Date("2026-11-15T12:00:00Z"));
+    mocks.aiRunCount.mockResolvedValue(150);
+    await runBillingJob();
+    expect(acceptedAiUnits()).toBe(2000);
+    expect(
+      (savedUsage as { ai?: { lastReportedPeriodStart?: string } })?.ai?.lastReportedPeriodStart,
+    ).toBe("2026-11-01T00:00:00.000Z");
+  });
+});

@@ -152,6 +152,9 @@ async function processWorkspace(
   let start: Date;
   let end: Date;
 
+  const fallbackStart = new Date(Date.UTC(ctx.now.getUTCFullYear(), ctx.now.getUTCMonth(), 1));
+  const fallbackEnd = new Date(Date.UTC(ctx.now.getUTCFullYear(), ctx.now.getUTCMonth() + 1, 1));
+
   if (isFreePlan) {
     start = ctx.allTimeStart;
     // Rewrites refresh ClickHouse version timestamps. A fixed "now" can exclude
@@ -163,17 +166,15 @@ async function processWorkspace(
     start = workspace.billingPeriodStart;
     end = workspace.billingPeriodEnd;
   } else {
-    // Fallback to calendar month if no billing period set
-    start = new Date(ctx.now.getFullYear(), ctx.now.getMonth(), 1);
-    end = new Date(ctx.now.getFullYear(), ctx.now.getMonth() + 1, 1);
+    // Fallback to UTC calendar month if no billing period set
+    start = fallbackStart;
+    end = fallbackEnd;
   }
 
   const aiPeriodStart = isFreePlan
     ? ctx.allTimeStart
-    : (workspace.billingPeriodStart ?? new Date(ctx.now.getFullYear(), ctx.now.getMonth(), 1));
-  const aiPeriodEnd = isFreePlan
-    ? ctx.now
-    : (workspace.billingPeriodEnd ?? new Date(ctx.now.getFullYear(), ctx.now.getMonth() + 1, 1));
+    : (workspace.billingPeriodStart ?? fallbackStart);
+  const aiPeriodEnd = isFreePlan ? ctx.now : (workspace.billingPeriodEnd ?? fallbackEnd);
 
   // Stored rows plus the usage trace deletions removed, read in billing's order
   // (meteredUsage.ts). The RCA records are read here too, before the live RCA count.
@@ -505,7 +506,7 @@ async function processWorkspace(
       totalBillableUnits = runOverageUnits + tokenMarkupUnits;
     }
 
-    const currentPeriodStart = workspace.billingPeriodStart?.toISOString() ?? null;
+    const currentPeriodStart = aiPeriodStart.toISOString();
     const meterTarget = {
       periodStart: currentPeriodStart,
       workspaceId: workspace.id,
