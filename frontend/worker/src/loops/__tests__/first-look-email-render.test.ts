@@ -105,7 +105,7 @@ describe("buildFirstLookEmail", () => {
       const { html, text } = buildFirstLookEmail(input(over));
       const closing = `${C.closing.before}${C.closing.command}${C.closing.after}`;
       expect(text).toContain(`${closing}\n${C.setUpLoopLink}: ${LOOPS}`);
-      expect(html).toContain(`>npx -y traceroot-cli@latest loops create</code>`);
+      expect(html).toContain(`>${C.closing.command}</code>`);
       expect(html).toContain(`<a href="${LOOPS}"`);
       expect(html.indexOf(`>${C.setUpLoopLink}</a>`)).toBeGreaterThan(html.indexOf("</code>"));
     }
@@ -187,7 +187,7 @@ describe("buildFirstLookEmail", () => {
     expect(html).toContain("acme-billing.&#8203;example/reset. Config lives in agent.&#8203;py.");
     expect(html).not.toMatch(/acme-billing\.example/);
     // The email's own words are untouched.
-    expect(html).toContain(">npx -y traceroot-cli@latest loops create</code>");
+    expect(html).toContain(`>${C.closing.command}</code>`);
     expect(text).toContain("Replies send users to acme-billing.example/reset.");
     expect(text).not.toContain("Remove the acme-billing.example/reset link");
   });
