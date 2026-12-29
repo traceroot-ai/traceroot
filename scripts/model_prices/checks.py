@@ -34,6 +34,11 @@ REGIONAL_PROFILE = re.compile(
 # The highest regionalPremium a row may set.
 MAX_PREMIUM = 2
 
+# Providers that bill the long-context card from the listed size itself ("reaches
+# 200K"), not above it: their rows set thresholdTokens one below the size. Every other
+# provider's rows set the size.
+BILLS_LONG_FROM_SIZE = frozenset({"xai"})
+
 # The values of a flag a reviewed entry must copy to settle it.
 REVIEWED_MATCH = ("model", "field", "ours", "billed", "litellm", "modelsdev")
 
@@ -61,6 +66,8 @@ PRICING_PAGES = {
     "deepseek": "https://api-docs.deepseek.com/quick_start/pricing.md",
     "zai": "https://docs.z.ai/guides/overview/pricing",
     "moonshot": "https://platform.kimi.ai/docs/pricing/chat",
+    # Its tables render client-side: each model's rates and API IDs are in the page source.
+    "mistral": "https://docs.mistral.ai/inference/pricing",
 }
 
 # Regex syntax Python accepts that JavaScript's RegExp rejects or reads differently, so
@@ -267,12 +274,14 @@ def find_shadowed(rows: list[dict], catalogs: dict[str, dict], today: datetime) 
     matchPattern, compared with that row's rates. An older row's pattern can also match
     a newer version at a different price, which a by-name comparison never sees. So can
     the dash spelling of a dotted version, such as gpt-5-5 for gpt-5.5, which gateways
-    send: a date group on the gpt-5 row's pattern also matches it."""
+    send: a date group on the gpt-5 row's pattern also matches it. Only rows of the
+    model's own provider are compared: Mistral also serves Z.ai's and DeepSeek's models,
+    at times under their bare IDs, and its price is no reason to change their rows."""
     flags = []
     dotted = _dotted_models(catalogs, today)
     for (provider, model), found in _live_text_models(catalogs, today).items():
         row = lookup(rows, model)
-        if row is not None and row["modelName"] != model:
+        if row is not None and row["modelName"] != model and row["provider"] == provider:
             flags += _flag_rates(row, provider, model, found, priced_as=row["modelName"])
         if (provider, model) not in dotted:
             continue
@@ -280,7 +289,7 @@ def find_shadowed(rows: list[dict], catalogs: dict[str, dict], today: datetime) 
         # row, so each model is reported once.
         for dashed in (_family(model), f"{provider}/{_family(model)}"):
             other = lookup(rows, dashed)
-            if other is not None and other is not row:
+            if other is not None and other is not row and other["provider"] == provider:
                 flags += _flag_rates(other, provider, dashed, found, priced_as=other["modelName"])
                 break
     return flags
@@ -330,6 +339,25 @@ def _live_hosted(hosted: dict[str, dict], today: datetime) -> list[tuple[str, di
     ]
 
 
+def _hosted_model(model_id: str) -> str:
+    """The model a host ID serves: the ID without the host's region, vendor, version or
+    date, as grok-4.6 for us.xai.grok-4.6."""
+    return HOST_SUFFIX.sub("", HOST_PREFIX.sub("", model_id.rsplit("/", 1)[-1]))
+
+
+def _host_row(priced_by: dict, model_id: str, hosted: dict[str, dict]) -> bool:
+    """Whether priced_by is the host's own row for host ID model_id: named that ID, or
+    another ID the same host serves the same model under, as a global.xai.grok-4.6 row
+    prices us.xai.grok-4.6."""
+    name = priced_by["modelName"]
+    other = hosted.get(name)
+    return name == model_id or (
+        other is not None
+        and other["host"] == hosted[model_id]["host"]
+        and _family(_hosted_model(name)) == _family(_hosted_model(model_id))
+    )
+
+
 def _variant_ids(
     rows: list[dict], catalogs: dict[str, dict], hosted: dict[str, dict], today: datetime
 ) -> list[tuple[str, str, dict]]:
@@ -339,8 +367,7 @@ def _variant_ids(
     by_family = {_family(row["modelName"]): row for row in rows}
     variants = []
     for model_id, entry in _live_hosted(hosted, today):
-        base = HOST_SUFFIX.sub("", HOST_PREFIX.sub("", model_id.rsplit("/", 1)[-1]))
-        row = by_family.get(_family(base))
+        row = by_family.get(_family(_hosted_model(model_id)))
         if row is not None and model_id != row["modelName"]:
             variants.append((model_id, entry["host"], row))
     for row in rows:
@@ -359,15 +386,16 @@ def find_unpriced_ids(
 ) -> list[dict]:
     """IDs a row should price that no row matches, so their spans record no cost, or that
     another row billed at different rates matches, so they get the wrong price. A row named
-    exactly a host ID prices it on purpose, so the ID counts as priced: mispriced_host_ids
-    compares that row's rates with the host's. No catalog lists a [1m] ID, so a row named
-    one prices it right only at the model's own rates. The two rows are compared on all
-    they bill the ID, long-context rates included (see billing_for)."""
+    exactly a host ID prices it on purpose, and so do the host's other IDs of the model it
+    matches (see _host_row), so each counts as priced: mispriced_host_ids compares that
+    row's rates with the host's. No catalog lists a [1m] ID, so a row named one prices it
+    right only at the model's own rates. The two rows are compared on all they bill the
+    ID, long-context rates included (see billing_for)."""
     found = []
     checked = {model_id for model_id, _ in _live_hosted(hosted, today)}
     for model_id, source, row in _variant_ids(rows, catalogs, hosted, today):
         priced_by = lookup(rows, model_id)
-        if model_id in checked and priced_by is not None and priced_by["modelName"] == model_id:
+        if model_id in checked and priced_by is not None and _host_row(priced_by, model_id, hosted):
             continue
         if priced_by is None or billing_for(priced_by, model_id) != billing_for(row, model_id):
             found.append(
@@ -557,14 +585,20 @@ def _flag_long_context(
     gives another one or none, and one for each long rate, compared as production bills
     it, that every catalog listing that rate disagrees with. Each names the part in
     field (thresholdTokens or a rate) with our value, the value we bill, and each
-    catalog's."""
+    catalog's.
+
+    Production bills the long card above thresholdTokens. A provider in
+    BILLS_LONG_FROM_SIZE bills it from the size itself, so its threshold is one below the
+    size the catalogs give, which name only the size, and only that threshold agrees
+    with them. Any other provider's agrees only at the size."""
     base = {"model": row["modelName"], "provider": row["provider"], "above": above}
     flags = []
     ours = card["thresholdTokens"]
     thresholds = {
         name: entry["long_context"] for name, entry in listed.items() if entry["long_context"]
     }
-    if ours not in thresholds.values():
+    below = 1 if row["provider"] in BILLS_LONG_FROM_SIZE else 0
+    if not any(ours == theirs - below for theirs in thresholds.values()):
         flags.append(
             {
                 **base,
@@ -618,11 +652,11 @@ def build_report(
     min_compared: int = MIN_COMPARED,
     reviewed: list[dict] | None = None,
 ) -> dict:
-    """Compare every row by exact model ID, then every catalog model a row prices through
-    its matchPattern. A rate is flagged only when every catalog that lists the model and
-    has that rate disagrees with ours; a flag that copies a reviewed entry's model, field
-    and rates moves to reviewed, with that entry's reason and PR. Then check the IDs each
-    row should match, and the price file itself."""
+    """Compare every row by exact model ID, then every catalog model a row of its provider
+    prices through its matchPattern. A rate is flagged only when every catalog that lists
+    the model and has that rate disagrees with ours; a flag that copies a reviewed entry's
+    model, field and rates moves to reviewed, with that entry's reason and PR. Then check
+    the IDs each row should match, and the price file itself."""
     catalogs = {"litellm": litellm, "modelsdev": modelsdev}
     hosted = hosted or {}
     today = datetime.fromisoformat(date)
