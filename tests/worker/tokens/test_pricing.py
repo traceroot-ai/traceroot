@@ -1911,6 +1911,7 @@ class TestMistralModelIds:
             ("mistral-large-4-0", "mistral-large-latest"),
             ("mistral-large-2512", "mistral-large-2512"),
             ("mistral/mistral-large-2512", "mistral-large-2512"),
+            ("mistralai/mistral-large-2512", "mistral-large-2512"),
             ("mistral-small-latest", "mistral-small-latest"),
             ("mistral/mistral-small-latest", "mistral-small-latest"),
             ("mistral-small-2603", "mistral-small-latest"),
