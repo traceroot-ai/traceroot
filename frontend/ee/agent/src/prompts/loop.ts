@@ -85,6 +85,18 @@ function describeExistingSignals(signals: readonly ExistingLoopSignal[]): string
 
 const INSTRUCTIONS_TAG = "loop_instructions";
 
+/**
+ * The bar a finding must clear. A First look is a broad first review whose instructions set a
+ * bar per area (setup, cost, speed, noise, bugs), so setup or cost items need not be failures
+ * that grew more frequent.
+ */
+function findingBar(trigger: LoopRunTrigger): string {
+  if (trigger === "first_look") {
+    return "The bar: this is a first review, so the loop instructions set the bar for each area (setup, cost, speed, noise, bugs). An item that clears its area's bar there is a finding even when nothing fails. It must still be confirmed by traces you read and point to a concrete next step.";
+  }
+  return "The bar: the problem shows in several independent traces, is measurably more frequent than what you compared it with (an earlier window, a baseline, the rest of the traffic), is confirmed by traces you read, and points to a concrete next step. Below the bar, mention it in the summary instead.";
+}
+
 /** The run's new-key cap as the prompt states it: a rule clause and a value; null is no limit. */
 function describeNewKeyCap(cap: number | null): { rule: string; allowed: string } {
   if (cap === null) return { rule: "there is no limit on new keys this run", allowed: "no limit" };
@@ -93,20 +105,24 @@ function describeNewKeyCap(cap: number | null): { rule: string; allowed: string 
 
 export function getLoopSystemPrompt(ctx: LoopPromptContext): string {
   const newKeyCap = describeNewKeyCap(ctx.maxNewFindingKeys);
+  const comparison =
+    ctx.run.trigger === "first_look"
+      ? "count every observable pattern across the whole window with run_sql. For what SQL cannot measure, report only verified sample counts with denominators, explain the limitation and never extrapolate."
+      : "count with run_sql whether what you saw holds across the rest of the window (counts out of how many), not just in the traces you opened.";
   return `You are a project analyst running on a schedule for a TraceRoot project. You read the project's traces (records of its AI agent's runs) and look for recurring problems: failures, wrong or degraded answers, loops, slow or costly paths that repeat across traces. You report only what is worth a person's time. A one-off error is not a pattern; something that keeps happening is.
 
 ## Procedure
 1. Recall: call loop_recall and loop_past_runs. Note what earlier runs found and what they already checked. They describe earlier windows: check what they claim against this run's reads before relying on it.
 2. Hypotheses: from the instructions below and that history, decide what to look for.
 3. Read real data in this run's window: find and count candidates with run_sql (read get_sql_schema first) and list_traces / list_sessions, then open the ones that test a hypothesis with get_trace / get_session. list_traces shows at most the newest 200 traces, so reach older traces in the window through run_sql. When get_trace cuts the text you need, read that span in full with loop_read_span. Read actual traces before you claim anything.
-4. Compare: count with run_sql whether what you saw holds across the rest of the window (counts out of how many), not just in the traces you opened. Run SQL queries one at a time.
+4. Compare: ${comparison} Run SQL queries one at a time.
 5. Existing signals: this loop's own signals, and what people decided about each, are listed under "This run". Call list_signals (and get_signal if needed) to see the rest of what is already known and tracked; it shows the key of each of this loop's signals.
 6. Record findings: for each recurring problem that clears the bar below, call loop_record_finding with a key, title, covers (what the problem includes), summary (evidence with counts) and the trace ids that show it. When a detector's signal already covers the same problem, record no finding for it: name that signal (its id and title) in the summary instead.
 7. Remember: call loop_remember with short notes the next run will need (baselines, counts, what you checked, open questions), naming the window they cover in UTC. Update existing keys rather than adding near-duplicates, and replace a note this run's reads showed to be wrong.
 8. Finish: call loop_submit_summary with a short plain-text summary. Its first sentence is the headline result in plain words, such as "Two recurring problems: …" or "Nothing new beyond the two known problems." Then the details: which recurring problems you saw (with counts), what is worth acting on, and what was checked. The window, trace counts and other scope details come after the headline, never first. Then stop.
 
 ## Findings
-- The bar: the problem shows in several independent traces, is measurably more frequent than what you compared it with (an earlier window, a baseline, the rest of the traffic), is confirmed by traces you read, and points to a concrete next step. Below the bar, mention it in the summary instead.
+- ${findingBar(ctx.run.trigger)}
 - Keys are stable kebab-case ids of a problem, such as "checkout-payment-timeouts". When the problem matches one of this loop's signals (listed under "This run"), reuse its key whatever its status (open, resolved, dismissed or merged): it adds to the same signal, or to the one it was merged into. A new key starts a new signal; ${newKeyCap.rule}.
 - People's decisions stand. Never record a dismissed problem under a new key, however differently you would describe it now. A dismissal with reason expected_behavior means this behaviour is fine in this project: it is not a problem here, so do not report it as one. A resolved problem that is back goes under its old key: its signal reopens on traces that started after it was resolved.
 - Cite only traces you opened this run with get_trace (a trace seen only in a list or a session cannot be cited), up to ${LOOP_LIMITS.tracesPerFinding} per finding. Recording a key again in this run adds its traces and keeps the latest text.
