@@ -58,17 +58,10 @@ async def read_run_summary(project_id: str, run_id: str) -> ReadRunResponse:
         HTTPException: 404 passed through when the run is not in the project,
             403 when it is outside the project's retention window; 503 (fail
             closed) on any upstream ambiguity, including a body that does not
-            match the contract.
+            match the contract or one JSON can't carry.
     """
     payload: dict[str, Any] = {"read": "run", "projectId": project_id, "runId": run_id}
-    data = await post_internal_read(
-        _INTERNAL_PATH, payload, service=_SERVICE, timeout=_TIMEOUT_SECONDS
-    )
-    try:
-        return ReadRunResponse.model_validate(data)
-    except ValidationError as e:
-        logger.error("Evaluation service returned a run summary outside the contract")
-        raise service_error(_SERVICE) from e
+    return await _read(payload, ReadRunResponse, "a run summary")
 
 
 async def _read(payload: dict[str, Any], model: type[_Model], what: str) -> _Model:

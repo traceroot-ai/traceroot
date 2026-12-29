@@ -366,3 +366,20 @@ def test_evaluation_mirror_is_off_the_public_project_surface():
     paths = {r.path for r in app.routes if isinstance(r, APIRoute)}
     assert "/api/v1/projects/{project_id}/evaluation-runs/{run_id}" not in paths
     assert "/api/v1/internal/projects/{project_id}/evaluation-runs/{run_id}" in paths
+
+
+@respx.mock
+def test_a_run_summary_json_cannot_carry_fails_closed_instead_of_crashing():
+    """A lone UTF-16 surrogate in a run summary field survives parsing but can't be written
+    back out as JSON, so the read fails closed as a 503 rather than a 500."""
+    _mock_key_auth()
+    respx.post(INTERNAL_URL).mock(
+        return_value=Response(
+            200,
+            text=json.dumps({**SUMMARY, "evaluation_name": "bad\ud800name"}),
+            headers={"content-type": "application/json"},
+        )
+    )
+    resp = _client().get("/api/v1/public/evaluation-runs/run1", headers=KEY_HEADER)
+    assert resp.status_code == 503
+    assert resp.json()["detail"] == "Evaluation service error"
