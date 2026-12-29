@@ -1,8 +1,11 @@
 import { prisma, type PrismaClient } from "@traceroot/core";
+import { findingKeyOfGroupKey, loopSignalGroupKey } from "@traceroot/core/loops";
 import { lockSignalPartition, readSignalSource } from "@traceroot/core/signals";
+import { mapWithConcurrency } from "../../alerts/concurrency.js";
 import { resolveRecipients } from "../../notifications/digest-recipients.js";
 import { alertWindowMs, getDigestQueue } from "../../notifications/digest-schedule.js";
 import { sendEmail } from "../../notifications/email.js";
+import { isPermanentEmailError } from "../../notifications/email-errors.js";
 import { postSlackMessage } from "../../notifications/slack.js";
 import {
   buildSignalDigestBlocks,
@@ -10,6 +13,13 @@ import {
   digestHeadline,
 } from "./digest-render.js";
 import { signalsAvailable } from "./config.js";
+import {
+  FIRST_LOOK_EMAIL_KEY,
+  FIRST_LOOK_EMAIL_TO_KEY,
+  firstLookEmailEnabled,
+  recipientKey,
+  sendFirstLookEmail,
+} from "../../loops/first-look-email.js";
 import { deliverSignalWebhook } from "./webhook.js";
 
 /** The project's notification window in ms (its alert window setting). */
@@ -57,6 +67,10 @@ export interface PendingSignal {
   notifiedReopenSeq: number | null;
   notifiedHitCount: number;
   mergedIntoId: string | null;
+  /** A Loop signal's key (loop:<finding key>); null for model-assigned signals. */
+  groupKey: string | null;
+  firstSeenAt: Date;
+  lastSeenAt: Date;
   /** Exact unreported hits visible in the same snapshot as the counts. */
   runIds: string[];
 }
@@ -75,6 +89,8 @@ export interface DigestItem {
 export interface DigestPlan {
   /** What to send now; empty means send nothing. */
   items: DigestItem[];
+  /** First look delivery receipts apply only to email. Other channels get every item. */
+  emailOmitted: { signalId: string; recipientKeys: readonly string[] }[];
   /** Signals whose state is recorded as reported: the sent ones and the silently counted ones. */
   consumed: { id: string; reopenSeq: number; hitCount: number; sent: boolean; runIds: string[] }[];
 }
@@ -90,6 +106,8 @@ export function planSignalDigest(input: {
   signals: readonly PendingSignal[];
   /** Detectors in signals mode (switch on and signals available), by id → name. */
   groupingDetectors: ReadonlyMap<string, string>;
+  /** Fingerprints of the readers who received every finding, by Loop signal key. */
+  firstLookEmailed?: ReadonlyMap<string, ReadonlySet<string>>;
 }): DigestPlan {
   const items: DigestItem[] = [];
   const silent: PendingSignal[] = [];
@@ -132,7 +150,120 @@ export function planSignalDigest(input: {
       runIds: s.runIds,
     })),
   ];
-  return { items, consumed };
+  // Only a first opening: a reopened signal is news First look's email never carried.
+  const emailOmitted = items.flatMap((i) => {
+    const s = byId.get(i.signalId)!;
+    const reached =
+      i.kind === "new" && s.reopenSeq === 0 && s.groupKey !== null
+        ? input.firstLookEmailed?.get(firstLookSignalKey(s.detectorId, s.groupKey))
+        : undefined;
+    return reached?.size ? [{ signalId: i.signalId, recipientKeys: [...reached] }] : [];
+  });
+  return { items, emailOmitted, consumed };
+}
+
+// SMTP can accept a multi-address message even if a subset was refused.
+// For filtered digests, give each reader an observable delivery result.
+function digestEmailBatches(addresses: string[], plan: DigestPlan) {
+  if (!plan.emailOmitted.length)
+    return addresses.length ? [{ to: addresses, items: plan.items }] : [];
+  const seen = new Set<string>();
+  return addresses.flatMap((address) => {
+    const key = recipientKey(address);
+    if (seen.has(key)) return [];
+    seen.add(key);
+    const omit = new Set(
+      plan.emailOmitted.filter((o) => o.recipientKeys.includes(key)).map((o) => o.signalId),
+    );
+    const items = plan.items.filter((item) => !omit.has(item.signalId));
+    return items.length ? [{ to: [address], items }] : [];
+  });
+}
+
+/** A Loop signal's identity: its detector and group key. */
+function firstLookSignalKey(detectorId: string, groupKey: string | null): string {
+  return `${detectorId}\u0000${groupKey}`;
+}
+
+/** A claim or run-level outcome is never proof of delivery to an individual. */
+async function loadFirstLookEmailed(
+  db: Pick<PrismaClient, "$queryRaw">,
+  projectId: string,
+  signals: PendingSignal[],
+  sendPending?: typeof sendFirstLookEmail,
+): Promise<Map<string, Set<string>>> {
+  const covered = new Map<string, Set<string>>();
+  const candidates = signals.filter(
+    (s) =>
+      s.status === "open" &&
+      !s.mergedIntoId &&
+      s.notifiedReopenSeq === null &&
+      s.reopenSeq === 0 &&
+      s.firstSeenAt.getTime() === s.lastSeenAt.getTime() &&
+      findingKeyOfGroupKey(s.groupKey),
+  );
+  if (!candidates.length) return covered;
+  const detectorIds = [...new Set(candidates.map((s) => s.detectorId))];
+  const read = () => db.$queryRaw<
+    {
+      id: string;
+      detectorId: string;
+      findingKeys: string[];
+      finishedAt: Date;
+      state: string | null;
+      emailedTo: unknown;
+      reportKeys: unknown;
+    }[]
+  >`
+    SELECT r.id, r.finished_at AS "finishedAt", l.detector_id AS "detectorId", r.finding_keys AS "findingKeys",
+           r.metadata->>${FIRST_LOOK_EMAIL_KEY}::text AS state,
+           r.metadata->'firstLookEmailKeys' AS "reportKeys",
+           r.metadata->${FIRST_LOOK_EMAIL_TO_KEY}::text AS "emailedTo"
+    FROM loop_runs r JOIN loops l ON l.id = r.loop_id
+    WHERE r.project_id = ${projectId}
+      AND r.trigger = 'first_look' AND r.status = 'succeeded'
+      AND l.detector_id = ANY(${detectorIds})`;
+  // Loop hits are stamped at the accepting run's finish. A later run may
+  // reuse the same key, including when the original publication failed.
+  const seen = new Map(
+    candidates.map((s) => [firstLookSignalKey(s.detectorId, s.groupKey), s.firstSeenAt.getTime()]),
+  );
+  let runs = await read();
+  // A short digest window can beat the Loop tick. Give the matching review
+  // one attempt under the same claim as the tick, then reread durable receipts.
+  if (sendPending) {
+    const pending = runs.find(
+      (r) =>
+        (r.state === "pending" || r.state === "sending") &&
+        r.findingKeys.some(
+          (k) =>
+            seen.get(firstLookSignalKey(r.detectorId, loopSignalGroupKey(k))) ===
+            r.finishedAt.getTime(),
+        ),
+    );
+    if (pending) {
+      try {
+        await sendPending(pending.id);
+      } catch {
+        console.error(`[Digest] First look run=${pending.id} send failed, checking receipts`);
+      }
+      runs = await read();
+    }
+  }
+  for (const run of runs) {
+    if (!Array.isArray(run.emailedTo) || !Array.isArray(run.reportKeys)) continue;
+    const recipients = run.emailedTo.filter((a): a is string => typeof a === "string");
+    if (!recipients.length) continue;
+    for (const key of run.findingKeys) {
+      if (!run.reportKeys.includes(key)) continue;
+      const signal = firstLookSignalKey(run.detectorId, loopSignalGroupKey(key));
+      if (seen.get(signal) !== run.finishedAt.getTime()) continue;
+      const reached = covered.get(signal) ?? new Set<string>();
+      for (const recipient of recipients) reached.add(recipient);
+      covered.set(signal, reached);
+    }
+  }
+  return covered;
 }
 
 type DigestDb = Pick<
@@ -148,12 +279,17 @@ type DigestDb = Pick<
 >;
 
 /** Read the project's signals with unreported changes and what the plan needs. */
-export async function loadDigestInput(db: DigestDb, projectId: string) {
+export async function loadDigestInput(
+  db: DigestDb,
+  projectId: string,
+  sendPending?: typeof sendFirstLookEmail,
+) {
   const signals = await db.$queryRaw<PendingSignal[]>`
     SELECT id, title, criteria_covers AS "criteriaCovers", detector_id AS "detectorId",
            status, hit_count AS "hitCount",
            reopen_seq AS "reopenSeq", notified_reopen_seq AS "notifiedReopenSeq",
            notified_hit_count AS "notifiedHitCount", merged_into_id AS "mergedIntoId",
+           group_key AS "groupKey", first_seen_at AS "firstSeenAt", last_seen_at AS "lastSeenAt",
            ARRAY(SELECT h.run_id FROM signal_hits h
                  WHERE h.signal_id = signals.id AND h.reported_at IS NULL) AS "runIds"
     FROM signals
@@ -182,7 +318,13 @@ export async function loadDigestInput(db: DigestDb, projectId: string) {
       .filter((d) => d.enableSignals && grouping)
       .map((d) => [d.id, sourceName(d.id, d.name)]),
   );
-  return { signals, groupingDetectors };
+  const firstLookEmailed = await loadFirstLookEmailed(
+    db,
+    projectId,
+    signals.filter((s) => groupingDetectors.has(s.detectorId)),
+    sendPending,
+  );
+  return { signals, groupingDetectors, firstLookEmailed };
 }
 
 /**
@@ -255,15 +397,20 @@ export async function sweepSignalDigests(
 /**
  * Build and send the project's signal digest, then record what it reported.
  * A project with no alert channels (no Slack, email or enabled webhook) still records its changes as reported, so
- * configuring a channel later does not flood it with old announcements. When
- * every send fails, nothing is recorded and the sweeper sends the digest again.
+ * configuring a channel later does not flood it with old announcements.
+ * Retry only when nothing was delivered. Replaying a partial success would
+ * repeat successful email or Slack sends.
  */
 export async function flushSignalDigest(
   projectId: string,
   now: number = Date.now(),
   db: DigestDb = prisma,
 ): Promise<DigestPlan | null> {
-  const input = await loadDigestInput(db, projectId);
+  const input = await loadDigestInput(
+    db,
+    projectId,
+    firstLookEmailEnabled() ? sendFirstLookEmail : undefined,
+  );
   if (input.signals.length === 0) return null;
   const plan = planSignalDigest(input);
   let webhook: { url: string; encryptedSecret: string } | null = null;
@@ -273,39 +420,54 @@ export async function flushSignalDigest(
       console.log(`[Digest] skip signals project=${projectId} reason=no-channels`);
     } else {
       const content = { projectId, projectName: recipients.projectName, items: plan.items };
-      const sends: { channel: string; send: Promise<boolean> }[] = [];
-      if (recipients.slackChannelId && recipients.encryptedBotToken) {
+      const sends: { channel: string; send: () => Promise<boolean> }[] = [];
+      const { slackChannelId, encryptedBotToken } = recipients;
+      if (slackChannelId && encryptedBotToken) {
         sends.push({
           channel: "Slack",
-          send: postSlackMessage({
-            workspaceId: recipients.workspaceId,
-            encryptedBotToken: recipients.encryptedBotToken,
-            channelId: recipients.slackChannelId,
-            blocks: buildSignalDigestBlocks(content),
-            text: digestHeadline(plan.items, recipients.projectName),
-          }),
+          send: () =>
+            postSlackMessage({
+              workspaceId: recipients.workspaceId,
+              encryptedBotToken,
+              channelId: slackChannelId,
+              blocks: buildSignalDigestBlocks(content),
+              text: digestHeadline(plan.items, recipients.projectName),
+            }),
         });
       }
-      if (recipients.emailAddresses.length > 0) {
+      const batches = digestEmailBatches(recipients.emailAddresses, plan);
+      for (const { to, items } of batches) {
         sends.push({
           channel: "email",
-          send: sendEmail({ to: recipients.emailAddresses, ...buildSignalDigestEmail(content) }),
+          send: () => sendEmail({ to, ...buildSignalDigestEmail({ ...content, items }) }),
         });
       }
-      const results = await Promise.allSettled(sends.map((s) => s.send));
+      const results = await mapWithConcurrency(
+        sends,
+        5,
+        async ({ send }): Promise<PromiseSettledResult<boolean>> => {
+          try {
+            return { status: "fulfilled", value: await send() };
+          } catch (reason) {
+            return { status: "rejected", reason };
+          }
+        },
+      );
       results.forEach((r, i) => {
         if (r.status === "rejected") {
-          console.error(
-            `[Digest] signals ${sends[i].channel} send failed for ${projectId}:`,
-            r.reason,
-          );
+          console.error(`[Digest] signals ${sends[i].channel} send failed for ${projectId}`);
         }
       });
-      // Every send failed: leave the changes unreported so the sweeper sends
-      // them again. A channel that is not set up (no SMTP, no Slack plan)
-      // counts as no channel, like a project without recipients.
       const delivered = results.some((r) => r.status === "fulfilled" && r.value);
-      if (!delivered && results.some((r) => r.status === "rejected")) {
+      const retryable = results.some((result, i) => {
+        if (result.status !== "rejected") return false;
+        // A permanent refusal of an individual filtered copy cannot benefit from a retry.
+        if (plan.emailOmitted.length > 0 && sends[i].channel === "email") {
+          return !isPermanentEmailError(result.reason);
+        }
+        return true;
+      });
+      if (!delivered && retryable) {
         console.log(`[Digest] signals project=${projectId} not sent; retrying later`);
         return plan;
       }

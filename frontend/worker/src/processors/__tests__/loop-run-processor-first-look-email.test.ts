@@ -103,6 +103,37 @@ describe("processLoopRun: First look's email mark", () => {
     expect(finish.metadata).toMatchObject({ firstLookEmail: "pending", agentStatus: "submitted" });
   });
 
+  it("matches only the finding named in display text, never the prompt or item count", async () => {
+    agentAnswers({
+      findings: [
+        finding,
+        { ...finding, key: "other", title: "Something else", summary: "Unrelated." },
+      ],
+      summary:
+        "Two findings.\nWhat to fix first:\n1. [Setup] 410 of 520 runs carry no session id.\nFix prompt: Something else\n2. [Cost] Another issue.",
+    });
+    expect((await finishOf("first_look")).metadata.firstLookEmailKeys).toEqual([finding.key]);
+  });
+
+  it.each([
+    ["0123456789abcdef", [finding.key]],
+    ["0123456789abcdef00", []],
+    ["abcdef0123456789", []],
+    ["0123456789abcdef 9999999999999999", []],
+  ] as const)(
+    "requires a complete and unambiguous trace citation in %s",
+    async (citation, keys) => {
+      agentAnswers({
+        findings: [
+          { ...finding, traceIds: ["0123456789abcdef", "abcdef0123456789"] },
+          { ...finding, key: "other", traceIds: ["9999999999999999", "abcdef0123456789"] },
+        ],
+        summary: `Two findings.\nWhat to fix first:\n1. [Setup] Session missing in ${citation}.\n2. [Cost] Another issue.`,
+      });
+      expect((await finishOf("first_look")).metadata.firstLookEmailKeys).toEqual(keys);
+    },
+  );
+
   it("marks a First look run that succeeds, in the write that accepts its findings", async () => {
     agentAnswers({ findings: [finding] });
     const finish = await finishOf("first_look");

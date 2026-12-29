@@ -481,6 +481,9 @@ function signalRow(i: number, reopened: boolean): PendingSignal {
     reopenSeq: reopened ? 1 : 0,
     notifiedReopenSeq: reopened ? 0 : null,
     runIds: ["r" + i],
+    groupKey: null,
+    firstSeenAt: new Date(0),
+    lastSeenAt: new Date(0),
     mergedIntoId: null,
   };
 }

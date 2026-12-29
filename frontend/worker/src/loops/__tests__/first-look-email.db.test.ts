@@ -14,9 +14,17 @@ import { prisma, type Prisma } from "@traceroot/core";
 import { createLoopWithDetector, createRun } from "@traceroot/core/loops";
 import {
   FIRST_LOOK_EMAIL_GIVE_UP_MS,
+  recipientKey,
   sendFirstLookEmail,
   sendFirstLookEmails,
 } from "../first-look-email.js";
+
+import {
+  flushSignalDigest,
+  loadDigestInput,
+  planSignalDigest,
+  sweepSignalDigests,
+} from "../../ee/signals/digest.js";
 
 vi.mock("@traceroot/core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@traceroot/core")>();
@@ -26,7 +34,17 @@ vi.mock("@traceroot/core", async (importOriginal) => {
     : actual;
 });
 
-const mocks = vi.hoisted(() => ({ resolveRecipients: vi.fn(), sendEmail: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  resolveRecipients: vi.fn(),
+  sendEmail: vi.fn(),
+  enqueue: vi.fn(),
+  webhook: vi.fn(),
+}));
+vi.mock("../../ee/signals/webhook.js", () => ({ deliverSignalWebhook: mocks.webhook }));
+vi.mock("../../notifications/digest-schedule.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../notifications/digest-schedule.js")>()),
+  getDigestQueue: () => ({ add: mocks.enqueue }),
+}));
 vi.mock("../../notifications/digest-recipients.js", () => ({
   resolveRecipients: mocks.resolveRecipients,
 }));
@@ -109,13 +127,13 @@ describe.skipIf(!url)("First look email on Postgres", () => {
     });
   });
   afterAll(async () => {
-    await prisma.signal.deleteMany({ where: { projectId: ids.project } });
     await prisma.workspace.delete({ where: { id: ids.workspace } });
     await prisma.userOnboarding.deleteMany({ where: { userId: { in: [ids.owner, ids.out] } } });
     await prisma.user.deleteMany({ where: { id: { in: [ids.owner, ids.out] } } });
     await prisma.$disconnect();
   });
-  afterEach(() => {
+  afterEach(async () => {
+    await prisma.signal.deleteMany({ where: { projectId: ids.project } });
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
   });
@@ -132,6 +150,7 @@ describe.skipIf(!url)("First look email on Postgres", () => {
       emailAddresses: [OWNER.toUpperCase(), OUT],
     });
     mocks.sendEmail.mockReset().mockResolvedValue(true);
+    mocks.webhook.mockClear();
   });
 
   it("sends a run once when two senders race, and keeps the rest of its metadata", async () => {
@@ -147,7 +166,7 @@ describe.skipIf(!url)("First look email on Postgres", () => {
     expect(metadata).toMatchObject({
       agentStatus: "submitted",
       firstLookEmail: "sent",
-      firstLookEmailDelivered: [expect.any(String)],
+      firstLookEmailTo: [recipientKey(OWNER)],
     });
     expect(JSON.stringify(metadata)).not.toContain(OWNER);
     // Only the user who did not unsubscribe gets it.
@@ -273,5 +292,111 @@ describe.skipIf(!url)("First look email on Postgres", () => {
     expect(await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } })).toMatchObject({
       error: "Publication incomplete",
     });
+  });
+
+  it("does not suppress digest items when the review lists only part of the findings", async () => {
+    const loop = await newLoop();
+    const run = await finishedRun(loop.id, { findingKeys: ["a", "b", "c", "d", "e", "f"] });
+    expect(await sendFirstLookEmail(run.id, NOW)).toBe("sent");
+    const { metadata } = await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } });
+    expect(metadata).toMatchObject({ firstLookEmailDelivered: [recipientKey(OWNER)] });
+    expect(metadata).not.toHaveProperty("firstLookEmailTo");
+  });
+
+  const signal = (detectorId: string, groupKey: string, at = new Date(NOW.getTime() - 10 * MIN)) =>
+    prisma.signal.create({
+      data: {
+        projectId: ids.project,
+        detectorId,
+        title: groupKey,
+        criteriaCovers: "covers",
+        criteriaExcludes: "excludes",
+        anchorText: "anchor",
+        groupKey,
+        firstSeenAt: at,
+        lastSeenAt: at,
+        hitCount: 1,
+      },
+    });
+
+  it.each([550, 451])("no repeat sweep after filtered %i", async (code) => {
+    vi.stubEnv("OPENAI_API_KEY", "sk-test");
+    const loop = await newLoop();
+    await finishedRun(loop.id, {
+      metadata: {
+        firstLookEmail: "sent",
+        firstLookEmailKeys: ["no-session-ids"],
+        firstLookEmailTo: [recipientKey(OWNER)],
+      },
+    });
+    const item = await signal(loop.detectorId, "loop:no-session-ids");
+    const readers = code === 451 ? [OUT, "retry@example.test"] : [OUT];
+    mocks.resolveRecipients.mockResolvedValue({
+      projectName: "p",
+      emailAddresses: [OWNER, ...readers],
+      webhook: { url: "https://example.test/hook", encryptedSecret: "enc" },
+    });
+    if (code === 451) mocks.sendEmail.mockResolvedValueOnce(true);
+    mocks.sendEmail.mockRejectedValue({ responseCode: code });
+    const due = item.updateTime.getTime() + 60 * MIN;
+    const sweep = async (now: number) => {
+      mocks.enqueue.mockClear();
+      await sweepSignalDigests(prisma, now);
+      return mocks.enqueue.mock.calls.some(([, job]) => job.projectId === ids.project);
+    };
+    expect(await sweep(due)).toBe(true);
+    await flushSignalDigest(ids.project, due, prisma);
+    expect(mocks.sendEmail.mock.calls.map(([mail]) => mail.to)).toEqual(readers.map((r) => [r]));
+    expect(await sweep(due + MIN)).toBe(false);
+    expect(await sweep(due + 2 * MIN)).toBe(false);
+    expect(await flushSignalDigest(ids.project, due + 2 * MIN, prisma)).toBeNull();
+    expect(mocks.sendEmail).toHaveBeenCalledTimes(readers.length);
+    expect(mocks.webhook).toHaveBeenCalledTimes(1);
+    expect(mocks.webhook.mock.calls[0][0].items).toMatchObject([{ signalId: item.id }]);
+  });
+
+  it("leaves a sent First look run's new signals out of the digest email for whom it reached", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "sk-test");
+    const marked = await newLoop();
+    const unmarked = await newLoop();
+    const gaveUp = await newLoop();
+    const pending = await newLoop();
+    const sent = await finishedRun(marked.id, {
+      metadata: {
+        agentStatus: "submitted",
+        firstLookEmail: "pending",
+        firstLookEmailKeys: ["no-session-ids"],
+      },
+    });
+    expect(await sendFirstLookEmail(sent.id, NOW)).toBe("sent");
+    await finishedRun(unmarked.id, {
+      findingKeys: ["no-session-ids"],
+      metadata: { agentStatus: "submitted" },
+    });
+    await finishedRun(gaveUp.id, {
+      findingKeys: ["no-session-ids"],
+      metadata: { agentStatus: "submitted", firstLookEmail: "gave_up" },
+    });
+    // Not sent yet: it may still give up, so it covers nobody.
+    await finishedRun(pending.id, { findingKeys: ["no-session-ids"] });
+    const covered = await signal(marked.detectorId, "loop:no-session-ids");
+    const otherKey = await signal(marked.detectorId, "loop:slow-search");
+    const otherLoop = await signal(unmarked.detectorId, "loop:no-session-ids");
+    const notEmailed = await signal(gaveUp.detectorId, "loop:no-session-ids");
+    const notYet = await signal(pending.detectorId, "loop:no-session-ids");
+
+    const plan = planSignalDigest(await loadDigestInput(prisma, ids.project));
+    expect(plan.items.map((i) => i.signalId).sort()).toEqual(
+      [covered.id, otherKey.id, otherLoop.id, notEmailed.id, notYet.id].sort(),
+    );
+    expect(plan.emailOmitted).toEqual([
+      { signalId: covered.id, recipientKeys: [recipientKey(OWNER)] },
+    ]);
+    // The same stable key is new if only a subsequent run published it.
+    await prisma.signal.update({
+      where: { id: covered.id },
+      data: { firstSeenAt: NOW, lastSeenAt: NOW },
+    });
+    expect(planSignalDigest(await loadDigestInput(prisma, ids.project)).emailOmitted).toEqual([]);
   });
 });

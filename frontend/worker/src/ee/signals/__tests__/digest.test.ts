@@ -10,6 +10,17 @@ const { mockAdd, mockRecipients, mockSlack, mockEmail, mockAlertConfig, mockWebh
     mockAlertConfig: vi.fn(),
   }),
 );
+const { mockFirstLook, mockEnabled } = vi.hoisted(() => ({
+  mockFirstLook: vi.fn(),
+  mockEnabled: vi.fn(),
+}));
+vi.mock("../../../loops/first-look-email.js", () => ({
+  FIRST_LOOK_EMAIL_KEY: "firstLookEmail",
+  FIRST_LOOK_EMAIL_TO_KEY: "firstLookEmailTo",
+  recipientKey: (email: string) => "key-" + email.toLowerCase(),
+  firstLookEmailEnabled: mockEnabled,
+  sendFirstLookEmail: mockFirstLook,
+}));
 vi.mock("../webhook.js", () => ({ deliverSignalWebhook: mockWebhook }));
 vi.mock("../../../notifications/digest-schedule.js", () => ({
   getDigestQueue: () => ({ add: mockAdd }),
@@ -63,6 +74,9 @@ const sig = (over: Partial<PendingSignal> = {}): PendingSignal => ({
   notifiedReopenSeq: null,
   notifiedHitCount: 0,
   mergedIntoId: null,
+  groupKey: null,
+  firstSeenAt: new Date(T0),
+  lastSeenAt: new Date(T0),
   ...over,
 });
 const detectors = new Map([["d1", "Failure"]]);
@@ -72,6 +86,7 @@ const plan = (signals: PendingSignal[]) =>
 beforeEach(() => {
   vi.clearAllMocks();
   vi.stubEnv("OPENAI_API_KEY", "sk");
+  mockEnabled.mockReturnValue(true);
   mockAdd.mockResolvedValue(undefined);
   mockSlack.mockResolvedValue(true);
   mockEmail.mockResolvedValue(true);
@@ -148,7 +163,16 @@ describe("planSignalDigest", () => {
   });
 });
 
-function fakeDb(signals: PendingSignal[]) {
+type FirstLookRun = {
+  state?: string;
+  id?: string;
+  detectorId: string;
+  findingKeys: string[];
+  emailedTo: unknown;
+  reportKeys?: string[];
+};
+
+function fakeDb(signals: PendingSignal[], firstLookRuns: FirstLookRun[] = []) {
   const updates: unknown[] = [];
   const raws: { sql: string; values: unknown[] }[] = [];
   const queries: string[] = [];
@@ -157,6 +181,8 @@ function fakeDb(signals: PendingSignal[]) {
       const sql = strings.join("?");
       queries.push(sql);
       if (sql.includes("SELECT DISTINCT signal_id")) return [{ signalId: "moved-target" }];
+      if (sql.includes("trigger = 'first_look'"))
+        return structuredClone(firstLookRuns.map((run) => ({ finishedAt: new Date(T0), ...run })));
       if (sql.includes("GROUP BY s.project_id"))
         return [
           // Default 10-minute window: due after 11 minutes, not after 5.
@@ -195,6 +221,382 @@ function fakeDb(signals: PendingSignal[]) {
   return { db, updates, raws, queries };
 }
 
+describe("First look's own email", () => {
+  const loopSig = (over: Partial<PendingSignal> = {}) =>
+    sig({
+      detectorId: "loop-det",
+      groupKey: "loop:no-session-ids",
+      title: "Setup: most runs have no session id",
+      ...over,
+    });
+  const loopDetectors = new Map([
+    ["d1", "Failure"],
+    ["loop-det", "Found by loop First look"],
+  ]);
+  const flagged = new Map([["loop-det\u0000loop:no-session-ids", new Set(["key-a@example.com"])]]);
+
+  it("leaves a new signal First look's email covers out of the email only, for whom it reached", () => {
+    const p = planSignalDigest({
+      signals: [loopSig({ id: "fl" }), sig({ id: "other" })],
+      groupingDetectors: loopDetectors,
+      firstLookEmailed: flagged,
+    });
+    expect(p.items.map((i) => i.signalId)).toEqual(["fl", "other"]);
+    expect(p.emailOmitted).toEqual([{ signalId: "fl", recipientKeys: ["key-a@example.com"] }]);
+    // Still recorded as reported, so it is never announced later either.
+    expect(p.consumed.map((c) => [c.id, c.sent])).toEqual([
+      ["fl", true],
+      ["other", true],
+    ]);
+  });
+
+  it("still emails a reopened signal, and keys of other runs or Loops", () => {
+    const p = planSignalDigest({
+      signals: [
+        loopSig({ id: "reopened", reopenSeq: 1, notifiedReopenSeq: 0 }),
+        loopSig({ id: "reopened-before-digest", reopenSeq: 1, notifiedReopenSeq: null }),
+        loopSig({ id: "other-key", groupKey: "loop:slow-search" }),
+        sig({ id: "other-detector", detectorId: "d1", groupKey: "loop:no-session-ids" }),
+      ],
+      groupingDetectors: loopDetectors,
+      firstLookEmailed: flagged,
+    });
+    expect(p.items).toHaveLength(4);
+    expect(p.emailOmitted).toEqual([]);
+  });
+
+  it("excludes nothing without marked First look runs", () => {
+    const p = planSignalDigest({ signals: [loopSig()], groupingDetectors: loopDetectors });
+    expect(p.emailOmitted).toEqual([]);
+  });
+
+  it("uses only recorded recipients, including partial success before interruption", async () => {
+    const { db } = fakeDb(
+      [loopSig({ detectorId: "d1" })],
+      [
+        {
+          detectorId: "d1",
+          state: "sending",
+          findingKeys: ["no-session-ids"],
+          reportKeys: ["no-session-ids"],
+          emailedTo: ["key-a", null],
+        },
+        {
+          detectorId: "d1",
+          state: "gave_up",
+          findingKeys: ["no-session-ids"],
+          reportKeys: ["no-session-ids"],
+          emailedTo: ["key-b"],
+        },
+        { detectorId: "d1", state: "sent", findingKeys: ["slow-search"], emailedTo: null },
+        { detectorId: "d1", state: "sent", findingKeys: ["bad-data"], emailedTo: [42] },
+      ],
+    );
+    const input = await loadDigestInput(db as never, "p1");
+    expect([...input.firstLookEmailed]).toEqual([
+      ["d1\u0000loop:no-session-ids", new Set(["key-a", "key-b"])],
+    ]);
+    expect(mockFirstLook).not.toHaveBeenCalled();
+  });
+
+  describe("flush", () => {
+    const recipients = {
+      projectName: "Shop",
+      workspaceId: "ws",
+      slackChannelId: "C1",
+      encryptedBotToken: "enc",
+      emailAddresses: ["a@example.com"],
+      webhook: { url: "https://hooks.example.com/in", encryptedSecret: "enc" },
+    };
+    const marked = [
+      {
+        detectorId: "loop-det",
+        findingKeys: ["no-session-ids"],
+        state: "sent",
+        reportKeys: ["no-session-ids"],
+        emailedTo: ["key-a@example.com"],
+      },
+    ];
+    beforeEach(() => {
+      mockRecipients.mockResolvedValue(recipients);
+      vi.spyOn(console, "log").mockImplementation(() => {});
+    });
+    afterEach(() => vi.restoreAllMocks());
+    const withLoop = (db: ReturnType<typeof fakeDb>["db"]) => {
+      db.detector.findMany.mockResolvedValue([
+        { id: "d1", name: "Failure", enableSignals: true },
+        { id: "loop-det", name: "loop:loop-det", enableSignals: true },
+      ] as never);
+      return db;
+    };
+
+    it.each([T0, T0 + MIN])(
+      "keeps the same key with a later hit (first seen %i)",
+      async (first) => {
+        const { db } = fakeDb(
+          [loopSig({ firstSeenAt: new Date(first), lastSeenAt: new Date(T0 + MIN) })],
+          marked,
+        );
+        await flushSignalDigest("p1", T0, withLoop(db) as never);
+        expect(mockEmail.mock.calls[0][0].html).toContain("Setup: most runs");
+      },
+    );
+
+    it("keeps a key with no matching report item even when the counts match", async () => {
+      const { db } = fakeDb([loopSig()], [{ ...marked[0], reportKeys: ["different-key"] }]);
+      await flushSignalDigest("p1", T0, withLoop(db) as never);
+      expect(mockEmail.mock.calls[0][0].html).toContain("Setup: most runs");
+    });
+
+    it("emails only the other signals; Slack and the webhook get every one", async () => {
+      const { db, updates } = fakeDb([loopSig({ id: "fl" }), sig({ id: "other" })], marked);
+      await flushSignalDigest("p1", T0, withLoop(db) as never);
+      expect(mockEmail).toHaveBeenCalledTimes(1);
+      expect(mockEmail.mock.calls[0][0].subject).toContain("1 new");
+      expect(mockEmail.mock.calls[0][0].html).not.toContain("Setup: most runs");
+      expect(mockEmail.mock.calls[0][0].html).toContain("Timeout swallowed");
+      expect(JSON.stringify(mockSlack.mock.calls[0][0].blocks)).toContain("Setup: most runs");
+      expect(mockSlack.mock.calls[0][0].text).toContain("2 new");
+      expect(
+        mockWebhook.mock.calls[0][0].items.map((i: { signalId: string }) => i.signalId),
+      ).toEqual(["fl", "other"]);
+      expect(updates).toHaveLength(2);
+    });
+
+    it("sends no email when every signal is First look's, and still records them", async () => {
+      const { db, updates } = fakeDb([loopSig({ id: "fl" })], marked);
+      await flushSignalDigest("p1", T0, withLoop(db) as never);
+      expect(mockEmail).not.toHaveBeenCalled();
+      expect(mockSlack).toHaveBeenCalledTimes(1);
+      expect(updates).toHaveLength(1);
+    });
+
+    it("records them when email is the only channel and nothing is left to send", async () => {
+      mockRecipients.mockResolvedValue({
+        ...recipients,
+        slackChannelId: null,
+        encryptedBotToken: null,
+        webhook: null,
+      });
+      const { db, updates } = fakeDb([loopSig({ id: "fl" })], marked);
+      await flushSignalDigest("p1", T0, withLoop(db) as never);
+      expect(mockEmail).not.toHaveBeenCalled();
+      expect(updates).toHaveLength(1);
+    });
+
+    it("emails them as usual when no First look run carries the mark", async () => {
+      const { db } = fakeDb([loopSig({ id: "fl" })], []);
+      await flushSignalDigest("p1", T0, withLoop(db) as never);
+      expect(mockEmail).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(["B@example.com", "b@example.com"])(
+      "sends one filtered digest to the first address when repeated as %s",
+      async (duplicate) => {
+        mockRecipients.mockResolvedValue({
+          ...recipients,
+          emailAddresses: ["A@example.com", "B@example.com", duplicate],
+        });
+        const { db } = fakeDb([loopSig()], marked);
+        await flushSignalDigest("p1", T0, withLoop(db) as never);
+        expect(mockEmail.mock.calls.map(([mail]) => mail.to)).toEqual([["B@example.com"]]);
+      },
+    );
+
+    it("sends uncovered items separately even for readers with identical content", async () => {
+      mockRecipients.mockResolvedValue({
+        ...recipients,
+        emailAddresses: ["A@example.com", "team@example.com", "b@example.com"],
+      });
+      const { db, updates } = fakeDb([loopSig({ id: "fl" }), sig({ id: "other" })], marked);
+      await flushSignalDigest("p1", T0, withLoop(db) as never);
+      expect(mockFirstLook).not.toHaveBeenCalled();
+      expect(mockEmail).toHaveBeenCalledTimes(3);
+      const [[covered], [uncovered], [other]] = mockEmail.mock.calls;
+      expect(covered.to).toEqual(["A@example.com"]);
+      expect(covered.text).not.toContain("Setup: most runs");
+      expect(covered.text).toContain("Timeout swallowed");
+      expect(uncovered.to).toEqual(["team@example.com"]);
+      expect(other.to).toEqual(["b@example.com"]);
+      expect(other.text).toBe(uncovered.text);
+      expect(uncovered.text).toContain("Setup: most runs");
+      expect(uncovered.text).toContain("Timeout swallowed");
+      expect(updates).toHaveLength(2);
+      expect(mockSlack).toHaveBeenCalledTimes(1);
+      expect(mockWebhook).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps other keys, unrelated signals and reopenings in their original sections", async () => {
+      const { db } = fakeDb(
+        [
+          sig({ id: "other", title: "Unrelated" }),
+          loopSig({ id: "fl" }),
+          loopSig({
+            id: "reopen",
+            title: "Repeated failure",
+            groupKey: "loop:recurrence",
+            reopenSeq: 1,
+            notifiedReopenSeq: 0,
+          }),
+          loopSig({ id: "extra", title: "Other key", groupKey: "loop:other" }),
+        ],
+        [{ ...marked[0], findingKeys: ["no-session-ids", "recurrence"] }],
+      );
+      await flushSignalDigest("p1", T0, withLoop(db) as never);
+      const { subject, text } = mockEmail.mock.calls[0][0];
+      expect(subject).toContain("2 new, 1 reopened");
+      expect(text).toMatch(
+        /New:[\s\S]*Unrelated[\s\S]*Other key[\s\S]*Reopened:[\s\S]*Repeated failure/,
+      );
+      expect(text).not.toContain("Setup: most runs");
+      expect(mockSlack.mock.calls[0][0].text).toContain("3 new, 1 reopened");
+      expect(mockWebhook.mock.calls[0][0].items).toHaveLength(4);
+    });
+
+    it.each([
+      { slack: "disabled", records: 1 },
+      { slack: "delivered", records: 1 },
+      { slack: "failed", records: 0 },
+    ])("handles a filtered SMTP 550 with Slack $slack", async ({ slack, records }) => {
+      mockRecipients.mockResolvedValue({
+        ...recipients,
+        slackChannelId: slack === "disabled" ? null : recipients.slackChannelId,
+        emailAddresses: ["a@example.com", "team@example.com"],
+      });
+      const { db, updates } = fakeDb([loopSig()], marked);
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      if (slack === "failed") mockSlack.mockRejectedValueOnce(new Error("Slack unavailable"));
+      mockEmail.mockRejectedValueOnce({ responseCode: 550 });
+      await flushSignalDigest("p1", T0, withLoop(db) as never);
+      expect(mockEmail.mock.calls.map(([mail]) => mail.to)).toEqual([["team@example.com"]]);
+      expect(mockSlack).toHaveBeenCalledTimes(slack === "disabled" ? 0 : 1);
+      expect(updates).toHaveLength(records);
+      expect(mockWebhook).toHaveBeenCalledTimes(records);
+    });
+
+    it("keeps a mixed 550 and 451 pending until only permanent refusals remain", async () => {
+      mockRecipients.mockResolvedValue({
+        ...recipients,
+        slackChannelId: null,
+        emailAddresses: ["a@example.com", "b@example.com", "c@example.com"],
+      });
+      const { db, updates } = fakeDb([loopSig()], marked);
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      mockEmail
+        .mockRejectedValueOnce({ responseCode: 550 })
+        .mockRejectedValueOnce({ responseCode: 451 });
+      await flushSignalDigest("p1", T0, withLoop(db) as never);
+      expect(mockEmail.mock.calls.map(([mail]) => mail.to)).toEqual([
+        ["b@example.com"],
+        ["c@example.com"],
+      ]);
+      expect(updates).toHaveLength(0);
+      expect(mockWebhook).not.toHaveBeenCalled();
+
+      mockEmail.mockClear().mockRejectedValue({ responseCode: 550 });
+      await flushSignalDigest("p1", T0 + MIN, withLoop(db) as never);
+      expect(mockEmail).toHaveBeenCalledWith(expect.objectContaining({ to: ["c@example.com"] }));
+      expect(updates).toHaveLength(1);
+      expect(mockWebhook).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      { slack: true, email: false, records: 1 },
+      { slack: false, email: true, records: 1 },
+      { slack: false, email: false, records: 0 },
+    ])(
+      "handles a filtered 451 with Slack success=$slack and email success=$email",
+      async ({ slack, email, records }) => {
+        mockRecipients.mockResolvedValue({
+          ...recipients,
+          emailAddresses: ["a@example.com", "b@example.com", "B@example.com", "team@example.com"],
+        });
+        const { db, updates } = fakeDb([loopSig()], marked);
+        const log = vi.spyOn(console, "error").mockImplementation(() => {});
+        if (!slack) mockSlack.mockRejectedValueOnce(new Error("Slack unavailable"));
+        if (email) mockEmail.mockResolvedValueOnce(true);
+        else mockEmail.mockRejectedValueOnce({ responseCode: 451 });
+        mockEmail.mockRejectedValueOnce(
+          Object.assign(new Error("team@example.com temporarily unavailable"), {
+            responseCode: 451,
+          }),
+        );
+        await flushSignalDigest("p1", T0, withLoop(db) as never);
+        expect(JSON.stringify(log.mock.calls)).not.toContain("team@example.com");
+        expect(mockEmail.mock.calls.map(([mail]) => mail.to)).toEqual([
+          ["b@example.com"],
+          ["team@example.com"],
+        ]);
+        expect(mockSlack).toHaveBeenCalledTimes(1);
+        expect(updates).toHaveLength(records);
+        expect(mockWebhook).toHaveBeenCalledTimes(records);
+      },
+    );
+
+    it.each(["pending", "sending"])(
+      "uses the shared claim for a %s review before the digest and rereads receipts",
+      async (state) => {
+        const run = { ...marked[0], id: "r1", state, emailedTo: [] as string[] };
+        const { db } = fakeDb([loopSig()], [run]);
+        mockFirstLook.mockImplementationOnce(async () => {
+          run.emailedTo = ["key-a@example.com"];
+          return "sent";
+        });
+        await flushSignalDigest("p1", T0, withLoop(db) as never);
+        expect(mockFirstLook).toHaveBeenCalledExactlyOnceWith("r1");
+        expect(mockEmail).not.toHaveBeenCalled();
+        expect(mockSlack).toHaveBeenCalledTimes(1);
+        expect(mockWebhook).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it("keeps uncovered recipients after a partial send even if the worker failed", async () => {
+      mockRecipients.mockResolvedValue({
+        ...recipients,
+        emailAddresses: ["a@example.com", "team@example.com"],
+      });
+      const run = { ...marked[0], id: "r1", state: "pending", emailedTo: [] as string[] };
+      const { db } = fakeDb([loopSig()], [run]);
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      mockFirstLook.mockImplementationOnce(async () => {
+        run.emailedTo = ["key-a@example.com"];
+        throw new Error("a@example.com");
+      });
+      await flushSignalDigest("p1", T0, withLoop(db) as never);
+      expect(JSON.stringify(log.mock.calls)).not.toContain("a@example.com");
+      expect(mockEmail.mock.calls.map(([m]) => m.to)).toEqual([["team@example.com"]]);
+    });
+
+    it.each(["sent", "retry", "taken"])(
+      "keeps the digest without a receipt even if sender returned %s",
+      async (outcome) => {
+        const { db } = fakeDb(
+          [loopSig()],
+          [{ ...marked[0], id: "r1", state: "pending", emailedTo: null }],
+        );
+        mockFirstLook.mockResolvedValueOnce(outcome);
+        await flushSignalDigest("p1", T0, withLoop(db) as never);
+        expect(mockFirstLook).toHaveBeenCalledExactlyOnceWith("r1");
+        expect(mockEmail.mock.calls[0][0].html).toContain("Setup: most runs");
+      },
+    );
+
+    it.each([
+      [false, "loop:no-session-ids"],
+      [true, "loop:other"],
+    ] as const)("does not dispatch paused or unrelated reviews", async (enabled, groupKey) => {
+      mockEnabled.mockReturnValue(enabled);
+      const { db } = fakeDb(
+        [loopSig({ groupKey })],
+        [{ ...marked[0], id: "r1", state: "pending", emailedTo: null }],
+      );
+      await flushSignalDigest("p1", T0, withLoop(db) as never);
+      expect(mockFirstLook).not.toHaveBeenCalled();
+      expect(mockEmail).toHaveBeenCalledTimes(1);
+    });
+  });
+});
+
 describe("loadDigestInput", () => {
   it("reads unreported signals with their summaries, and the grouping detectors", async () => {
     // No RCA table in the fake: the digest must not read RCAs at all.
@@ -203,7 +605,7 @@ describe("loadDigestInput", () => {
     expect(queries[0]).toContain("notified_reopen_seq IS DISTINCT FROM reopen_seq");
     expect(queries[0]).toContain('criteria_covers AS "criteriaCovers"');
     expect([...input.groupingDetectors]).toEqual([["d1", "Failure"]]);
-    expect(Object.keys(input)).toEqual(["signals", "groupingDetectors"]);
+    expect(Object.keys(input)).toEqual(["signals", "groupingDetectors", "firstLookEmailed"]);
   });
 
   it("names a loop's signals by the loop, or a deleted one, as the signal page does", async () => {
@@ -254,6 +656,7 @@ describe("recordDigest", () => {
       db as never,
       {
         items: [],
+        emailOmitted: [],
         consumed: [
           { id: "a", reopenSeq: 1, hitCount: 7, runIds: ["reported-before-move"], sent: true },
           { id: "b", reopenSeq: 0, hitCount: 2, runIds: ["silent"], sent: false },

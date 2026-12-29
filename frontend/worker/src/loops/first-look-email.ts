@@ -25,6 +25,7 @@ import { isPermanentEmailError } from "../notifications/email-errors.js";
 import {
   appBaseUrl,
   buildFirstLookEmail,
+  firstLookEmailBody,
   type FirstLookEmailInput,
 } from "./first-look-email-render.js";
 
@@ -64,6 +65,8 @@ function canSignUnsubscribe(): boolean {
 }
 
 export const firstLookEmailEnabled = () => isTruthyEnvValue(process.env.FIRST_LOOK_EMAIL_ENABLED);
+export const FIRST_LOOK_EMAIL_KEY = "firstLookEmail";
+export const FIRST_LOOK_EMAIL_TO_KEY = "firstLookEmailTo";
 export const FIRST_LOOK_EMAIL_MAX_ATTEMPTS = 3;
 export const FIRST_LOOK_EMAIL_SEND_TIMEOUT_MS = 10_000;
 export const FIRST_LOOK_EMAIL_GIVE_UP_MS = 24 * 60 * 60_000;
@@ -88,7 +91,7 @@ interface ClaimedRun {
 type Outcome = "sent" | "skipped" | "retry" | "gave_up" | "taken";
 
 // Never put recipient addresses or unsubscribe tokens in run metadata.
-function recipientKey(email: string) {
+export function recipientKey(email: string) {
   return createHash("sha256").update(email.trim().toLowerCase()).digest("hex");
 }
 
@@ -229,7 +232,10 @@ export async function sendFirstLookEmail(runId: string, now = new Date()): Promi
     const recipients = await resolveRecipients(run.projectId);
     if (!recipients?.emailAddresses.length) return settle("skipped");
     const readers = await readersFor(recipients.emailAddresses);
-    const delivered = new Set((run.metadata.firstLookEmailDelivered ?? []) as string[]);
+    const delivered = new Set([
+      ...((run.metadata.firstLookEmailDelivered ?? []) as string[]),
+      ...((run.metadata[FIRST_LOOK_EMAIL_TO_KEY] ?? []) as string[]),
+    ]);
     const rejected = new Set((run.metadata.firstLookEmailRejected ?? []) as string[]);
     // Count only failed attempts. Prioritize untried readers on the next
     // pass when a slow transport uses up the budget mid-list.
@@ -258,10 +264,17 @@ export async function sendFirstLookEmail(runId: string, now = new Date()): Promi
       metadata: run.metadata,
       findingCount: run.findingKeys.length,
     };
+    // Report items have no individual finding keys. A partial list can
+    // checkpoint delivery for retries but cannot cover any digest item.
+    const receiptField =
+      firstLookEmailBody(input).namesEveryFinding &&
+      new Set(run.findingKeys).size === run.findingKeys.length
+        ? FIRST_LOOK_EMAIL_TO_KEY
+        : "firstLookEmailDelivered";
     const results = await mapWithConcurrency(to, SEND_CONCURRENCY, async (reader) => {
       if (Date.now() >= deadline) return "deferred";
       const key = recipientKey(reader.email);
-      let field = "firstLookEmailDelivered";
+      let field = receiptField;
       try {
         if (!(await deliver(runId, reader, input))) return "skipped";
         delivered.add(key);

@@ -3,6 +3,7 @@
  * result a durable attempt stored. Findings are accepted in the finish's one
  * write, so a try that lost the run accepts and publishes nothing.
  */
+import { readFirstLookReport, reportItemText } from "@traceroot/core/loops/pure";
 import { publicErrorMessage } from "@traceroot/core/public-error";
 import { type LoopAgentResult, type LoopFinding, type LoopRunStatus } from "@traceroot/core/loops";
 import {
@@ -49,6 +50,43 @@ export function outcomeOf(result: LoopAgentResult, timeoutMs: number): LoopRunFi
   }
 }
 
+// A report can describe a different problem even when its item count
+// matches the number of findings. Save only unambiguous key matches while
+// we still have the accepted findings. Never match against fix prompts.
+function reportKeys(summary: string, findings: LoopFinding[]): string[] {
+  const keys = new Set<string>();
+  const traces = new Map<string, string | null>();
+  for (const { key, traceIds } of findings) {
+    for (const id of traceIds) traces.set(id, traces.has(id) ? null : key);
+  }
+  for (const block of readFirstLookReport({ summary, metadata: null })) {
+    if (block.kind !== "item") continue;
+    const body = reportItemText(block.item);
+    const text = body.toLowerCase();
+    const matches = findings.filter((f) =>
+      [f.title, f.summary].some((value) => {
+        const phrase = value.trim().toLowerCase();
+        return (
+          phrase.length > 0 &&
+          (text === phrase ||
+            text.startsWith(phrase + ". ") ||
+            text.startsWith(phrase + ": ") ||
+            text.startsWith(phrase + " — "))
+        );
+      }),
+    );
+    const candidates = new Set(matches.map((f) => f.key));
+    // The prose can paraphrase a finding. Only full trace IDs exclusive
+    // to one finding serve as evidence. A shared or shortened ID cannot.
+    for (const id of body.match(/[a-zA-Z0-9_-]{16,}/g) ?? []) {
+      const key = traces.get(id);
+      if (key) candidates.add(key);
+    }
+    if (candidates.size === 1) for (const key of candidates) keys.add(key);
+  }
+  return [...keys];
+}
+
 /**
  * Finish a run with the agent's result, or with `finish` when there is none.
  * `model` is what the run asked for; the result's own modelUsed wins, since
@@ -78,7 +116,10 @@ export async function settleLoopResult(
     run.trigger === "first_look" &&
     finish.summary?.trim() &&
     (status === "quiet" || status === "succeeded")
-      ? { firstLookEmail: "pending" }
+      ? {
+          firstLookEmail: "pending",
+          ...(findings.length && { firstLookEmailKeys: reportKeys(finish.summary, findings) }),
+        }
       : {};
   if (findings.length === 0) {
     return finishLoopRun(
