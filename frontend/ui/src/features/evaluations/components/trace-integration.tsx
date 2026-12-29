@@ -190,7 +190,7 @@ export function SaveTestCaseDrawer({
       saveSessionRef.current += 1;
       clearCloseTimer();
     };
-  }, [open, clearCloseTimer]);
+  }, [open, traceId, source, span?.span_id, clearCloseTimer]);
 
   // Focus the panel on open (it gets none by default — the opener stays focused)
   // and restore focus to whatever had it (the "Save as test case" button) on close.
