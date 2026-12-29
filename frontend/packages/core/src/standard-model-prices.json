@@ -1,5 +1,299 @@
 [
   {
+    "id": "tr-us-gov-anthropic-claude-fable-5-2",
+    "modelName": "us-gov.anthropic.claude-fable-5-2",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-fable-5-2$",
+    "provider": "anthropic",
+    "prices": {
+      "input": 0.0000096,
+      "output": 0.000048,
+      "cacheRead": 0.00000024,
+      "cacheWrite": 0.000012,
+      "cacheWrite1h": 0.0000192
+    }
+  },
+  {
+    "id": "tr-us-gov-anthropic-claude-mythos-5-2",
+    "modelName": "us-gov.anthropic.claude-mythos-5-2",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-mythos-5-2$",
+    "provider": "anthropic",
+    "prices": {
+      "input": 0.0000096,
+      "output": 0.000048,
+      "cacheRead": 0.00000024,
+      "cacheWrite": 0.000012,
+      "cacheWrite1h": 0.0000192
+    }
+  },
+  {
+    "id": "tr-us-gov-anthropic-claude-fable-5-1",
+    "modelName": "us-gov.anthropic.claude-fable-5-1",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-fable-5-1$",
+    "provider": "anthropic",
+    "prices": {
+      "input": 0.000012,
+      "output": 0.00006,
+      "cacheRead": 0.0000003,
+      "cacheWrite": 0.000015,
+      "cacheWrite1h": 0.000024
+    }
+  },
+  {
+    "id": "tr-us-gov-anthropic-claude-opus-5-6",
+    "modelName": "us-gov.anthropic.claude-opus-5-6",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-opus-5-6$",
+    "provider": "anthropic",
+    "prices": {
+      "input": 0.0000048,
+      "output": 0.000024,
+      "cacheRead": 0.00000024,
+      "cacheWrite": 0.000006,
+      "cacheWrite1h": 0.0000096
+    }
+  },
+  {
+    "id": "tr-us-gov-anthropic-claude-opus-5-5",
+    "modelName": "us-gov.anthropic.claude-opus-5-5",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-opus-5-5$",
+    "provider": "anthropic",
+    "prices": {
+      "input": 0.0000048,
+      "output": 0.000024,
+      "cacheRead": 0.00000024,
+      "cacheWrite": 0.000006,
+      "cacheWrite1h": 0.0000096
+    }
+  },
+  {
+    "id": "tr-us-gov-anthropic-claude-opus-5",
+    "modelName": "us-gov.anthropic.claude-opus-5",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-opus-5$",
+    "provider": "anthropic",
+    "prices": {
+      "input": 0.000006,
+      "output": 0.00003,
+      "cacheRead": 0.0000006,
+      "cacheWrite": 0.0000075,
+      "cacheWrite1h": 0.000012
+    }
+  },
+  {
+    "id": "tr-us-gov-anthropic-claude-opus-4-8",
+    "modelName": "us-gov.anthropic.claude-opus-4-8",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-opus-4-8$",
+    "provider": "anthropic",
+    "prices": {
+      "input": 0.000006,
+      "output": 0.00003,
+      "cacheRead": 0.0000006,
+      "cacheWrite": 0.0000075,
+      "cacheWrite1h": 0.000012
+    }
+  },
+  {
+    "id": "tr-us-gov-anthropic-claude-sonnet-5-6",
+    "modelName": "us-gov.anthropic.claude-sonnet-5-6",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-sonnet-5-6$",
+    "provider": "anthropic",
+    "prices": {
+      "input": 0.0000024,
+      "output": 0.000012,
+      "cacheRead": 0.00000012,
+      "cacheWrite": 0.000003,
+      "cacheWrite1h": 0.0000048
+    }
+  },
+  {
+    "id": "tr-us-gov-anthropic-claude-sonnet-5-5",
+    "modelName": "us-gov.anthropic.claude-sonnet-5-5",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-sonnet-5-5$",
+    "provider": "anthropic",
+    "prices": {
+      "input": 0.0000024,
+      "output": 0.000012,
+      "cacheRead": 0.00000012,
+      "cacheWrite": 0.000003,
+      "cacheWrite1h": 0.0000048
+    }
+  },
+  {
+    "id": "tr-us-gov-anthropic-claude-sonnet-5",
+    "modelName": "us-gov.anthropic.claude-sonnet-5",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-sonnet-5$",
+    "provider": "anthropic",
+    "prices": {
+      "input": 0.0000024,
+      "output": 0.000012,
+      "cacheRead": 0.00000024,
+      "cacheWrite": 0.000003,
+      "cacheWrite1h": 0.0000048
+    }
+  },
+  {
+    "id": "tr-us-gov-anthropic-claude-sonnet-4-5",
+    "modelName": "us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-sonnet-4-5-20250929-v1:0$",
+    "provider": "anthropic",
+    "prices": {
+      "input": 0.0000036,
+      "output": 0.000018,
+      "cacheRead": 0.00000036,
+      "cacheWrite": 0.0000045,
+      "cacheWrite1h": 0.0000072
+    }
+  },
+  {
+    "id": "tr-us-gov-anthropic-claude-haiku-5-5",
+    "modelName": "us-gov.anthropic.claude-haiku-5-5",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-haiku-5-5$",
+    "provider": "anthropic",
+    "longContext": {
+      "thresholdTokens": 100000,
+      "prices": {
+        "input": 0.0000006,
+        "output": 0.000003,
+        "cacheRead": 0.00000006,
+        "cacheWrite": 0.00000075,
+        "cacheWrite1h": 0.0000012
+      }
+    },
+    "prices": {
+      "input": 0.00000012,
+      "output": 0.0000006,
+      "cacheRead": 0.000000012,
+      "cacheWrite": 0.00000015,
+      "cacheWrite1h": 0.00000024
+    }
+  },
+  {
+    "id": "tr-us-gov-openai-gpt-5-6-terra",
+    "modelName": "us-gov.openai.gpt-5.6-terra",
+    "matchPattern": "(?i)^us-gov\\.openai\\.gpt-5\\.6-terra$",
+    "provider": "openai",
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.0000054,
+        "output": 0.0000243,
+        "cacheRead": 0.00000054,
+        "cacheWrite": 0.00000675
+      }
+    },
+    "prices": {
+      "input": 0.0000027,
+      "output": 0.0000162,
+      "cacheRead": 0.00000027,
+      "cacheWrite": 0.000003375
+    }
+  },
+  {
+    "id": "tr-us-gov-openai-gpt-5-6-luna",
+    "modelName": "us-gov.openai.gpt-5.6-luna",
+    "matchPattern": "(?i)^us-gov\\.openai\\.gpt-5\\.6-luna$",
+    "provider": "openai",
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.00000054,
+        "output": 0.00000243,
+        "cacheRead": 0.000000054,
+        "cacheWrite": 0.000000675
+      }
+    },
+    "prices": {
+      "input": 0.00000027,
+      "output": 0.00000162,
+      "cacheRead": 0.000000027,
+      "cacheWrite": 0.0000003375
+    }
+  },
+  {
+    "id": "tr-us-gov-openai-gpt-5-6-cyber",
+    "modelName": "us-gov.openai.gpt-5.6-cyber",
+    "matchPattern": "(?i)^us-gov\\.openai\\.gpt-5\\.6-cyber$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.000016875,
+      "output": 0.00010125,
+      "cacheRead": 0.0000016875,
+      "cacheWrite": 0.00002109375
+    }
+  },
+  {
+    "id": "tr-us-gov-openai-gpt-5-4",
+    "modelName": "us-gov.openai.gpt-5.4",
+    "matchPattern": "(?i)^us-gov\\.openai\\.gpt-5\\.4$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.000003375,
+      "output": 0.00002025,
+      "cacheRead": 0.0000003375,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-us-gov-xai-grok-4-6",
+    "modelName": "us-gov.xai.grok-4.6",
+    "matchPattern": "(?i)^us-gov\\.xai\\.grok-4\\.6$",
+    "provider": "xai",
+    "prices": {
+      "input": 0.00000264,
+      "output": 0.00000792,
+      "cacheRead": 0.00000066,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-us-gov-xai-grok-4-7",
+    "modelName": "us-gov.xai.grok-4.7",
+    "matchPattern": "(?i)^us-gov\\.xai\\.grok-4\\.7$",
+    "provider": "xai",
+    "prices": {
+      "input": 0.00000264,
+      "output": 0.00000792,
+      "cacheRead": 0.00000066,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-global-moonshotai-kimi-k3",
+    "modelName": "global.moonshotai.kimi-k3",
+    "matchPattern": "(?i)^global\\.moonshotai\\.kimi-k3$",
+    "provider": "moonshot",
+    "prices": {
+      "input": 0.000003,
+      "output": 0.000015,
+      "cacheRead": 0.0000003,
+      "cacheWrite": 0.00000375
+    }
+  },
+  {
+    "id": "tr-us-moonshotai-kimi-k3",
+    "modelName": "us.moonshotai.kimi-k3",
+    "matchPattern": "(?i)^us\\.moonshotai\\.kimi-k3$",
+    "provider": "moonshot",
+    "regionalPremium": 1.1,
+    "prices": {
+      "input": 0.000003,
+      "output": 0.000015,
+      "cacheRead": 0.0000003,
+      "cacheWrite": 0.00000375
+    }
+  },
+  {
+    "id": "tr-in-moonshotai-kimi-k3",
+    "modelName": "in.moonshotai.kimi-k3",
+    "matchPattern": "(?i)^in\\.moonshotai\\.kimi-k3$",
+    "provider": "moonshot",
+    "regionalPremium": 1.1,
+    "prices": {
+      "input": 0.000003,
+      "output": 0.000015,
+      "cacheRead": 0.0000003,
+      "cacheWrite": 0.00000375
+    }
+  },
+  {
     "id": "tr-claude-fable-5-2",
     "modelName": "claude-fable-5-2",
     "matchPattern": "(?i)^(anthropic[/.]|(global\\.|us\\.|eu\\.)anthropic\\.)?claude-fable-5[.-]2(\\[1m\\])?$",
