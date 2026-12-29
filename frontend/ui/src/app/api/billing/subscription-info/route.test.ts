@@ -58,10 +58,16 @@ function makeRequest(workspaceId = "ws-1") {
 }
 
 function setupScheduledDowngrade(phaseItems: unknown[]) {
-  m.findFirst.mockResolvedValue({
-    id: "ws-1",
-    billingSubscriptionId: "sub_1",
-    members: [{ role: "ADMIN" }],
+  m.findFirst.mockImplementation(async (query: unknown) => {
+    expect(query).toEqual({
+      where: { id: "ws-1", members: { some: { userId: "user-1" } } },
+      include: { members: { where: { userId: "user-1" }, select: { role: true } } },
+    });
+    return {
+      id: "ws-1",
+      billingSubscriptionId: "sub_1",
+      members: [{ role: "ADMIN" }],
+    };
   });
   m.subRetrieve.mockResolvedValue({
     id: "sub_1",
