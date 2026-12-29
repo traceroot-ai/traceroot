@@ -60,7 +60,7 @@ LITELLM_FILLER = {
 
 
 def md_catalog(**providers):
-    keys = ("openai", "anthropic", "google", "xai", "deepseek", "zai", "moonshotai")
+    keys = ("openai", "anthropic", "google", "xai", "deepseek", "zai", "moonshotai", "mistral")
     catalog = {key: {"models": {}} for key in keys}
     catalog["zai"]["models"]["glm-filler"] = md_model(outputs=("image",), cost={"cache_write": 1.0})
     for key, models in providers.items():

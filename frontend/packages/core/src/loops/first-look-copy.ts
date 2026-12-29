@@ -5,12 +5,11 @@
 
 export type FirstLookCopyVariant = "findings" | "healthy" | "neutral";
 
-/** The command that adds a Loop, spelled as the CLI's README runs it without installing. */
-export const LOOPS_CREATE_COMMAND = "npx -y traceroot-cli@latest loops create";
+/** Show the CLI options for setting up a Loop. */
+export const LOOPS_CREATE_COMMAND = "npx -y traceroot-cli@latest loops create --help";
 
-const SELF_IMPROVING = "TraceRoot is a self-improving layer for your agent.";
-const scanned = (project: string) =>
-  `When your first runs arrived in ${project}, a Loop called First look scanned them automatically`;
+const scanOpening = (project: string) =>
+  `TraceRoot is a self-improving layer for your agent. When your first runs arrived in ${project}, a Loop called First look scanned them automatically. This first scan is complimentary from TraceRoot.`;
 
 export const FIRST_LOOK_COPY = {
   email: {
@@ -21,12 +20,10 @@ export const FIRST_LOOK_COPY = {
     } satisfies Record<FirstLookCopyVariant, string>,
     /** The paragraph under the greeting. */
     opening: {
-      findings: (project: string) =>
-        `${SELF_IMPROVING} ${scanned(project)}. This first scan is complimentary from TraceRoot.`,
+      findings: scanOpening,
       healthy: (project: string) =>
-        `${SELF_IMPROVING} ${scanned(project)}, complimentary from TraceRoot. It checked your tracing setup, cost, speed, noise and errors, and found nothing worth fixing yet.`,
-      neutral: (project: string) =>
-        `${SELF_IMPROVING} ${scanned(project)}. This first scan is complimentary from TraceRoot.`,
+        `${scanOpening(project)} It checked your tracing setup, cost, speed, noise and errors, and found nothing worth fixing yet.`,
+      neutral: scanOpening,
     } satisfies Record<FirstLookCopyVariant, (project: string) => string>,
     /** As the welcome email greets: "Hi," when there is no usable first name. */
     greeting: (firstName: string | null) => (firstName ? `Hi ${firstName},` : "Hi,"),
@@ -36,10 +33,9 @@ export const FIRST_LOOK_COPY = {
     viewResultsButton: "View the results",
     /** Every variant's last paragraph, around the CLI command; the Loops link follows it. */
     closing: {
-      before:
-        "First look is auto-triggered and runs only once. You can add more Loops with the TraceRoot CLI (",
+      before: "First look is auto-triggered and runs only once. For Loop setup instructions, run ",
       command: LOOPS_CREATE_COMMAND,
-      after: "), or here:",
+      after: " in your terminal. You can also use the web app:",
     },
     setUpLoopLink: "Set up a Loop",
     /** Items the report did not list. */
