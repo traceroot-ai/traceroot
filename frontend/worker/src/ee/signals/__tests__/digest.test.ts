@@ -75,6 +75,8 @@ const sig = (over: Partial<PendingSignal> = {}): PendingSignal => ({
   notifiedHitCount: 0,
   mergedIntoId: null,
   groupKey: null,
+  firstSeenAt: new Date(T0),
+  lastSeenAt: new Date(T0),
   ...over,
 });
 const detectors = new Map([["d1", "Failure"]]);
@@ -179,7 +181,8 @@ function fakeDb(signals: PendingSignal[], firstLookRuns: FirstLookRun[] = []) {
       const sql = strings.join("?");
       queries.push(sql);
       if (sql.includes("SELECT DISTINCT signal_id")) return [{ signalId: "moved-target" }];
-      if (sql.includes("trigger = 'first_look'")) return structuredClone(firstLookRuns);
+      if (sql.includes("trigger = 'first_look'"))
+        return structuredClone(firstLookRuns.map((run) => ({ finishedAt: new Date(T0), ...run })));
       if (sql.includes("GROUP BY s.project_id"))
         return [
           // Default 10-minute window: due after 11 minutes, not after 5.
@@ -327,6 +330,18 @@ describe("First look's own email", () => {
       return db;
     };
 
+    it.each([T0, T0 + MIN])(
+      "keeps the same key with a later hit (first seen %i)",
+      async (first) => {
+        const { db } = fakeDb(
+          [loopSig({ firstSeenAt: new Date(first), lastSeenAt: new Date(T0 + MIN) })],
+          marked,
+        );
+        await flushSignalDigest("p1", T0, withLoop(db) as never);
+        expect(mockEmail.mock.calls[0][0].html).toContain("Setup: most runs");
+      },
+    );
+
     it("keeps a key with no matching report item even when the counts match", async () => {
       const { db } = fakeDb([loopSig()], [{ ...marked[0], reportKeys: ["different-key"] }]);
       await flushSignalDigest("p1", T0, withLoop(db) as never);
@@ -375,7 +390,7 @@ describe("First look's own email", () => {
       expect(mockEmail).toHaveBeenCalledTimes(1);
     });
 
-    it("sends only uncovered items per recipient, grouping those with identical content", async () => {
+    it("sends uncovered items separately even for readers with identical content", async () => {
       mockRecipients.mockResolvedValue({
         ...recipients,
         emailAddresses: ["A@example.com", "team@example.com", "b@example.com"],
@@ -383,12 +398,14 @@ describe("First look's own email", () => {
       const { db, updates } = fakeDb([loopSig({ id: "fl" }), sig({ id: "other" })], marked);
       await flushSignalDigest("p1", T0, withLoop(db) as never);
       expect(mockFirstLook).not.toHaveBeenCalled();
-      expect(mockEmail).toHaveBeenCalledTimes(2);
-      const [[covered], [uncovered]] = mockEmail.mock.calls;
+      expect(mockEmail).toHaveBeenCalledTimes(3);
+      const [[covered], [uncovered], [other]] = mockEmail.mock.calls;
       expect(covered.to).toEqual(["A@example.com"]);
       expect(covered.text).not.toContain("Setup: most runs");
       expect(covered.text).toContain("Timeout swallowed");
-      expect(uncovered.to).toEqual(["team@example.com", "b@example.com"]);
+      expect(uncovered.to).toEqual(["team@example.com"]);
+      expect(other.to).toEqual(["b@example.com"]);
+      expect(other.text).toBe(uncovered.text);
       expect(uncovered.text).toContain("Setup: most runs");
       expect(uncovered.text).toContain("Timeout swallowed");
       expect(updates).toHaveLength(2);
@@ -437,21 +454,29 @@ describe("First look's own email", () => {
       expect(mockWebhook).toHaveBeenCalledTimes(1);
     });
 
-    it("keeps a missed batch pending after another group succeeds", async () => {
+    it("retries a 451 for the third reader when the other two accepted", async () => {
       mockRecipients.mockResolvedValue({
         ...recipients,
-        emailAddresses: ["a@example.com", "team@example.com"],
+        emailAddresses: ["a@example.com", "b@example.com", "team@example.com"],
       });
       const { db, updates } = fakeDb([loopSig({ id: "fl" }), sig({ id: "other" })], marked);
       const log = vi.spyOn(console, "error").mockImplementation(() => {});
       mockEmail
         .mockResolvedValueOnce(true)
-        .mockRejectedValueOnce(new Error("team@example.com temporarily unavailable"));
+        .mockResolvedValueOnce(true)
+        .mockRejectedValueOnce(
+          Object.assign(new Error("team@example.com temporarily unavailable"), {
+            responseCode: 451,
+          }),
+        );
       await flushSignalDigest("p1", T0, withLoop(db) as never);
       expect(JSON.stringify(log.mock.calls)).not.toContain("team@example.com");
       expect(updates).toHaveLength(0);
       expect(mockWebhook).not.toHaveBeenCalled();
       await flushSignalDigest("p1", T0, withLoop(db) as never);
+      expect(
+        mockEmail.mock.calls.filter(([mail]) => mail.to[0] === "team@example.com"),
+      ).toHaveLength(2);
       expect(updates).toHaveLength(2);
       expect(mockWebhook).toHaveBeenCalledTimes(1);
     });

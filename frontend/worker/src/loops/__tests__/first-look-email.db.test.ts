@@ -299,7 +299,11 @@ describe.skipIf(!url)("First look email on Postgres", () => {
     });
     // Not sent yet: it may still give up, so it covers nobody.
     await finishedRun(pending.id, { findingKeys: ["no-session-ids"] });
-    const signal = (detectorId: string, groupKey: string) =>
+    const signal = (
+      detectorId: string,
+      groupKey: string,
+      at = new Date(NOW.getTime() - 10 * MIN),
+    ) =>
       prisma.signal.create({
         data: {
           projectId: ids.project,
@@ -309,8 +313,8 @@ describe.skipIf(!url)("First look email on Postgres", () => {
           criteriaExcludes: "excludes",
           anchorText: "anchor",
           groupKey,
-          firstSeenAt: NOW,
-          lastSeenAt: NOW,
+          firstSeenAt: at,
+          lastSeenAt: at,
           hitCount: 1,
         },
       });
@@ -327,5 +331,11 @@ describe.skipIf(!url)("First look email on Postgres", () => {
     expect(plan.emailOmitted).toEqual([
       { signalId: covered.id, recipientKeys: [recipientKey(OWNER)] },
     ]);
+    // The same stable key is new if only a subsequent run published it.
+    await prisma.signal.update({
+      where: { id: covered.id },
+      data: { firstSeenAt: NOW, lastSeenAt: NOW },
+    });
+    expect(planSignalDigest(await loadDigestInput(prisma, ids.project)).emailOmitted).toEqual([]);
   });
 });

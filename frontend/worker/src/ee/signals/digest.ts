@@ -1,6 +1,7 @@
 import { prisma, type PrismaClient } from "@traceroot/core";
 import { findingKeyOfGroupKey, loopSignalGroupKey } from "@traceroot/core/loops";
 import { lockSignalPartition, readSignalSource } from "@traceroot/core/signals";
+import { mapWithConcurrency } from "../../alerts/concurrency.js";
 import { resolveRecipients } from "../../notifications/digest-recipients.js";
 import { alertWindowMs, getDigestQueue } from "../../notifications/digest-schedule.js";
 import { sendEmail } from "../../notifications/email.js";
@@ -68,6 +69,8 @@ export interface PendingSignal {
   mergedIntoId: string | null;
   /** A Loop signal's key (loop:<finding key>); null for model-assigned signals. */
   groupKey: string | null;
+  firstSeenAt: Date;
+  lastSeenAt: Date;
   /** Exact unreported hits visible in the same snapshot as the counts. */
   runIds: string[];
 }
@@ -159,23 +162,19 @@ export function planSignalDigest(input: {
   return { items, emailOmitted, consumed };
 }
 
-/** Readers with the same remaining items share a digest. Skip empty copies. */
+// SMTP can accept a multi-address message even if a subset was refused.
+// For filtered digests, give each reader an observable delivery result.
 function digestEmailBatches(addresses: string[], plan: DigestPlan) {
   if (!plan.emailOmitted.length)
     return addresses.length ? [{ to: addresses, items: plan.items }] : [];
-  const batches = new Map<string, { to: string[]; items: DigestItem[] }>();
-  for (const address of addresses) {
+  return addresses.flatMap((address) => {
     const key = recipientKey(address);
     const omit = new Set(
       plan.emailOmitted.filter((o) => o.recipientKeys.includes(key)).map((o) => o.signalId),
     );
-    if (omit.size === plan.items.length) continue;
-    const id = JSON.stringify([...omit]);
-    const batch = batches.get(id);
-    if (batch) batch.to.push(address);
-    else batches.set(id, { to: [address], items: plan.items.filter((i) => !omit.has(i.signalId)) });
-  }
-  return [...batches.values()];
+    const items = plan.items.filter((item) => !omit.has(item.signalId));
+    return items.length ? [{ to: [address], items }] : [];
+  });
 }
 
 /** A Loop signal's identity: its detector and group key. */
@@ -197,6 +196,7 @@ async function loadFirstLookEmailed(
       !s.mergedIntoId &&
       s.notifiedReopenSeq === null &&
       s.reopenSeq === 0 &&
+      s.firstSeenAt.getTime() === s.lastSeenAt.getTime() &&
       findingKeyOfGroupKey(s.groupKey),
   );
   if (!candidates.length) return covered;
@@ -206,12 +206,13 @@ async function loadFirstLookEmailed(
       id: string;
       detectorId: string;
       findingKeys: string[];
+      finishedAt: Date;
       state: string | null;
       emailedTo: unknown;
       reportKeys: unknown;
     }[]
   >`
-    SELECT r.id, l.detector_id AS "detectorId", r.finding_keys AS "findingKeys",
+    SELECT r.id, r.finished_at AS "finishedAt", l.detector_id AS "detectorId", r.finding_keys AS "findingKeys",
            r.metadata->>${FIRST_LOOK_EMAIL_KEY}::text AS state,
            r.metadata->'firstLookEmailKeys' AS "reportKeys",
            r.metadata->${FIRST_LOOK_EMAIL_TO_KEY}::text AS "emailedTo"
@@ -219,16 +220,22 @@ async function loadFirstLookEmailed(
     WHERE r.project_id = ${projectId}
       AND r.trigger = 'first_look' AND r.status = 'succeeded'
       AND l.detector_id = ANY(${detectorIds})`;
+  // Loop hits are stamped at the accepting run's finish. A later run may
+  // reuse the same key, including when the original publication failed.
+  const seen = new Map(
+    candidates.map((s) => [firstLookSignalKey(s.detectorId, s.groupKey), s.firstSeenAt.getTime()]),
+  );
   let runs = await read();
   // A short digest window can beat the Loop tick. Give the matching review
   // one attempt under the same claim as the tick, then reread durable receipts.
   if (sendPending) {
-    const keys = new Set(candidates.map((s) => firstLookSignalKey(s.detectorId, s.groupKey)));
     const pending = runs.find(
       (r) =>
         (r.state === "pending" || r.state === "sending") &&
-        r.findingKeys.some((k) =>
-          keys.has(firstLookSignalKey(r.detectorId, loopSignalGroupKey(k))),
+        r.findingKeys.some(
+          (k) =>
+            seen.get(firstLookSignalKey(r.detectorId, loopSignalGroupKey(k))) ===
+            r.finishedAt.getTime(),
         ),
     );
     if (pending) {
@@ -247,6 +254,7 @@ async function loadFirstLookEmailed(
     for (const key of run.findingKeys) {
       if (!run.reportKeys.includes(key)) continue;
       const signal = firstLookSignalKey(run.detectorId, loopSignalGroupKey(key));
+      if (seen.get(signal) !== run.finishedAt.getTime()) continue;
       const reached = covered.get(signal) ?? new Set<string>();
       for (const recipient of recipients) reached.add(recipient);
       covered.set(signal, reached);
@@ -278,7 +286,7 @@ export async function loadDigestInput(
            status, hit_count AS "hitCount",
            reopen_seq AS "reopenSeq", notified_reopen_seq AS "notifiedReopenSeq",
            notified_hit_count AS "notifiedHitCount", merged_into_id AS "mergedIntoId",
-           group_key AS "groupKey",
+           group_key AS "groupKey", first_seen_at AS "firstSeenAt", last_seen_at AS "lastSeenAt",
            ARRAY(SELECT h.run_id FROM signal_hits h
                  WHERE h.signal_id = signals.id AND h.reported_at IS NULL) AS "runIds"
     FROM signals
@@ -409,27 +417,39 @@ export async function flushSignalDigest(
       console.log(`[Digest] skip signals project=${projectId} reason=no-channels`);
     } else {
       const content = { projectId, projectName: recipients.projectName, items: plan.items };
-      const sends: { channel: string; send: Promise<boolean> }[] = [];
-      if (recipients.slackChannelId && recipients.encryptedBotToken) {
+      const sends: { channel: string; send: () => Promise<boolean> }[] = [];
+      const { slackChannelId, encryptedBotToken } = recipients;
+      if (slackChannelId && encryptedBotToken) {
         sends.push({
           channel: "Slack",
-          send: postSlackMessage({
-            workspaceId: recipients.workspaceId,
-            encryptedBotToken: recipients.encryptedBotToken,
-            channelId: recipients.slackChannelId,
-            blocks: buildSignalDigestBlocks(content),
-            text: digestHeadline(plan.items, recipients.projectName),
-          }),
+          send: () =>
+            postSlackMessage({
+              workspaceId: recipients.workspaceId,
+              encryptedBotToken,
+              channelId: slackChannelId,
+              blocks: buildSignalDigestBlocks(content),
+              text: digestHeadline(plan.items, recipients.projectName),
+            }),
         });
       }
       const batches = digestEmailBatches(recipients.emailAddresses, plan);
       for (const { to, items } of batches) {
         sends.push({
           channel: "email",
-          send: sendEmail({ to, ...buildSignalDigestEmail({ ...content, items }) }),
+          send: () => sendEmail({ to, ...buildSignalDigestEmail({ ...content, items }) }),
         });
       }
-      const results = await Promise.allSettled(sends.map((s) => s.send));
+      const results = await mapWithConcurrency(
+        sends,
+        5,
+        async ({ send }): Promise<PromiseSettledResult<boolean>> => {
+          try {
+            return { status: "fulfilled", value: await send() };
+          } catch (reason) {
+            return { status: "rejected", reason };
+          }
+        },
+      );
       results.forEach((r, i) => {
         if (r.status === "rejected") {
           console.error(`[Digest] signals ${sends[i].channel} send failed for ${projectId}`);
@@ -439,7 +459,7 @@ export async function flushSignalDigest(
       // them again. A channel that is not set up (no SMTP, no Slack plan)
       // counts as no channel, like a project without recipients.
       const delivered = results.some((r) => r.status === "fulfilled" && r.value);
-      // A transient failure of one recipient group must not be masked by
+      // A transient failure for one reader must not be masked by
       // another successful delivery. A permanent rejection cannot be retried.
       const missedBatch =
         plan.emailOmitted.length > 0 &&
