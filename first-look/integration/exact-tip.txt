@@ -1,0 +1,18 @@
+Scheduled First look email and Run Report in Chrome
+Local integration of #4530 (627e597cb) and #4177 (d24bc9f8d).
+Fresh seed, real model service, PostgreSQL, ClickHouse, Redis and Mailpit on loopback. Development mode with a five-second scheduler cadence. No external email or injected failures.
+
+No GitHub installation in this seeded workspace.
+First look sweep created one run. Readiness clock +25h for the 24h gate. Eligible customer traces 55
+Run 1 pending after 3 seconds
+Run 1 running after 5 seconds
+Run 1 succeeded after 148 seconds
+Run 1 saved blocks 6 items 2 prompts 2 traces read 9
+No signal for the First look detector. No Slack or webhook destination.
+Outbox sent
+One SMTP receipt. Exact report URL and signed opt-out in both parts. No prompt or report metadata leaked.
+Concurrent repeated ticks sent zero messages.
+After an additional scheduled tick the inbox contained one email. Run Report available without a Signal.
+Chrome opened the delivered email. Its single View report button opened the correct project, loop and run in the report view. No unverified links.
+Clipboard exactly matched the expanded preview and included one correct project Loops URL. The inbox still contained one message.
+Authorized run detail API retained the structured report. No delivery state in run list or detail response.
