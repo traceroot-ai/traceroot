@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AgentEvent } from "@earendil-works/pi-agent-core";
+import { publicErrorMessage } from "@traceroot/core/public-error";
 import { StreamPersister } from "../stream-persister.js";
 import type { TokenUsageData } from "../session.js";
 
@@ -305,6 +306,29 @@ describe("StreamPersister", () => {
       metadata: { runError: "boom" },
       tokenUsage: USAGE,
     });
+  });
+
+  it("persists a model error as the same public message the run's error frame carries", async () => {
+    // A reload shows the stored text verbatim, so it must be the sanitised
+    // first line, not the multi-line provider text the model call returned.
+    const raw = "401 invalid x-api-key\n    at fetchAnthropic (anthropic.js:558:15)";
+    const { persister, calls } = makePersister();
+    persister.onEvent({
+      type: "message_end",
+      message: { stopReason: "error", errorMessage: raw },
+    } as unknown as AgentEvent);
+    await persister.finish();
+
+    expect(calls[0].metadata).toEqual({ runError: publicErrorMessage(new Error(raw)) });
+    expect(calls[0].metadata).toEqual({ runError: "401 invalid x-api-key" });
+  });
+
+  it("persists a run-level error recorded via recordError as its public message", async () => {
+    const { persister, calls } = makePersister();
+    persister.recordError("connect ECONNREFUSED 10.0.0.5:5432\n    at TCPConnectWrap");
+    await persister.finish();
+
+    expect(calls[0].metadata).toEqual({ runError: "connect ECONNREFUSED 10.0.0.5:5432" });
   });
 
   it("persists a run-level error recorded via recordError even with no other output", async () => {
