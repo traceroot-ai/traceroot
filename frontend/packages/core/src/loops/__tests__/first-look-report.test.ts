@@ -81,8 +81,8 @@ describe("saved First look reports", () => {
 
   it.each([
     "Fix prompt: Test it.\nOnly one repository.",
+    "Fix prompt: Test it.\nThe sample covered two repositories.",
     "Fix prompt:\n1. Inspect the config.\n2. Retry.",
-    "Fix prompt: Test.\nVerify: Run again.",
     "Fix prompt: Test it.\nFix prompt: Retry.",
     "Fix prompt:",
     "",
@@ -104,6 +104,17 @@ describe("saved First look reports", () => {
     const saved = buildFirstLookReport(summary);
     expect(saved.summary).toBe(expected);
     expect(JSON.stringify(saved)).not.toContain("Private.");
+    expect(JSON.stringify(parseReport(plainReportText(summary)))).not.toContain("Private.");
+  });
+
+  it("preserves comparisons and a final multiline prompt without a footer", () => {
+    const { summary, reportV1 } = buildFirstLookReport(
+      "Thresholds.\n1. [Cost] <b>Extra</b> calls when x<limit && y>0.\nFix prompt: Cache the first read.\nCheck both outcomes.",
+    );
+    expect(summary).toBe("Thresholds.\n1. [Cost] Extra calls when x<limit && y>0.");
+    expect(reportV1.blocks[1]).toMatchObject({
+      item: { fix: ["Cache the first read.", "Check both outcomes."] },
+    });
   });
 
   it("keeps a delimited verification step inside the prompt", () => {

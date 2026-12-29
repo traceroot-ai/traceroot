@@ -13,8 +13,8 @@ export function plainReportText(value: unknown): string {
   return (
     String(value ?? "")
       .replace(/\r\n?/g, "\n")
-      // Tags only: a bare "<" or "->" in the text stays, and is escaped later.
-      .replace(/<\/?[A-Za-z!][^<>\n]*>/g, " ")
+      // Require a tag name followed by a close or an attribute assignment. Preserve x<limit && y>0.
+      .replace(/<\/?[a-z][\w:-]*(?:[ \t]+[a-z_:][\w:.-]*[ \t]*=[^<>\n]*)?\/?>/gi, " ")
       .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
       // A URL ends at whitespace, a quote, a bracket or a parenthesis, so the
       // text around it survives. Bare "www." hosts go too: mail clients link
@@ -57,6 +57,11 @@ const HEADING = /^what to fix first:?$/i;
 const LABELLED = /^looks healthy:(.*)$/i;
 /** A prompt itself may contain labels such as "Verify:" or numbered steps. */
 const REPORT_FOOTER = /^(?:also recorded|main limit|limitations?):/i;
+
+const PROMPT_MARKER = /\bfix[\s_-]*prompts?\b/i;
+// An unlabelled scope note may follow a prompt without the usual healthy section.
+const SCOPE_NOTE =
+  /^(?:only (?:\d+|one|a few|a single)\b|(?:this|the) (?:review|sample|scope|window|coverage|evidence)\b)/i;
 
 /** Split the cleaned report into the blocks the email lays out. */
 export function parseReport(summary: string): ReportBlock[] {
@@ -144,6 +149,22 @@ export function parseReport(summary: string): ReportBlock[] {
     paragraph.push(line);
   }
   close();
+  for (const block of blocks) {
+    if (block.kind !== "item") continue;
+    const { lines, fix } = block.item;
+    if (
+      !lines.length ||
+      fix.some(
+        (line, index) =>
+          PROMPT_MARKER.test(line) || ITEM_START.test(line) || (index > 0 && SCOPE_NOTE.test(line)),
+      )
+    ) {
+      block.item.fix = [];
+    }
+  }
+  // On a malformed marker keep only the safe prefix. Never fall back to the raw summary.
+  const unbound = blocks.findIndex((block) => PROMPT_MARKER.test(displayText(block)));
+  if (unbound !== -1) blocks.length = unbound;
   return blocks;
 }
 
@@ -175,29 +196,12 @@ function displayText(block: ReportBlock): string {
   }
 }
 
-const PROMPT_MARKER = /\bfix[\s_-]*prompts?\b/i;
-
 /** A prompt outside a finding must never become a headline or ordinary email paragraph. */
 export function buildFirstLookReport(summary: string): {
   summary: string;
   reportV1: z.infer<typeof savedReport>;
 } {
   const blocks = parseReport(plainReportText(summary));
-  for (const [index, block] of blocks.entries()) {
-    if (block.kind !== "item") continue;
-    const { lines, fix } = block.item;
-    // An unlabelled closing limit is indistinguishable from another line of the last prompt.
-    if (
-      !lines.length ||
-      fix.some((line) => PROMPT_MARKER.test(line) || ITEM_START.test(line)) ||
-      (fix.length > 1 && index === blocks.length - 1)
-    ) {
-      block.item.fix = [];
-    }
-  }
-  // On a malformed marker keep only the safe prefix. Never fall back to the raw summary.
-  const unbound = blocks.findIndex((block) => PROMPT_MARKER.test(displayText(block)));
-  if (unbound !== -1) blocks.length = unbound;
   if (!blocks.length) blocks.push({ kind: "headline", text: "First look finished." });
   return {
     summary: blocks.map(displayText).join("\n"),
