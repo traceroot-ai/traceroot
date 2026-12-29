@@ -1761,3 +1761,258 @@ class TestTraceIds:
         rendered, _ = scope_and_render(sql, PID)
         assert _trace_ids(rendered) == {"spans": [written]}
         assert _where(rendered).this.expression.this == written
+
+
+HAVING_REFUSED = [
+    (
+        "bare range",
+        "SELECT span_id, span_start_time FROM spans"
+        " HAVING span_start_time >= '2026-09-01 00:00:00'"
+        " AND span_start_time < '2026-09-02 00:00:00'",
+    ),
+    (
+        "single lower bound",
+        "SELECT span_id, span_start_time FROM spans HAVING span_start_time >= '2026-09-01'",
+    ),
+    (
+        "wrapped in scalar function",
+        "SELECT span_id, span_start_time FROM spans HAVING toDate(span_start_time) = '2026-09-01'",
+    ),
+    (
+        "qualified column",
+        "SELECT s.span_id, s.span_start_time FROM spans AS s"
+        " HAVING s.span_start_time >= '2026-09-01'",
+    ),
+    (
+        "narrower HAVING alongside a wider WHERE",
+        "SELECT span_id, span_start_time FROM spans"
+        " WHERE span_start_time >= '2026-09-01' AND span_start_time < '2026-09-02'"
+        " HAVING span_start_time >= '2026-09-01 12:00:00'",
+    ),
+    (
+        "traces table",
+        "SELECT trace_id, trace_start_time FROM traces HAVING trace_start_time >= '2026-09-01'",
+    ),
+    (
+        "bare column even when another CTE defines the same alias",
+        "WITH other AS (SELECT 'x' AS span_start_time FROM spans)"
+        " SELECT span_id, span_start_time FROM spans HAVING span_start_time >= '2026-09-01'",
+    ),
+    (
+        "bare column even when a non-scalar CTE shares the column name",
+        "WITH span_start_time AS (SELECT 1)"
+        " SELECT span_id, span_start_time FROM spans HAVING span_start_time >= '2026-09-01'",
+    ),
+    (
+        "bare column even when a regular JOIN table uses the column name as alias",
+        "WITH e AS (SELECT trace_id FROM traces)"
+        " SELECT s.span_id, s.span_start_time FROM spans AS s"
+        " JOIN e AS span_start_time ON s.trace_id = span_start_time.trace_id"
+        " HAVING span_start_time >= '2026-09-01'",
+    ),
+]
+
+HAVING_ALLOWED = [
+    (
+        "aggregate count only",
+        "SELECT trace_id, count() AS n FROM spans GROUP BY trace_id HAVING count() > 1",
+    ),
+    (
+        "standard aggregate max",
+        "SELECT trace_id, max(span_start_time) AS last_t FROM spans"
+        " GROUP BY trace_id HAVING max(span_start_time) >= '2026-09-01'",
+    ),
+    (
+        "standard aggregate min",
+        "SELECT trace_id, min(span_start_time) AS first_t FROM spans"
+        " GROUP BY trace_id HAVING min(span_start_time) < '2026-09-02'",
+    ),
+    (
+        "ClickHouse combinator maxIf",
+        "SELECT trace_id FROM spans GROUP BY trace_id"
+        " HAVING maxIf(span_start_time, status = 'ERROR') >= '2026-09-01'",
+    ),
+    (
+        "ClickHouse argMax",
+        "SELECT trace_id FROM spans GROUP BY trace_id"
+        " HAVING argMax(span_start_time, duration_ms) >= '2026-09-01'",
+    ),
+    (
+        "ClickHouse any",
+        "SELECT trace_id FROM spans GROUP BY trace_id HAVING any(span_start_time) >= '2026-09-01'",
+    ),
+    (
+        "ClickHouse countIf",
+        "SELECT trace_id FROM spans GROUP BY trace_id"
+        " HAVING countIf(span_start_time >= '2026-09-01') > 0",
+    ),
+    (
+        "aggregate alias shadowing column name",
+        "SELECT trace_id, max(span_start_time) AS span_start_time FROM spans"
+        " GROUP BY trace_id HAVING span_start_time >= '2026-09-01'",
+    ),
+    (
+        "scalar WITH alias shadowing column name",
+        "WITH toDateTime('2026-09-01 00:00:00') AS span_start_time"
+        " SELECT span_id FROM spans HAVING span_start_time >= '2026-09-01 00:00:00'",
+    ),
+    (
+        "ARRAY JOIN alias shadowing column name",
+        "SELECT span_id FROM spans ARRAY JOIN mapKeys(metadata) AS span_start_time"
+        " HAVING span_start_time >= 'foo'",
+    ),
+    (
+        "subquery inside HAVING scoped by its own WHERE",
+        "SELECT span_id FROM spans GROUP BY span_id HAVING span_id IN"
+        " (SELECT span_id FROM spans WHERE span_start_time >= '2026-09-01')",
+    ),
+]
+
+JOIN_ON_REFUSED = [
+    (
+        "implicit inner join on spans time",
+        "SELECT s.span_id FROM spans AS s JOIN traces AS t"
+        " ON s.trace_id = t.trace_id AND s.span_start_time >= '2026-09-01'",
+    ),
+    (
+        "explicit INNER JOIN on traces time",
+        "SELECT s.span_id FROM spans AS s INNER JOIN traces AS t"
+        " ON s.trace_id = t.trace_id AND t.trace_start_time < '2026-09-02'",
+    ),
+    (
+        "LEFT JOIN on right-side time",
+        "SELECT s.span_id FROM spans AS s LEFT JOIN traces AS t"
+        " ON s.trace_id = t.trace_id AND t.trace_start_time >= '2026-09-01'",
+    ),
+    (
+        "LEFT JOIN on left-side time",
+        "SELECT s.span_id FROM spans AS s LEFT JOIN traces AS t"
+        " ON s.trace_id = t.trace_id AND s.span_start_time >= '2026-09-01'",
+    ),
+    (
+        "RIGHT JOIN on time",
+        "SELECT s.span_id FROM spans AS s RIGHT JOIN traces AS t"
+        " ON s.trace_id = t.trace_id AND s.span_start_time >= '2026-09-01'",
+    ),
+    (
+        "FULL JOIN on time",
+        "SELECT s.span_id FROM spans AS s FULL JOIN traces AS t"
+        " ON s.trace_id = t.trace_id AND s.span_start_time >= '2026-09-01'",
+    ),
+    (
+        "CROSS JOIN with ON time",
+        "SELECT s.span_id FROM spans AS s CROSS JOIN traces AS t"
+        " ON s.span_start_time >= '2026-09-01'",
+    ),
+    (
+        "mirrored constant comparison",
+        "SELECT s.span_id FROM spans AS s JOIN traces AS t"
+        " ON s.trace_id = t.trace_id AND '2026-09-01' <= s.span_start_time",
+    ),
+    (
+        "BETWEEN with constant bounds",
+        "SELECT s.span_id FROM spans AS s JOIN traces AS t"
+        " ON s.trace_id = t.trace_id"
+        " AND s.span_start_time BETWEEN '2026-09-01' AND '2026-09-02'",
+    ),
+    (
+        "BETWEEN with one constant bound",
+        "SELECT s.span_id FROM spans AS s JOIN traces AS t"
+        " ON s.trace_id = t.trace_id"
+        " AND s.span_start_time BETWEEN '2026-09-01' AND t.trace_start_time",
+    ),
+    (
+        "IN with constant literal",
+        "SELECT s.span_id FROM spans AS s JOIN traces AS t"
+        " ON s.trace_id = t.trace_id AND s.span_start_time IN ('2026-09-01')",
+    ),
+    (
+        "wrapped in scalar function against constant",
+        "SELECT s.span_id FROM spans AS s JOIN traces AS t"
+        " ON s.trace_id = t.trace_id AND toDate(s.span_start_time) = '2026-09-01'",
+    ),
+    (
+        "disjunction OR containing constant time comparison",
+        "SELECT s.span_id FROM spans AS s JOIN traces AS t"
+        " ON s.trace_id = t.trace_id AND (s.span_start_time >= '2026-09-01' OR s.name = 'x')",
+    ),
+    (
+        "bracketed join in FROM",
+        "SELECT s.span_id FROM (spans AS s JOIN traces AS t"
+        " ON s.trace_id = t.trace_id AND s.span_start_time >= '2026-09-01')",
+    ),
+    (
+        "self-join on time constant",
+        "SELECT a.span_id FROM spans AS a JOIN spans AS b"
+        " ON a.parent_span_id = b.span_id AND a.span_start_time >= '2026-09-01'",
+    ),
+    (
+        "tuple comparison against constants",
+        "SELECT s.span_id FROM spans AS s JOIN traces AS t"
+        " ON (s.span_start_time, t.trace_start_time) = ('2026-09-01', '2026-09-02')",
+    ),
+]
+
+JOIN_ON_ALLOWED = [
+    (
+        "column-to-column join condition",
+        "SELECT s.span_id FROM spans AS s JOIN traces AS t"
+        " ON s.trace_id = t.trace_id AND s.span_start_time >= t.trace_start_time",
+    ),
+    (
+        "ASOF JOIN on timestamps",
+        "SELECT s.span_id FROM spans AS s ASOF JOIN traces AS t"
+        " ON s.trace_id = t.trace_id AND s.span_start_time >= t.trace_start_time",
+    ),
+    (
+        "filtered subquery on joined table",
+        "SELECT s.span_id FROM spans AS s JOIN"
+        " (SELECT trace_id FROM traces WHERE trace_start_time >= '2026-09-01') AS t"
+        " ON s.trace_id = t.trace_id",
+    ),
+    (
+        "time filter on a joined CTE column",
+        "WITH e AS (SELECT trace_id, span_start_time FROM spans)"
+        " SELECT s.span_id FROM e JOIN spans AS s"
+        " ON e.trace_id = s.trace_id AND e.span_start_time >= '2026-09-01'",
+    ),
+    (
+        "time column in IS NOT NULL check",
+        "SELECT s.span_id FROM spans AS s JOIN traces AS t"
+        " ON s.trace_id = t.trace_id AND s.span_start_time IS NOT NULL",
+    ),
+    (
+        "standard equality join with WHERE time window",
+        "SELECT s.span_id FROM spans AS s JOIN traces AS t ON s.trace_id = t.trace_id"
+        " WHERE s.span_start_time >= '2026-09-01' AND t.trace_start_time >= '2026-09-01'",
+    ),
+    (
+        "BETWEEN on a non-time column in JOIN ON",
+        "SELECT s.span_id FROM spans AS s JOIN traces AS t"
+        " ON s.trace_id = t.trace_id AND s.duration_ms BETWEEN 1 AND 10",
+    ),
+]
+
+
+class TestUnscopedHavingAndJoinOn:
+    """Time filters in HAVING and JOIN ... ON must not bypass dedup-window scoping."""
+
+    @pytest.mark.parametrize(("case", "sql"), HAVING_REFUSED, ids=[c for c, _ in HAVING_REFUSED])
+    def test_having_time_filter_is_refused(self, case: str, sql: str) -> None:
+        with pytest.raises(SqlValidationError, match="HAVING"):
+            scope_and_render(sql, PID)
+
+    @pytest.mark.parametrize(("case", "sql"), HAVING_ALLOWED, ids=[c for c, _ in HAVING_ALLOWED])
+    def test_having_aggregate_and_aliased_time_stay_allowed(self, case: str, sql: str) -> None:
+        rendered, _ = scope_and_render(sql, PID)
+        assert "_public_v1(" in rendered
+
+    @pytest.mark.parametrize(("case", "sql"), JOIN_ON_REFUSED, ids=[c for c, _ in JOIN_ON_REFUSED])
+    def test_join_on_constant_time_filter_is_refused(self, case: str, sql: str) -> None:
+        with pytest.raises(SqlValidationError, match="JOIN \\.\\.\\. ON"):
+            scope_and_render(sql, PID)
+
+    @pytest.mark.parametrize(("case", "sql"), JOIN_ON_ALLOWED, ids=[c for c, _ in JOIN_ON_ALLOWED])
+    def test_join_on_column_conditions_stay_allowed(self, case: str, sql: str) -> None:
+        rendered, _ = scope_and_render(sql, PID)
+        assert "_public_v1(" in rendered

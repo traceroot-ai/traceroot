@@ -509,6 +509,127 @@ def _extract_trace_ids(
     return min(candidates, key=len, default=[])
 
 
+_CONSTANT_TIME_OPS = (exp.GTE, exp.GT, exp.LT, exp.LTE, exp.EQ, exp.NEQ)
+
+
+def _iter_clause_nodes(
+    root: exp.Expression, *, stop_at: tuple[type[exp.Expression], ...]
+) -> Iterator[exp.Expression]:
+    """Yield nodes under *root* iteratively without descending into *stop_at* nodes."""
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, stop_at):
+            continue
+        yield node
+        for value in node.args.values():
+            if isinstance(value, exp.Expression):
+                pending.append(value)
+            elif isinstance(value, list):
+                pending.extend(item for item in value if isinstance(item, exp.Expression))
+
+
+def _scope_aliases(select: exp.Expression) -> set[str]:
+    """Return lowercase aliases declared directly on *select* (projection, WITH, ARRAY JOIN)."""
+    aliases: set[str] = set()
+    for expr in select.args.get("expressions") or []:
+        if isinstance(expr, exp.Alias) and expr.alias:
+            aliases.add(expr.alias.lower())
+    with_clause = select.args.get("with")
+    if isinstance(with_clause, exp.With):
+        for cte in with_clause.expressions:
+            if isinstance(cte, exp.CTE) and cte.args.get("scalar") and cte.alias:
+                aliases.add(cte.alias.lower())
+    for join in select.args.get("joins") or []:
+        if isinstance(join, exp.Join) and join.kind == "ARRAY":
+            for node in _iter_clause_nodes(join.this, stop_at=(exp.Query, exp.Subquery)):
+                if isinstance(node, exp.Alias) and node.alias:
+                    aliases.add(node.alias.lower())
+    return aliases
+
+
+def _scope_joins(select: exp.Expression) -> list[exp.Join]:
+    """Collect JOIN nodes belonging directly to *select*, including bracketed joins in FROM."""
+    joins: list[exp.Join] = [j for j in (select.args.get("joins") or []) if isinstance(j, exp.Join)]
+    from_clause = select.args.get("from")
+    if isinstance(from_clause, exp.From) and isinstance(from_clause.this, exp.Subquery):
+        for node in _iter_clause_nodes(
+            from_clause.this, stop_at=(exp.Select, exp.Union, exp.Intersect, exp.Except)
+        ):
+            if isinstance(node, exp.Join):
+                joins.append(node)
+    return joins
+
+
+def _check_unscoped_time_filters(
+    select: exp.Expression,
+    column: str,
+    aliases: set[str],
+    qualified: bool,
+    scope_aliases: set[str],
+) -> None:
+    """Refuse time-column filters in HAVING and constant ones in JOIN ... ON.
+
+    ``_bounds_by_table`` only extracts bounds from ``WHERE``. A row-level time
+    filter placed in ``HAVING`` or ``JOIN ... ON`` leaves the curated view
+    open-bounded, so a newer version outside the requested window can win
+    ``LIMIT 1 BY`` deduplication and then be dropped by that clause, silently
+    hiding an older in-window version.
+    """
+    having = select.args.get("having")
+    if isinstance(having, exp.Having):
+        for node in _iter_clause_nodes(
+            having.this, stop_at=(exp.AggFunc, exp.Window, exp.Query, exp.Subquery)
+        ):
+            if _is_time_column(node, column, aliases, qualified) and not (
+                not node.table and node.name.lower() in scope_aliases
+            ):
+                raise SqlValidationError(
+                    f"Query filters on `{column}` in HAVING, which cannot be scoped to the "
+                    f"view's time window. Move the filter on `{column}` to the WHERE clause."
+                )
+
+    def mentions_time(expr: exp.Expression) -> bool:
+        return any(
+            _is_time_column(col, column, aliases, qualified)
+            for col in _iter_clause_nodes(expr, stop_at=(exp.Query, exp.Subquery))
+        )
+
+    join_error = (
+        f"Query filters on `{column}` against a constant in JOIN ... ON, which "
+        "cannot be scoped to the view's time window. Move the filter on "
+        f"`{column}` to the WHERE clause or into a filtered subquery."
+    )
+    for join in _scope_joins(select):
+        on = join.args.get("on")
+        if not isinstance(on, exp.Expression):
+            continue
+        for node in _iter_clause_nodes(on, stop_at=(exp.Query, exp.Subquery)):
+            if isinstance(node, _CONSTANT_TIME_OPS) and any(
+                _is_constant_bound(other) and mentions_time(side)
+                for side, other in (
+                    (node.this, node.expression),
+                    (node.expression, node.this),
+                )
+            ):
+                raise SqlValidationError(join_error)
+            if (
+                isinstance(node, exp.Between)
+                and any(
+                    b is not None and _is_constant_bound(b)
+                    for b in (node.args.get("low"), node.args.get("high"))
+                )
+                and mentions_time(node.this)
+            ):
+                raise SqlValidationError(join_error)
+            if (
+                isinstance(node, exp.In)
+                and any(_is_constant_bound(e) for e in node.expressions)
+                and mentions_time(node.this)
+            ):
+                raise SqlValidationError(join_error)
+
+
 def _bounds_by_table(tree: exp.Expression) -> dict[int, _Bounds]:
     """Map each public table node to the bounds of the scope that owns it: its
     time window and, for the spans table, the trace IDs it is filtered on.
@@ -556,12 +677,15 @@ def _bounds_by_table(tree: exp.Expression) -> dict[int, _Bounds]:
             and source.name.lower() in TABLE_VIEW_MAP
         ]
         qualified = len(public) > 1
+        scope_aliases = _scope_aliases(select) if isinstance(select, exp.Expression) else set()
 
         for name, source in public:
             column = _TIME_COLUMN[source.name.lower()]
             aliases = {name.lower(), source.name.lower()}
             if source.alias:
                 aliases.add(source.alias.lower())
+            if isinstance(select, exp.Expression):
+                _check_unscoped_time_filters(select, column, aliases, qualified, scope_aliases)
             start, end = _extract_time_bounds(where, column, aliases, qualified)
             trace_column = _TRACE_ID_COLUMN.get(source.name.lower())
             trace_ids: list[exp.Literal] = []
