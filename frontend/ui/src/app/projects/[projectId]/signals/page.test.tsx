@@ -19,7 +19,9 @@ const list = vi.hoisted(() => ({
   rows: [] as unknown[],
   clampToTotal: vi.fn(),
   isFetching: false,
+  isFetchedAfterMount: true,
   isPlaceholderData: false,
+  error: null as Error | null,
 }));
 const detectorNames = vi.hoisted(() => ({ data: [] as { id: string; name: string }[] }));
 const loopList = vi.hoisted(() => ({
@@ -74,8 +76,9 @@ vi.mock("@/ee/features/signals/hooks", () => ({
     data: { data: list.rows, meta: list.meta },
     isLoading: false,
     isFetching: list.isFetching,
+    isFetchedAfterMount: list.isFetchedAfterMount,
     isPlaceholderData: list.isPlaceholderData,
-    error: null,
+    error: list.error,
   }),
   useSignalSetup: (_projectId: string, enabled: boolean) => {
     list.setupEnabled.push(enabled);
@@ -139,7 +142,9 @@ afterEach(() => {
   list.rows = [];
   list.clampToTotal.mockReset();
   list.isFetching = false;
+  list.isFetchedAfterMount = true;
   list.isPlaceholderData = false;
+  list.error = null;
 });
 
 const setup = (over: Record<string, number> = {}) => ({
@@ -469,6 +474,21 @@ describe("SignalsPage page clamping", () => {
 
   it("does not clamp on a cached total while a refetch is in flight", () => {
     list.isFetching = true;
+    list.meta = { page: 2, limit: 100, total: 1 };
+    render(<SignalsPage />);
+    expect(list.clampToTotal).not.toHaveBeenCalled();
+  });
+
+  it("does not clamp on a cached total that was not fetched since mount", () => {
+    // Within staleTime a revisited page is served from cache and never refetched.
+    list.isFetchedAfterMount = false;
+    list.meta = { page: 2, limit: 100, total: 1 };
+    render(<SignalsPage />);
+    expect(list.clampToTotal).not.toHaveBeenCalled();
+  });
+
+  it("does not clamp when the fetch failed and the old data is still shown", () => {
+    list.error = new Error("Failed to fetch signals");
     list.meta = { page: 2, limit: 100, total: 1 };
     render(<SignalsPage />);
     expect(list.clampToTotal).not.toHaveBeenCalled();
