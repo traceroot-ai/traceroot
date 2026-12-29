@@ -1,8 +1,8 @@
 /**
  * The Loop tick: claim due Loops into scheduled runs, enqueue every pending run,
- * reclaim runs left "running" by a worker that died, and republish findings a
- * run accepted but did not finish publishing. Started from
- * detector-main.ts on the same cron tick as the alert scheduler (one tick at a time).
+ * reclaim runs left "running" by a worker that died, republish findings a
+ * run accepted but did not finish publishing. The detector starts a
+ * separate mail tick to keep slow delivery out of this path.
  * Every step is safe to run from two ticks or replicas at once.
  */
 import type { Queue } from "bullmq";
@@ -16,6 +16,7 @@ import {
   scheduleFromColumns,
 } from "@traceroot/core/loops";
 import { finishLoopRun, type FinishGuard } from "./finish.js";
+import { firstLookEmailEnabled, sendFirstLookEmails } from "./first-look-email.js";
 import { republishPendingFindings } from "./publish.js";
 import { settleLoopResult } from "./settle.js";
 import { startCronTick, type CronTickHandle } from "../scheduling/cron-tick.js";
@@ -303,6 +304,19 @@ export async function runLoopTick(now: Date, target: LoopQueue = getLoopRunQueue
   } catch (error) {
     logError("pending findings read failed", error);
   }
+}
+
+/** Mail has its own drainable tick so slow transports cannot delay Loop execution. */
+export function startFirstLookEmailScheduler(): CronTickHandle | undefined {
+  if (!isLoopSchedulerEnabled() || !firstLookEmailEnabled()) return undefined;
+  return startCronTick({
+    label: "First look email",
+    expression: loopTickCron(),
+    tick: async (now) => {
+      const { sent, gave_up } = await sendFirstLookEmails(now);
+      if (sent || gave_up) log(`First look emails: sent=${sent} gave_up=${gave_up}`);
+    },
+  });
 }
 
 export function startLoopScheduler(): CronTickHandle | undefined {

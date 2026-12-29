@@ -174,6 +174,7 @@ async function pendingOf(runId: string) {
 
 describe.skipIf(!url)("Loop tick on Postgres", () => {
   beforeEach(() => {
+    vi.stubEnv("FIRST_LOOK_EMAIL_ENABLED", "true");
     mocks.writeDetectorFinding.mockReset().mockResolvedValue(undefined);
     mocks.writeDetectorRun.mockReset().mockResolvedValue(undefined);
     mocks.enqueueSignalHits.mockReset().mockResolvedValue(1);
@@ -1172,6 +1173,16 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
     expect(mocks.writeDetectorFinding).not.toHaveBeenCalled();
   });
 
+  it("queues First look's email when it settles a First look run's stored result", async () => {
+    const loop = await loopDueAt(null);
+    const quiet = await runOf(loop.id, { status: "running", trigger: "first_look" });
+    await attemptOf(quiet, { deadline: new Date(Date.now() + 60_000), result: stored() });
+    await reconcileDurableRuns(new Date());
+    const ended = await prisma.loopRun.findUniqueOrThrow({ where: { id: quiet.id } });
+    expect(ended.status).toBe("quiet");
+    expect(ended.metadata).toMatchObject({ firstLookEmail: "pending", reportV1: { version: 1 } });
+  });
+
   const overCapFindings = Array.from({ length: LOOP_LIMITS.findingsPerRun + 1 }, (_, i) => ({
     key: `problem-${i + 1}`,
     title: `Problem ${i + 1}`,
@@ -1214,6 +1225,7 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
       findingKeys: overCapFindings.map((finding) => finding.key),
       summary: "Repeated reads.\n1. [Speed] Six reads.",
       metadata: {
+        firstLookEmail: "pending",
         agentStatus: "submitted",
         reportV1: {
           version: 1,

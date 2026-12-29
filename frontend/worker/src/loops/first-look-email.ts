@@ -294,3 +294,44 @@ export async function sendFirstLookEmail(runId: string, now = new Date()): Promi
     return retry();
   }
 }
+
+/** The run report is complete at settlement, even if Signal publication needs a retry. */
+export async function sendFirstLookEmails(now: Date, batch = 10) {
+  const counts = { sent: 0, skipped: 0, retry: 0, gave_up: 0 };
+  if (!firstLookEmailEnabled()) return counts;
+
+  const started = Date.now();
+  // Keep the partial index predicate literal so a generic plan can use it.
+  // The extra claim check also protects concurrent digests and other replicas.
+  const due = await prisma.$queryRaw<{ id: string; expired: boolean }[]>`
+    SELECT id, finished_at < ${new Date(now.getTime() - FIRST_LOOK_EMAIL_GIVE_UP_MS).toISOString()}::timestamp AS expired
+    FROM loop_runs
+    WHERE trigger = 'first_look' AND status IN ('succeeded','quiet')
+      AND metadata->>'firstLookEmail' IN ('pending','sending')
+      AND finished_at <= ${now.toISOString()}::timestamp
+      AND (metadata->>'firstLookEmail' = 'pending' OR (metadata->>'firstLookEmailUntil')::bigint <= ${now.getTime()})
+    ORDER BY COALESCE((metadata->>'firstLookEmailAttempts')::int,0), finished_at, id
+    LIMIT ${batch}`;
+  await mapWithConcurrency(due, 2, async ({ id, expired }) => {
+    try {
+      if (expired) {
+        const expiredCount = await prisma.$executeRaw`
+          UPDATE loop_runs SET metadata = jsonb_set(metadata - 'firstLookEmailLease' - 'firstLookEmailUntil',
+             '{firstLookEmail}', '"gave_up"')
+          WHERE id=${id} AND (metadata->>'firstLookEmail' = 'pending' OR
+            (metadata->>'firstLookEmail' = 'sending' AND (metadata->>'firstLookEmailUntil')::bigint <= ${now.getTime()}))`;
+        counts.gave_up += expiredCount;
+        return;
+      }
+      // A later batch may start minutes after the scan. Give it a full lease.
+      const outcome = await sendFirstLookEmail(
+        id,
+        new Date(now.getTime() + (Date.now() - started)),
+      );
+      if (outcome !== "taken") counts[outcome] += 1;
+    } catch (error) {
+      console.error(`[First look] run=${id} email failed (code=${failureCode(error)})`);
+    }
+  });
+  return counts;
+}
