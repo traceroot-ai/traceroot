@@ -90,6 +90,7 @@ ALLOWED_FUNCTIONS: frozenset[str] = frozenset(
         "now",
         "datediff",
         "datetrunc",
+        "date_trunc",  # ClickHouse date_trunc() -> exp.DateTrunc, same function as dateTrunc
         "todate",
         "todatetime",
         "if",
