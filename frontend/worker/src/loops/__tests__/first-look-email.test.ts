@@ -279,6 +279,22 @@ describe("sendFirstLookEmail", () => {
     },
   );
 
+  it("accepts an HTTPS origin with mixed case and the default port", async () => {
+    addRun("r1");
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "HTTPS://Example.Test:443/");
+    expect(await sendFirstLookEmail("r1")).toBe("sent");
+    expect(mockSendEmail.mock.calls[0][0].headers["List-Unsubscribe-Post"]).toBe(
+      "List-Unsubscribe=One-Click",
+    );
+  });
+
+  it("does not send loopback links from a production SMTP worker", async () => {
+    addRun("r1");
+    vi.stubEnv("NODE_ENV", "production");
+    expect(await sendFirstLookEmail("r1")).toBe("skipped");
+    expect(mockSendEmail).not.toHaveBeenCalled();
+  });
+
   it("rejects loopback links for the product provider", async () => {
     addRun("r1");
     vi.stubEnv("RESEND_API_KEY", "test");
