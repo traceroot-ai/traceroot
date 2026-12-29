@@ -17,6 +17,9 @@ const list = vi.hoisted(() => ({
   customEndDate: null as Date | null,
   meta: { page: 0, limit: 50, total: 0 },
   rows: [] as unknown[],
+  clampToTotal: vi.fn(),
+  isFetching: false,
+  isPlaceholderData: false,
 }));
 const detectorNames = vi.hoisted(() => ({ data: [] as { id: string; name: string }[] }));
 const loopList = vi.hoisted(() => ({
@@ -48,6 +51,7 @@ vi.mock("@/lib/hooks/use-list-page-state", () => ({
     updateCustomRange: vi.fn(),
     updateLimit: vi.fn(),
     goToPage: vi.fn(),
+    clampToTotal: list.clampToTotal,
   }),
 }));
 vi.mock("@/lib/hooks/use-retention", () => ({
@@ -69,6 +73,8 @@ vi.mock("@/ee/features/signals/hooks", () => ({
   useSignals: () => ({
     data: { data: list.rows, meta: list.meta },
     isLoading: false,
+    isFetching: list.isFetching,
+    isPlaceholderData: list.isPlaceholderData,
     error: null,
   }),
   useSignalSetup: (_projectId: string, enabled: boolean) => {
@@ -131,6 +137,9 @@ afterEach(() => {
   list.customEndDate = null;
   list.meta = { page: 0, limit: 50, total: 0 };
   list.rows = [];
+  list.clampToTotal.mockReset();
+  list.isFetching = false;
+  list.isPlaceholderData = false;
 });
 
 const setup = (over: Record<string, number> = {}) => ({
@@ -437,5 +446,31 @@ describe("Signals page provenance", () => {
       "Found by loop Coding agents",
     );
     expect(screen.queryByRole("link", { name: "Coding agents" })).toBeNull();
+  });
+});
+
+describe("SignalsPage page clamping", () => {
+  it("moves a page past the end of the list back once the data has loaded", () => {
+    // e.g. a bookmarked ?page_index=5 when only 3 signals exist.
+    list.meta = { page: 2, limit: 100, total: 3 };
+    render(<SignalsPage />);
+    expect(list.clampToTotal).toHaveBeenCalledWith(3);
+  });
+
+  it("does not clamp on the previous query's placeholder rows", () => {
+    // useSignals keeps the previous query's rows while the next one loads; their total
+    // belongs to that other query and could move a valid page.
+    list.isPlaceholderData = true;
+    list.isFetching = true;
+    list.meta = { page: 0, limit: 100, total: 1 };
+    render(<SignalsPage />);
+    expect(list.clampToTotal).not.toHaveBeenCalled();
+  });
+
+  it("does not clamp on a cached total while a refetch is in flight", () => {
+    list.isFetching = true;
+    list.meta = { page: 2, limit: 100, total: 1 };
+    render(<SignalsPage />);
+    expect(list.clampToTotal).not.toHaveBeenCalled();
   });
 });

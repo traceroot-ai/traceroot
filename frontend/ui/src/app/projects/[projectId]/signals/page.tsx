@@ -124,6 +124,7 @@ export default function SignalsPage() {
     updateCustomRange,
     updateLimit,
     goToPage,
+    clampToTotal,
   } = useListPageState({
     defaultFilters: SIGNALS_DEFAULT_FILTERS,
     defaultDateFilterId: SIGNALS_DEFAULT_DATE_FILTER_ID,
@@ -175,7 +176,7 @@ export default function SignalsPage() {
     );
   }, [detectorNames, loops, loopsEnabled]);
 
-  const { data, isLoading, error } = useSignals(projectId, {
+  const { data, isLoading, isFetching, isPlaceholderData, error } = useSignals(projectId, {
     page: queryOptions.page,
     limit: queryOptions.limit,
     filters: queryOptions.filters,
@@ -190,6 +191,16 @@ export default function SignalsPage() {
   );
   const signals = data?.data ?? [];
   const meta = data?.meta;
+
+  // A bookmark or shared link (`?page_index=`) can point past the end of the list; move
+  // to the last page with rows instead of showing an empty list. Runs only on a total the
+  // server just returned: useSignals keeps the previous query's rows while the next one
+  // loads, and a revisited page first shows its cached response.
+  const total = meta?.total;
+  useEffect(() => {
+    if (isFetching || isPlaceholderData || total === undefined) return;
+    clampToTotal(total);
+  }, [clampToTotal, total, isFetching, isPlaceholderData]);
   const selectedIndex = signals.findIndex((s) => s.id === selectedSignalId);
   // Filtered to a Loop, the count column counts examples.
   const loopFiltered = state.filters.some((f) => f.field === "loop");
