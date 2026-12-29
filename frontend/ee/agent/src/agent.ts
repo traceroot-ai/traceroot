@@ -122,6 +122,20 @@ export interface AgentEventHandler {
 }
 
 /**
+ * The SDK approves every call of a reply before it runs the first, and starts
+ * the approved ones even if the run was aborted in between.
+ */
+function endWithRun(tools: AgentTool<any>[]): AgentTool<any>[] {
+  return tools.map((tool) => ({
+    ...tool,
+    execute: async (id, params, signal, onUpdate) => {
+      signal?.throwIfAborted();
+      return tool.execute(id, params, signal, onUpdate);
+    },
+  }));
+}
+
+/**
  * Get or create an Agent + SessionManager for a conversation session.
  */
 export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
@@ -143,7 +157,7 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
   // prompt time, so refresh it the same way — a stale prompt would have the
   // model reason about one context while its tools bind to another.
   if (existingAgent && existingManager && cachedModel === cacheKeyModel) {
-    existingAgent.state.tools = config.tools;
+    existingAgent.state.tools = endWithRun(config.tools);
     existingAgent.state.systemPrompt = config.systemPrompt;
     return { agent: existingAgent, sessionManager: existingManager };
   }
@@ -176,7 +190,7 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
       systemPrompt: config.systemPrompt,
       model,
       thinkingLevel: "off",
-      tools: config.tools,
+      tools: endWithRun(config.tools),
     },
     convertToLlm: messagesToLlm,
     // Session-bound so confirm-class writes can park against this session's

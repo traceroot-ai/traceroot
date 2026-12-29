@@ -67,6 +67,7 @@ describe("requests without the internal credential", () => {
     ["DELETE", `${P}/sessions/s1`],
     ["POST", `${P}/sessions/s1/messages`],
     ["POST", `${P}/sessions/s1/decisions`],
+    ["POST", `${P}/sessions/s1/stop`],
     ["POST", `${P}/loop-runs/r1`],
     ["POST", "/api/v1/cache/invalidate-provider"],
   ];
@@ -139,6 +140,7 @@ describe("identity on an authenticated call", () => {
     ["GET", `${P}/sessions/s1/messages`],
     ["DELETE", `${P}/sessions/s1`],
     ["POST", `${P}/sessions/s1/decisions`],
+    ["POST", `${P}/sessions/s1/stop`],
   ])("%s %s needs a user, and a system marker is not one", async (method, path) => {
     const body = method === "POST" ? "{}" : undefined;
     expect((await call(path, { method, body })).status).toBe(400);

@@ -57,6 +57,8 @@ export interface AIMessage {
   costUsd?: number;
   // only set when role === "tool_step"
   toolStep?: ToolCallStep;
+  /** True on the last segment of a turn the user stopped. */
+  stopped?: boolean;
   /** Trace id for the run this assistant segment belongs to, when traced. */
   traceId?: string;
   /** Export status of `traceId` — a step's "Open span" only shows once it's "available". */

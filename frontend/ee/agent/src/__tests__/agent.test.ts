@@ -136,6 +136,35 @@ describe("getOrCreateAgent", () => {
     }
   });
 
+  it("blocks the reply's remaining tool calls once the run is aborted", async () => {
+    // pi prepares every call of a reply even after an abort.
+    const { agent } = await getOrCreateAgent(config("abort-session", [fakeTool("a")]));
+    const context = {
+      toolCall: { type: "toolCall", id: "tc-1", name: "a", arguments: {} },
+      args: {},
+    } as unknown as BeforeToolCallContext;
+
+    await expect(agent.beforeToolCall!(context, AbortSignal.abort())).resolves.toMatchObject({
+      block: true,
+    });
+    await expect(
+      agent.beforeToolCall!(context, new AbortController().signal),
+    ).resolves.toBeUndefined();
+  });
+
+  it("does not start an approved tool call once the run is aborted", async () => {
+    // pi approves all of a reply's calls before it runs the first one.
+    const execute = vi.fn();
+    const tools = [{ ...fakeTool("a"), execute }];
+    for (const _ of ["new", "cached"]) {
+      const { agent } = await getOrCreateAgent(config("abort-execute", tools));
+      await expect(agent.state.tools[0].execute("tc-1", {}, AbortSignal.abort())).rejects.toThrow(
+        "aborted",
+      );
+    }
+    expect(execute).not.toHaveBeenCalled();
+  });
+
   it("refreshes tool closures on cached agents so per-request context never goes stale", async () => {
     const first = await getOrCreateAgent(config("cache-session", [fakeTool("stale")]));
     const second = await getOrCreateAgent(config("cache-session", [fakeTool("fresh")]));

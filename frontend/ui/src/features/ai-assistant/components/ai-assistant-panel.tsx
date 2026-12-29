@@ -138,6 +138,7 @@ export function AiAssistantPanel({
     handleSend,
     handleDecision,
     handleAbort,
+    stopState,
     handleNewSession,
     handleClose,
     handleOpenHistory,
@@ -319,14 +320,22 @@ export function AiAssistantPanel({
           actions={
             canInteract &&
             isStreaming && (
-              <button
-                onClick={handleAbort}
-                className="flex items-center gap-1 rounded px-2 py-1 text-[12px] text-muted-foreground hover:bg-muted hover:text-foreground"
-                title="Stop generation"
-              >
-                <Square className="h-3 w-3 fill-current" />
-                Stop
-              </button>
+              <>
+                {stopState === "failed" && (
+                  <span role="alert" className="text-[12px] text-destructive">
+                    Couldn&apos;t stop the reply
+                  </span>
+                )}
+                <button
+                  onClick={handleAbort}
+                  disabled={stopState === "stopping"}
+                  className="flex items-center gap-1 rounded px-2 py-1 text-[12px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-60"
+                  title="Stop generation"
+                >
+                  <Square className="h-3 w-3 fill-current" />
+                  {stopState === "stopping" ? "Stopping…" : "Stop"}
+                </button>
+              </>
             )
           }
         />

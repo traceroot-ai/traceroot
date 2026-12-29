@@ -126,6 +126,8 @@ export const RUN_ENDED_SKIP_REASON =
 export const CLIENT_DISCONNECTED_SKIP_REASON =
   "The user's connection closed before they decided. The call was not performed.";
 
+export const RUN_STOPPED_SKIP_REASON = "The user stopped this reply. The call was not performed.";
+
 export const SESSION_DELETED_SKIP_REASON =
   "The session was deleted before the user decided. The call was not performed.";
 

@@ -34,6 +34,7 @@ import {
   GET as read,
 } from "./projects/[projectId]/ai/sessions/[sessionId]/messages/route";
 import { POST as decide } from "./projects/[projectId]/ai/sessions/[sessionId]/decisions/route";
+import { POST as stop } from "./projects/[projectId]/ai/sessions/[sessionId]/stop/route";
 
 const params = (projectId = "project") => ({
   params: Promise.resolve({ projectId, sessionId: "session" }),
@@ -54,8 +55,9 @@ const executions = [
   ["create a session", create],
   ["send a message", send],
   ["submit a decision", decide],
+  ["stop a reply", stop],
 ] as const;
-const writes = [create, send, decide, remove];
+const writes = [create, send, decide, stop, remove];
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -140,7 +142,7 @@ describe("agent execution permissions", () => {
     state.role = role;
     for (const handler of writes)
       expect((await handler(request() as never, params())).status).toBeLessThan(300);
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
     expect(mocks.provider).toHaveBeenCalledExactlyOnceWith({ where: { workspaceId: workspace } });
   });
 

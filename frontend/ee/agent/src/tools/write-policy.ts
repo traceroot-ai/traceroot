@@ -48,7 +48,8 @@ export interface WritePolicyHookOptions {
  * never deletes. Any other approval class (including unknown future ones)
  * is blocked the same way. Tools without a policy entry (read tools,
  * sandbox tools, github tools — anything not a registry write) proceed
- * untouched. The hook never throws.
+ * untouched. Once the run is aborted, no tool of any kind starts. The hook
+ * never throws.
  */
 export function createWritePolicyHook(
   entries: readonly PolicyCarrier[] = REGISTRY,
@@ -61,7 +62,12 @@ export function createWritePolicyHook(
     entries.flatMap((entry) => (entry.policy ? [[entry.name, entry.policy] as const] : [])),
   );
 
-  return async (context) => {
+  return async (context, signal) => {
+    // The loop still starts the rest of a batch after an abort, which can come
+    // from a deadline or budget as well as the user.
+    if (signal?.aborted) {
+      return { block: true, reason: "The run was stopped. The call was not performed." };
+    }
     const policy = policies.get(context.toolCall.name);
     if (policy === undefined || policy.approvalClass === "none") {
       return undefined;

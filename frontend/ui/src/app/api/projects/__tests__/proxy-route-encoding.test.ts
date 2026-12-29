@@ -35,12 +35,14 @@ import {
   POST as sendMessage,
 } from "../[projectId]/ai/sessions/[sessionId]/messages/route";
 import { POST as decisions } from "../[projectId]/ai/sessions/[sessionId]/decisions/route";
+import { POST as stopReply } from "../[projectId]/ai/sessions/[sessionId]/stop/route";
 
 const AGENT_ROUTES = new Set([
   "delete session",
   "session history",
   "send message",
   "session decisions",
+  "stop reply",
 ]);
 
 const routes = [
@@ -74,6 +76,13 @@ const routes = [
     method: "POST",
     internal: false,
     suffix: "/decisions",
+  },
+  {
+    name: "stop reply",
+    handler: stopReply,
+    method: "POST",
+    internal: false,
+    suffix: "/stop",
   },
 ];
 

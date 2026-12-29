@@ -101,7 +101,8 @@ export function useAiChat({
     sessionWriteEpoch,
     appendUserMessage,
     resolvePendingDecision,
-    abortSession,
+    stopSession,
+    stopBySession,
     abortAll,
     clearAll,
     removeSession,
@@ -113,6 +114,8 @@ export function useAiChat({
   // decision without re-binding on every stream delta.
   const messagesBySessionRef = useRef(messagesBySession);
   messagesBySessionRef.current = messagesBySession;
+  const stopBySessionRef = useRef(stopBySession);
+  stopBySessionRef.current = stopBySession;
   // Parked calls with a decision POST in flight (toolCallId → sessionId). A
   // step stays `pending` until the server accepts the decision, so without
   // this mark a second reply (or a card click racing a typed one) would
@@ -125,7 +128,11 @@ export function useAiChat({
   const ensureSessionAbortersRef = useRef<Set<AbortController>>(new Set());
   // The in-flight session creation, shared so sends arriving before the first
   // one resolves await the same promise instead of creating duplicate sessions.
-  const pendingSessionRef = useRef<Promise<string | null> | null>(null);
+  // `stop` ends the creation, and the sends waiting on it are refused.
+  const pendingSessionRef = useRef<{
+    creation: Promise<string | null | false>;
+    stop: () => void;
+  } | null>(null);
   // Session-boundary generation. Every action that changes which session the
   // panel is on (New Session, selecting from history, an externally chosen
   // initial session, close, project switch) bumps it; a send whose creation
@@ -212,12 +219,14 @@ export function useAiChat({
   // Lazy session creation — only when first message is sent. The fetch is
   // cancellable so handleClose can prevent a pending response from resurrecting
   // the active session after we've cleared it. Caller commits the id on success.
-  const ensureSession = useCallback((): Promise<string | null> => {
+  // Resolves to false when the user pressed Stop before the session existed.
+  const ensureSession = useCallback((): Promise<string | null | false> => {
     if (activeSessionIdRef.current) return Promise.resolve(activeSessionIdRef.current);
     if (!projectId) return Promise.resolve(null);
-    if (pendingSessionRef.current) return pendingSessionRef.current;
+    if (pendingSessionRef.current) return pendingSessionRef.current.creation;
+    const ac = new AbortController();
+    let stopped = false;
     const creation = (async () => {
-      const ac = new AbortController();
       ensureSessionAbortersRef.current.add(ac);
       try {
         const res = await fetch(`/api/projects/${projectId}/ai/sessions`, {
@@ -228,19 +237,27 @@ export function useAiChat({
         });
         if (!res.ok) throw new Error(`Failed to create session: ${res.status}`);
         const data = await res.json();
-        return data.id;
+        return stopped ? false : data.id;
       } catch (err) {
+        if (stopped) return false;
         if ((err as Error).name !== "AbortError") console.error(err);
         return null;
       } finally {
         ensureSessionAbortersRef.current.delete(ac);
       }
     })();
-    pendingSessionRef.current = creation;
+    const pending = {
+      creation,
+      stop: () => {
+        stopped = true;
+        ac.abort();
+      },
+    };
+    pendingSessionRef.current = pending;
     // Only clear our own entry: a project switch may have already discarded
     // this creation and parked a newer one in the ref.
     creation.finally(() => {
-      if (pendingSessionRef.current === creation) pendingSessionRef.current = null;
+      if (pendingSessionRef.current === pending) pendingSessionRef.current = null;
     });
     return creation;
   }, [projectId, traceId, traceSessionId]);
@@ -394,6 +411,10 @@ export function useAiChat({
     async (message: string, modelSelection: ModelSelection) => {
       if (demoReadOnly || getDemoExample(activeSessionIdRef.current)) return false;
       if (!projectId) return;
+      // The service refuses a message until the turn being stopped is over, so
+      // the composer keeps the text.
+      const current = activeSessionIdRef.current;
+      if (current && stopBySessionRef.current[current] === "stopping") return false;
       setActiveSends((n) => n + 1);
       try {
         // Revision by chat: while the active session has a write parked on a
@@ -405,7 +426,7 @@ export function useAiChat({
         const parked = findActiveParkedStep();
         let epoch = sessionEpochRef.current;
         const hardEpoch = hardBoundaryEpochRef.current;
-        let sessionId: string | null;
+        let sessionId: string | null | false;
         if (parked?.pending.approvalClass === "approval") {
           if (!(await skipParkedDecision(parked))) return false;
           // The skip lands on the still-open run, which acts on it — the
@@ -437,6 +458,7 @@ export function useAiChat({
           // message shows up in.
           epoch = sessionEpochRef.current;
           sessionId = await ensureSession();
+          if (sessionId === false) return false;
           if (!sessionId) return;
           // A hard boundary crossed while the creation was in flight drops
           // the send entirely — a closed panel or an abandoned project must
@@ -641,13 +663,20 @@ export function useAiChat({
     [projectId, resolvePendingDecision],
   );
 
-  // Aborting cuts the active session's turn short; other sessions' runs are
-  // untouched.
+  // Stops the active session's turn; other sessions' runs are untouched.
   const handleAbort = useCallback(() => {
     const sessionId = activeSessionIdRef.current;
-    if (!sessionId) return;
-    abortSession(sessionId);
-  }, [abortSession]);
+    if (!projectId) return;
+    if (!sessionId) {
+      // A new chat whose session is still being created: nothing runs yet, so
+      // the waiting message is not sent. Forget the creation, so the next send
+      // starts its own.
+      pendingSessionRef.current?.stop();
+      pendingSessionRef.current = null;
+      return;
+    }
+    void stopSession(projectId, sessionId);
+  }, [projectId, stopSession]);
 
   const example = demoReadOnly ? getDemoExample(activeSessionId) : undefined;
   const messages: AIMessage[] = example
@@ -712,6 +741,7 @@ export function useAiChat({
     handleSend,
     handleDecision,
     handleAbort,
+    stopState: activeSessionId ? stopBySession[activeSessionId] : undefined,
     handleNewSession,
     handleClose,
     handleOpenHistory,

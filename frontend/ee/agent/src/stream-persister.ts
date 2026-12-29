@@ -78,6 +78,7 @@ export class StreamPersister {
   /** The most recent non-empty text segment — the answer the root span records as its output. */
   private lastText = "";
   private runError: string | undefined;
+  private stopped = false;
   /** Whether the run produced anything at all (text, thinking, or a tool step) — see finish. */
   private produced = false;
   /** args by toolCallId, captured at tool_execution_start (end events lack args) */
@@ -163,6 +164,11 @@ export class StreamPersister {
     this.runError ??= message || "unknown error";
   }
 
+  /** Record that the user stopped the turn, so a reload marks its last segment. */
+  recordStopped(): void {
+    this.stopped = true;
+  }
+
   /** Flush the trailing text segment (with the run's usage and trace outcome) and wait for all inserts. */
   async finish(
     tokenUsage?: TokenUsageData,
@@ -215,7 +221,9 @@ export class StreamPersister {
     // trace outcome) must still land in a row, else they escape run counting
     // and the trace link this feature exists for. Likewise a failed run must
     // leave its error marker even with no text.
-    if (!this.text && !this.thinking && !tokenUsage && !trace && !this.runError) return;
+    if (!this.text && !this.thinking && !tokenUsage && !trace && !this.runError && !this.stopped) {
+      return;
+    }
     const content = this.text;
     const thinking = this.thinking;
     const runError = this.runError;
@@ -231,6 +239,7 @@ export class StreamPersister {
       ...(trace ? { traceId: trace.traceId, traceStatus: trace.status } : {}),
       // A failed run reloads as an error bubble instead of a silent no-answer.
       ...(runError ? { runError } : {}),
+      ...(this.stopped ? { stopped: true } : {}),
     };
     this.enqueue(
       "assistant",

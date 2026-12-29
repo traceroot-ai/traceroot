@@ -63,7 +63,8 @@ export class UsageAccumulator {
       }
       // Cumulative session total — last message_end wins, mirroring how the
       // live stream updates the usage footer.
-      if (usage.totalTokens != null) this.totalTokens = usage.totalTokens;
+      // An aborted call reports 0, which must not replace the real total.
+      if (usage.totalTokens != null) this.totalTokens = usage.totalTokens || this.totalTokens || 0;
     }
     if (msg?.model) this.model = msg.model;
     if (msg?.provider) this.provider = msg.provider;
