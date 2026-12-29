@@ -22,6 +22,7 @@ vi.mock("stripe", () => ({
 
 vi.mock("@traceroot/core", () => ({
   prisma: {
+    $queryRaw: vi.fn().mockResolvedValue([{ total: null }]),
     workspace: { findMany: mocks.workspaceFindMany, update: mocks.workspaceUpdate },
     deletedUsageHour: {
       groupBy: vi.fn().mockResolvedValue([]),

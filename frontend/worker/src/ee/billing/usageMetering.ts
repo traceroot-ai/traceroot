@@ -724,40 +724,28 @@ export async function getOverageSystemModelCost(
   start: Date,
   end: Date,
 ): Promise<number> {
-  // Step 1: Find the cutoff timestamp — the createTime of the first chat
-  // run after the included quota (e.g., the 101st run for Starter/Pro).
-  // kind="chat" so RCA/detector turns living in the same table don't shift
-  // the cutoff or inflate the cost sum; inputTokens NOT NULL so the skip
-  // walks over runs (final segments), not every persisted text segment.
-  const cutoff = await prisma.aIMessage.findMany({
-    where: {
-      workspaceId,
-      kind: "chat",
-      role: "assistant",
-      inputTokens: { not: null },
-      createTime: { gte: start, lt: end },
-    },
-    orderBy: { createTime: "asc" },
-    skip: includedRuns,
-    take: 1,
-    select: { createTime: true },
-  });
+  // Keep cutoff selection and summation in a single Postgres query so
+  // timestamp(6) create_time values never lose microseconds in a JS Date.
+  // kind="chat" keeps RCA/detector turns out; input_tokens IS NOT NULL walks
+  // final usage-carrying segments rather than every text segment.
+  const rows = await prisma.$queryRaw<Array<{ total: string | null }>>`
+    SELECT SUM(cost_usd)::text AS total
+    FROM (
+      SELECT is_byok, cost_usd
+      FROM ai_messages
+      WHERE workspace_id = ${workspaceId}
+        AND kind = 'chat'
+        AND role = 'assistant'
+        AND input_tokens IS NOT NULL
+        AND create_time >= ${start}
+        AND create_time < ${end}
+      ORDER BY create_time ASC, id ASC
+      OFFSET ${includedRuns}
+    ) AS overage
+    WHERE is_byok = false
+  `;
 
-  if (cutoff.length === 0) return 0;
-
-  // Step 2: Aggregate system model cost from the cutoff onward (DB-side sum)
-  const agg = await prisma.aIMessage.aggregate({
-    where: {
-      workspaceId,
-      kind: "chat",
-      role: "assistant",
-      isByok: false,
-      createTime: { gte: cutoff[0].createTime, lt: end },
-    },
-    _sum: { cost: true },
-  });
-
-  return Number(agg._sum.cost ?? 0);
+  return Number(rows[0]?.total ?? 0);
 }
 
 async function updateStripeQuantity(

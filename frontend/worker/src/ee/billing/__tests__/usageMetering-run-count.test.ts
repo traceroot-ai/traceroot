@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // usage-carrying rows, not raw assistant rows, or every tool boundary would
 // bill as an extra run.
 
-type PrismaQuery = { where: Record<string, unknown>; skip?: number };
+type PrismaQuery = { where: Record<string, unknown> };
 
 const mocks = vi.hoisted(() => ({
   count: vi.fn(async (_query: { where: Record<string, unknown> }) => 0),
@@ -14,16 +14,18 @@ const mocks = vi.hoisted(() => ({
     _sum: { inputTokens: 0, outputTokens: 0, cost: 0 },
   })),
   groupBy: vi.fn(async (_query: { where: Record<string, unknown> }) => []),
-  findMany: vi.fn(async (_query: { where: Record<string, unknown>; skip?: number }) => []),
+  queryRaw: vi.fn(async (_strings: TemplateStringsArray, ..._values: unknown[]) => [
+    { total: null as string | null },
+  ]),
 }));
 
 vi.mock("@traceroot/core", () => ({
   prisma: {
+    $queryRaw: mocks.queryRaw,
     aIMessage: {
       count: mocks.count,
       aggregate: mocks.aggregate,
       groupBy: mocks.groupBy,
-      findMany: mocks.findMany,
     },
   },
   USAGE_CONFIG: { includedUnits: 50_000 },
@@ -51,7 +53,9 @@ const WINDOW = {
 describe("run counting with segmented assistant rows", () => {
   beforeEach(() => {
     mocks.count.mockClear();
-    mocks.findMany.mockClear();
+    mocks.aggregate.mockClear();
+    mocks.queryRaw.mockClear();
+    mocks.queryRaw.mockResolvedValue([{ total: null }]);
   });
 
   it("counts a run only when the assistant row carries usage (the final segment)", async () => {
@@ -66,16 +70,33 @@ describe("run counting with segmented assistant rows", () => {
     });
   });
 
-  it("locates the overage cutoff by skipping usage-carrying rows only", async () => {
-    await getOverageSystemModelCost("ws-1", 100, WINDOW.createTime.gte, WINDOW.createTime.lt);
-    expect(mocks.findMany).toHaveBeenCalledTimes(1);
-    const query = mocks.findMany.mock.calls[0]![0] as PrismaQuery;
-    expect(query.skip).toBe(100);
-    expect(query.where).toMatchObject({
-      workspaceId: "ws-1",
-      kind: "chat",
-      role: "assistant",
-      inputTokens: { not: null },
-    });
+  it("locates the overage cutoff and sums cost in a single query ordered by (create_time, id)", async () => {
+    mocks.queryRaw.mockResolvedValueOnce([{ total: "1.250000" }]);
+
+    const cost = await getOverageSystemModelCost(
+      "ws-1",
+      100,
+      WINDOW.createTime.gte,
+      WINDOW.createTime.lt,
+    );
+
+    expect(cost).toBe(1.25);
+    expect(mocks.queryRaw).toHaveBeenCalledTimes(1);
+    const [strings, ...values] = mocks.queryRaw.mock.calls[0]!;
+    const sql = strings.join("?").replace(/\s+/g, " ");
+    expect(sql).toContain("input_tokens IS NOT NULL");
+    expect(sql).toContain("ORDER BY create_time ASC, id ASC OFFSET ?");
+    expect(sql).toContain("WHERE is_byok = false");
+    expect(values).toEqual(["ws-1", WINDOW.createTime.gte, WINDOW.createTime.lt, 100]);
+  });
+
+  it("returns 0 when no overage rows exist", async () => {
+    const cost = await getOverageSystemModelCost(
+      "ws-1",
+      100,
+      WINDOW.createTime.gte,
+      WINDOW.createTime.lt,
+    );
+    expect(cost).toBe(0);
   });
 });
