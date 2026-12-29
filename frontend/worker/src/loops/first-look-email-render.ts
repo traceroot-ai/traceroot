@@ -56,6 +56,22 @@ export interface FirstLookReader {
   unsubscribeUrl: string;
 }
 
+// The summary template asks for a list of healthy areas. Extra prose can
+// qualify or negate a check ("insufficient evidence for cost or speed").
+function allAreasHealthy(scope: string): boolean {
+  const areas = new Set(
+    scope
+      .toLowerCase()
+      .replace(/\btracing setup\b/g, "setup")
+      .replace(/\b(?:bugs?|errors?)\b/g, "bugs")
+      .split(/[\s,;/&.]+|\band\b/)
+      .filter(Boolean),
+  );
+  return (
+    areas.size === 5 && ["setup", "cost", "speed", "noise", "bugs"].every((area) => areas.has(area))
+  );
+}
+
 function firstLookEmailVariant(
   input: FirstLookEmailInput,
   blocks: ReportBlock[],
@@ -75,10 +91,10 @@ function firstLookEmailVariant(
     input.tracesRead > 0 &&
     input.tracesRead < LOOP_LIMITS.traceReads &&
     headline &&
-    /^your app looks healthy\b/i.test(headline) &&
-    [/\bsetup\b/i, /\bcost\b/i, /\bspeed\b/i, /\bnoise\b/i, /\b(bugs?|errors?)\b/i].every((area) =>
-      area.test(scope),
+    /^your app looks healthy(?:[.:] we (?:checked [a-z ,&]+ and )?found nothing worth fixing(?: yet)?)?\.?$/i.test(
+      headline,
     ) &&
+    allAreasHealthy(scope) &&
     !blocks.some((b) => b.kind === "item")
     ? "healthy"
     : "neutral";
