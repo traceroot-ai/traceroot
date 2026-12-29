@@ -40,8 +40,16 @@ function validMailOrigin() {
   const raw = process.env.NEXT_PUBLIC_APP_URL;
   if (!raw || !/^https?:\/\/[^\s\\/?#@]+\/?$/i.test(raw) || !URL.canParse(raw)) return false;
   const url = new URL(raw);
-  const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-  if (local) return process.env.NODE_ENV !== "production" && !isProductMailConfigured();
+  const host = url.hostname.replace(/\.$/, "");
+  const local =
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host === "[::1]" ||
+    /^127\.\d+\.\d+\.\d+$/.test(host);
+  if (local) {
+    const mode = process.env.NODE_ENV;
+    return (mode === "development" || mode === "test") && !isProductMailConfigured();
+  }
   return url.protocol === "https:";
 }
 

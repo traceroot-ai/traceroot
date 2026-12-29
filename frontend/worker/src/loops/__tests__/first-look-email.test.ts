@@ -288,12 +288,22 @@ describe("sendFirstLookEmail", () => {
     );
   });
 
-  it("does not send loopback links from a production SMTP worker", async () => {
-    addRun("r1");
-    vi.stubEnv("NODE_ENV", "production");
-    expect(await sendFirstLookEmail("r1")).toBe("skipped");
-    expect(mockSendEmail).not.toHaveBeenCalled();
-  });
+  it.each([
+    ["production", "http://localhost:3000"],
+    [undefined, "http://localhost:3000"],
+    [undefined, "https://127.0.0.2"],
+    ["production", "https://[::1]"],
+    ["staging", "https://app.localhost."],
+  ] as const)(
+    "blocks loopback SMTP links outside development and test (%s, %s)",
+    async (mode, origin) => {
+      addRun("r1");
+      vi.stubEnv("NODE_ENV", mode);
+      vi.stubEnv("NEXT_PUBLIC_APP_URL", origin);
+      expect(await sendFirstLookEmail("r1")).toBe("skipped");
+      expect(mockSendEmail).not.toHaveBeenCalled();
+    },
+  );
 
   it("rejects loopback links for the product provider", async () => {
     addRun("r1");
