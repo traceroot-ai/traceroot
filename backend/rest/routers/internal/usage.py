@@ -59,22 +59,28 @@ async def get_usage_total(
     if not project_id_list:
         return UsageTotalResponse(total_events=0)
 
+    return await asyncio.to_thread(_read_usage_total, project_id_list, start, end)
+
+
+def _read_usage_total(
+    project_id_list: list[str], start: datetime, end: datetime
+) -> UsageTotalResponse:
     ch = get_clickhouse_client()
 
     # Format datetime without timezone for ClickHouse
     start_str = to_utc_naive(start).strftime("%Y-%m-%d %H:%M:%S")
     end_str = to_utc_naive(end).strftime("%Y-%m-%d %H:%M:%S")
 
-    # ReplacingMergeTree dedup via uniqExact — same trace/span id can have
-    # multiple pre-merge rows in ClickHouse.
+    # An ID can be exported to multiple projects. Deduplicate pre-merge
+    # versions within each project, as the usage log does.
     result = ch.query(
         """
         SELECT (
-            (SELECT uniqExact(trace_id) FROM traces
+            (SELECT uniqExact(project_id, trace_id) FROM traces
              WHERE project_id IN {project_ids:Array(String)}
                AND ch_create_time >= {start:String}
                AND ch_create_time < {end:String})
-          + (SELECT uniqExact(span_id) FROM spans
+          + (SELECT uniqExact(project_id, span_id) FROM spans
              WHERE project_id IN {project_ids:Array(String)}
                AND ch_create_time >= {start:String}
                AND ch_create_time < {end:String})
@@ -109,6 +115,12 @@ async def get_usage_details(
             traces=0, spans=0, detector_runs=0, by_source=_empty_breakdown()
         )
 
+    return await asyncio.to_thread(_read_usage_details, project_id_list, start, end)
+
+
+def _read_usage_details(
+    project_id_list: list[str], start: datetime, end: datetime
+) -> UsageDetailsResponse:
     ch = get_clickhouse_client()
 
     # Format datetime without timezone for ClickHouse
@@ -116,7 +128,7 @@ async def get_usage_details(
     end_str = to_utc_naive(end).strftime("%Y-%m-%d %H:%M:%S")
 
     # One scan per table, grouped by writer. The totals are the sum of the
-    # buckets: a trace or span id belongs to exactly one source, so the sum is
+    # buckets: an id within its project belongs to one source, so the sum is
     # exact, and the breakdown costs nothing beyond the count it replaces.
     # uniqExact dedups pre-merge ReplacingMergeTree rows (a single trace can
     # have multiple rows until background merge runs, e.g. on status update);
@@ -124,14 +136,14 @@ async def get_usage_details(
     # No WHERE on source, ever: storage is billed whoever produced it (747562e2).
     breakdown_result = ch.query(
         """
-        SELECT source, uniqExact(trace_id) AS traces, 0 AS spans
+        SELECT source, uniqExact(project_id, trace_id) AS traces, 0 AS spans
         FROM traces
         WHERE project_id IN {project_ids:Array(String)}
           AND ch_create_time >= {start:String}
           AND ch_create_time < {end:String}
         GROUP BY source
         UNION ALL
-        SELECT source, 0 AS traces, uniqExact(span_id) AS spans
+        SELECT source, 0 AS traces, uniqExact(project_id, span_id) AS spans
         FROM spans
         WHERE project_id IN {project_ids:Array(String)}
           AND ch_create_time >= {start:String}

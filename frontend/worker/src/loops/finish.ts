@@ -6,7 +6,7 @@
  * them (see publish.ts).
  */
 import { prisma, type Prisma } from "@traceroot/core";
-import { LOOP_LIMITS, type LoopRunStatus } from "@traceroot/core/loops";
+import { buildFirstLookReport, LOOP_LIMITS, type LoopRunStatus } from "@traceroot/core/loops";
 
 /**
  * A run's end state. The gates' skips are written by startLoopRun; an empty
@@ -57,12 +57,19 @@ export async function finishLoopRun(
   now: Date = new Date(),
   guard?: FinishGuard,
 ): Promise<boolean> {
+  const report =
+    run.trigger === "first_look" &&
+    (finish.status === "succeeded" || finish.status === "quiet") &&
+    finish.summary
+      ? buildFirstLookReport(finish.summary)
+      : null;
   const metadata =
-    finish.metadata === undefined
+    finish.metadata === undefined && !report
       ? undefined
       : ({
           ...((run.metadata as Record<string, unknown> | null) ?? {}),
           ...finish.metadata,
+          ...(report && { reportV1: report.reportV1 }),
         } as Prisma.InputJsonObject);
   return prisma.$transaction(async (tx) => {
     if (guard && !(await guard(tx))) return false;
@@ -71,7 +78,7 @@ export async function finishLoopRun(
       data: {
         status: finish.status,
         finishedAt: now,
-        summary: finish.summary ?? null,
+        summary: report?.summary ?? finish.summary ?? null,
         error: finish.error ?? null,
         findingKeys: finish.findingKeys ?? [],
         ...(finish.tracesRead !== undefined && { tracesRead: finish.tracesRead }),

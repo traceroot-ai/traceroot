@@ -168,6 +168,16 @@ describe("loopStatusActionSchema and templates", () => {
     }
   });
 
+  it("checks First look root evidence on verified spans before counting gaps", () => {
+    const { defaultInstructions } = FIRST_LOOK_TEMPLATE;
+    expect(defaultInstructions).toContain("parent_span_id IS NULL");
+    expect(defaultInstructions).toContain("root in:/out:, never trace headers");
+    expect(defaultInstructions).toContain("Skip unclear roots or incomplete reads");
+    expect(defaultInstructions).toContain("≥2 of 3 verified roots");
+    expect(defaultInstructions).toContain("Attribute token cutoffs only with evidence");
+    expect(defaultInstructions).toContain("only verified counts out of those sampled");
+  });
+
   it("keeps the First look instructions within what a Loop may store", () => {
     const { defaultInstructions } = FIRST_LOOK_TEMPLATE;
     expect(defaultInstructions.length).toBeLessThanOrEqual(LOOP_LIMITS.instructionsMaxLength);
