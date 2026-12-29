@@ -152,6 +152,23 @@ def is_series(spec: WidgetSpec) -> bool:
     return spec.display.type in SERIES_DISPLAYS
 
 
+_EPOCH_UTC_NAIVE = datetime(1970, 1, 1)
+
+
+def _to_epoch_ms(dt: datetime) -> int:
+    """UTC-naive datetime to integer Unix epoch milliseconds without float rounding."""
+    delta = dt - _EPOCH_UTC_NAIVE
+    return (delta.days * 86_400 + delta.seconds) * 1_000 + delta.microseconds // 1_000
+
+
+def _explicit_bucket_count(bucket_seconds: int, start_time: datetime, end_time: datetime) -> int:
+    """Exact bucket count ClickHouse WITH FILL emits for toStartOfInterval over [start, end)."""
+    step_ms = bucket_seconds * 1_000
+    start_ms = _to_epoch_ms(start_time)
+    last_ms = _to_epoch_ms(end_time) - 1
+    return (last_ms // step_ms) - (start_ms // step_ms) + 1
+
+
 def _bucket_count(granule_seconds: int, start_time: datetime, end_time: datetime) -> int:
     window_seconds = (end_time - start_time).total_seconds()
     # +1: misaligned windows straddle one extra bucket (half-open [start, end) over toStartOfX boundaries).
@@ -234,7 +251,7 @@ def compile_widget_query(
                 "bucket_seconds",
                 f"bucket_seconds requires a time axis; display '{spec.display.type}' has none",
             )
-        if (end_time - start_time).total_seconds() > bucket_seconds * MAX_EXPLICIT_BUCKETS:
+        if _explicit_bucket_count(bucket_seconds, start_time, end_time) > MAX_EXPLICIT_BUCKETS:
             raise WidgetSpecError(
                 "bucket_seconds",
                 f"A {bucket_seconds}s bucket covers this range in more than"
