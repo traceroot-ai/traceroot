@@ -2021,6 +2021,18 @@ JOIN_ON_REFUSED = [
         " ON s.trace_id = t.trace_id AND s.span_start_time >= cutoff",
     ),
     (
+        "chained scalar WITH constant alias bound in JOIN ON",
+        "WITH toDateTime('2026-09-01') AS cutoff1, cutoff1 AS cutoff2"
+        " SELECT s.span_id FROM spans AS s JOIN traces AS t"
+        " ON s.trace_id = t.trace_id AND s.span_start_time >= cutoff2",
+    ),
+    (
+        "chained derived scalar WITH constant alias bound in JOIN ON",
+        "WITH toDateTime('2026-09-01') AS cutoff1, cutoff1 + INTERVAL 1 DAY AS cutoff2"
+        " SELECT s.span_id FROM spans AS s JOIN traces AS t"
+        " ON s.trace_id = t.trace_id AND s.span_start_time >= cutoff2",
+    ),
+    (
         "compound expression with scalar WITH constant alias in JOIN ON",
         "WITH toDateTime('2026-09-01') AS cutoff"
         " SELECT s.span_id FROM spans AS s JOIN traces AS t"
@@ -2102,6 +2114,12 @@ JOIN_ON_ALLOWED = [
         "WITH t.trace_start_time AS t_start"
         " SELECT s.span_id FROM spans AS s JOIN traces AS t"
         " ON s.trace_id = t.trace_id AND s.span_start_time >= t_start",
+    ),
+    (
+        "chained scalar WITH alias for another table's column in JOIN ON",
+        "WITH t.trace_start_time AS t_start1, t_start1 AS t_start2"
+        " SELECT s.span_id FROM spans AS s JOIN traces AS t"
+        " ON s.trace_id = t.trace_id AND s.span_start_time >= t_start2",
     ),
     (
         "filtered subquery on joined table",

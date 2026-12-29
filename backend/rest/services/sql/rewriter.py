@@ -538,19 +538,36 @@ def _iter_clause_nodes(
                 pending.extend(item for item in value if isinstance(item, exp.Expression))
 
 
+def _is_scope_constant(expr: exp.Expression, constant_with: set[str]) -> bool:
+    """True when *expr* references no table column outside *constant_with* (subqueries excluded)."""
+    return not any(
+        isinstance(n, exp.Column) and not (not n.table and n.name.lower() in constant_with)
+        for n in _iter_clause_nodes(expr, stop_at=(exp.Query, exp.Subquery))
+    )
+
+
 def _constant_with_aliases(select: exp.Expression) -> set[str]:
-    """Return lowercase aliases of column-free ClickHouse scalar ``WITH`` items on *select*."""
+    """Return lowercase aliases of column-free ClickHouse scalar ``WITH`` items on *select*.
+
+    Resolves transitively so chained aliases like ``cutoff1 -> cutoff2`` are treated
+    as constants too.
+    """
     aliases: set[str] = set()
     with_clause = select.args.get("with")
-    if isinstance(with_clause, exp.With):
-        for cte in with_clause.expressions:
-            if (
-                isinstance(cte, exp.CTE)
-                and cte.args.get("scalar")
-                and cte.alias
-                and _is_constant_bound(cte.this)
-            ):
-                aliases.add(cte.alias.lower())
+    if not isinstance(with_clause, exp.With):
+        return aliases
+    candidates = [
+        (cte.alias.lower(), cte.this)
+        for cte in with_clause.expressions
+        if isinstance(cte, exp.CTE) and cte.args.get("scalar") and cte.alias
+    ]
+    changed = True
+    while changed:
+        changed = False
+        for name, rhs in candidates:
+            if name not in aliases and _is_scope_constant(rhs, aliases):
+                aliases.add(name)
+                changed = True
     return aliases
 
 
@@ -676,10 +693,7 @@ def _check_unscoped_time_filters(
     constant_with = _constant_with_aliases(select)
 
     def is_scope_constant(expr: exp.Expression) -> bool:
-        return not any(
-            isinstance(n, exp.Column) and not (not n.table and n.name.lower() in constant_with)
-            for n in _iter_clause_nodes(expr, stop_at=(exp.Query, exp.Subquery))
-        )
+        return _is_scope_constant(expr, constant_with)
 
     def mentions_single_table_time(expr: exp.Expression) -> bool:
         if _is_cross_table_diff(expr, aliases):
