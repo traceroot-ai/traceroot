@@ -355,6 +355,11 @@ export function isEntitledStatus(status: string | null | undefined): boolean {
   return !!status && ENTITLED_SUBSCRIPTION_STATUSES.has(status);
 }
 
+/** Whether a subscription is over for good, so there is nothing left to cancel. */
+export function isEndedStatus(status: string | null | undefined): boolean {
+  return status === "canceled" || status === "incomplete_expired";
+}
+
 /** The plan a subscription actually grants, given its price and payment status. */
 export function planForSubscription(
   priceId: string | null,

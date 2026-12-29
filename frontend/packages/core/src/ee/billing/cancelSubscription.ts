@@ -1,4 +1,5 @@
 import type Stripe from "stripe";
+import { isEndedStatus } from "./plans.ts";
 
 // Bounds each call: a caller may be holding a database transaction open.
 const REQUEST_OPTIONS = { timeout: 3_000, maxNetworkRetries: 0 } as const;
@@ -20,7 +21,7 @@ export async function stopSubscriptionRenewal(
     if ((e as { code?: string } | null)?.code === "resource_missing") return;
     throw e;
   }
-  if (subscription.status === "canceled" || subscription.status === "incomplete_expired") return;
+  if (isEndedStatus(subscription.status)) return;
 
   // The first payment never went through, so there is no paid period to run out.
   if (subscription.status === "incomplete") {

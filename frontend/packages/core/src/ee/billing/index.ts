@@ -30,6 +30,7 @@ export {
   getPlanOrder,
   mapPriceIdToPlan,
   isEntitledStatus,
+  isEndedStatus,
   planForSubscription,
   isUpgrade,
   isDowngrade,

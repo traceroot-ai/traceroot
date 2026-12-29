@@ -76,11 +76,22 @@ describe("stopSubscriptionRenewal", () => {
     expect(update).not.toHaveBeenCalled();
   });
 
-  it("throws any other Stripe failure, from the read or the cancel", async () => {
-    retrieve.mockRejectedValueOnce(new Error("timeout"));
-    await expect(stopSubscriptionRenewal(stripe, "sub_1")).rejects.toThrow("timeout");
-    retrieve.mockResolvedValue(subscription());
-    update.mockRejectedValueOnce(new Error("rate limited"));
+  it.each([
+    ["the read", retrieve, {}],
+    ["the cancel at period end", update, {}],
+    ["the immediate cancel", cancel, { status: "incomplete" }],
+    ["the release of a pending plan change", release, { schedule: "sched_1" }],
+  ])("throws any other Stripe failure, from %s", async (_call, failing, overrides) => {
+    retrieve.mockResolvedValue(subscription(overrides));
+    failing.mockRejectedValue(new Error("rate limited"));
     await expect(stopSubscriptionRenewal(stripe, "sub_1")).rejects.toThrow("rate limited");
+    expect(failing).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not cancel when the pending plan change could not be released", async () => {
+    retrieve.mockResolvedValue(subscription({ schedule: "sched_1" }));
+    release.mockRejectedValue(new Error("rate limited"));
+    await expect(stopSubscriptionRenewal(stripe, "sub_1")).rejects.toThrow("rate limited");
+    expect(update).not.toHaveBeenCalled();
   });
 });
