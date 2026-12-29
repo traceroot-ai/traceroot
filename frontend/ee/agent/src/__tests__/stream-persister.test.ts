@@ -497,6 +497,53 @@ describe("StreamPersister", () => {
     errorSpy.mockRestore();
   });
 
+  it("resolves with no usage when the final row's insert fails, after the earlier rows land", async () => {
+    // finish's usage is what the final row stores; a row that never landed stores none.
+    const landed: string[] = [];
+    const append = vi.fn(
+      async (
+        role: string,
+        _content: string,
+        _metadata?: Record<string, unknown>,
+        tokenUsage?: TokenUsageData,
+      ) => {
+        if (tokenUsage) throw new Error("db down");
+        landed.push(role);
+      },
+    );
+    const persister = new StreamPersister(append);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    persister.onEvent(toolStart("t1"));
+    persister.onEvent(toolEnd("t1"));
+    const stored = await persister.finish(USAGE);
+
+    expect(stored).toBeUndefined();
+    expect(landed).toEqual(["tool_step"]);
+    errorSpy.mockRestore();
+  });
+
+  it("resolves with the stored usage when only an earlier insert failed", async () => {
+    const landed: string[] = [];
+    let call = 0;
+    const append = vi.fn(async (role: string) => {
+      call += 1;
+      if (call === 1) throw new Error("db down");
+      landed.push(role);
+    });
+    const persister = new StreamPersister(append);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    persister.onEvent(toolStart("t1"));
+    persister.onEvent(toolEnd("t1"));
+    persister.onEvent(textDelta("Done."));
+    const stored = await persister.finish(USAGE);
+
+    expect(landed).toEqual(["assistant"]);
+    expect(stored).toEqual(USAGE);
+    errorSpy.mockRestore();
+  });
+
   it("withholds bash output but keeps its size; keeps download_traces output", async () => {
     const calls: AppendCall[] = [];
     const p = new StreamPersister(async (role, content, metadata) => {

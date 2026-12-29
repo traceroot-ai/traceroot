@@ -676,4 +676,60 @@ describe("runAgentStream — the turn's usage frame", () => {
     expect(rows.at(-1)?.at(-1)).toBeUndefined();
     expect(stream.events.map((e) => e.event)).not.toContain("usage");
   });
+
+  // A tool-only turn: its rows are the tool step, then the usage-carrying final row.
+  const toolOnlyTurn = async (failingRole: string) => {
+    pricing.catalogueCost = 0.003;
+    mockedRunAgent.mockImplementation(async (_agent, _msg, handler: AgentEventHandler) => {
+      handler.onEvent({
+        type: "tool_execution_start",
+        toolCallId: "tc1",
+        toolName: "search",
+        args: {},
+      } as unknown as AgentEvent);
+      handler.onEvent({
+        type: "tool_execution_end",
+        toolCallId: "tc1",
+        toolName: "search",
+        result: "ok",
+        isError: false,
+      } as unknown as AgentEvent);
+      handler.onEvent(zeroCostCall(300, 12, 312));
+      handler.onDone();
+    });
+    const landed: string[] = [];
+    const opts = {
+      ...options(`rs-usage-lost-${failingRole}`, new PendingDecisions()),
+      sessionManager: {
+        appendMessage: vi.fn(async (role: string) => {
+          if (role === failingRole) throw new Error("db down");
+          landed.push(role);
+          return {} as never;
+        }),
+      },
+    };
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const stream = fakeStream();
+    const result = await runAgentStream(stream, opts);
+    return { landed, result, names: stream.events.map((e) => e.event), stream };
+  };
+
+  it("sends no usage when the final row fails to save, while the tool row before it lands", async () => {
+    // A reload of this turn shows no usage line, so the live one must not either.
+    const { landed, names, result } = await toolOnlyTurn("assistant");
+
+    expect(landed).toEqual(["tool_step"]);
+    expect(names).not.toContain("usage");
+    expect(names.at(-1)).toBe("done");
+    // The Loop route reads the run's result, not the row: that is unchanged.
+    expect(result.usage?.cost).toBe(0.003);
+  });
+
+  it("still sends the usage when an earlier row failed and the final row landed", async () => {
+    const { landed, stream } = await toolOnlyTurn("tool_step");
+
+    expect(landed).toEqual(["assistant"]);
+    const frame = JSON.parse(stream.events.find((e) => e.event === "usage")!.data);
+    expect(frame).toEqual({ inputTokens: 300, outputTokens: 12, cost: 0.003, totalTokens: 312 });
+  });
 });
