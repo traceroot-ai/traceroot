@@ -37,6 +37,7 @@ describe("every trace-detail cache reader and writer uses the factory", () => {
     // The sole permitted literal is inside traceQueryKey's own return.
     { path: "index.ts", allowedLiterals: 1 },
     { path: "../components/TraceViewerPanel.tsx", allowedLiterals: 0 },
+    { path: "../../evaluations/components/trace-integration.tsx", allowedLiterals: 0 },
   ];
 
   it.each(files)("$path builds no trace key by hand", ({ path, allowedLiterals }) => {

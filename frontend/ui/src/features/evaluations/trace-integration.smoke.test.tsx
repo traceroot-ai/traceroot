@@ -108,6 +108,8 @@ vi.mock("@/features/projects/hooks", () => ({
   useProject: () => ({ data: { id: "p1", name: "support-bot" } }),
 }));
 
+import { getTrace } from "@/lib/api/traces";
+import { traceQueryKey } from "@/features/traces";
 import {
   SaveTestCaseDrawer,
   TraceEvaluationChip,
@@ -300,6 +302,112 @@ describe("SaveTestCaseDrawer — save round trip", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
     onOpenChange.mockClear();
     fireEvent.keyDown(screen.getByLabelText("Close"), { key: "Enter" });
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it("forwards source to getTrace and reuses the traceQueryKey cache entry", async () => {
+    const getTraceMock = vi.mocked(getTrace);
+    getTraceMock.mockClear();
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <SaveTestCaseDrawer
+          projectId="p1"
+          traceId="t1"
+          source="agent"
+          open
+          onOpenChange={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByDisplayValue("I was charged twice for my July invoice");
+    expect(getTraceMock).toHaveBeenCalledWith("p1", "t1", "", undefined, "agent");
+    expect(qc.getQueryState(traceQueryKey("p1", "t1", "agent"))?.status).toBe("success");
+
+    // A second drawer mounted against the same QueryClient with pre-seeded cache
+    // (as TraceViewerPanel provides) should not trigger a duplicate fetch.
+    getTraceMock.mockClear();
+    cleanup();
+    const seededQc = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    seededQc.setQueryData(traceQueryKey("p1", "t1", "agent"), {
+      trace_id: "t1",
+      spans: [
+        {
+          span_id: "root",
+          parent_span_id: null,
+          name: "agent-root",
+          span_kind: "AGENT",
+          status: "OK",
+          metadata: null,
+        },
+      ],
+    });
+    render(
+      <QueryClientProvider client={seededQc}>
+        <SaveTestCaseDrawer
+          projectId="p1"
+          traceId="t1"
+          source="agent"
+          open
+          onOpenChange={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByDisplayValue("I was charged twice for my July invoice");
+    expect(getTraceMock).not.toHaveBeenCalled();
+  });
+
+  it("clears the auto-close timer if closed and reopened within 700 ms", async () => {
+    const onOpenChange = vi.fn();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(
+      <QueryClientProvider client={qc}>
+        <SaveTestCaseDrawer projectId="p1" traceId="t1" open onOpenChange={onOpenChange} />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByDisplayValue("I was charged twice for my July invoice");
+    await pickDataset("Billing routing");
+    fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+    expect(await screen.findByText(/Saved — published as a new dataset version/)).toBeDefined();
+
+    // Close and immediately reopen before the 700 ms timer fires.
+    view.rerender(
+      <QueryClientProvider client={qc}>
+        <SaveTestCaseDrawer projectId="p1" traceId="t1" open={false} onOpenChange={onOpenChange} />
+      </QueryClientProvider>,
+    );
+    view.rerender(
+      <QueryClientProvider client={qc}>
+        <SaveTestCaseDrawer projectId="p1" traceId="t1" open onOpenChange={onOpenChange} />
+      </QueryClientProvider>,
+    );
+
+    await new Promise((resolve) => setTimeout(resolve, 850));
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it("clears the auto-close timer on unmount", async () => {
+    const onOpenChange = vi.fn();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(
+      <QueryClientProvider client={qc}>
+        <SaveTestCaseDrawer projectId="p1" traceId="t1" open onOpenChange={onOpenChange} />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByDisplayValue("I was charged twice for my July invoice");
+    await pickDataset("Billing routing");
+    fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+    expect(await screen.findByText(/Saved — published as a new dataset version/)).toBeDefined();
+
+    view.unmount();
+    await new Promise((resolve) => setTimeout(resolve, 850));
     expect(onOpenChange).not.toHaveBeenCalled();
   });
 });
