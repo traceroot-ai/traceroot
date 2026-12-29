@@ -78,6 +78,38 @@ describe("getVisibleSpanRows", () => {
     expect(ids.indexOf("a1")).toBeLessThan(ids.indexOf("a2"));
     expect(ids.indexOf("a2")).toBeLessThan(ids.indexOf("b"));
   });
+
+  it("terminates and hides only rendered descendants when spans form a parent cycle", () => {
+    const a = makeSpan({
+      span_id: "a",
+      parent_span_id: "b",
+      span_start_time: "2024-01-01T00:00:00.100Z",
+    });
+    const b = makeSpan({
+      span_id: "b",
+      parent_span_id: "a",
+      span_start_time: "2024-01-01T00:00:00.200Z",
+    });
+    const c = makeSpan({
+      span_id: "c",
+      parent_span_id: "b",
+      span_start_time: "2024-01-01T00:00:00.300Z",
+    });
+    const spanById = new Map([a, b, c].map((s) => [s.span_id, s]));
+    const rows: SpanTreeRow[] = [
+      { span: a, level: 0, isTerminal: true, parentLevels: [] },
+      { span: b, level: 1, isTerminal: true, parentLevels: [] },
+      { span: c, level: 2, isTerminal: true, parentLevels: [] },
+    ];
+
+    expect(getVisibleSpanRows(rows, spanById, new Set(["a"])).map((r) => r.span.span_id)).toEqual([
+      "a",
+    ]);
+    expect(getVisibleSpanRows(rows, spanById, new Set(["b"])).map((r) => r.span.span_id)).toEqual([
+      "a",
+      "b",
+    ]);
+  });
 });
 
 // Maps the virtualized row model to a flat id list ("trace" for the root row)
@@ -230,5 +262,78 @@ describe("buildTreeRows ↔ flattenTreeWithMetrics ordering parity", () => {
 
     expect(treeIds).toEqual(["root", "a-live", "b-live", "c-live"]);
     expect(timelineIds).toEqual(treeIds);
+  });
+
+  it("preserves spans in a parent cycle and their descendants in both tree and timeline", () => {
+    // a <-> b form a parent cycle; c is a child of b with an earlier start time
+    // than a, verifying the cycle root is picked from the cycle itself (a).
+    const spans = [
+      makeSpan({ span_id: "root", span_start_time: "2024-01-01T00:00:00.000Z" }),
+      makeSpan({
+        span_id: "b",
+        parent_span_id: "a",
+        span_start_time: "2024-01-01T00:00:00.200Z",
+      }),
+      makeSpan({
+        span_id: "a",
+        parent_span_id: "b",
+        span_start_time: "2024-01-01T00:00:00.100Z",
+      }),
+      makeSpan({
+        span_id: "c",
+        parent_span_id: "b",
+        span_start_time: "2024-01-01T00:00:00.050Z",
+      }),
+    ];
+
+    const spanById = new Map(spans.map((s) => [s.span_id, s]));
+    const rows = buildSpanTree(spans);
+
+    const expectParity = (collapsed: Set<string>, expected: string[]) => {
+      const treeIds = buildTreeRows(rows, spanById, collapsed).flatMap((r) =>
+        r.type === "span" ? [r.row.span.span_id] : [],
+      );
+      const timelineIds = flattenTreeWithMetrics(spans, collapsed, 1000, 800).map(
+        (item) => item.span.span_id,
+      );
+      expect(treeIds).toEqual(expected);
+      expect(timelineIds).toEqual(expected);
+    };
+
+    expectParity(new Set(), ["root", "a", "b", "c"]);
+    expectParity(new Set(["a"]), ["root", "a"]);
+    expectParity(new Set(["b"]), ["root", "a", "b"]);
+  });
+
+  it("handles a self-parenting span without dropping it or looping", () => {
+    const spans = [
+      makeSpan({
+        span_id: "self",
+        parent_span_id: "self",
+        span_start_time: "2024-01-01T00:00:00.100Z",
+      }),
+      makeSpan({
+        span_id: "child",
+        parent_span_id: "self",
+        span_start_time: "2024-01-01T00:00:00.200Z",
+      }),
+    ];
+
+    const spanById = new Map(spans.map((s) => [s.span_id, s]));
+    const rows = buildSpanTree(spans);
+
+    for (const [collapsed, expected] of [
+      [new Set<string>(), ["self", "child"]],
+      [new Set(["self"]), ["self"]],
+    ] as const) {
+      const treeIds = buildTreeRows(rows, spanById, collapsed).flatMap((r) =>
+        r.type === "span" ? [r.row.span.span_id] : [],
+      );
+      const timelineIds = flattenTreeWithMetrics(spans, collapsed, 1000, 800).map(
+        (item) => item.span.span_id,
+      );
+      expect(treeIds).toEqual(expected);
+      expect(timelineIds).toEqual(expected);
+    }
   });
 });
