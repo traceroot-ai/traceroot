@@ -109,6 +109,13 @@ describe("getVisibleSpanRows", () => {
       "a",
       "b",
     ]);
+    // Collapsing a span outside the cycle (or an unrelated ID) exercises the
+    // full cyclic ancestor walk that previously infinite-looped.
+    expect(getVisibleSpanRows(rows, spanById, new Set(["c"])).map((r) => r.span.span_id)).toEqual([
+      "a",
+      "b",
+      "c",
+    ]);
   });
 });
 
