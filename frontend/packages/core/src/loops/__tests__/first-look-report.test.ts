@@ -129,6 +129,12 @@ describe("saved First look reports", () => {
 });
 
 describe("plainReportText and parseReport", () => {
+  it("cleans tags spanning lines while preserving threshold expressions", () => {
+    expect(plainReportText("x<limit && y>0 <script \n></script> <img\nsrc=x /> result")).toBe(
+      "x<limit && y>0 result",
+    );
+  });
+
   it("trims whitespace after item numbers and healthy labels without consuming the content", () => {
     const gap = " \t".repeat(1_000);
     expect(

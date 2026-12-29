@@ -14,7 +14,7 @@ export function plainReportText(value: unknown): string {
     String(value ?? "")
       .replace(/\r\n?/g, "\n")
       // Require a tag name followed by a close or an attribute assignment. Preserve x<limit && y>0.
-      .replace(/<\/?[a-z][\w:-]*(?:[ \t]+[a-z_:][\w:.-]*[ \t]*=[^<>\n]*)?\/?>/gi, " ")
+      .replace(/<\/?[a-z][\w:-]*(?:\s*\/?|\s+[a-z_:][\w:.-]*\s*=[^<>]*)>/gi, " ")
       .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
       // A URL ends at whitespace, a quote, a bracket or a parenthesis, so the
       // text around it survives. Bare "www." hosts go too: mail clients link
