@@ -112,6 +112,70 @@ describe("getLoopSystemPrompt", () => {
     expect(run).not.toContain("Dry run");
   });
 
+  it("allows sample counts only for First look checks that SQL cannot measure", () => {
+    for (const trigger of ["first_look", "schedule", "manual"] as const) {
+      const prompt = getLoopSystemPrompt({ ...CTX, run: { seq: 1, trigger } });
+      const compare = prompt.split("\n").find((line) => line.startsWith("4. Compare:"));
+      expect(compare).toContain("Run SQL queries one at a time.");
+      if (trigger === "first_look") {
+        expect(compare).toContain("count every observable pattern across the whole window");
+        expect(compare).toContain("only verified sample counts");
+        expect(compare).toContain("never extrapolate");
+      } else {
+        expect(compare).toContain("whether what you saw holds across the rest of the window");
+        expect(compare).not.toContain("sample counts");
+      }
+    }
+  });
+
+  it("lets a First look's instructions set the bar per area, in place of the recurring-problem bar", () => {
+    const prompt = getLoopSystemPrompt({
+      ...CTX,
+      run: { seq: 1, trigger: "first_look" },
+      maxNewFindingKeys: null,
+    });
+    const findings = prompt.slice(prompt.indexOf("## Findings"), prompt.indexOf("## Rules"));
+    expect(findings).toContain(
+      "- The bar: this is a first review, so the loop instructions set the bar for each area " +
+        "(setup, cost, speed, noise, bugs). An item that clears its area's bar there is a finding " +
+        "even when nothing fails. It must still be confirmed by traces you read and point to a " +
+        "concrete next step.\n",
+    );
+    expect(prompt).not.toContain("measurably more frequent");
+  });
+
+  it("keeps the recurring-problem bar for scheduled and manual runs", () => {
+    for (const trigger of ["schedule", "manual"] as const) {
+      const prompt = getLoopSystemPrompt({ ...CTX, run: { seq: 2, trigger } });
+      expect(prompt).toContain(
+        "- The bar: the problem shows in several independent traces, is measurably more frequent",
+      );
+      expect(prompt).toContain("Below the bar, mention it in the summary instead.");
+      expect(prompt).not.toContain("this is a first review");
+    }
+  });
+
+  it("states a null new-key cap as no limit, never as null", () => {
+    const prompt = getLoopSystemPrompt({
+      ...CTX,
+      run: { seq: 1, trigger: "first_look" },
+      dryRun: false,
+      maxNewFindingKeys: null,
+    });
+    expect(prompt).toContain(
+      "A new key starts a new signal; there is no limit on new keys this run.",
+    );
+    expect(prompt).toContain("- New finding keys allowed this run: no limit.");
+    expect(prompt).not.toContain("null");
+    expect(prompt).not.toContain("at most null");
+  });
+
+  it("states a numeric new-key cap in the rule and the run's inputs", () => {
+    const prompt = getLoopSystemPrompt({ ...CTX, dryRun: false });
+    expect(prompt).toContain("A new key starts a new signal; at most 2 new keys per run.");
+    expect(prompt).toContain("- New finding keys allowed this run: 2.");
+  });
+
   it("says a dry run records no findings, and when a loop has no signals yet", () => {
     const prompt = getLoopSystemPrompt({ ...CTX, existingSignals: [] });
     expect(prompt).toContain("This loop's signals: none yet.");

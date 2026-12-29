@@ -1,8 +1,9 @@
-"""The prod compose web app gets the optional security settings .env.example documents.
+"""The prod compose services get the optional settings .env.example documents.
 
 docker-compose.prod.yml passes a container only the variables it lists, so a
-setting it leaves out is ignored without an error. Unset, each keeps the web
-app's own default (frontend/ui/src/env.ts and frontend/ui/src/lib/csp.ts).
+setting it leaves out is ignored without an error. Unset, each keeps the app's
+own default (frontend/ui/src/env.ts, frontend/ui/src/lib/csp.ts and emailLogo in
+frontend/packages/core/src/lib/email-card.ts).
 """
 
 import pytest
@@ -13,3 +14,8 @@ import pytest
 )
 def test_web_gets_the_documented_security_settings(compose_environment, name, default):
     assert compose_environment("web").get(name) == f"${{{name}:-{default}}}"
+
+
+@pytest.mark.parametrize("service", ["web", "detector"])
+def test_email_services_get_the_documented_logo(compose_environment, service):
+    assert compose_environment(service).get("NEXT_PUBLIC_LOGO_URL") == "${NEXT_PUBLIC_LOGO_URL:-}"

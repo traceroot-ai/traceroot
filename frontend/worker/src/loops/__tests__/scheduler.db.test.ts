@@ -104,14 +104,18 @@ async function loopDueAt(nextRunAt: Date | null, status = "active", projectId = 
 
 async function runOf(
   loopId: string,
-  data: { status: "pending" | "running"; attempts?: number },
+  data: {
+    status: "pending" | "running";
+    attempts?: number;
+    trigger?: "schedule" | "first_look" | "manual";
+  },
   projectId = ids.project,
 ) {
   return prisma.$transaction((tx) =>
     createRun(tx, {
       loopId,
       projectId,
-      trigger: "schedule",
+      trigger: data.trigger ?? "schedule",
       status: data.status,
       data: {
         attempts: data.attempts ?? 1,
@@ -356,6 +360,53 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
   });
 
   describe("finishLoopRun", () => {
+    it("saves a quiet First look report only for the winning attempt", async () => {
+      const loop = await loopDueAt(null);
+      const run = await runOf(loop.id, { status: "running", trigger: "first_look" });
+      const target = { ...run, fromStatus: "running" as const, metadata: { model: "test" } };
+      const finish = {
+        status: "quiet" as const,
+        summary: "Limited sample.\nOnly two traces.",
+        metadata: { agentStatus: "budget_exhausted" },
+      };
+      expect(await finishLoopRun(target, finish, NOW, async () => false)).toBe(false);
+      const untouched = await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } });
+      expect(untouched.summary).toBeNull();
+      expect(untouched.metadata ?? {}).not.toHaveProperty("reportV1");
+      expect(await finishLoopRun(target, finish, NOW)).toBe(true);
+      expect(await finishLoopRun(target, { ...finish, summary: "Late." }, NOW)).toBe(false);
+      expect(await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } })).toMatchObject({
+        status: "quiet",
+        summary: finish.summary,
+        metadata: {
+          model: "test",
+          agentStatus: "budget_exhausted",
+          reportV1: {
+            version: 1,
+            blocks: [
+              { kind: "headline", text: "Limited sample." },
+              { kind: "paragraph", lines: ["Only two traces."] },
+            ],
+          },
+        },
+      });
+    });
+
+    it.each([
+      ["manual", "quiet"],
+      ["schedule", "quiet"],
+      ["first_look", "timed_out"],
+      ["first_look", "failed"],
+    ] as const)("leaves %s / %s summaries untouched", async (trigger, status) => {
+      const loop = await loopDueAt(null);
+      const run = await runOf(loop.id, { status: "running", trigger });
+      const summary = "Original\n1. **Slow.**\nFix prompt: Cache.";
+      await finishLoopRun({ ...run, fromStatus: "running" }, { status, summary }, NOW);
+      const saved = await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } });
+      expect(saved.summary).toBe(summary);
+      expect(saved.metadata ?? {}).not.toHaveProperty("reportV1");
+    });
+
     it("lands once when a reclaim and a late worker finish the same run", async () => {
       const loop = await loopDueAt(null);
       const run = await runOf(loop.id, { status: "running" });
@@ -1119,6 +1170,64 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
       findingKeys: [],
     });
     expect(mocks.writeDetectorFinding).not.toHaveBeenCalled();
+  });
+
+  const overCapFindings = Array.from({ length: LOOP_LIMITS.findingsPerRun + 1 }, (_, i) => ({
+    key: `problem-${i + 1}`,
+    title: `Problem ${i + 1}`,
+    covers: "Traces that show the problem.",
+    summary: "Seen in two traces.",
+    traceIds: ["t1"],
+  }));
+
+  it("ends a scheduled run's stored result with more findings than its cap allows as failed", async () => {
+    const loop = await loopDueAt(null);
+    const run = await runOf(loop.id, { status: "running" });
+    await attemptOf(run, {
+      deadline: new Date(Date.now() + 60_000),
+      result: stored(overCapFindings),
+    });
+    await reconcileDurableRuns(new Date());
+    expect(await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } })).toMatchObject({
+      status: "failed",
+      error: "The agent returned an invalid result.",
+      findingKeys: [],
+    });
+    expect(mocks.writeDetectorFinding).not.toHaveBeenCalled();
+  });
+
+  it("recovers and publishes a stored First look result above the scheduled cap", async () => {
+    const loop = await loopDueAt(null);
+    const run = await runOf(loop.id, { status: "running", trigger: "first_look" });
+    await attemptOf(run, {
+      deadline: new Date(Date.now() + 60_000),
+      result: {
+        ...stored(overCapFindings),
+        summary: "Repeated reads.\n1. [Speed] Six reads.\nFix prompt: Cache the result.",
+      },
+    });
+
+    await reconcileDurableRuns(new Date());
+
+    expect(await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } })).toMatchObject({
+      status: "succeeded",
+      findingKeys: overCapFindings.map((finding) => finding.key),
+      summary: "Repeated reads.\n1. [Speed] Six reads.",
+      metadata: {
+        agentStatus: "submitted",
+        reportV1: {
+          version: 1,
+          blocks: [
+            { kind: "headline", text: "Repeated reads." },
+            { kind: "item", item: { lines: ["Six reads."], fix: ["Cache the result."] } },
+          ],
+        },
+      },
+    });
+    expect(await pendingOf(run.id)).toBeUndefined();
+    expect(mocks.writeDetectorFinding).toHaveBeenCalledTimes(overCapFindings.length);
+    expect(mocks.writeDetectorRun).toHaveBeenCalledTimes(overCapFindings.length);
+    expect(mocks.enqueueSignalHits).toHaveBeenCalledTimes(1);
   });
 
   it("accepts and publishes a stored result's findings once over two ticks", async () => {
