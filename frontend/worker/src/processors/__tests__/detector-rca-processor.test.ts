@@ -1346,4 +1346,37 @@ describe("signal RCAs", () => {
       }),
     ).rejects.toThrow("RCA agent failed: truncated boom");
   });
+
+  it("flushes an incomplete trailing UTF-8 sequence from TextDecoder at EOF", async () => {
+    await stubRun();
+    mockFetch.mockReset();
+    const prefix = new TextEncoder().encode("event: error\ndata: bad ");
+    const truncatedEuro = new Uint8Array([0xe2, 0x82]);
+    const bytes = new Uint8Array(prefix.length + truncatedEuro.length);
+    bytes.set(prefix);
+    bytes.set(truncatedEuro, prefix.length);
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ id: "s1" }) })
+      .mockResolvedValueOnce({
+        ok: true,
+        body: new ReadableStream({
+          start(controller) {
+            controller.enqueue(bytes);
+            controller.close();
+          },
+        }),
+      });
+    const { runRcaSession } = await import("../detector-rca-processor.js");
+    await expect(
+      runRcaSession({
+        findingId: "f1",
+        projectId: "p1",
+        workspaceId: "ws1",
+        traceId: "t1",
+        findings: [{ detectorId: "d1", detectorName: "d", summary: "s" }],
+        hasGitHub: false,
+        ...EXEC,
+      }),
+    ).rejects.toThrow("RCA agent failed: bad \uFFFD");
+  });
 });
