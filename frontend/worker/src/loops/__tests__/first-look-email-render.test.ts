@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { FIRST_LOOK_COPY } from "@traceroot/core/loops";
+import { buildFirstLookReport, FIRST_LOOK_COPY, LOOP_LIMITS } from "@traceroot/core/loops/pure";
+import { withProductFooter } from "@traceroot/core/email";
 import {
   buildFirstLookEmail as build,
+  firstLookEmailBody,
   firstLookLoopsUrl,
   firstLookResultsUrl,
   type FirstLookEmailInput,
@@ -30,13 +32,13 @@ const input = (over: Partial<FirstLookEmailInput> = {}): FirstLookEmailInput => 
   projectId: "proj_1",
   projectName: "Shop",
   loopId: "loop_1",
-  loopName: "First look",
+  metadata: { toolCalls: 14 },
   runId: "run_1",
   status: "succeeded",
   agentStatus: "submitted",
   summary: REPORT,
   findingCount: 4,
-  signalsAvailable: true,
+  tracesRead: 8,
   ...over,
 });
 
@@ -47,10 +49,7 @@ const buildFirstLookEmail = (over: FirstLookEmailInput, reader: FirstLookReader 
   build(over, reader);
 const LOOPS = `${APP}/projects/proj_1/loops`;
 const LOOP = `${LOOPS}/loop_1`;
-// As the app's Loops table links a Loop's signals.
-const SIGNALS = `${APP}/projects/proj_1/signals?${new URLSearchParams({
-  filters: '[{"field":"loop","op":"in","value":["First look"]}]',
-})}`;
+const RESULTS = `${LOOP}?report=run_1`;
 const C = FIRST_LOOK_COPY.email;
 /** Text as the HTML part writes it. */
 const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/'/g, "&#39;").replace(/"/g, "&quot;");
@@ -87,11 +86,13 @@ describe("buildFirstLookEmail", () => {
     expect(html).toContain(
       "<strong>4 fixes worth making; the biggest: most runs are split into lone calls you cannot follow.</strong>",
     );
-    // The wordmark, the opt-out line and the slot the provider fills with the postal address.
+    // The wordmark, the opt-out line and the postal address.
     expect(html).toContain('alt="traceroot"');
     expect(html).toContain(`>${C.optOut}</a>`);
-    expect(html).toContain("<!--traceroot:postal-address-->");
-    expect(text.trimEnd().endsWith(`${C.optOut}: ${UNSUBSCRIBE}`)).toBe(true);
+    expect(text).toContain(`${C.optOut}: ${UNSUBSCRIBE}`);
+    const product = build(input(), READER, "product");
+    expect(withProductFooter(product)).toEqual({ text, html });
+    for (const part of [text, html]) expect(part.split("989 Market St")).toHaveLength(2);
     // No author.
     for (const part of [html, text]) expect(part).not.toMatch(/Best,|Xinwei|CEO/);
   });
@@ -119,11 +120,29 @@ describe("buildFirstLookEmail", () => {
 
   it("shows each item's title and text, the same in both parts, and never its fix prompt", () => {
     const { html, text } = buildFirstLookEmail(input());
-    expect(html).toContain("<strong>1. Setup</strong>");
-    const body =
-      "410 of 520 runs in the last 7 days are a single model call with no parent step. Fixing it shows each job as one run you can follow. Example trace 0a1b2c3d.";
-    expect(html).toContain(`${body}</p>`);
-    expect(text).toContain(`1. Setup\n${body}`);
+    for (const [title, body] of [
+      [
+        "1. Setup",
+        "410 of 520 runs in the last 7 days are a single model call with no parent step. Fixing it shows each job as one run you can follow. Example trace 0a1b2c3d.",
+      ],
+      [
+        "2. Cost",
+        "One grading step costs $31 of $58 in this window. Using a smaller model there could save up to $31. Example trace 4e5f6a7b.",
+      ],
+      [
+        "3. Bug",
+        "23 replies in 9 sessions stop at the 2,000-token limit but report success. Example trace 8c9d0e1f.",
+      ],
+      [
+        "4. Noise",
+        "The fetch_config step appears 4,100 times and records nothing. Example trace 2a3b4c5d.",
+      ],
+    ]) {
+      expect(html).toContain(`<strong>${title}</strong>`);
+      expect(html).toContain(`${body}</p>`);
+      expect(text).toContain(`${title}\n${body}`);
+    }
+    expect(firstLookEmailBody(input()).namesEveryFinding).toBe(true);
     for (const part of [html, text]) {
       expect(part).not.toContain("wrap run_job with @observe");
       expect(part).not.toMatch(/Fix prompt|When you're done|When you&#39;re done/);
@@ -132,17 +151,17 @@ describe("buildFirstLookEmail", () => {
     expect(html).not.toContain("<pre");
   });
 
-  it("has one button, to the run's Loop's signals, and no link to a review", () => {
+  it("has one button to this exact run and no link to a transcript", () => {
     const { html, text } = buildFirstLookEmail(input());
     expect(html.split("padding:11px 20px")).toHaveLength(2);
-    expect(html).toContain(`<a href="${esc(SIGNALS)}"`);
+    expect(html).toContain(`<a href="${esc(RESULTS)}"`);
     expect(html).toContain(`>${C.viewResultsButton}</a>`);
-    expect(text).toContain(`${C.viewResultsButton}: ${SIGNALS}`);
+    expect(text).toContain(`${C.viewResultsButton}: ${RESULTS}`);
     // The button comes after the report and before the closing.
-    expect(html.indexOf(C.viewResultsButton)).toBeGreaterThan(html.indexOf("Looks healthy"));
+    expect(html.indexOf(C.viewResultsButton)).toBeGreaterThan(html.indexOf("records nothing"));
     expect(html.indexOf(C.viewResultsButton)).toBeLessThan(html.indexOf("</code>"));
-    expect(hrefs(html).sort()).toEqual([esc(SIGNALS), LOOPS, UNSUBSCRIBE].sort());
-    expect(html + text).not.toContain("review=");
+    expect(hrefs(html).sort()).toEqual([esc(RESULTS), LOOPS, UNSUBSCRIBE].sort());
+    expect(html + text).not.toContain("?run=");
   });
 
   it("builds every link from NEXT_PUBLIC_APP_URL", () => {
@@ -156,7 +175,7 @@ describe("buildFirstLookEmail", () => {
     expect(html + text).not.toContain("localhost");
     expect(text).toContain(`${C.setUpLoopLink}: https://app.traceroot.ai/projects/proj_1/loops`);
     expect(text).toContain(
-      `${C.viewResultsButton}: https://app.traceroot.ai/projects/proj_1/signals?filters=`,
+      `${C.viewResultsButton}: https://app.traceroot.ai/projects/proj_1/loops/loop_1?report=run_1`,
     );
   });
 
@@ -168,14 +187,14 @@ describe("buildFirstLookEmail", () => {
       `Fix prompt: Set a="1" & keep b < 2 -> c in <img src=x onerror=alert(1)> config.py.`,
     ].join("\n");
     const { html, text } = buildFirstLookEmail(input({ summary, findingCount: 1 }));
-    expect(html).not.toMatch(/<script|<img src=x|<b>|onerror=/);
+    expect(html).not.toMatch(/<script|<img src=x|<b>|onerror=/i);
     expect(hrefs(html).some((h) => h.includes("evil"))).toBe(false);
     expect(text).not.toContain("evil.example/x");
     expect(html).toContain("&amp; &#39;quotes&#39;");
-    expect(hrefs(html).sort()).toEqual([esc(SIGNALS), LOOPS, UNSUBSCRIBE].sort());
+    expect(hrefs(html).sort()).toEqual([esc(RESULTS), LOOPS, UNSUBSCRIBE].sort());
   });
 
-  it("keeps mail clients from linking a host in the report's HTML, and leaves the text part as written", () => {
+  it("breaks bare hosts in both parts while keeping trusted links intact", () => {
     const summary = [
       "Calls to api.vendor.example time out.",
       "What to fix first:",
@@ -183,13 +202,13 @@ describe("buildFirstLookEmail", () => {
       "Fix prompt: Remove the acme-billing.example/reset link from agent.py.",
     ].join("\n");
     const { html, text } = buildFirstLookEmail(input({ summary, findingCount: 1 }));
-    expect(html).toContain("api.&#8203;vendor.&#8203;example time out.");
-    expect(html).toContain("acme-billing.&#8203;example/reset. Config lives in agent.&#8203;py.");
-    expect(html).not.toMatch(/acme-billing\.example/);
-    // The email's own words are untouched.
-    expect(html).toContain(`>${C.closing.command}</code>`);
-    expect(text).toContain("Replies send users to acme-billing.example/reset.");
-    expect(text).not.toContain("Remove the acme-billing.example/reset link");
+    for (const part of [text, html]) {
+      expect(part).toContain("api.\u200bvendor.\u200bexample time out.");
+      expect(part).toContain("acme-billing.\u200bexample/reset. Config lives in agent.\u200bpy.");
+      expect(part).not.toMatch(/acme-billing\.example|api\.vendor|Remove the acme/);
+      expect(part).toContain(RESULTS);
+      expect(part).toContain(UNSUBSCRIBE);
+    }
   });
 
   it("escapes the project's name", () => {
@@ -203,7 +222,7 @@ describe("buildFirstLookEmail", () => {
     expect(html).toContain(C.more(5));
     expect(text).toContain(C.more(5));
     expect(html.indexOf(C.more(5))).toBeGreaterThan(html.indexOf("records nothing"));
-    expect(html.indexOf(C.more(5))).toBeLessThan(html.indexOf("Looks healthy"));
+    expect(firstLookEmailBody(input({ findingCount: 9 })).namesEveryFinding).toBe(false);
   });
 
   it("says the setup looks good after a scan that ran to its end and found nothing", () => {
@@ -216,9 +235,8 @@ describe("buildFirstLookEmail", () => {
     expect(email.subject).toBe(C.subject.healthy);
     expect(email.html).toContain("YOUR SETUP LOOKS GOOD");
     expect(email.html).toContain(esc(C.opening.healthy("Shop")));
-    // An all-clear has nothing to look at: no button.
-    expect(email.html).not.toContain(C.viewResultsButton);
-    expect(email.text).not.toContain(C.viewResultsButton);
+    expect(email.html).toContain(`href="${RESULTS}"`);
+    expect(email.text).toContain(`View report: ${RESULTS}`);
     // The opening says what was checked; the report itself is not repeated.
     expect(email.html + email.text).not.toContain("This review covers 2 days");
   });
@@ -236,9 +254,9 @@ describe("buildFirstLookEmail", () => {
     // It sends the reader to the results instead of listing them.
     expect(email.html).toContain(`>${C.neutralLine}</p>`);
     // It recorded nothing, so the results are the run's report on its Loop page.
-    expect(email.html).toContain(`<a href="${LOOP}"`);
+    expect(email.html).toContain(`<a href="${RESULTS}"`);
     expect(email.html).toContain(`>${C.viewResultsButton}</a>`);
-    expect(email.text).toContain(`${C.viewResultsButton}: ${LOOP}`);
+    expect(email.text).toContain(`${C.viewResultsButton}: ${RESULTS}`);
     expect(email.html + email.text).not.toContain("/signals");
     expect(email.html + email.text).not.toContain("Pass session_id");
   });
@@ -257,24 +275,69 @@ describe("buildFirstLookEmail", () => {
     }
   });
 
-  it("renders a run without a summary", () => {
-    const { html } = buildFirstLookEmail(input({ summary: null, findingCount: 2 }));
-    expect(html).toContain(C.more(2));
+  it("omits the report button without content", () => {
+    const email = buildFirstLookEmail(input({ summary: null }));
+    expect(email.html + email.text).not.toContain("View report");
   });
-});
 
-describe("links", () => {
-  it("opens the run's Loop's signals, or its Loop page with none to show, and the Loops page", () => {
-    expect(firstLookResultsUrl(input())).toBe(SIGNALS);
-    expect(firstLookResultsUrl(input({ signalsAvailable: false }))).toBe(LOOP);
-    expect(firstLookResultsUrl(input({ findingCount: 0 }))).toBe(LOOP);
+  it("prefers saved blocks over conflicting legacy content and omits private fields", () => {
+    const { reportV1 } = buildFirstLookReport(REPORT);
+    for (const summary of [null, "Conflicting.\n1. Private."]) {
+      const email = buildFirstLookEmail(
+        input({ summary, metadata: { reportV1, raw: "Trace payload" } }),
+      );
+      for (const part of [email.html, email.text]) {
+        expect(part).toContain("410 of 520");
+        expect(part).toContain(RESULTS);
+        expect(part).not.toMatch(
+          /wrap run_job|Private|Trace payload|grade_answer|max_tokens|Stop tracing/,
+        );
+      }
+    }
+  });
+
+  it.each([
+    { agentStatus: "budget_exhausted" },
+    { metadata: { toolCalls: LOOP_LIMITS.toolCalls } },
+    { metadata: null },
+    { tracesRead: LOOP_LIMITS.traceReads },
+    { tracesRead: 0 },
+    { summary: "Insufficient evidence.\nLooks healthy: cost." },
+    { summary: "Your app looks healthy." },
+    { summary: "Your app looks healthy.\nLooks healthy: cost." },
+  ])("keeps uncertain outcomes neutral %o", (over) => {
+    const email = buildFirstLookEmail(
+      input({
+        status: "quiet",
+        findingCount: 0,
+        summary: "Your app looks healthy.\nLooks healthy: setup, cost, speed, noise, bugs.",
+        ...over,
+      }),
+    );
+    expect(email.variant).toBe("neutral");
+    expect(email.text).toContain(`View report: ${RESULTS}`);
+    expect(email.html + email.text).not.toMatch(/looks healthy/i);
+  });
+
+  it("does not claim coverage of omitted findings", () => {
+    const items = Array.from({ length: 6 }, (_, i) => `${i + 1}. [Cost] Repeated call ${i + 1}.`);
+    for (const summary of [
+      ["Issues", ...items].join("\n"),
+      "Issues\n1. [Cost] " + "x".repeat(3_001),
+    ]) {
+      const run = input({ summary, findingCount: 6 });
+      const email = buildFirstLookEmail(run);
+      expect(email.text).not.toMatch(/Repeated call 6|x{550}/);
+      expect(firstLookEmailBody(run).namesEveryFinding).toBe(false);
+      expect(email.text).toContain(summary.includes("Repeated") ? C.more(1) : C.more(6));
+    }
+  });
+
+  it("encodes the deployment, project, Loop and run links", () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", APP + "/");
+    expect(firstLookResultsUrl(input({ loopId: "a/b", runId: "1&run=2" }))).toBe(
+      `${LOOPS}/a%2Fb?report=1%26run%3D2`,
+    );
     expect(firstLookLoopsUrl({ projectId: "p/1 x" })).toBe(`${APP}/projects/p%2F1%20x/loops`);
-  });
-
-  it("sends the reader to the Loop page where findings make no signals", () => {
-    const { html, text } = buildFirstLookEmail(input({ signalsAvailable: false }));
-    expect(html).toContain(`<a href="${LOOP}"`);
-    expect(text).toContain(`${C.viewResultsButton}: ${LOOP}`);
-    expect(html + text).not.toContain("/signals");
   });
 });

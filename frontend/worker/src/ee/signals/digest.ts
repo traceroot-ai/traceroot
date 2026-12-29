@@ -1,9 +1,10 @@
 import { prisma, type PrismaClient } from "@traceroot/core";
-import { loopSignalGroupKey } from "@traceroot/core/loops";
+import { findingKeyOfGroupKey, loopSignalGroupKey } from "@traceroot/core/loops";
 import { lockSignalPartition, readSignalSource } from "@traceroot/core/signals";
 import { resolveRecipients } from "../../notifications/digest-recipients.js";
 import { alertWindowMs, getDigestQueue } from "../../notifications/digest-schedule.js";
 import { sendEmail } from "../../notifications/email.js";
+import { isPermanentEmailError } from "../../notifications/email-errors.js";
 import { postSlackMessage } from "../../notifications/slack.js";
 import {
   buildSignalDigestBlocks,
@@ -14,7 +15,9 @@ import { signalsAvailable } from "./config.js";
 import {
   FIRST_LOOK_EMAIL_KEY,
   FIRST_LOOK_EMAIL_TO_KEY,
-  type FirstLookEmailState,
+  firstLookEmailEnabled,
+  recipientKey,
+  sendFirstLookEmail,
 } from "../../loops/first-look-email.js";
 import { deliverSignalWebhook } from "./webhook.js";
 
@@ -83,12 +86,8 @@ export interface DigestItem {
 export interface DigestPlan {
   /** What to send now; empty means send nothing. */
   items: DigestItem[];
-  /**
-   * Items First look's own email already announced (see loops/first-look-email.ts),
-   * with the addresses it reached: left out of the digest email when it reached
-   * every recipient (digestEmailItems). Slack and the webhook still get them.
-   */
-  emailOmitted: { signalId: string; addresses: readonly string[] }[];
+  /** First look delivery receipts apply only to email. Other channels get every item. */
+  emailOmitted: { signalId: string; recipientKeys: readonly string[] }[];
   /** Signals whose state is recorded as reported: the sent ones and the silently counted ones. */
   consumed: { id: string; reopenSeq: number; hitCount: number; sent: boolean; runIds: string[] }[];
 }
@@ -104,11 +103,7 @@ export function planSignalDigest(input: {
   signals: readonly PendingSignal[];
   /** Detectors in signals mode (switch on and signals available), by id → name. */
   groupingDetectors: ReadonlyMap<string, string>;
-  /**
-   * Signals First look's sent email announced (firstLookSignalKey), each with the
-   * lowercased addresses it reached; their first opening skips the digest email
-   * for those addresses.
-   */
+  /** Fingerprints of the readers who received every finding, by Loop signal key. */
   firstLookEmailed?: ReadonlyMap<string, ReadonlySet<string>>;
 }): DigestPlan {
   const items: DigestItem[] = [];
@@ -156,73 +151,102 @@ export function planSignalDigest(input: {
   const emailOmitted = items.flatMap((i) => {
     const s = byId.get(i.signalId)!;
     const reached =
-      i.kind === "new" && s.groupKey !== null
-        ? input.firstLookEmailed?.get(firstLookSignalKey(s))
+      i.kind === "new" && s.reopenSeq === 0 && s.groupKey !== null
+        ? input.firstLookEmailed?.get(firstLookSignalKey(s.detectorId, s.groupKey))
         : undefined;
-    return reached?.size ? [{ signalId: i.signalId, addresses: [...reached] }] : [];
+    return reached?.size ? [{ signalId: i.signalId, recipientKeys: [...reached] }] : [];
   });
   return { items, emailOmitted, consumed };
 }
 
-/**
- * The items of the digest's one email to `addresses`: all of them, less those
- * First look's email already brought to every one of these addresses. When it
- * reached only some of them, the email keeps the item, so nobody misses it.
- */
-export function digestEmailItems(
-  addresses: readonly string[],
-  plan: Pick<DigestPlan, "items" | "emailOmitted">,
-): DigestItem[] {
-  const covered = new Set(
-    plan.emailOmitted
-      .filter((o) => addresses.every((a) => o.addresses.includes(a.toLowerCase())))
-      .map((o) => o.signalId),
-  );
-  return plan.items.filter((i) => !covered.has(i.signalId));
+/** Readers with the same remaining items share a digest. Skip empty copies. */
+function digestEmailBatches(addresses: string[], plan: DigestPlan) {
+  if (!plan.emailOmitted.length)
+    return addresses.length ? [{ to: addresses, items: plan.items }] : [];
+  const batches = new Map<string, { to: string[]; items: DigestItem[] }>();
+  for (const address of addresses) {
+    const key = recipientKey(address);
+    const omit = new Set(
+      plan.emailOmitted.filter((o) => o.recipientKeys.includes(key)).map((o) => o.signalId),
+    );
+    if (omit.size === plan.items.length) continue;
+    const id = JSON.stringify([...omit]);
+    const batch = batches.get(id);
+    if (batch) batch.to.push(address);
+    else batches.set(id, { to: [address], items: plan.items.filter((i) => !omit.has(i.signalId)) });
+  }
+  return [...batches.values()];
 }
 
 /** A Loop signal's identity: its detector and group key. */
-export function firstLookSignalKey(s: { detectorId: string; groupKey: string | null }): string {
-  return `${s.detectorId}\u0000${s.groupKey}`;
+function firstLookSignalKey(detectorId: string, groupKey: string | null): string {
+  return `${detectorId}\u0000${groupKey}`;
 }
 
-/**
- * The Loop signals First look's own email announced, and to whom: the finding
- * keys of the project's First look runs whose email was sent, each with the
- * addresses that email reached (metadata.firstLookEmailTo). A run whose email
- * is pending, was skipped or gave up covers nobody, so the digest announces
- * its signals; so does a sent run that recorded no addresses.
- */
+/** A claim or run-level outcome is never proof of delivery to an individual. */
 async function loadFirstLookEmailed(
   db: Pick<PrismaClient, "$queryRaw">,
   projectId: string,
-  detectorIds: string[],
+  signals: PendingSignal[],
+  sendPending?: typeof sendFirstLookEmail,
 ): Promise<Map<string, Set<string>>> {
   const covered = new Map<string, Set<string>>();
-  if (detectorIds.length === 0) return covered;
-  const runs = await db.$queryRaw<
-    { detectorId: string; findingKeys: string[]; emailedTo: unknown }[]
+  const candidates = signals.filter(
+    (s) =>
+      s.status === "open" &&
+      !s.mergedIntoId &&
+      s.notifiedReopenSeq === null &&
+      s.reopenSeq === 0 &&
+      findingKeyOfGroupKey(s.groupKey),
+  );
+  if (!candidates.length) return covered;
+  const detectorIds = [...new Set(candidates.map((s) => s.detectorId))];
+  const read = () => db.$queryRaw<
+    {
+      id: string;
+      detectorId: string;
+      findingKeys: string[];
+      state: string | null;
+      emailedTo: unknown;
+    }[]
   >`
-    SELECT l.detector_id AS "detectorId", r.finding_keys AS "findingKeys",
+    SELECT r.id, l.detector_id AS "detectorId", r.finding_keys AS "findingKeys",
+           r.metadata->>${FIRST_LOOK_EMAIL_KEY}::text AS state,
            r.metadata->${FIRST_LOOK_EMAIL_TO_KEY}::text AS "emailedTo"
     FROM loop_runs r JOIN loops l ON l.id = r.loop_id
     WHERE r.project_id = ${projectId}
-      AND r.trigger = 'first_look'
-      AND r.metadata->>${FIRST_LOOK_EMAIL_KEY}::text = ${"sent" satisfies FirstLookEmailState}
+      AND r.trigger = 'first_look' AND r.status = 'succeeded'
       AND l.detector_id = ANY(${detectorIds})`;
+  let runs = await read();
+  // A short digest window can beat the Loop tick. Give the matching review
+  // one attempt under the same claim as the tick, then reread durable receipts.
+  if (sendPending) {
+    const keys = new Set(candidates.map((s) => firstLookSignalKey(s.detectorId, s.groupKey)));
+    const pending = runs.find(
+      (r) =>
+        (r.state === "pending" || r.state === "sending") &&
+        r.findingKeys.some((k) =>
+          keys.has(firstLookSignalKey(r.detectorId, loopSignalGroupKey(k))),
+        ),
+    );
+    if (pending) {
+      try {
+        await sendPending(pending.id);
+      } catch {
+        console.error(`[Digest] First look run=${pending.id} send failed, checking receipts`);
+      }
+      runs = await read();
+    }
+  }
   for (const run of runs) {
-    const to = Array.isArray(run.emailedTo)
-      ? run.emailedTo.filter((a): a is string => typeof a === "string").map((a) => a.toLowerCase())
-      : [];
-    if (to.length === 0) continue;
+    if (!Array.isArray(run.emailedTo)) continue;
+    const recipients = run.emailedTo.filter((a): a is string => typeof a === "string");
+    if (!recipients.length) continue;
     for (const key of run.findingKeys) {
-      const signal = firstLookSignalKey({
-        detectorId: run.detectorId,
-        groupKey: loopSignalGroupKey(key),
-      });
-      const addresses = covered.get(signal) ?? new Set<string>();
-      for (const address of to) addresses.add(address);
-      covered.set(signal, addresses);
+      const signal = firstLookSignalKey(run.detectorId, loopSignalGroupKey(key));
+      const reached = covered.get(signal) ?? new Set<string>();
+      for (const recipient of recipients) reached.add(recipient);
+      covered.set(signal, reached);
     }
   }
   return covered;
@@ -241,7 +265,11 @@ type DigestDb = Pick<
 >;
 
 /** Read the project's signals with unreported changes and what the plan needs. */
-export async function loadDigestInput(db: DigestDb, projectId: string) {
+export async function loadDigestInput(
+  db: DigestDb,
+  projectId: string,
+  sendPending?: typeof sendFirstLookEmail,
+) {
   const signals = await db.$queryRaw<PendingSignal[]>`
     SELECT id, title, criteria_covers AS "criteriaCovers", detector_id AS "detectorId",
            status, hit_count AS "hitCount",
@@ -256,13 +284,12 @@ export async function loadDigestInput(db: DigestDb, projectId: string) {
     ORDER BY create_time
     LIMIT 1000`;
   const detectorIds = [...new Set(signals.map((s) => s.detectorId))];
-  const [detectors, sources, firstLookEmailed] = await Promise.all([
+  const [detectors, sources] = await Promise.all([
     db.detector.findMany({
       where: { id: { in: detectorIds } },
       select: { id: true, name: true, enableSignals: true },
     }),
     Promise.all(detectorIds.map((id) => readSignalSource(db, id))),
-    loadFirstLookEmailed(db, projectId, detectorIds),
   ]);
   const sourceById = new Map(detectorIds.map((id, i) => [id, sources[i].source]));
   // Named as the signal page names the source: a Loop's signals by their Loop.
@@ -276,6 +303,12 @@ export async function loadDigestInput(db: DigestDb, projectId: string) {
     detectors
       .filter((d) => d.enableSignals && grouping)
       .map((d) => [d.id, sourceName(d.id, d.name)]),
+  );
+  const firstLookEmailed = await loadFirstLookEmailed(
+    db,
+    projectId,
+    signals.filter((s) => groupingDetectors.has(s.detectorId)),
+    sendPending,
   );
   return { signals, groupingDetectors, firstLookEmailed };
 }
@@ -351,14 +384,19 @@ export async function sweepSignalDigests(
  * Build and send the project's signal digest, then record what it reported.
  * A project with no alert channels (no Slack, email or enabled webhook) still records its changes as reported, so
  * configuring a channel later does not flood it with old announcements. When
- * every send fails, nothing is recorded and the sweeper sends the digest again.
+ * every send fails, or a split email batch fails temporarily, nothing is recorded
+ * and the sweeper sends the digest again.
  */
 export async function flushSignalDigest(
   projectId: string,
   now: number = Date.now(),
   db: DigestDb = prisma,
 ): Promise<DigestPlan | null> {
-  const input = await loadDigestInput(db, projectId);
+  const input = await loadDigestInput(
+    db,
+    projectId,
+    firstLookEmailEnabled() ? sendFirstLookEmail : undefined,
+  );
   if (input.signals.length === 0) return null;
   const plan = planSignalDigest(input);
   let webhook: { url: string; encryptedSecret: string } | null = null;
@@ -381,31 +419,34 @@ export async function flushSignalDigest(
           }),
         });
       }
-      // Less what First look's own email already brought every recipient; nothing left, no email.
-      const emailItems = digestEmailItems(recipients.emailAddresses, plan);
-      if (recipients.emailAddresses.length > 0 && emailItems.length > 0) {
+      const batches = digestEmailBatches(recipients.emailAddresses, plan);
+      for (const { to, items } of batches) {
         sends.push({
           channel: "email",
-          send: sendEmail({
-            to: recipients.emailAddresses,
-            ...buildSignalDigestEmail({ ...content, items: emailItems }),
-          }),
+          send: sendEmail({ to, ...buildSignalDigestEmail({ ...content, items }) }),
         });
       }
       const results = await Promise.allSettled(sends.map((s) => s.send));
       results.forEach((r, i) => {
         if (r.status === "rejected") {
-          console.error(
-            `[Digest] signals ${sends[i].channel} send failed for ${projectId}:`,
-            r.reason,
-          );
+          console.error(`[Digest] signals ${sends[i].channel} send failed for ${projectId}`);
         }
       });
       // Every send failed: leave the changes unreported so the sweeper sends
       // them again. A channel that is not set up (no SMTP, no Slack plan)
       // counts as no channel, like a project without recipients.
       const delivered = results.some((r) => r.status === "fulfilled" && r.value);
-      if (!delivered && results.some((r) => r.status === "rejected")) {
+      // A transient failure of one recipient group must not be masked by
+      // another successful delivery. A permanent rejection cannot be retried.
+      const missedBatch =
+        plan.emailOmitted.length > 0 &&
+        results.some(
+          (r, i) =>
+            r.status === "rejected" &&
+            sends[i].channel === "email" &&
+            !isPermanentEmailError(r.reason),
+        );
+      if (missedBatch || (!delivered && results.some((r) => r.status === "rejected"))) {
         console.log(`[Digest] signals project=${projectId} not sent; retrying later`);
         return plan;
       }

@@ -4,7 +4,7 @@
  * only. Postgres, the start, the model and the agent service are faked; the
  * whole processor runs against Postgres in loop-run-processor.db.test.ts.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LoopAgentResult } from "@traceroot/core/loops";
 
 const mocks = vi.hoisted(() => ({
@@ -28,8 +28,6 @@ vi.mock("../../loops/publish.js", async (importOriginal) => ({
 vi.mock("../loop-run-transport.js", () => ({ postLoopRun: mocks.postLoopRun }));
 
 import { processLoopRun } from "../loop-run-processor.js";
-
-vi.stubEnv("INTERNAL_API_SECRET", "unit-test-internal-secret-0123456789abcdef");
 
 const finding = {
   key: "no-session-ids",
@@ -78,13 +76,26 @@ async function finishOf(trigger: string) {
   return finish as { status: string; metadata: Record<string, unknown> };
 }
 
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
 beforeEach(() => {
+  vi.stubEnv("INTERNAL_API_SECRET", "unit-test-internal-secret-0123456789abcdef");
+  vi.stubEnv("FIRST_LOOK_EMAIL_ENABLED", "true");
   vi.clearAllMocks();
   mocks.finishLoopRun.mockResolvedValue(true);
   mocks.publishLoopFindings.mockResolvedValue(true);
 });
 
 describe("processLoopRun: First look's email mark", () => {
+  it("leaves the report available without queueing while disabled", async () => {
+    vi.stubEnv("FIRST_LOOK_EMAIL_ENABLED", "false");
+    agentAnswers({});
+    const finish = await finishOf("first_look");
+    expect(finish.status).toBe("quiet");
+    expect(finish.metadata).not.toHaveProperty("firstLookEmail");
+  });
   it("marks a First look run that ends quiet", async () => {
     agentAnswers({});
     const finish = await finishOf("first_look");

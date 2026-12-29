@@ -4,19 +4,14 @@
  * write, so a try that lost the run accepts and publishes nothing.
  */
 import { publicErrorMessage } from "@traceroot/core/public-error";
-import {
-  parseLoopRunTrigger,
-  type LoopAgentResult,
-  type LoopFinding,
-  type LoopRunStatus,
-} from "@traceroot/core/loops";
+import { type LoopAgentResult, type LoopFinding, type LoopRunStatus } from "@traceroot/core/loops";
 import {
   finishLoopRun,
   type FinishGuard,
   type FinishTarget,
   type LoopRunFinish,
 } from "./finish.js";
-import { firstLookEmailMark } from "./first-look-email.js";
+import { firstLookEmailEnabled } from "./first-look-email.js";
 import { PENDING_FINDINGS_KEY, publishLoopFindings } from "./publish.js";
 
 export const LOOP_NO_SUMMARY = "The run ended without a summary.";
@@ -79,7 +74,12 @@ export async function settleLoopResult(
   };
   // Queues First look's one-time email in the finish's own write (see first-look-email.ts).
   const emailMark = (status: LoopRunStatus) =>
-    firstLookEmailMark(parseLoopRunTrigger(run.trigger), status);
+    firstLookEmailEnabled() &&
+    run.trigger === "first_look" &&
+    finish.summary?.trim() &&
+    (status === "quiet" || status === "succeeded")
+      ? { firstLookEmail: "pending" }
+      : {};
   if (findings.length === 0) {
     return finishLoopRun(
       run,

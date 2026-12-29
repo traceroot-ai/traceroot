@@ -326,6 +326,59 @@ async function capture(
   });
 }
 
+if (!baseline) {
+  const { buildFirstLookEmail } = await import("../../worker/src/loops/first-look-email-render.ts");
+  const { buildFirstLookReport } = await import("@traceroot/core/loops/pure");
+  const { sendEmail } = await import("@traceroot/core/smtp");
+  const { signUnsubscribeToken, UNSUBSCRIBE_PATH } = await import("@traceroot/core/email");
+  const unsubscribeUrl = `${app}${UNSUBSCRIBE_PATH}?t=${signUnsubscribeToken(to)}`;
+  for (const variant of ["findings", "healthy", "neutral"] as const) {
+    const summary = {
+      findings: [
+        "5 of 55 traces may contain duplicate model calls.",
+        "1. [Setup] Two spans record the same request ID. Check instrumentation before using the totals to estimate cost.",
+        "Fix prompt: Private change instructions.",
+        "2. [Speed] A repeated search added 2.4 seconds to each of six tasks.",
+      ].join("\n"),
+      healthy:
+        "Your app looks healthy. We found nothing worth fixing.\nLooks healthy: setup, cost, speed, noise and bugs.",
+      neutral: "There were too few traces to assess retry behavior.",
+    }[variant];
+    const report = buildFirstLookReport(summary);
+    const email = buildFirstLookEmail(
+      {
+        projectId: "p1",
+        projectName: "Coding assistant",
+        loopId: loop.id,
+        runId: "run1",
+        status: variant === "findings" ? "succeeded" : "quiet",
+        findingCount: variant === "findings" ? 2 : 0,
+        agentStatus: variant === "neutral" ? "budget_exhausted" : "submitted",
+        summary: report.summary,
+        tracesRead: 11,
+        metadata: { reportV1: report.reportV1, toolCalls: 16 },
+      },
+      { firstName: user.name, unsubscribeUrl },
+    );
+    assert.equal(email.variant, variant);
+    for (const part of [email.text, email.html]) {
+      assert.doesNotMatch(part, /Private change instructions|Fix prompt/i);
+      assert(part.includes(unsubscribeUrl));
+      assert.equal(part.split("989 Market St, San Francisco, CA 94103").length, 2);
+    }
+    await capture(
+      "first-look-" + variant,
+      () => sendEmail({ ...email, to: [to] }),
+      variant === "findings"
+        ? "5 of 55 traces"
+        : variant === "healthy"
+          ? "found nothing worth fixing"
+          : "See what it found",
+      app + "/projects/p1/loops/first?report=run1",
+    );
+  }
+}
+
 for (const variant of ["generic", "exploring", "self-hosted"] as const) {
   env.TRACEROOT_CLOUD_ENV = variant === "self-hosted" ? undefined : "staging";
   await capture(
@@ -428,6 +481,7 @@ function signalRow(i: number, reopened: boolean): PendingSignal {
     reopenSeq: reopened ? 1 : 0,
     notifiedReopenSeq: reopened ? 0 : null,
     runIds: ["r" + i],
+    groupKey: null,
     mergedIntoId: null,
   };
 }
