@@ -12,6 +12,7 @@ interface SmtpEmail {
   text: string;
   html: string;
   header?: EmailHeader;
+  headers?: Record<string, string>;
 }
 
 /** Alert delivery rechecks its live recipient between preparation and dispatch. */
@@ -25,7 +26,14 @@ export async function prepareSmtpEmail(
   const to = params.to.join(", ");
   const prepared = await prepareEmailHeader(params, undefined, timeoutMs);
   return async () => {
-    await transport.sendMail({ from: SMTP_FROM, to, subject, text, ...prepared });
+    await transport.sendMail({
+      from: SMTP_FROM,
+      to,
+      subject,
+      text,
+      ...(params.headers && { headers: params.headers }),
+      ...prepared,
+    });
     return true;
   };
 }

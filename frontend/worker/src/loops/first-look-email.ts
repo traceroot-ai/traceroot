@@ -1,29 +1,13 @@
 /**
- * First look's one-time email: an outbox on the run row, metadata.firstLookEmail.
- * A run marked "pending" is sent from its own summary: it needs no signal.
- *
- * Each run is sent at most once: a send first claims the run by moving the mark
- * from "pending" to "sent" in one conditional write, so of two concurrent
- * sends only one goes out. A send that throws puts the mark back to "pending"
- * for the next try, up to FIRST_LOOK_EMAIL_MAX_ATTEMPTS attempts; an SMTP
- * server that rejects the email for good, or the last attempt, ends at
- * "gave_up". A project with no email recipients, or a deployment with no email
- * transport, ends at "skipped".
- *
- * It is a product email, so it honours the product-email opt-out as the
- * follow-ups do: each recipient address that belongs to a TraceRoot user gets
- * their own copy, with their own unsubscribe link, unless they have
- * unsubscribed (user_onboarding.unsubscribed_at, the column the follow-ups
- * read). An address with no user behind it has no opt-out to record, so it gets
- * none. Where product mail is configured (cloud) it is sent as product mail, so
- * the provider's topic also enforces an opt-out made there; elsewhere it goes
- * through the SMTP transport. Without an unsubscribe signing secret there is no
- * opt-out link to give, and the email is skipped.
- *
- * Sending is at most once: the claim marks the run "sent" before it sends, so
- * a worker that stops mid-send, or a failed write back to "pending", leaves
- * the run "sent" and it is not tried again.
+ * Only one sender can claim a pending run. Each accepted or permanently
+ * rejected copy gets a checkpoint before the next retry. An abandoned
+ * claim can be reclaimed after the lease, and the previous owner cannot
+ * change the new owner's state. Product mail reuses its idempotency key.
+ * SMTP cannot disambiguate a crash between acceptance and checkpoint.
  */
+import { createHash, randomUUID } from "node:crypto";
+import { mapWithConcurrency } from "../alerts/concurrency.js";
+import { isTruthyEnvValue } from "../scheduling/env-flag.js";
 import { prisma } from "@traceroot/core";
 import {
   isProductMailConfigured,
@@ -34,14 +18,13 @@ import {
   UNSUBSCRIBE_PATH,
 } from "@traceroot/core/email";
 import type { LoopRunStatus } from "@traceroot/core/loops";
-import { signalsAvailable } from "../ee/signals/config.js";
+
 import { resolveRecipients } from "../notifications/digest-recipients.js";
 import { sendEmail } from "../notifications/email.js";
 import { isPermanentEmailError } from "../notifications/email-errors.js";
 import {
   appBaseUrl,
   buildFirstLookEmail,
-  firstLookEmailBody,
   type FirstLookEmailInput,
 } from "./first-look-email-render.js";
 
@@ -61,45 +44,33 @@ function canSignUnsubscribe(): boolean {
   }
 }
 
-/** The metadata entry that holds a First look run's email state. */
-export const FIRST_LOOK_EMAIL_KEY = "firstLookEmail";
-/** The metadata entry that counts the run's failed sends. */
-export const FIRST_LOOK_EMAIL_ATTEMPTS_KEY = "firstLookEmailAttempts";
-export type FirstLookEmailState = "pending" | "sent" | "skipped" | "gave_up";
-/** Failed sends after which the run's email is given up. */
+export const firstLookEmailEnabled = () => isTruthyEnvValue(process.env.FIRST_LOOK_EMAIL_ENABLED);
 export const FIRST_LOOK_EMAIL_MAX_ATTEMPTS = 3;
-/** One SMTP send's budget, so a hung server cannot hold the tick. */
-export const FIRST_LOOK_EMAIL_SEND_TIMEOUT_MS = 30_000;
-
+export const FIRST_LOOK_EMAIL_SEND_TIMEOUT_MS = 10_000;
+export const FIRST_LOOK_EMAIL_GIVE_UP_MS = 24 * 60 * 60_000;
+const LEASE_MS = 5 * 60_000;
+// Stop starting copies well before another worker can reclaim the run.
+const SEND_BUDGET_MS = 60_000;
+const SEND_CONCURRENCY = 5;
 const log = (message: string) => console.log(`[First look] ${message}`);
 
 interface ClaimedRun {
   id: string;
   projectId: string;
   loopId: string;
-  loopName: string;
   status: LoopRunStatus;
   summary: string | null;
   findingKeys: string[];
-  agentStatus: string | null;
-  /** Failed sends before this one. */
+  tracesRead: number;
+  metadata: Record<string, unknown>;
   attempts: number;
 }
 
 type Outcome = "sent" | "skipped" | "retry" | "gave_up" | "taken";
 
-/**
- * Move the claimed run's mark from "sent" to `to`, with its count of failed
- * sends; true when this write did it.
- */
-async function settle(run: ClaimedRun, to: FirstLookEmailState, attempts = run.attempts) {
-  const moved = await prisma.$executeRaw`
-    UPDATE loop_runs
-    SET metadata = jsonb_set(
-          jsonb_set(metadata, ARRAY[${FIRST_LOOK_EMAIL_ATTEMPTS_KEY}::text], to_jsonb(${attempts}::int)),
-          ARRAY[${FIRST_LOOK_EMAIL_KEY}::text], to_jsonb(${to}::text))
-    WHERE id = ${run.id} AND metadata->>${FIRST_LOOK_EMAIL_KEY}::text = 'sent'`;
-  return moved > 0;
+// Never put recipient addresses or unsubscribe tokens in run metadata.
+function recipientKey(email: string) {
+  return createHash("sha256").update(email.trim().toLowerCase()).digest("hex");
 }
 
 /** A recipient address's TraceRoot user, and whether they opted out of product email. */
@@ -136,17 +107,23 @@ async function deliver(
   input: FirstLookEmailInput,
 ): Promise<boolean> {
   const unsubscribeUrl = `${appBaseUrl()}${UNSUBSCRIBE_PATH}?t=${signUnsubscribeToken(reader.email)}`;
-  const email = buildFirstLookEmail(input, {
-    firstName: greetingName(reader.name),
-    unsubscribeUrl,
-  });
-  if (isProductMailConfigured()) {
+  const product = isProductMailConfigured();
+  const email = buildFirstLookEmail(
+    input,
+    {
+      firstName: greetingName(reader.name),
+      unsubscribeUrl,
+    },
+    product ? "product" : "smtp",
+  );
+  if (product) {
     const { replyTo } = resendConfig();
     const result = await sendProductEmail({
       to: reader.email,
       subject: email.subject,
       text: email.text,
       html: email.html,
+      header: email.header,
       kind: "product",
       replyTo,
       // A retried run repeats the key, so the provider does not deliver it twice.
@@ -157,120 +134,127 @@ async function deliver(
     return result.sent;
   }
   return sendEmail(
-    { to: [reader.email], subject: email.subject, text: email.text, html: email.html },
+    {
+      to: [reader.email],
+      subject: email.subject,
+      text: email.text,
+      html: email.html,
+      header: email.header,
+      headers: unsubscribeUrl.startsWith("https://")
+        ? unsubscribeHeaders({ url: unsubscribeUrl })
+        : undefined,
+    },
     FIRST_LOOK_EMAIL_SEND_TIMEOUT_MS,
   );
 }
 
-/** A failure's code for the log: never its message, which can name a recipient. */
-function failureCode(error: unknown): string {
-  if (typeof error === "object" && error !== null) {
-    const { responseCode, code, name } = error as Record<string, unknown>;
-    return String(responseCode ?? code ?? name ?? "unknown");
-  }
-  return "unknown";
+// Only numeric protocol codes are safe. Driver messages and error codes may contain addresses.
+function failureCode(error: unknown) {
+  const { status, responseCode } = (error ?? {}) as { status?: number; responseCode?: number };
+  const code = responseCode ?? status;
+  return typeof code === "number" ? code : "unknown";
 }
 
-/** Claim one run and send its email. */
-export async function sendFirstLookEmail(runId: string): Promise<Outcome> {
-  const [run] = await prisma.$queryRaw<ClaimedRun[]>`
-    UPDATE loop_runs
-    SET metadata = jsonb_set(metadata, ARRAY[${FIRST_LOOK_EMAIL_KEY}::text], '"sent"')
-    WHERE id = ${runId} AND metadata->>${FIRST_LOOK_EMAIL_KEY}::text = 'pending'
-    RETURNING id, project_id AS "projectId", loop_id AS "loopId", status, summary,
-              (SELECT name FROM loops WHERE loops.id = loop_runs.loop_id) AS "loopName",
-              finding_keys AS "findingKeys", metadata->>'agentStatus' AS "agentStatus",
-              COALESCE((metadata->>${FIRST_LOOK_EMAIL_ATTEMPTS_KEY}::text)::int, 0) AS attempts`;
-  if (!run) return "taken"; // another tick sent it, or it is no longer pending
-  log(`run=${run.id} email claimed`);
+function permanent(error: unknown) {
+  const status = (error as { status?: number } | null)?.status;
+  return (
+    isPermanentEmailError(error) ||
+    (typeof status === "number" &&
+      status >= 400 &&
+      status < 500 &&
+      ![408, 409, 425, 429].includes(status))
+  );
+}
 
+export async function sendFirstLookEmail(runId: string, now = new Date()): Promise<Outcome> {
+  if (!firstLookEmailEnabled()) return "taken";
+  const lease = randomUUID();
+  const deadline = Date.now() + SEND_BUDGET_MS;
+  const [run] = await prisma.$queryRaw<ClaimedRun[]>`
+    UPDATE loop_runs SET metadata = metadata || jsonb_build_object(
+      'firstLookEmail', 'sending', 'firstLookEmailLease', ${lease}::text,
+      'firstLookEmailUntil', ${now.getTime() + LEASE_MS}::bigint)
+    WHERE id = ${runId} AND trigger = 'first_look' AND status IN ('quiet','succeeded')
+      AND finished_at >= ${new Date(now.getTime() - FIRST_LOOK_EMAIL_GIVE_UP_MS).toISOString()}::timestamp
+      AND (metadata->>'firstLookEmail' = 'pending' OR
+           (metadata->>'firstLookEmail' = 'sending' AND (metadata->>'firstLookEmailUntil')::bigint <= ${now.getTime()}))
+    RETURNING id, project_id AS "projectId", loop_id AS "loopId", status, summary,
+              finding_keys AS "findingKeys", traces_read AS "tracesRead", metadata,
+              COALESCE((metadata->>'firstLookEmailAttempts')::int,0) AS attempts`;
+  if (!run) return "taken";
+  log(`run=${runId} email claimed`);
+
+  async function settle(outcome: Exclude<Outcome, "taken">, countFailure = true): Promise<Outcome> {
+    const state = outcome === "retry" ? "pending" : outcome;
+    const attempts =
+      run.attempts + Number(countFailure && (outcome === "gave_up" || outcome === "retry"));
+    const moved = await prisma.$executeRaw`
+      UPDATE loop_runs SET metadata = (metadata - 'firstLookEmailLease' - 'firstLookEmailUntil') ||
+        jsonb_build_object('firstLookEmail', ${state}::text, 'firstLookEmailAttempts', ${attempts}::int)
+      WHERE id=${runId} AND metadata->>'firstLookEmailLease'=${lease}`;
+    if (!moved) return "taken";
+    log(`run=${runId} email ${state}`);
+    return outcome;
+  }
+
+  const retry = () =>
+    settle(run.attempts + 1 >= FIRST_LOOK_EMAIL_MAX_ATTEMPTS ? "gave_up" : "retry");
   try {
+    if (!canSignUnsubscribe() || (resendConfig().apiKey && !isProductMailConfigured()))
+      return settle("skipped");
     const recipients = await resolveRecipients(run.projectId);
-    if (!recipients || recipients.emailAddresses.length === 0) {
-      await settle(run, "skipped");
-      log(`run=${run.id} email skipped: no email recipients`);
-      return "skipped";
-    }
-    if (!canSignUnsubscribe()) {
-      // A product email must carry its opt-out link, and none can be signed.
-      await settle(run, "skipped");
-      log(`run=${run.id} email skipped: product email is not configured`);
-      return "skipped";
-    }
+    if (!recipients?.emailAddresses.length) return settle("skipped");
     const readers = await readersFor(recipients.emailAddresses);
-    const optedOut = readers.filter((reader) => reader.unsubscribed).length;
-    const to = readers.filter((reader) => !reader.unsubscribed);
-    if (to.length === 0) {
-      await settle(run, "skipped");
-      log(
-        `run=${run.id} email skipped: no recipient takes product email ` +
-          `(${optedOut} unsubscribed, ${recipients.emailAddresses.length - readers.length} without an account)`,
-      );
-      return "skipped";
-    }
+    const delivered = new Set((run.metadata.firstLookEmailDelivered ?? []) as string[]);
+    const rejected = new Set((run.metadata.firstLookEmailRejected ?? []) as string[]);
+    const addresses = new Set(recipients.emailAddresses.map(recipientKey));
+    for (const reader of readers)
+      if (reader.unsubscribed) addresses.delete(recipientKey(reader.email));
+    const to = readers.filter(({ email }) => {
+      const key = recipientKey(email);
+      return addresses.delete(key) && !delivered.has(key) && !rejected.has(key);
+    });
     const input: FirstLookEmailInput = {
       projectId: run.projectId,
       projectName: recipients.projectName,
       loopId: run.loopId,
-      loopName: run.loopName,
-      runId: run.id,
+      runId,
       status: run.status,
-      agentStatus: run.agentStatus,
       summary: run.summary,
+      tracesRead: run.tracesRead,
+      agentStatus: typeof run.metadata.agentStatus === "string" ? run.metadata.agentStatus : null,
+      metadata: run.metadata,
       findingCount: run.findingKeys.length,
-      signalsAvailable: signalsAvailable(),
     };
-    // Each reader's send stands alone: one address the server rejects does not
-    // hold back the rest, and once any copy has gone out the run is not sent
-    // again, so nobody gets it twice.
-    const reached: string[] = [];
-    let noTransport = 0;
-    const failures: unknown[] = [];
-    for (const reader of to) {
+    const results = await mapWithConcurrency(to, SEND_CONCURRENCY, async (reader) => {
+      if (Date.now() >= deadline) return "deferred";
+      const key = recipientKey(reader.email);
+      let field = "firstLookEmailDelivered";
       try {
-        if (await deliver(run.id, reader, input)) reached.push(reader.email.toLowerCase());
-        else noTransport += 1;
+        if (!(await deliver(runId, reader, input))) return "skipped";
+        delivered.add(key);
       } catch (error) {
-        failures.push(error);
+        log(`run=${runId} send failed (code=${failureCode(error)})`);
+        if (!permanent(error)) return "retry";
+        rejected.add(key);
+        field = "firstLookEmailRejected";
       }
+      // Do not release the lease if a checkpoint fails. Other sends may still be in flight.
+      const written = await prisma.$executeRaw`
+        UPDATE loop_runs SET metadata=jsonb_set(metadata,ARRAY[${field}::text],
+          COALESCE(metadata->${field}::text,'[]'::jsonb) || jsonb_build_array(${key}::text))
+        WHERE id=${runId} AND metadata->>'firstLookEmailLease'=${lease}`.catch(() => 0);
+      return written ? "done" : "lost";
+    });
+    if (results.includes("lost")) {
+      log(`run=${runId} email checkpoint failed or lease lost`);
+      return "taken";
     }
-    const sent = reached.length;
-    if (sent === 0 && failures.length > 0) {
-      // Nobody got it: the first failure decides between a retry and giving up.
-      throw failures.find((error) => !isPermanentEmailError(error)) ?? failures[0];
-    }
-    if (sent === 0) {
-      // Neither product mail nor an SMTP transport is configured.
-      await settle(run, "skipped");
-      log(`run=${run.id} email skipped: email is not configured`);
-      return "skipped";
-    }
-    const failed = failures.length
-      ? `; ${failures.length} failed (code=${failures.map(failureCode).join(",")})`
-      : "";
-    log(
-      `run=${run.id} email sent (${firstLookEmailBody(input).variant}) to ${sent} of ${recipients.emailAddresses.length} recipients ` +
-        `(${optedOut} unsubscribed${noTransport ? `, ${noTransport} with no transport` : ""})${failed}`,
-    );
-    return "sent";
+    if (results.includes("deferred")) return settle("retry", false);
+    if (results.includes("retry")) return retry();
+    return settle(delivered.size ? "sent" : rejected.size ? "gave_up" : "skipped");
   } catch (error) {
-    const attempts = run.attempts + 1;
-    const code = failureCode(error);
-    if (isPermanentEmailError(error) || attempts >= FIRST_LOOK_EMAIL_MAX_ATTEMPTS) {
-      await settle(run, "gave_up", attempts);
-      log(
-        `run=${run.id} email gave up: ` +
-          (isPermanentEmailError(error)
-            ? `rejected by the mail server (code=${code})`
-            : `attempt ${attempts} of ${FIRST_LOOK_EMAIL_MAX_ATTEMPTS} failed (code=${code})`),
-      );
-      return "gave_up";
-    }
-    console.error(
-      `[First look] run=${run.id} email attempt ${attempts} of ` +
-        `${FIRST_LOOK_EMAIL_MAX_ATTEMPTS} failed (code=${code}); the tick retries it`,
-    );
-    await settle(run, "pending", attempts);
-    return "retry";
+    log(`run=${runId} email failed (code=${failureCode(error)})`);
+    return retry();
   }
 }
