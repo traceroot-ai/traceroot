@@ -307,11 +307,12 @@ export async function sendFirstLookEmails(now: Date, batch = 10) {
   await mapWithConcurrency(due, 2, async ({ id, expired }) => {
     try {
       if (expired) {
-        counts.gave_up += await prisma.$executeRaw`
+        const expiredCount = await prisma.$executeRaw`
           UPDATE loop_runs SET metadata = jsonb_set(metadata - 'firstLookEmailLease' - 'firstLookEmailUntil',
              '{firstLookEmail}', '"gave_up"')
           WHERE id=${id} AND (metadata->>'firstLookEmail' = 'pending' OR
             (metadata->>'firstLookEmail' = 'sending' AND (metadata->>'firstLookEmailUntil')::bigint <= ${now.getTime()}))`;
+        counts.gave_up += expiredCount;
         return;
       }
       // A later batch may start minutes after the scan. Give it a full lease.

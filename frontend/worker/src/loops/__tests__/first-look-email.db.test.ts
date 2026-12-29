@@ -199,6 +199,18 @@ describe.skipIf(!url)("First look email on Postgres", () => {
     expect(metadata).toMatchObject({ firstLookEmail: "gave_up", firstLookEmailAttempts: 3 });
   });
 
+  it("counts both expired jobs completed by concurrent batch workers", async () => {
+    const loop = await newLoop();
+    const finishedAt = new Date(NOW.getTime() - FIRST_LOOK_EMAIL_GIVE_UP_MS - MIN);
+    await finishedRun(loop.id, { finishedAt });
+    await finishedRun(loop.id, {
+      finishedAt,
+      metadata: { firstLookEmail: "sending", firstLookEmailUntil: NOW.getTime() - MIN },
+    });
+    expect((await sendFirstLookEmails(NOW)).gave_up).toBe(2);
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
+  });
+
   it("expires old work and delivers without waiting for Signal publication", async () => {
     const loop = await newLoop();
     const stale = await finishedRun(loop.id, {
