@@ -67,6 +67,25 @@ describe("cloud mail isolation", () => {
     expect(api.fetchImpl).not.toHaveBeenCalled();
   });
 
+  it("enforces staging mail rules in Compose without enabling cloud authentication", async () => {
+    const api = mockResend(
+      200,
+      { id: "ok" },
+      {
+        ...staging,
+        TRACEROOT_CLOUD_ENV: undefined,
+        TRACEROOT_MAIL_ENV: "staging",
+      },
+    );
+    expect(await sendEmail({ ...email, kind: "transactional" }, api)).toEqual({
+      sent: false,
+      reason: "recipient-blocked",
+    });
+    expect(api.fetchImpl).not.toHaveBeenCalled();
+    expect((await sendEmail({ ...email, to }, api)).sent).toBe(true);
+    expect(api.sent().body.topic_id).toBe("topic-test");
+  });
+
   it("uses existing QA contacts without enrolling new ones in default topics", async () => {
     for (const status of [200, 404]) {
       const api = mockResend(status, {}, staging);

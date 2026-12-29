@@ -1,6 +1,7 @@
 /** This is a server-side deployment setting, independent of NODE_ENV (production in both clouds). */
 export function isStagingMail(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.TRACEROOT_CLOUD_ENV === "staging";
+  // Compose scopes the deployment flag to mail to preserve self-hosted authentication.
+  return env.TRACEROOT_CLOUD_ENV === "staging" || env.TRACEROOT_MAIL_ENV === "staging";
 }
 
 // Match a single bare mailbox. A display name, list or header must never expand the envelope.
