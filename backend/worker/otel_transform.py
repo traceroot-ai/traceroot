@@ -154,6 +154,19 @@ def _span_aggregates_child_usage(
     )
 
 
+def _is_adk_call_llm_step(scope_name: Any, span_name: Any, scope_version: Any) -> bool:
+    """ADK 1.24 to <2.13's `call_llm` step: it restates its model call's usage."""
+    parts = scope_version.split(".")[:2] if isinstance(scope_version, str) else []
+    nums = tuple(map(int, parts)) if all(p.isascii() and p.isdigit() for p in parts) else ()
+    return (
+        span_name == "call_llm"
+        and len(nums) == 2
+        and (1, 24) <= nums < (2, 13)
+        and isinstance(scope_name, str)
+        and scope_name.lower() == "gcp.vertex.agent"
+    )
+
+
 # Attributes that are already extracted into dedicated fields
 _KNOWN_ATTRIBUTE_PREFIXES = {
     "traceroot.span.input",
@@ -851,6 +864,7 @@ def transform_otel_to_clickhouse(
         for scope_span in scope_spans:
             otel_spans = scope_span.get("spans", [])
             scope_name = (scope_span.get("scope") or {}).get("name")
+            scope_version = (scope_span.get("scope") or {}).get("version")
 
             for otel_span in otel_spans:
                 # Decode IDs (camelCase: traceId, spanId, parentSpanId)
@@ -876,6 +890,9 @@ def transform_otel_to_clickhouse(
                 # Determine span kind
                 otel_kind = otel_span.get("kind")
                 span_kind = get_span_kind(span_attrs, otel_kind)
+                adk_step = _is_adk_call_llm_step(scope_name, otel_span.get("name"), scope_version)
+                if adk_step:
+                    span_kind = SpanKind.SPAN
 
                 # Extract span name; for tool spans prefer the actual tool name over
                 # generic instrumentation names like "running tool" (pydantic-ai).
@@ -1023,7 +1040,9 @@ def transform_otel_to_clickhouse(
                 # children — the same wrapper pattern as the raw ai.usage.*
                 # keys gated below, moved into the normalized namespace.
                 # Adopting them prices every token twice.
-                aggregate_wrapper = _span_aggregates_child_usage(scope_name, span_kind, span_attrs)
+                aggregate_wrapper = adk_step or _span_aggregates_child_usage(
+                    scope_name, span_kind, span_attrs
+                )
                 ignored_usage = None
                 if model_name:
                     span_record["model_name"] = model_name
