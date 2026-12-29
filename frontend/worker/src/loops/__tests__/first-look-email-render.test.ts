@@ -187,14 +187,14 @@ describe("buildFirstLookEmail", () => {
       `Fix prompt: Set a="1" & keep b < 2 -> c in <img src=x onerror=alert(1)> config.py.`,
     ].join("\n");
     const { html, text } = buildFirstLookEmail(input({ summary, findingCount: 1 }));
-    expect(html).not.toMatch(/<script|<img src=x|<b>|onerror=/);
+    expect(html).not.toMatch(/<script|<img src=x|<b>|onerror=/i);
     expect(hrefs(html).some((h) => h.includes("evil"))).toBe(false);
     expect(text).not.toContain("evil.example/x");
     expect(html).toContain("&amp; &#39;quotes&#39;");
     expect(hrefs(html).sort()).toEqual([esc(RESULTS), LOOPS, UNSUBSCRIBE].sort());
   });
 
-  it("keeps mail clients from linking a host in the report's HTML, and leaves the text part as written", () => {
+  it("breaks bare hosts in both parts while keeping trusted links intact", () => {
     const summary = [
       "Calls to api.vendor.example time out.",
       "What to fix first:",
@@ -202,13 +202,13 @@ describe("buildFirstLookEmail", () => {
       "Fix prompt: Remove the acme-billing.example/reset link from agent.py.",
     ].join("\n");
     const { html, text } = buildFirstLookEmail(input({ summary, findingCount: 1 }));
-    expect(html).toContain("api.&#8203;vendor.&#8203;example time out.");
-    expect(html).toContain("acme-billing.&#8203;example/reset. Config lives in agent.&#8203;py.");
-    expect(html).not.toMatch(/acme-billing\.example/);
-    // The email's own words are untouched.
-    expect(html).toContain(`>${C.closing.command}</code>`);
-    expect(text).toContain("Replies send users to acme-billing.example/reset.");
-    expect(text).not.toContain("Remove the acme-billing.example/reset link");
+    for (const part of [text, html]) {
+      expect(part).toContain("api.\u200bvendor.\u200bexample time out.");
+      expect(part).toContain("acme-billing.\u200bexample/reset. Config lives in agent.\u200bpy.");
+      expect(part).not.toMatch(/acme-billing\.example|api\.vendor|Remove the acme/);
+      expect(part).toContain(RESULTS);
+      expect(part).toContain(UNSUBSCRIBE);
+    }
   });
 
   it("escapes the project's name", () => {
