@@ -9,21 +9,25 @@ const prefetch = vi.fn();
 let searchParamsValue = "";
 let autoRefresh = false;
 let traceListError: ApiError | null = null;
-vi.mock("@/features/traces/hooks", () => ({
-  useTraces: () => ({
-    data: {
-      data: [{ trace_id: "a", name: "n", trace_start_time: 0, error_count: 0, span_count: 1 }],
-      meta: { page: 3, limit: 50, total: 500 },
-    },
-    isLoading: false,
-    error: traceListError,
-  }),
-  usePrefetchTraces: () => prefetch,
-  useTracesExist: () => ({ data: { exists: true }, isPending: false }),
-  // The page also mounts the offline-eval save drawer, which reads per-span I/O.
-  // Nothing here exercises it, so it stays unresolved.
-  useSpanIO: () => ({ data: undefined }),
-}));
+vi.mock("@/features/traces/hooks", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/features/traces/hooks")>();
+  return {
+    ...actual,
+    useTraces: () => ({
+      data: {
+        data: [{ trace_id: "a", name: "n", trace_start_time: 0, error_count: 0, span_count: 1 }],
+        meta: { page: 3, limit: 50, total: 500 },
+      },
+      isLoading: false,
+      error: traceListError,
+    }),
+    usePrefetchTraces: () => prefetch,
+    useTracesExist: () => ({ data: { exists: true }, isPending: false }),
+    // The page also mounts the offline-eval save drawer, which reads per-span I/O.
+    // Nothing here exercises it, so it stays unresolved.
+    useSpanIO: () => ({ data: undefined }),
+  };
+});
 vi.mock("@/lib/hooks/use-list-page-state", () => ({
   useListPageState: () => ({
     state: {
