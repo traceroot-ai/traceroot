@@ -118,6 +118,17 @@ describe("saved First look reports", () => {
 });
 
 describe("plainReportText and parseReport", () => {
+  it("trims whitespace after item numbers and healthy labels without consuming the content", () => {
+    const gap = " \t".repeat(1_000);
+    expect(
+      parseReport("Report\n1." + gap + "[Cost] Extra calls.\nLooks healthy:" + gap + "Setup."),
+    ).toMatchObject([
+      { kind: "headline", text: "Report" },
+      { kind: "item", item: { area: "Cost", lines: ["Extra calls."] } },
+      { kind: "labelled", label: "Looks healthy", text: "Setup." },
+    ]);
+  });
+
   it.each([null, undefined, "", "  \t\r\n "])("returns no blocks for %j", (summary) => {
     expect(parseReport(plainReportText(summary))).toEqual([]);
   });

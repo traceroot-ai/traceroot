@@ -50,11 +50,11 @@ export type ReportBlock = z.infer<typeof reportBlock>;
 
 const savedReport = z.object({ version: z.literal(1), blocks: z.array(reportBlock).min(1) });
 
-const ITEM_START = /^(\d{1,2})[.)]\s+(.*)$/;
+const ITEM_START = /^(\d{1,2})[.)]\s(.*)$/;
 const FIX_PROMPT = /\bfix prompt\s*:\s*/i;
 const AREA = /^\[([A-Za-z][A-Za-z /&-]{0,23})\]\s*/;
 const HEADING = /^what to fix first:?$/i;
-const LABELLED = /^(looks healthy):\s*(.*)$/i;
+const LABELLED = /^looks healthy:(.*)$/i;
 /** A prompt itself may contain labels such as "Verify:" or numbered steps. */
 const REPORT_FOOTER = /^(?:also recorded|main limit|limitations?):/i;
 
@@ -112,12 +112,12 @@ export function parseReport(summary: string): ReportBlock[] {
     const labelled = LABELLED.exec(line);
     if (labelled) {
       close();
-      blocks.push({ kind: "labelled", label: "Looks healthy", text: labelled[2]! });
+      blocks.push({ kind: "labelled", label: "Looks healthy", text: labelled[1]!.trimStart() });
       continue;
     }
     const start = ITEM_START.exec(line);
     if (start) {
-      const rest = start[2]!;
+      const rest = start[2]!.trimStart();
       const area = AREA.exec(rest);
       if (item && inFixPrompt(item) && !area) {
         // A numbered instruction must not become a finding in the display summary.
