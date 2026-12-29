@@ -364,3 +364,36 @@ describe("the helpers the email uses", () => {
     }
   });
 });
+
+it.each(
+  [
+    ["Only one repository."],
+    ["Test it.", "Only one repository."],
+    ["Test it.", "Only two repositories."],
+    ["Test it. Only one repository."],
+    ["Test it.", "Fix prompt: Retry."],
+    ["  "],
+  ].map((fix) => ({ fix })),
+)("withholds unsafe fixes across report formats $fix", ({ fix }) => {
+  const summary = [
+    "Review",
+    "1. [Setup] Slow.",
+    "Fix prompt:",
+    ...fix,
+    "2. [Bug] Lost.",
+    "Fix prompt: Retry.",
+  ].join("\n");
+  const { reportV1 } = buildFirstLookReport(summary);
+  const supplied = structuredClone(reportV1);
+  const first = supplied.blocks[1]!;
+  if (first.kind !== "item") throw Error("missing finding");
+  first.item.fix = fix;
+  for (const metadata of [null, { reportV1 }, { reportV1: supplied }]) {
+    expect(readFirstLookReport({ metadata, summary })).toMatchObject([
+      { kind: "headline" },
+      { item: { fix: [] } },
+      { item: { fix: ["Retry."] } },
+    ]);
+  }
+  expect(first.item.fix).toEqual(fix);
+});

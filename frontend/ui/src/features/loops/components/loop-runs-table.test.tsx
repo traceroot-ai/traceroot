@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, cleanup, screen, fireEvent } from "@testing-library/react";
 import type { LoopRunDto, LoopRunStatus } from "@traceroot/core/loops/pure";
 import { LoopRunsTable } from "./loop-runs-table";
+import { RunReport } from "./run-report";
 
 afterEach(cleanup);
 
@@ -211,5 +212,69 @@ describe("LoopRunsTable", () => {
       .slice(1)
       .map((r) => r.querySelectorAll("td")[3].textContent);
     expect(durations).toEqual(["—", "—", "3.0s"]);
+  });
+});
+
+describe("First look reports", () => {
+  const legacy = "Review\n1. [Setup] Missing result.\nFix prompt: Track completion.";
+  it("links only completed reviews and keeps fixes out of row text and tooltips", () => {
+    const rows = (["running", "failed", "timed_out", "skipped_blocked", "succeeded"] as const).map(
+      (status) => run(status, { trigger: "first_look", summary: legacy }),
+    );
+    const saved = run("quiet", {
+      trigger: "first_look",
+      metadata: {
+        reportV1: { version: 1, blocks: [{ kind: "headline", text: "Limited evidence." }] },
+      },
+    });
+    const { container } = render(
+      <LoopRunsTable
+        runs={[...rows, saved, run("quiet", { trigger: "first_look" })]}
+        search="page_index=2&run=old"
+        onOpenTranscript={vi.fn()}
+      />,
+    );
+    expect(container.innerHTML).not.toContain("Track completion");
+    expect(screen.getAllByTitle("Review 1. [Setup] Missing result.")).toHaveLength(5);
+    expect(new Set(screen.getAllByRole("link").map((link) => link.getAttribute("href")))).toEqual(
+      new Set([rows[4], saved].map((row) => "?page_index=2&report=" + row.id)),
+    );
+  });
+
+  it("caps the ranked list, keeps the limit and hides unsafe actions without disabling the next fix", () => {
+    const blocks = Array.from({ length: 6 }, (_, i) => ({
+      kind: "item",
+      item: {
+        number: String(i + 1),
+        area: "Speed",
+        lines: ["Repeated reads."],
+        fix: i === 0 ? ["Test it. Only one repository."] : ["Cache.", "Verify."],
+      },
+    }));
+    const review = run("succeeded", {
+      trigger: "first_look",
+      summary: legacy,
+      metadata: {
+        reportV1: {
+          version: 1,
+          blocks: [...blocks, { kind: "paragraph", lines: ["Only two sessions."] }],
+        },
+      },
+    });
+    render(
+      <RunReport projectId="p1" run={review} back="/loops" loading={false} onOpen={vi.fn()} />,
+    );
+    expect(screen.getAllByRole("button")).toHaveLength(5);
+    expect(screen.getByText("Only two sessions.")).toBeTruthy();
+    expect(screen.queryByText(/Paste into|Track completion|Test it/)).toBeNull();
+    fireEvent.click(screen.getByText("2. Speed"));
+    expect(
+      screen.getByRole("button", { name: "Copy fix prompt for Claude Code or Codex" }),
+    ).toBeTruthy();
+    expect(screen.queryByText(/before and after/)).toBeNull();
+    fireEvent.click(screen.getByText("Preview prompt"));
+    expect(screen.getByText(/before and after/).textContent).toMatch(
+      /Repeated reads\.\s+Cache\.\nVerify\.[\s\S]+\/projects\/p1\/loops$/,
+    );
   });
 });
