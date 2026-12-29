@@ -167,6 +167,7 @@ type FirstLookRun = {
   detectorId: string;
   findingKeys: string[];
   emailedTo: unknown;
+  reportKeys?: string[];
 };
 
 function fakeDb(signals: PendingSignal[], firstLookRuns: FirstLookRun[] = []) {
@@ -274,12 +275,14 @@ describe("First look's own email", () => {
           detectorId: "d1",
           state: "sending",
           findingKeys: ["no-session-ids"],
+          reportKeys: ["no-session-ids"],
           emailedTo: ["key-a", null],
         },
         {
           detectorId: "d1",
           state: "gave_up",
           findingKeys: ["no-session-ids"],
+          reportKeys: ["no-session-ids"],
           emailedTo: ["key-b"],
         },
         { detectorId: "d1", state: "sent", findingKeys: ["slow-search"], emailedTo: null },
@@ -307,6 +310,7 @@ describe("First look's own email", () => {
         detectorId: "loop-det",
         findingKeys: ["no-session-ids"],
         state: "sent",
+        reportKeys: ["no-session-ids"],
         emailedTo: ["key-a@example.com"],
       },
     ];
@@ -322,6 +326,12 @@ describe("First look's own email", () => {
       ] as never);
       return db;
     };
+
+    it("keeps a key with no matching report item even when the counts match", async () => {
+      const { db } = fakeDb([loopSig()], [{ ...marked[0], reportKeys: ["different-key"] }]);
+      await flushSignalDigest("p1", T0, withLoop(db) as never);
+      expect(mockEmail.mock.calls[0][0].html).toContain("Setup: most runs");
+    });
 
     it("emails only the other signals; Slack and the webhook get every one", async () => {
       const { db, updates } = fakeDb([loopSig({ id: "fl" }), sig({ id: "other" })], marked);

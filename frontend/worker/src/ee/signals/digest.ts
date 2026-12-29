@@ -208,10 +208,12 @@ async function loadFirstLookEmailed(
       findingKeys: string[];
       state: string | null;
       emailedTo: unknown;
+      reportKeys: unknown;
     }[]
   >`
     SELECT r.id, l.detector_id AS "detectorId", r.finding_keys AS "findingKeys",
            r.metadata->>${FIRST_LOOK_EMAIL_KEY}::text AS state,
+           r.metadata->'firstLookEmailKeys' AS "reportKeys",
            r.metadata->${FIRST_LOOK_EMAIL_TO_KEY}::text AS "emailedTo"
     FROM loop_runs r JOIN loops l ON l.id = r.loop_id
     WHERE r.project_id = ${projectId}
@@ -239,10 +241,11 @@ async function loadFirstLookEmailed(
     }
   }
   for (const run of runs) {
-    if (!Array.isArray(run.emailedTo)) continue;
+    if (!Array.isArray(run.emailedTo) || !Array.isArray(run.reportKeys)) continue;
     const recipients = run.emailedTo.filter((a): a is string => typeof a === "string");
     if (!recipients.length) continue;
     for (const key of run.findingKeys) {
+      if (!run.reportKeys.includes(key)) continue;
       const signal = firstLookSignalKey(run.detectorId, loopSignalGroupKey(key));
       const reached = covered.get(signal) ?? new Set<string>();
       for (const recipient of recipients) reached.add(recipient);

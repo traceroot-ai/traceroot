@@ -35,6 +35,18 @@ export function greetingName(name: string | null | undefined): string | null {
   return /^\p{L}[\p{L}'’-]{0,39}$/u.test(first) ? first : null;
 }
 
+// A missing app origin must never turn into a localhost unsubscribe link.
+// Allow loopback HTTP only for local SMTP testing.
+function validMailOrigin() {
+  const raw = process.env.NEXT_PUBLIC_APP_URL;
+  if (!raw || !URL.canParse(raw)) return false;
+  const url = new URL(raw);
+  if (url.origin !== appBaseUrl()) return false;
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (local) return !isProductMailConfigured() && ["http:", "https:"].includes(url.protocol);
+  return url.protocol === "https:";
+}
+
 /** Whether an unsubscribe link can be signed on this deployment. */
 function canSignUnsubscribe(): boolean {
   try {
@@ -203,7 +215,11 @@ export async function sendFirstLookEmail(runId: string, now = new Date()): Promi
   const retry = () =>
     settle(run.attempts + 1 >= FIRST_LOOK_EMAIL_MAX_ATTEMPTS ? "gave_up" : "retry");
   try {
-    if (!canSignUnsubscribe() || (resendConfig().apiKey && !isProductMailConfigured()))
+    if (
+      !validMailOrigin() ||
+      !canSignUnsubscribe() ||
+      (resendConfig().apiKey && !isProductMailConfigured())
+    )
       return settle("skipped");
     const recipients = await resolveRecipients(run.projectId);
     if (!recipients?.emailAddresses.length) return settle("skipped");
@@ -213,6 +229,12 @@ export async function sendFirstLookEmail(runId: string, now = new Date()): Promi
       ...((run.metadata[FIRST_LOOK_EMAIL_TO_KEY] ?? []) as string[]),
     ]);
     const rejected = new Set((run.metadata.firstLookEmailRejected ?? []) as string[]);
+    // Count only failed attempts. Prioritize untried readers on the next
+    // pass when a slow transport uses up the budget mid-list.
+    const failures = new Map<string, number>();
+    for (const key of (run.metadata.firstLookEmailFailures ?? []) as string[]) {
+      failures.set(key, (failures.get(key) ?? 0) + 1);
+    }
     const addresses = new Set(recipients.emailAddresses.map(recipientKey));
     for (const reader of readers)
       if (reader.unsubscribed) addresses.delete(recipientKey(reader.email));
@@ -220,6 +242,8 @@ export async function sendFirstLookEmail(runId: string, now = new Date()): Promi
       const key = recipientKey(email);
       return addresses.delete(key) && !delivered.has(key) && !rejected.has(key);
     });
+    const attempts = (reader: Reader) => failures.get(recipientKey(reader.email)) ?? 0;
+    to.sort((a, b) => attempts(a) - attempts(b));
     const input: FirstLookEmailInput = {
       projectId: run.projectId,
       projectName: recipients.projectName,
@@ -248,23 +272,27 @@ export async function sendFirstLookEmail(runId: string, now = new Date()): Promi
         delivered.add(key);
       } catch (error) {
         log(`run=${runId} send failed (code=${failureCode(error)})`);
-        if (!permanent(error)) return "retry";
-        rejected.add(key);
-        field = "firstLookEmailRejected";
+        if (!permanent(error) && attempts(reader) + 1 < FIRST_LOOK_EMAIL_MAX_ATTEMPTS) {
+          field = "firstLookEmailFailures";
+        } else {
+          rejected.add(key);
+          field = "firstLookEmailRejected";
+        }
       }
       // Do not release the lease if a checkpoint fails. Other sends may still be in flight.
       const written = await prisma.$executeRaw`
         UPDATE loop_runs SET metadata=jsonb_set(metadata,ARRAY[${field}::text],
           COALESCE(metadata->${field}::text,'[]'::jsonb) || jsonb_build_array(${key}::text))
         WHERE id=${runId} AND metadata->>'firstLookEmailLease'=${lease}`.catch(() => 0);
-      return written ? "done" : "lost";
+      if (!written) return "lost";
+      return field === "firstLookEmailFailures" ? "retry" : "done";
     });
     if (results.includes("lost")) {
       log(`run=${runId} email checkpoint failed or lease lost`);
       return "taken";
     }
     if (results.includes("deferred")) return settle("retry", false);
-    if (results.includes("retry")) return retry();
+    if (results.includes("retry")) return settle("retry");
     return settle(delivered.size ? "sent" : rejected.size ? "gave_up" : "skipped");
   } catch (error) {
     log(`run=${runId} email failed (code=${failureCode(error)})`);

@@ -269,6 +269,47 @@ describe("sendFirstLookEmail", () => {
     expect(mockSendEmail).toHaveBeenCalledTimes(1);
   });
 
+  it.each(["", "invalid", "http://example.test", "https://example.test/?query=1", "file:///path"])(
+    "skips unusable app origin %s",
+    async (origin) => {
+      addRun("r1");
+      vi.stubEnv("NEXT_PUBLIC_APP_URL", origin);
+      expect(await sendFirstLookEmail("r1")).toBe("skipped");
+      expect(mockSendEmail).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects loopback links for the product provider", async () => {
+    addRun("r1");
+    vi.stubEnv("RESEND_API_KEY", "test");
+    vi.stubEnv("TRACEROOT_UPDATES_EMAIL_FROM", "updates@example.test");
+    vi.stubEnv("TRACEROOT_UPDATES_EMAIL_REPLY_TO", "reply@example.test");
+    vi.stubEnv("RESEND_PRODUCT_TOPIC_ID", "topic");
+    expect(await sendFirstLookEmail("r1")).toBe("skipped");
+    expect(mockProductSend).not.toHaveBeenCalled();
+  });
+
+  it("tries deferred readers before retrying slow ones, with three tries per reader", async () => {
+    addRun("r1");
+    const emails = Array.from({ length: 12 }, (_, i) => `r${i}@example.test`);
+    users.splice(0, users.length, ...emails.map((email) => owner({ id: email, email })));
+    mockRecipients.mockResolvedValue({ ...recipients, emailAddresses: emails });
+    let now = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    mockSendEmail.mockImplementation(async () => {
+      await Promise.resolve();
+      now += 60_001;
+      throw new Error("slow");
+    });
+    for (let i = 0; i < 12 && mark("r1") === "pending"; i++) await sendFirstLookEmail("r1");
+    const tried = mockSendEmail.mock.calls.map(([mail]) => mail.to[0]);
+    expect(new Set(tried.slice(0, emails.length))).toEqual(new Set(emails));
+    expect(emails.map((email) => tried.filter((to) => to === email).length)).toEqual(
+      emails.map(() => 3),
+    );
+    expect(mark("r1")).toBe("gave_up");
+  });
+
   it("fails closed on a partial product mail configuration", async () => {
     addRun("r1");
     vi.stubEnv("RESEND_API_KEY", "test");
@@ -284,6 +325,7 @@ describe("sendFirstLookEmail", () => {
   ])("handles provider status %i without logging the response", async (status, outcome) => {
     addRun("r1");
     vi.stubEnv("RESEND_API_KEY", "test");
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://example.test");
     vi.stubEnv("TRACEROOT_UPDATES_EMAIL_FROM", "updates@example.test");
     vi.stubEnv("TRACEROOT_UPDATES_EMAIL_REPLY_TO", "reply@example.test");
     vi.stubEnv("RESEND_PRODUCT_TOPIC_ID", "topic");
@@ -404,6 +446,7 @@ describe("sendFirstLookEmail", () => {
   it("sends as product mail where product mail is configured", async () => {
     addRun("r1");
     vi.stubEnv("RESEND_API_KEY", "re_test");
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://example.test");
     vi.stubEnv("TRACEROOT_UPDATES_EMAIL_FROM", "updates@example.test");
     vi.stubEnv("TRACEROOT_UPDATES_EMAIL_REPLY_TO", "reply@example.test");
     vi.stubEnv("RESEND_PRODUCT_TOPIC_ID", "topic_1");
@@ -419,7 +462,7 @@ describe("sendFirstLookEmail", () => {
       tags: { category: "product", template: "first_look", variant: "findings" },
     });
     expect(email.headers["List-Unsubscribe"]).toMatch(
-      /^<mailto:reply@example\.test\?subject=unsubscribe>, <http:\/\/localhost:3000\/api\/email\/unsubscribe\?t=/,
+      /^<mailto:reply@example\.test\?subject=unsubscribe>, <https:\/\/example\.test\/api\/email\/unsubscribe\?t=/,
     );
   });
 

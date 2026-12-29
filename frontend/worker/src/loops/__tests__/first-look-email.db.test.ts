@@ -124,6 +124,7 @@ describe.skipIf(!url)("First look email on Postgres", () => {
   });
   beforeEach(() => {
     vi.stubEnv("FIRST_LOOK_EMAIL_ENABLED", "true");
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://app.example.test");
     vi.stubEnv("TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET", "db-test-secret");
     vi.stubEnv("RESEND_API_KEY", "");
     vi.spyOn(console, "log").mockImplementation(() => {});
@@ -280,7 +281,13 @@ describe.skipIf(!url)("First look email on Postgres", () => {
     const unmarked = await newLoop();
     const gaveUp = await newLoop();
     const pending = await newLoop();
-    const sent = await finishedRun(marked.id);
+    const sent = await finishedRun(marked.id, {
+      metadata: {
+        agentStatus: "submitted",
+        firstLookEmail: "pending",
+        firstLookEmailKeys: ["no-session-ids"],
+      },
+    });
     expect(await sendFirstLookEmail(sent.id, NOW)).toBe("sent");
     await finishedRun(unmarked.id, {
       findingKeys: ["no-session-ids"],
