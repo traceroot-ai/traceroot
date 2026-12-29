@@ -1,22 +1,4 @@
-/**
- * The First look email: one message, sent once per project, that carries the
- * First look run's own report (its summary). The report is read with
- * parseReport (@traceroot/core/loops), and every piece of it is cleaned like
- * finding text and HTML-escaped; no link is ever made from it.
- *
- * It is a product email in the product's email card, built from the card's
- * own parts (header row, colours, button, wordmark, the product footer slot):
- * the header, "Hi <name>,", plain paragraphs, the opt-out line. It is signed by
- * no one: First look is a Loop, not a person.
- *
- * Each item shows its title and its text. The report's fix prompts are left
- * out, in both parts: how to deliver them is still open. The email has one
- * button, "View the results", to the run's Loop's signals on the Signals page
- * (or its Loop page when there are none to show).
- *
- * Every link is built from NEXT_PUBLIC_APP_URL, the deployment's public app
- * address.
- */
+/** The First look email uses the run's display blocks. Fix prompts stay in the report. */
 import {
   EMAIL_BUTTON,
   EMAIL_COLORS as C,
@@ -27,32 +9,33 @@ import {
   escapeHtml,
   renderEmailHeaderRow,
 } from "@traceroot/core";
-import { PRODUCT_FOOTER_SLOT } from "@traceroot/core/email";
+import { PRODUCT_FOOTER_SLOT, withProductFooter } from "@traceroot/core/email";
 import {
   FIRST_LOOK_COPY,
-  parseReport,
+  readFirstLookReport,
+  LOOP_LIMITS,
+  type FirstLookCopyVariant,
   plainReportText,
   reportItemText,
   reportItemTitle,
   type LoopRunStatus,
   type ReportBlock,
-} from "@traceroot/core/loops";
+} from "@traceroot/core/loops/pure";
 
 /** The deployment's public app address, read when an email is built. */
-export const appBaseUrl = () => process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+export const appBaseUrl = () =>
+  (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(/\/$/, "");
 
 /** The report is asked to stay under 3,000 characters; bound what an email shows. */
-const SUMMARY_CAP = 6_000;
+const SUMMARY_CAP = 3_000;
 
 /** Which email the run gets: its items, an all-clear, or a plain "here is the scan". */
-export type FirstLookEmailVariant = "findings" | "healthy" | "neutral";
+export type FirstLookEmailVariant = FirstLookCopyVariant;
 
 export interface FirstLookEmailInput {
   projectId: string;
   projectName: string;
   loopId: string;
-  /** The Loop's name, as the Signals page's Loop filter takes it. */
-  loopName: string;
   runId: string;
   /** The run's end state: "succeeded" (it recorded findings) or "quiet". */
   status: LoopRunStatus;
@@ -61,8 +44,8 @@ export interface FirstLookEmailInput {
   summary: string | null;
   /** Every problem the run recorded (its finding keys), including those the report does not list. */
   findingCount: number;
-  /** Whether this deployment turns findings into signals (signalsAvailable). */
-  signalsAvailable: boolean;
+  metadata: Record<string, unknown> | null;
+  tracesRead: number;
 }
 
 /** The one reader this copy of the email goes to. */
@@ -73,15 +56,30 @@ export interface FirstLookReader {
   unsubscribeUrl: string;
 }
 
-export function firstLookEmailVariant(
-  input: Pick<FirstLookEmailInput, "status" | "agentStatus" | "findingCount">,
-  /** Numbered items the report lists. */
-  listedItems: number,
+function firstLookEmailVariant(
+  input: FirstLookEmailInput,
+  blocks: ReportBlock[],
 ): FirstLookEmailVariant {
   if (input.findingCount > 0) return "findings";
-  // Only a review that ran to its end, recorded nothing and lists nothing to
-  // fix may call the setup healthy; anything else gets neutral wording.
-  return input.status === "quiet" && input.agentStatus === "submitted" && listedItems === 0
+  // Capped runs can still submit summaries. Require an explicit conclusion,
+  // evidence of review and both budgets below their limits before an all-clear.
+  const calls = input.metadata?.toolCalls;
+  const headline = blocks.find((b) => b.kind === "headline")?.text;
+  const healthy = blocks.find((b) => b.kind === "labelled" && b.label === "Looks healthy");
+  const scope = healthy?.kind === "labelled" ? healthy.text : "";
+  return input.status === "quiet" &&
+    input.agentStatus === "submitted" &&
+    typeof calls === "number" &&
+    calls > 0 &&
+    calls < LOOP_LIMITS.toolCalls &&
+    input.tracesRead > 0 &&
+    input.tracesRead < LOOP_LIMITS.traceReads &&
+    headline &&
+    /^your app looks healthy\b/i.test(headline) &&
+    [/\bsetup\b/i, /\bcost\b/i, /\bspeed\b/i, /\bnoise\b/i, /\b(bugs?|errors?)\b/i].every((area) =>
+      area.test(scope),
+    ) &&
+    !blocks.some((b) => b.kind === "item")
     ? "healthy"
     : "neutral";
 }
@@ -94,28 +92,10 @@ export function firstLookLoopsUrl(input: Pick<FirstLookEmailInput, "projectId">)
   return `${projectUrl(input.projectId)}/loops`;
 }
 
-/** The run's Loop page: its runs and their summaries. */
-export function firstLookLoopUrl(input: Pick<FirstLookEmailInput, "projectId" | "loopId">): string {
-  return `${firstLookLoopsUrl(input)}/${encodeURIComponent(input.loopId)}`;
-}
-
-/**
- * Where "View the results" leads: the Signals page filtered to the run's Loop,
- * the same link the app's Loops table makes (loopSignalsHref in the UI). The
- * Loop page when the run recorded nothing, or when this deployment turns no
- * finding into a signal (signals need their model key).
- */
 export function firstLookResultsUrl(
-  input: Pick<
-    FirstLookEmailInput,
-    "projectId" | "loopId" | "loopName" | "findingCount" | "signalsAvailable"
-  >,
+  input: Pick<FirstLookEmailInput, "projectId" | "loopId" | "runId">,
 ): string {
-  if (input.findingCount === 0 || !input.signalsAvailable) return firstLookLoopUrl(input);
-  const params = new URLSearchParams({
-    filters: JSON.stringify([{ field: "loop", op: "in", value: [input.loopName] }]),
-  });
-  return `${projectUrl(input.projectId)}/signals?${params}`;
+  return `${firstLookLoopsUrl(input)}/${encodeURIComponent(input.loopId)}?report=${encodeURIComponent(input.runId)}`;
 }
 
 /**
@@ -159,22 +139,18 @@ interface Built {
 
 /** The run's email body, before it is addressed to anyone. */
 export function firstLookEmailBody(input: FirstLookEmailInput): Built {
-  let summary = plainReportText(input.summary);
-  if (summary.length > SUMMARY_CAP) summary = `${summary.slice(0, SUMMARY_CAP - 1).trimEnd()}…`;
-  const blocks: ReportBlock[] = summary ? parseReport(summary) : [];
-  const listed = blocks.filter((b) => b.kind === "item").length;
-  const variant = firstLookEmailVariant(input, listed);
+  const blocks = readFirstLookReport(input);
+  const variant = firstLookEmailVariant(input, blocks);
   const opening = COPY.opening[variant](input.projectName);
-
   const html = [paragraph(escapeHtml(opening), 0)];
   const text = [opening];
-  if (variant === "findings") pushReport(input, blocks, listed, html, text);
+  let namesEveryFinding = false;
+  if (variant === "findings") namesEveryFinding = pushReport(input, blocks, html, text);
   if (variant === "neutral") {
     html.push(paragraph(escapeHtml(COPY.neutralLine)));
     text.push(COPY.neutralLine);
   }
-  // The one button; an all-clear has nothing to look at.
-  if (variant !== "healthy") {
+  if (blocks.length) {
     const resultsUrl = firstLookResultsUrl(input);
     html.push(buttonHtml(COPY.viewResultsButton, resultsUrl));
     text.push(`${COPY.viewResultsButton}: ${resultsUrl}`);
@@ -189,7 +165,7 @@ export function firstLookEmailBody(input: FirstLookEmailInput): Built {
   const loopsUrl = firstLookLoopsUrl(input);
   html.push(
     paragraph(
-      `<a href="${escapeHtml(loopsUrl)}" style="color:${EMAIL_BUTTON.background};font-weight:500">${escapeHtml(COPY.setUpLoopLink)}</a>`,
+      `<a href="${escapeHtml(loopsUrl)}" style="color:${C.ink};font-weight:500;text-decoration:underline">${escapeHtml(COPY.setUpLoopLink)}</a>`,
       8,
     ),
   );
@@ -197,7 +173,7 @@ export function firstLookEmailBody(input: FirstLookEmailInput): Built {
   return {
     variant,
     subject: COPY.subject[variant],
-    namesEveryFinding: variant === "findings" && listed >= input.findingCount,
+    namesEveryFinding,
     html,
     text,
   };
@@ -207,62 +183,47 @@ export function firstLookEmailBody(input: FirstLookEmailInput): Built {
 function pushReport(
   input: FirstLookEmailInput,
   blocks: ReportBlock[],
-  listed: number,
   html: string[],
   text: string[],
-): void {
-  const n = input.findingCount;
-  const more = n > listed ? COPY.more(n - listed) : null;
-  const lastItem = blocks.map((b) => b.kind).lastIndexOf("item");
-  for (const [index, block] of blocks.entries()) {
-    switch (block.kind) {
-      case "headline":
-        html.push(paragraph(`<strong>${reportHtml(block.text)}</strong>`));
-        text.push(block.text);
-        break;
-      case "heading":
-        // The items follow the first line directly, in both parts.
-        break;
-      case "item": {
-        const { item } = block;
-        const title = reportItemTitle(item);
-        const body = reportItemText(item);
-        html.push(
-          `<p style="margin:24px 0 0;${TEXT};color:${C.ink}"><strong>${reportHtml(title)}</strong></p>`,
-          paragraph(reportHtml(body), 4),
-        );
-        text.push([title, body].filter(Boolean).join("\n"));
-        if (index === lastItem && more) {
-          html.push(paragraph(escapeHtml(more), 20));
-          text.push(more);
-        }
-        break;
-      }
-      case "labelled":
-        html.push(
-          paragraph(`<strong>${escapeHtml(block.label)}:</strong> ${reportHtml(block.text)}`, 24),
-        );
-        text.push(`${block.label}: ${block.text}`);
-        break;
-      case "paragraph":
-        html.push(
-          `<p style="margin:16px 0 0;${TEXT};color:${C.muted}">${reportHtml(block.lines.join(" "))}</p>`,
-        );
-        text.push(block.lines.join(" "));
-        break;
-    }
+): boolean {
+  const headline = plainReportText(blocks.find((b) => b.kind === "headline")?.text);
+  // Omit oversized blocks whole. Clipping an item could change its meaning
+  // or incorrectly suppress a later digest that covers it in full.
+  let remaining = SUMMARY_CAP;
+  if (headline && headline.length <= 160) {
+    html.push(paragraph(`<strong>${reportHtml(headline)}</strong>`));
+    text.push(headline);
+    remaining -= headline.length;
   }
-  if (more && lastItem === -1) {
+  const items = blocks.filter((b) => b.kind === "item");
+  let listed = 0;
+  for (const { item } of items.slice(0, 5)) {
+    const title = plainReportText(reportItemTitle(item));
+    const body = plainReportText(reportItemText(item));
+    const line = `${title}\n${body}`;
+    if (!body || line.length > 550 || line.length > remaining) break;
+    html.push(
+      `<p style="margin:24px 0 0;${TEXT};color:${C.ink}"><strong>${reportHtml(title)}</strong></p>`,
+      paragraph(reportHtml(body), 4),
+    );
+    text.push(line);
+    remaining -= line.length;
+    listed++;
+  }
+  if (input.findingCount > listed) {
+    const more = COPY.more(input.findingCount - listed);
     html.push(paragraph(escapeHtml(more)));
     text.push(more);
   }
+  return items.length === listed && listed === input.findingCount;
 }
 
 /** Subject, text and HTML of a First look run's email, addressed to one reader. */
 export function buildFirstLookEmail(
   input: FirstLookEmailInput,
   reader: FirstLookReader,
-): { subject: string; text: string; html: string; variant: FirstLookEmailVariant } {
+  transport: "smtp" | "product" = "smtp",
+) {
   const body = firstLookEmailBody(input);
   const hello = COPY.greeting(reader.firstName);
   const optOut = COPY.optOut;
@@ -271,13 +232,14 @@ export function buildFirstLookEmail(
     "\n",
   );
 
+  const header = emailHeaderLines.firstLook(body.variant, input.findingCount);
   const footer = `font-size:12px;line-height:18px;color:${C.muted}`;
   const html = [
     "<!doctype html>",
     `<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${EMAIL_HEADER_HEAD}</head>`,
     `<body style="margin:0;padding:24px 16px;background-color:${C.surface}">`,
-    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;margin:0 auto;background:#FFFFFF;border:1px solid ${C.border};border-radius:8px;border-collapse:separate;overflow:hidden">`,
-    renderEmailHeaderRow(emailHeaderLines.firstLook(body.variant, input.findingCount)),
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;margin:0 auto;color:${C.ink};background:#FFFFFF;border:1px solid ${C.border};border-radius:8px;border-collapse:separate;overflow:hidden;word-break:break-word;overflow-wrap:anywhere">`,
+    renderEmailHeaderRow(header),
     `<tr><td style="padding:28px 32px;font-family:${EMAIL_FONT_STACK};${TEXT};color:${C.ink}">`,
     `<p style="margin:0 0 12px;${TEXT}">${escapeHtml(hello)}</p>`,
     ...body.html,
@@ -289,5 +251,7 @@ export function buildFirstLookEmail(
     "</body></html>",
   ].join("\n");
 
-  return { subject: body.subject, text, html, variant: body.variant };
+  // Product delivery fills the slot itself. SMTP bypasses that sender.
+  const parts = transport === "smtp" ? withProductFooter({ text, html }) : { text, html };
+  return { subject: body.subject, ...parts, header, variant: body.variant };
 }
