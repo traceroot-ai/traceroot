@@ -34,7 +34,11 @@ import {
 } from "./trace-deletions/trace-deletions.js";
 import { drainCronTicks } from "./scheduling/cron-tick.js";
 import { isLoopSchedulerEnabled } from "./loops/config.js";
-import { closeLoopRunQueue, startLoopScheduler } from "./loops/scheduler.js";
+import {
+  closeLoopRunQueue,
+  startFirstLookEmailScheduler,
+  startLoopScheduler,
+} from "./loops/scheduler.js";
 import {
   closeFirstLookWorker,
   removeFirstLookScheduler,
@@ -54,6 +58,7 @@ let webTickWorker: ReturnType<typeof startWebTickWorker> | undefined;
 let traceTtlWorker: ReturnType<typeof startTraceTtlWorker> | undefined;
 let traceDeletionWorker: ReturnType<typeof startTraceDeletionWorker> | undefined;
 let loopRunWorker: ReturnType<typeof startLoopRunWorker> | undefined;
+let emailScheduler: ReturnType<typeof startFirstLookEmailScheduler>;
 let loopScheduler: ReturnType<typeof startLoopScheduler> | undefined;
 let firstLookWorker: ReturnType<typeof startFirstLookWorker> | undefined;
 
@@ -69,7 +74,7 @@ async function shutdown(signal: string): Promise<void> {
 
   try {
     await drainCronTicks(
-      [alertScheduler, loopScheduler].filter((tick) => tick !== undefined),
+      [alertScheduler, loopScheduler, emailScheduler].filter((tick) => tick !== undefined),
       TICK_DRAIN_TIMEOUT_MS,
     );
     if (webTickWorker) {
@@ -198,6 +203,7 @@ async function main(): Promise<void> {
   if (isLoopSchedulerEnabled()) {
     loopRunWorker = startLoopRunWorker();
     loopScheduler = startLoopScheduler();
+    emailScheduler = startFirstLookEmailScheduler();
     firstLookWorker = startFirstLookWorker();
     console.log("[Detector Worker] Loop run worker, tick and First look sweep started");
   } else {

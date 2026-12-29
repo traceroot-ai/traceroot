@@ -1,8 +1,7 @@
 /**
  * First look's one-time email with Postgres faked by a table of run rows: each
  * fake statement is applied atomically, as Postgres applies one UPDATE to a
- * row, so two senders racing for a run see what two replicas would. The same
- * statements run against Postgres in first-look-email.db.test.ts.
+ * row, so two senders racing for a run see what two replicas would.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -29,13 +28,7 @@ const { rows, users, mockRecipients, mockSendEmail, mockProductSend, db } = vi.h
   const rows = new Map<string, Row>();
   const users: FakeUser[] = [];
   const sql = (strings: TemplateStringsArray) => strings.join("?");
-  const before = (iso: unknown) => new Date(String(iso));
   const attemptsOf = (r: Row) => (r.metadata.firstLookEmailAttempts as number | undefined) ?? 0;
-  /** The statements bind the marker keys rather than spell them out. */
-  const boundKeys = (text: string, values: unknown[]) => {
-    if (text.includes("'firstLookEmail")) throw new Error(`key written into SQL: ${text}`);
-    if (!values.includes("firstLookEmail")) throw new Error(`key not bound: ${text}`);
-  };
   const db = {
     // readersFor: users whose address equals a recipient's, case-insensitively.
     user: {
@@ -49,68 +42,47 @@ const { rows, users, mockRecipients, mockSendEmail, mockProductSend, db } = vi.h
     },
     $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const text = sql(strings);
-      boundKeys(text, values);
-      // [key, key, cutoff]
-      if (text.includes(`'"gave_up"'`)) {
-        const out: { id: string }[] = [];
-        for (const r of rows.values()) {
-          if (
-            r.trigger === "first_look" &&
-            r.metadata.firstLookEmail === "pending" &&
-            r.finishedAt < before(values[2])
-          ) {
-            r.metadata = { ...r.metadata, firstLookEmail: "gave_up" };
-            out.push({ id: r.id });
-          }
-        }
-        return out;
-      }
-      // [key, runId, key, attemptsKey]
-      if (text.includes(`'"sent"'`)) {
-        const r = rows.get(values[1] as string);
-        if (!r || r.metadata.firstLookEmail !== "pending") return [];
-        r.metadata = { ...r.metadata, firstLookEmail: "sent" };
-        return [
-          {
-            id: r.id,
-            projectId: r.projectId,
-            loopId: r.loopId,
-            loopName: "First look",
-            status: r.status,
-            summary: r.summary,
-            findingKeys: r.findingKeys,
-            agentStatus: (r.metadata.agentStatus as string | undefined) ?? null,
-            attempts: attemptsOf(r),
-          },
-        ];
-      }
-      // [key, cutoff, attemptsKey, batch]
-      if (text.startsWith("\n    SELECT id FROM loop_runs")) {
-        return [...rows.values()]
-          .filter(
-            (r) =>
-              r.trigger === "first_look" &&
-              r.metadata.firstLookEmail === "pending" &&
-              r.metadata.pendingFindings === undefined &&
-              r.finishedAt < before(values[1]),
-          )
-          .sort(
-            (a, b) =>
-              attemptsOf(a) - attemptsOf(b) || a.finishedAt.getTime() - b.finishedAt.getTime(),
-          )
-          .slice(0, values[3] as number)
-          .map((r) => ({ id: r.id }));
-      }
-      throw new Error(`unexpected query: ${text}`);
+      if (!text.includes("RETURNING id")) throw Error("unexpected statement");
+      const [lease, until, id, cutoff, now] = values as [string, number, string, string, number];
+      const r = rows.get(id);
+      if (
+        !r ||
+        r.trigger !== "first_look" ||
+        !["quiet", "succeeded"].includes(r.status) ||
+        r.finishedAt < new Date(cutoff)
+      )
+        return [];
+      const m = r.metadata;
+      if (
+        m.firstLookEmail !== "pending" &&
+        !(m.firstLookEmail === "sending" && Number(m.firstLookEmailUntil) <= now)
+      )
+        return [];
+      r.metadata = {
+        ...m,
+        firstLookEmail: "sending",
+        firstLookEmailLease: lease,
+        firstLookEmailUntil: until,
+      };
+      return [{ ...r, tracesRead: 12, attempts: attemptsOf(r) }];
     }),
     $executeRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
-      const text = sql(strings);
-      boundKeys(text, values);
-      // settle: [attemptsKey, attempts, key, to, runId, key], only from "sent"
-      const [, attempts, , to, id] = values as [string, number, string, string, string];
+      const [id, lease] = values.slice(-2) as string[];
       const r = rows.get(id);
-      if (!r || r.metadata.firstLookEmail !== "sent") return 0;
-      r.metadata = { ...r.metadata, firstLookEmail: to, firstLookEmailAttempts: attempts };
+      if (!r || r.metadata.firstLookEmailLease !== lease) return 0;
+      if (sql(strings).includes("jsonb_set")) {
+        const field = String(values[0]);
+        const current = (r.metadata[field] ?? []) as string[];
+        r.metadata = { ...r.metadata, [field]: [...current, values[2]] };
+      } else {
+        r.metadata = {
+          ...r.metadata,
+          firstLookEmail: values[0],
+          firstLookEmailAttempts: values[1],
+        };
+        delete r.metadata.firstLookEmailLease;
+        delete r.metadata.firstLookEmailUntil;
+      }
       return 1;
     }),
   };
@@ -139,16 +111,13 @@ import { verifyUnsubscribeToken } from "@traceroot/core/email";
 import { FIRST_LOOK_COPY } from "@traceroot/core/loops";
 
 import {
-  FIRST_LOOK_EMAIL_GIVE_UP_MS,
   FIRST_LOOK_EMAIL_MAX_ATTEMPTS,
   FIRST_LOOK_EMAIL_SEND_TIMEOUT_MS,
-  firstLookEmailMark,
   greetingName,
   sendFirstLookEmail,
-  sendFirstLookEmails,
 } from "../first-look-email.js";
 
-const NOW = new Date("2026-12-01T12:00:00Z");
+const NOW = new Date();
 const MIN = 60_000;
 
 function addRun(id: string, over: Partial<Row> = {}): Row {
@@ -197,6 +166,8 @@ beforeEach(() => {
   rows.clear();
   users.splice(0, users.length, owner());
   vi.clearAllMocks();
+  vi.stubEnv("FIRST_LOOK_EMAIL_ENABLED", "true");
+  vi.stubEnv("NEXT_PUBLIC_APP_URL", "http://localhost:3000");
   vi.stubEnv("TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET", SECRET);
   // Product mail is not configured unless a test sets it up: the SMTP transport sends.
   vi.stubEnv("RESEND_API_KEY", "");
@@ -212,23 +183,6 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe("firstLookEmailMark", () => {
-  it("queues the email for a First look run that ended quiet or succeeded", () => {
-    expect(firstLookEmailMark("first_look", "quiet")).toEqual({ firstLookEmail: "pending" });
-    expect(firstLookEmailMark("first_look", "succeeded")).toEqual({ firstLookEmail: "pending" });
-  });
-
-  it("queues nothing for a failed or timed-out run, or for any other trigger", () => {
-    for (const status of ["failed", "timed_out", "skipped_no_traces"] as const) {
-      expect(firstLookEmailMark("first_look", status)).toEqual({});
-    }
-    for (const trigger of ["manual", "schedule"] as const) {
-      expect(firstLookEmailMark(trigger, "succeeded")).toEqual({});
-      expect(firstLookEmailMark(trigger, "quiet")).toEqual({});
-    }
-  });
-});
-
 describe("sendFirstLookEmail", () => {
   it("sends the run's report to the digest's recipients and marks it sent", async () => {
     addRun("r1");
@@ -241,12 +195,11 @@ describe("sendFirstLookEmail", () => {
     expect(email.subject).toBe(FIRST_LOOK_COPY.email.subject.findings);
     expect(email.html).toContain(">Hi Ada,</p>");
     expect(email.html).toContain("<strong>1. Setup</strong>");
-    // It ends at the project's Loops page.
-    expect(email.html).toContain('href="http://localhost:3000/projects/proj_1/loops"');
-    // Its one button: the Loop page, as this deployment makes no signals.
     expect(email.text).toContain(
-      "View the results: http://localhost:3000/projects/proj_1/loops/loop_1\n",
+      "View report: http://localhost:3000/projects/proj_1/loops/loop_1?report=r1",
     );
+    expect(email.text).toContain("989 Market St");
+    expect(email.html).toContain("989 Market St");
     expect(email.text).toContain(
       "Unsubscribe from product emails: http://localhost:3000/api/email/unsubscribe?t=",
     );
@@ -256,26 +209,97 @@ describe("sendFirstLookEmail", () => {
     expect(mark("r1")).toBe("sent");
   });
 
-  it("points its button at the Loop's signals, by the Loop's name, where findings make signals", async () => {
-    vi.stubEnv("OPENAI_API_KEY", "sk-test");
+  it("uses the same signed URL in HTTPS one-click headers and the body", async () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://example.test");
     addRun("r1");
-    expect(await sendFirstLookEmail("r1")).toBe("sent");
-    const { text } = mockSendEmail.mock.calls[0][0];
-    expect(text).toContain(
-      `View the results: http://localhost:3000/projects/proj_1/signals?${new URLSearchParams({
-        filters: '[{"field":"loop","op":"in","value":["First look"]}]',
-      })}\n`,
+    await sendFirstLookEmail("r1");
+    const { headers, text } = mockSendEmail.mock.calls[0][0];
+    expect(headers["List-Unsubscribe-Post"]).toBe("List-Unsubscribe=One-Click");
+    expect(headers["List-Unsubscribe"]).toBe(
+      "<" + text.match(/https:\/\/example.test\/api\/email\/unsubscribe\?t=\S+/)?.[0] + ">",
     );
+  });
+
+  it("uses saved blocks and never includes the private prompt or raw metadata", async () => {
+    addRun("r1", {
+      summary: "Conflicting text.",
+      metadata: {
+        firstLookEmail: "pending",
+        reportV1: {
+          version: 1,
+          blocks: [
+            {
+              kind: "item",
+              item: {
+                number: "1",
+                area: "Speed",
+                lines: ["Repeated requests."],
+                fix: ["Private instruction."],
+              },
+            },
+          ],
+        },
+        extra: "Sensitive payload.",
+      },
+    });
+    await sendFirstLookEmail("r1");
+    const { html, text } = mockSendEmail.mock.calls[0][0];
+    for (const part of [html, text]) {
+      expect(part).toContain("Repeated requests.");
+      expect(part).not.toMatch(/Private instruction|Sensitive payload|Conflicting text/);
+    }
+  });
+
+  it("does not claim while disabled", async () => {
+    addRun("r1");
+    vi.stubEnv("FIRST_LOOK_EMAIL_ENABLED", "false");
+    expect(await sendFirstLookEmail("r1")).toBe("taken");
+    expect(mark("r1")).toBe("pending");
+  });
+
+  it("reclaims an abandoned lease without resending checkpointed copies", async () => {
+    const run = addRun("r1");
+    db.$executeRaw
+      .mockImplementationOnce(db.$executeRaw.getMockImplementation()!)
+      .mockRejectedValueOnce(new Error("interrupted"));
+    await expect(sendFirstLookEmail("r1")).rejects.toThrow("interrupted");
+    expect(await sendFirstLookEmail("r1")).toBe("taken");
+    run.metadata.firstLookEmailUntil = 0;
+    expect(await sendFirstLookEmail("r1")).toBe("sent");
+    expect(mockSendEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails closed on a partial product mail configuration", async () => {
+    addRun("r1");
+    vi.stubEnv("RESEND_API_KEY", "test");
+    vi.stubEnv("RESEND_PRODUCT_TOPIC_ID", "");
+    expect(await sendFirstLookEmail("r1")).toBe("skipped");
+    expect(mockSendEmail).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [422, "gave_up"],
+    [429, "retry"],
+    [503, "retry"],
+  ])("handles provider status %i without logging the response", async (status, outcome) => {
+    addRun("r1");
+    vi.stubEnv("RESEND_API_KEY", "test");
+    vi.stubEnv("TRACEROOT_UPDATES_EMAIL_FROM", "updates@example.test");
+    vi.stubEnv("TRACEROOT_UPDATES_EMAIL_REPLY_TO", "reply@example.test");
+    vi.stubEnv("RESEND_PRODUCT_TOPIC_ID", "topic");
+    mockProductSend.mockRejectedValueOnce(
+      Object.assign(new Error("private@example.test"), { status }),
+    );
+    expect(await sendFirstLookEmail("r1")).toBe(outcome);
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("code=" + status));
+    expect(JSON.stringify(vi.mocked(console.log).mock.calls)).not.toContain("private@");
   });
 
   it("logs the claim and the send, and never an address", async () => {
     addRun("r1");
     await sendFirstLookEmail("r1");
     const lines = vi.mocked(console.log).mock.calls.map((c) => c.join(" "));
-    expect(lines).toEqual([
-      "[First look] run=r1 email claimed",
-      "[First look] run=r1 email sent (findings) to 1 of 1 recipients (0 unsubscribed)",
-    ]);
+    expect(lines).toEqual(["[First look] run=r1 email claimed", "[First look] run=r1 email sent"]);
   });
 
   it("greets by the first word of a name that reads as one", () => {
@@ -318,9 +342,7 @@ describe("sendFirstLookEmail", () => {
       ["two@example.com"],
     ]);
     const lines = vi.mocked(console.log).mock.calls.map((c) => c.join(" "));
-    expect(lines).toContain(
-      "[First look] run=r1 email sent (findings) to 1 of 2 recipients (0 unsubscribed); 1 failed (code=550)",
-    );
+    expect(lines).toContain("[First look] run=r1 send failed (code=550)");
 
     addRun("r2");
     mockSendEmail
@@ -337,10 +359,14 @@ describe("sendFirstLookEmail", () => {
       emailAddresses: ["owner@example.com", "two@example.com"],
     });
     mockSendEmail.mockResolvedValueOnce(true).mockRejectedValueOnce(new Error("timeout"));
+    expect(await sendFirstLookEmail("r1")).toBe("retry");
+    expect(mark("r1")).toBe("pending");
     expect(await sendFirstLookEmail("r1")).toBe("sent");
-    expect(mark("r1")).toBe("sent");
-    expect(await sendFirstLookEmail("r1")).toBe("taken");
-    expect(mockSendEmail).toHaveBeenCalledTimes(2);
+    expect(mockSendEmail.mock.calls.map(([mail]) => mail.to)).toEqual([
+      ["Owner@Example.com"],
+      ["two@example.com"],
+      ["two@example.com"],
+    ]);
   });
 
   it("sends nothing to a user who unsubscribed from product email, as the follow-ups do", async () => {
@@ -351,9 +377,7 @@ describe("sendFirstLookEmail", () => {
     expect(mockProductSend).not.toHaveBeenCalled();
     expect(mark("r1")).toBe("skipped");
     const lines = vi.mocked(console.log).mock.calls.map((c) => c.join(" "));
-    expect(lines).toContain(
-      "[First look] run=r1 email skipped: no recipient takes product email (1 unsubscribed, 0 without an account)",
-    );
+    expect(lines).toContain("[First look] run=r1 email skipped");
   });
 
   it("still sends to the recipients who did not unsubscribe", async () => {
@@ -454,9 +478,7 @@ describe("sendFirstLookEmail", () => {
       ...vi.mocked(console.log).mock.calls,
       ...vi.mocked(console.error).mock.calls,
     ].map((c) => c.map(String).join(" "));
-    expect(logged).toContain(
-      "[First look] run=r1 email gave up: rejected by the mail server (code=550)",
-    );
+    expect(logged).toContain("[First look] run=r1 send failed (code=550)");
     expect(logged.join("\n")).not.toContain("example.com");
   });
 
@@ -500,59 +522,5 @@ describe("sendFirstLookEmail", () => {
     addRun("r1", { metadata: { agentStatus: "submitted" } });
     expect(await sendFirstLookEmail("r1")).toBe("taken");
     expect(mockRecipients).not.toHaveBeenCalled();
-  });
-});
-
-describe("sendFirstLookEmails", () => {
-  it("sends due runs, leaves runs too fresh or still publishing, and ignores unmarked ones", async () => {
-    addRun("due");
-    addRun("fresh", { finishedAt: new Date(NOW.getTime() - 30_000) });
-    addRun("publishing", { metadata: { firstLookEmail: "pending", pendingFindings: {} } });
-    addRun("old-run", { metadata: { agentStatus: "submitted" } });
-    addRun("manual", { trigger: "manual" });
-    expect(await sendFirstLookEmails(NOW)).toEqual({ sent: 1, skipped: 0, retry: 0, gave_up: 0 });
-    expect(mockSendEmail).toHaveBeenCalledTimes(1);
-    expect([mark("due"), mark("fresh"), mark("publishing"), mark("old-run")]).toEqual([
-      "sent",
-      "pending",
-      "pending",
-      undefined,
-    ]);
-  });
-
-  it("sends a run once across two ticks running at the same time", async () => {
-    addRun("r1");
-    addRun("r2");
-    const [a, b] = await Promise.all([sendFirstLookEmails(NOW), sendFirstLookEmails(NOW)]);
-    expect(a.sent + b.sent).toBe(2);
-    expect(mockSendEmail).toHaveBeenCalledTimes(2);
-    expect([mark("r1"), mark("r2")]).toEqual(["sent", "sent"]);
-  });
-
-  it("tries runs with fewer failed sends first, so a failing one never starves a newer one", async () => {
-    addRun("failing", {
-      finishedAt: new Date(NOW.getTime() - 60 * MIN),
-      metadata: { firstLookEmail: "pending", firstLookEmailAttempts: 2 },
-    });
-    addRun("newer", { finishedAt: new Date(NOW.getTime() - 5 * MIN) });
-    expect(await sendFirstLookEmails(NOW, { batch: 1 })).toMatchObject({ sent: 1 });
-    expect([mark("failing"), mark("newer")]).toEqual(["pending", "sent"]);
-  });
-
-  it("gives up on a run still pending a day after its finish", async () => {
-    addRun("stale", { finishedAt: new Date(NOW.getTime() - FIRST_LOOK_EMAIL_GIVE_UP_MS - MIN) });
-    expect(await sendFirstLookEmails(NOW)).toEqual({ sent: 0, skipped: 0, retry: 0, gave_up: 1 });
-    expect(mark("stale")).toBe("gave_up");
-    expect(mockSendEmail).not.toHaveBeenCalled();
-  });
-
-  it("keeps going past a run whose claim fails", async () => {
-    addRun("a", { finishedAt: new Date(NOW.getTime() - 20 * MIN) });
-    addRun("b");
-    db.$queryRaw.mockImplementationOnce(db.$queryRaw.getMockImplementation()!); // give up
-    db.$queryRaw.mockImplementationOnce(db.$queryRaw.getMockImplementation()!); // due
-    db.$queryRaw.mockRejectedValueOnce(new Error("deadlock")); // claim of "a"
-    expect((await sendFirstLookEmails(NOW)).sent).toBe(1);
-    expect([mark("a"), mark("b")]).toEqual(["pending", "sent"]);
   });
 });

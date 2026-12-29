@@ -38,6 +38,7 @@ import {
   reconcileDurableRuns,
   runLoopTick,
   startLoopScheduler,
+  startFirstLookEmailScheduler,
 } from "../scheduler.js";
 
 const NOW = new Date("2026-11-11T10:02:00Z");
@@ -121,7 +122,6 @@ describe("runLoopTick", () => {
       "[Loops] reclaim read failed",
       "[Loops] pending read failed",
       "[Loops] pending findings read failed",
-      "[Loops] first look email read failed",
     ]);
   });
 
@@ -193,5 +193,24 @@ describe("reconcileDurableRuns", () => {
       NOW,
       expect.any(Function),
     );
+  });
+});
+
+describe("startFirstLookEmailScheduler", () => {
+  it("registers an independent delivery tick only when both switches are on", async () => {
+    vi.stubEnv("LOOP_SCHEDULER_ENABLED", "false");
+    vi.stubEnv("FIRST_LOOK_EMAIL_ENABLED", "true");
+    startFirstLookEmailScheduler();
+    vi.stubEnv("LOOP_SCHEDULER_ENABLED", "true");
+    vi.stubEnv("FIRST_LOOK_EMAIL_ENABLED", "false");
+    startFirstLookEmailScheduler();
+    expect(startCronTick).not.toHaveBeenCalled();
+    vi.stubEnv("FIRST_LOOK_EMAIL_ENABLED", "true");
+    startFirstLookEmailScheduler();
+    expect(startCronTick).toHaveBeenCalledTimes(1);
+    db.$queryRaw.mockResolvedValueOnce([]);
+    await startCronTick.mock.calls[0][0].tick(NOW);
+    expect(db.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(db.loop.findMany).not.toHaveBeenCalled();
   });
 });

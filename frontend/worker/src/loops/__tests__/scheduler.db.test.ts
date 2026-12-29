@@ -174,6 +174,7 @@ async function pendingOf(runId: string) {
 
 describe.skipIf(!url)("Loop tick on Postgres", () => {
   beforeEach(() => {
+    vi.stubEnv("FIRST_LOOK_EMAIL_ENABLED", "true");
     mocks.writeDetectorFinding.mockReset().mockResolvedValue(undefined);
     mocks.writeDetectorRun.mockReset().mockResolvedValue(undefined);
     mocks.enqueueSignalHits.mockReset().mockResolvedValue(1);
@@ -1179,7 +1180,7 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
     await reconcileDurableRuns(new Date());
     const ended = await prisma.loopRun.findUniqueOrThrow({ where: { id: quiet.id } });
     expect(ended.status).toBe("quiet");
-    expect(ended.metadata).toMatchObject({ firstLookEmail: "pending" });
+    expect(ended.metadata).toMatchObject({ firstLookEmail: "pending", reportV1: { version: 1 } });
   });
 
   const overCapFindings = Array.from({ length: LOOP_LIMITS.findingsPerRun + 1 }, (_, i) => ({
@@ -1224,6 +1225,7 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
       findingKeys: overCapFindings.map((finding) => finding.key),
       summary: "Repeated reads.\n1. [Speed] Six reads.",
       metadata: {
+        firstLookEmail: "pending",
         agentStatus: "submitted",
         reportV1: {
           version: 1,

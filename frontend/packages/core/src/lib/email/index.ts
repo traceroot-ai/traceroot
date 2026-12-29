@@ -7,6 +7,7 @@ export {
   ensureContact,
   setTopicSubscription,
   PRODUCT_FOOTER_SLOT,
+  withProductFooter,
   type EmailKind,
   type OutboundEmail,
   type SendResult,

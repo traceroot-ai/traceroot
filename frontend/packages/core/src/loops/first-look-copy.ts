@@ -29,8 +29,8 @@ export const FIRST_LOOK_COPY = {
     greeting: (firstName: string | null) => (firstName ? `Hi ${firstName},` : "Hi,"),
     /** The neutral email's line before its button. */
     neutralLine: "See what it found in TraceRoot.",
-    /** The email's one button: the run's signals, or its Loop page. */
-    viewResultsButton: "View the results",
+    /** The email's primary action opens the historical report. */
+    viewResultsButton: "View report",
     /** Every variant's last paragraph, around the CLI command; the Loops link follows it. */
     closing: {
       before: "First look is auto-triggered and runs only once. For Loop setup instructions, run ",

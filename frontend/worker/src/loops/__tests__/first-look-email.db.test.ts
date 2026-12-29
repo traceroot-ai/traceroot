@@ -9,7 +9,7 @@
  * Every timestamp sits in mid-2000, apart from the other suites' rows, so the
  * sender here reads only this file's runs.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma, type Prisma } from "@traceroot/core";
 import { createLoopWithDetector, createRun } from "@traceroot/core/loops";
 import {
@@ -115,7 +115,12 @@ describe.skipIf(!url)("First look email on Postgres", () => {
     await prisma.user.deleteMany({ where: { id: { in: [ids.owner, ids.out] } } });
     await prisma.$disconnect();
   });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
   beforeEach(() => {
+    vi.stubEnv("FIRST_LOOK_EMAIL_ENABLED", "true");
     vi.stubEnv("TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET", "db-test-secret");
     vi.stubEnv("RESEND_API_KEY", "");
     vi.spyOn(console, "log").mockImplementation(() => {});
@@ -131,23 +136,29 @@ describe.skipIf(!url)("First look email on Postgres", () => {
   it("sends a run once when two senders race, and keeps the rest of its metadata", async () => {
     const loop = await newLoop();
     const run = await finishedRun(loop.id);
-    const outcomes = await Promise.all([sendFirstLookEmail(run.id), sendFirstLookEmail(run.id)]);
+    const outcomes = await Promise.all([
+      sendFirstLookEmail(run.id, NOW),
+      sendFirstLookEmail(run.id, NOW),
+    ]);
     expect(outcomes.sort()).toEqual(["sent", "taken"]);
     expect(mocks.sendEmail).toHaveBeenCalledTimes(1);
     const { metadata } = await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } });
-    expect(metadata).toEqual({ agentStatus: "submitted", firstLookEmail: "sent" });
+    expect(metadata).toMatchObject({
+      agentStatus: "submitted",
+      firstLookEmail: "sent",
+      firstLookEmailDelivered: [expect.any(String)],
+    });
+    expect(JSON.stringify(metadata)).not.toContain(OWNER);
     // Only the user who did not unsubscribe gets it.
     expect(mocks.sendEmail.mock.calls[0][0].to).toEqual([OWNER]);
   });
 
-  it("links its button to the signals of the run's Loop, by the name the claim reads", async () => {
-    vi.stubEnv("OPENAI_API_KEY", "sk-test");
+  it("links to this run even when no Signals are available", async () => {
     const loop = await newLoop();
     const run = await finishedRun(loop.id);
-    expect(await sendFirstLookEmail(run.id)).toBe("sent");
-    const filters = JSON.stringify([{ field: "loop", op: "in", value: [loop.name] }]);
+    expect(await sendFirstLookEmail(run.id, NOW)).toBe("sent");
     expect(mocks.sendEmail.mock.calls[0][0].text).toContain(
-      `/projects/${ids.project}/signals?${new URLSearchParams({ filters })}`,
+      `/projects/${ids.project}/loops/${loop.id}?report=${run.id}`,
     );
   });
 
@@ -155,7 +166,7 @@ describe.skipIf(!url)("First look email on Postgres", () => {
     const loop = await newLoop();
     const run = await finishedRun(loop.id);
     mocks.resolveRecipients.mockResolvedValueOnce({ projectName: "p", emailAddresses: [OUT] });
-    expect(await sendFirstLookEmail(run.id)).toBe("skipped");
+    expect(await sendFirstLookEmail(run.id, NOW)).toBe("skipped");
     expect(mocks.sendEmail).not.toHaveBeenCalled();
     expect(await markOf(run.id)).toBe("skipped");
   });
@@ -164,10 +175,10 @@ describe.skipIf(!url)("First look email on Postgres", () => {
     const loop = await newLoop();
     const run = await finishedRun(loop.id);
     mocks.sendEmail.mockRejectedValueOnce(new Error("smtp down"));
-    expect(await sendFirstLookEmail(run.id)).toBe("retry");
+    expect(await sendFirstLookEmail(run.id, NOW)).toBe("retry");
     expect(await markOf(run.id)).toBe("pending");
     mocks.resolveRecipients.mockResolvedValueOnce(null);
-    expect(await sendFirstLookEmail(run.id)).toBe("skipped");
+    expect(await sendFirstLookEmail(run.id, NOW)).toBe("skipped");
     expect(await markOf(run.id)).toBe("skipped");
   });
 
@@ -175,19 +186,19 @@ describe.skipIf(!url)("First look email on Postgres", () => {
     const loop = await newLoop();
     const rejected = await finishedRun(loop.id);
     mocks.sendEmail.mockRejectedValueOnce(Object.assign(new Error("550"), { responseCode: 550 }));
-    expect(await sendFirstLookEmail(rejected.id)).toBe("gave_up");
+    expect(await sendFirstLookEmail(rejected.id, NOW)).toBe("gave_up");
     expect(await markOf(rejected.id)).toBe("gave_up");
 
     const flaky = await finishedRun(loop.id);
     mocks.sendEmail.mockRejectedValue(new Error("timeout"));
-    expect(await sendFirstLookEmail(flaky.id)).toBe("retry");
-    expect(await sendFirstLookEmail(flaky.id)).toBe("retry");
-    expect(await sendFirstLookEmail(flaky.id)).toBe("gave_up");
+    expect(await sendFirstLookEmail(flaky.id, NOW)).toBe("retry");
+    expect(await sendFirstLookEmail(flaky.id, NOW)).toBe("retry");
+    expect(await sendFirstLookEmail(flaky.id, NOW)).toBe("gave_up");
     const { metadata } = await prisma.loopRun.findUniqueOrThrow({ where: { id: flaky.id } });
     expect(metadata).toMatchObject({ firstLookEmail: "gave_up", firstLookEmailAttempts: 3 });
   });
 
-  it("gives up after a day, waits out the delay and a pending publish", async () => {
+  it("expires old work and delivers without waiting for Signal publication", async () => {
     const loop = await newLoop();
     const stale = await finishedRun(loop.id, {
       finishedAt: new Date(NOW.getTime() - FIRST_LOOK_EMAIL_GIVE_UP_MS - MIN),
@@ -199,11 +210,55 @@ describe.skipIf(!url)("First look email on Postgres", () => {
     const due = await finishedRun(loop.id);
     const [a, b] = await Promise.all([sendFirstLookEmails(NOW), sendFirstLookEmails(NOW)]);
     expect(a.gave_up + b.gave_up).toBe(1);
-    expect(a.sent + b.sent).toBe(1);
-    expect(mocks.sendEmail).toHaveBeenCalledTimes(1);
+    expect(a.sent + b.sent).toBe(3);
+    expect(mocks.sendEmail).toHaveBeenCalledTimes(3);
     expect(await markOf(stale.id)).toBe("gave_up");
-    expect(await markOf(fresh.id)).toBe("pending");
-    expect(await markOf(publishing.id)).toBe("pending");
+    expect(await markOf(fresh.id)).toBe("sent");
+    expect(await markOf(publishing.id)).toBe("sent");
+    expect(
+      (await prisma.loopRun.findUniqueOrThrow({ where: { id: publishing.id } })).metadata,
+    ).toMatchObject({ pendingFindings: { findings: [] } });
     expect(await markOf(due.id)).toBe("sent");
+  });
+
+  it("keeps paused work, orders tied rows by id and leaves live leases alone", async () => {
+    const loop = await newLoop();
+    const a = await finishedRun(loop.id);
+    const b = await finishedRun(loop.id);
+    const [first, second] = [a.id, b.id].sort();
+    const retry = await finishedRun(loop.id, {
+      metadata: { firstLookEmail: "pending", firstLookEmailAttempts: 1 },
+    });
+    const sending = await finishedRun(loop.id, {
+      metadata: {
+        firstLookEmail: "sending",
+        firstLookEmailUntil: NOW.getTime() + 10,
+        firstLookEmailLease: "other",
+      },
+    });
+    vi.stubEnv("FIRST_LOOK_EMAIL_ENABLED", "false");
+    expect((await sendFirstLookEmails(NOW)).sent).toBe(0);
+    vi.stubEnv("FIRST_LOOK_EMAIL_ENABLED", "true");
+    expect((await sendFirstLookEmails(NOW, 1)).sent).toBe(1);
+    expect(await markOf(first!)).toBe("sent");
+    expect(await markOf(second!)).toBe("pending");
+    expect(await markOf(retry.id)).toBe("pending");
+    expect((await sendFirstLookEmails(NOW)).sent).toBe(2);
+    expect(await markOf(sending.id)).toBe("sending");
+    expect((await sendFirstLookEmails(new Date(NOW.getTime() + 11))).sent).toBe(1);
+    expect(await markOf(sending.id)).toBe("sent");
+  });
+
+  it("delivers the saved review when publishing gave up without clearing its error", async () => {
+    const loop = await newLoop();
+    const run = await finishedRun(loop.id);
+    await prisma.loopRun.update({
+      where: { id: run.id },
+      data: { error: "Publication incomplete" },
+    });
+    expect((await sendFirstLookEmails(NOW)).sent).toBe(1);
+    expect(await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } })).toMatchObject({
+      error: "Publication incomplete",
+    });
   });
 });

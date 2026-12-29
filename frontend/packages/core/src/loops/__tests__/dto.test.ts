@@ -168,3 +168,14 @@ describe("a memory note's expiry", () => {
     expect(isExpired({ expiresAt: at }, at)).toBe(true);
   });
 });
+
+it("keeps report data but hides delivery state from project readers", () => {
+  const metadata = {
+    reportV1: { version: 1 },
+    firstLookEmail: "sending",
+    firstLookEmailDelivered: ["recipient"],
+    firstLookEmailLease: "claim",
+  };
+  expect(runToDto(run({ metadata })).metadata).toEqual({ reportV1: { version: 1 } });
+  expect(metadata.firstLookEmail).toBe("sending");
+});
