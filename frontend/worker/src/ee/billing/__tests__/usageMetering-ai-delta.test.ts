@@ -203,13 +203,19 @@ describe("paid-plan fallback calendar month when billingPeriodStart is null", ()
     vi.useFakeTimers();
     workspaceOverrides = { billingPeriodStart: null, billingPeriodEnd: null };
 
-    vi.setSystemTime(new Date("2026-10-15T12:00:00Z"));
+    // Straddle the exact UTC midnight boundary (Oct 31 23:30Z -> Nov 1 00:30Z) so
+    // non-UTC local timezones (e.g. Asia/Kolkata or America/Los_Angeles) would
+    // compute the wrong calendar month under local getFullYear/getMonth.
+    vi.setSystemTime(new Date("2026-10-31T23:30:00Z"));
     mocks.aiRunCount.mockResolvedValue(150);
     await runBillingJob();
     expect(acceptedAiUnits()).toBe(1000);
+    expect(
+      (savedUsage as { ai?: { lastReportedPeriodStart?: string } })?.ai?.lastReportedPeriodStart,
+    ).toBe("2026-10-01T00:00:00.000Z");
 
     // Month 2: same 150 runs = 1000 units for November; must not be suppressed by null === null.
-    vi.setSystemTime(new Date("2026-11-15T12:00:00Z"));
+    vi.setSystemTime(new Date("2026-11-01T00:30:00Z"));
     mocks.aiRunCount.mockResolvedValue(150);
     await runBillingJob();
     expect(acceptedAiUnits()).toBe(2000);
