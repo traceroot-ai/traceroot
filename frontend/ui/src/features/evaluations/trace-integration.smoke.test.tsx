@@ -442,14 +442,14 @@ describe("SpanDatasetChip", () => {
       const card = screen
         .getAllByRole("button", { name: "Python" })[0]
         .closest("[data-radix-popper-content-wrapper], [role='dialog']") as HTMLElement;
-      expect(card.textContent).toContain('traceroot.init_dataset("My \\"Prod\\"\\\\Proj"');
-      expect(card.textContent).toContain('"dataset": "ds\\\\\\"anewline"');
+      expect(card.textContent).toContain('traceroot.init_dataset("My \\"Prod\\"\\\\Proj\\n"');
+      expect(card.textContent).toContain('"dataset": "ds\\\\\\"a\\nnewline"');
       expect(card.textContent).toContain('"version": "v1 \\"beta\\"\\\\rc"');
 
       fireEvent.click(screen.getAllByRole("button", { name: "TypeScript" })[0]);
       await waitFor(() => expect(card.textContent).toContain("traceroot.initDataset"));
-      expect(card.textContent).toContain('traceroot.initDataset("My \\"Prod\\"\\\\Proj"');
-      expect(card.textContent).toContain('dataset: "ds\\\\\\"anewline"');
+      expect(card.textContent).toContain('traceroot.initDataset("My \\"Prod\\"\\\\Proj\\n"');
+      expect(card.textContent).toContain('dataset: "ds\\\\\\"a\\nnewline"');
       expect(card.textContent).toContain('version: "v1 \\"beta\\"\\\\rc"');
     } finally {
       projectName = "support-bot";
