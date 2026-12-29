@@ -39,11 +39,10 @@ export function greetingName(name: string | null | undefined): string | null {
 // Allow loopback HTTP only for local SMTP testing.
 function validMailOrigin() {
   const raw = process.env.NEXT_PUBLIC_APP_URL;
-  if (!raw || !URL.canParse(raw)) return false;
+  if (!raw || !/^https?:\/\/[^\s\\/?#@]+\/?$/i.test(raw) || !URL.canParse(raw)) return false;
   const url = new URL(raw);
-  if (url.origin !== appBaseUrl()) return false;
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-  if (local) return !isProductMailConfigured() && ["http:", "https:"].includes(url.protocol);
+  if (local) return process.env.NODE_ENV !== "production" && !isProductMailConfigured();
   return url.protocol === "https:";
 }
 
@@ -155,9 +154,10 @@ async function deliver(
       text: email.text,
       html: email.html,
       header: email.header,
-      headers: unsubscribeUrl.startsWith("https://")
-        ? unsubscribeHeaders({ url: unsubscribeUrl })
-        : undefined,
+      headers:
+        new URL(unsubscribeUrl).protocol === "https:"
+          ? unsubscribeHeaders({ url: unsubscribeUrl })
+          : undefined,
     },
     FIRST_LOOK_EMAIL_SEND_TIMEOUT_MS,
   );
