@@ -509,17 +509,26 @@ def _extract_trace_ids(
     return min(candidates, key=len, default=[])
 
 
-_CONSTANT_TIME_OPS = (exp.GTE, exp.GT, exp.LT, exp.LTE, exp.EQ, exp.NEQ)
+_CONSTANT_TIME_OPS = (exp.GTE, exp.GT, exp.LT, exp.LTE, exp.EQ, exp.NEQ, exp.Like, exp.ILike)
+_HAVING_STOP_AT = (exp.AggFunc, exp.Window, exp.Query, exp.Subquery)
+_JOIN_BOUNDARY = (exp.Select, exp.Union, exp.Intersect, exp.Except)
+_DIFF_WRAPPERS = (exp.Paren, exp.Abs, exp.Neg, exp.Cast)
+_DIFF_OPS = (exp.DateDiff, exp.Sub)
 
 
 def _iter_clause_nodes(
-    root: exp.Expression, *, stop_at: tuple[type[exp.Expression], ...]
+    root: exp.Expression,
+    *,
+    stop_at: tuple[type[exp.Expression], ...],
+    skip_agg_filter: bool = False,
 ) -> Iterator[exp.Expression]:
     """Yield nodes under *root* iteratively without descending into *stop_at* nodes."""
     pending = [root]
     while pending:
         node = pending.pop()
         if isinstance(node, stop_at):
+            continue
+        if skip_agg_filter and isinstance(node, exp.Filter) and isinstance(node.this, exp.AggFunc):
             continue
         yield node
         for value in node.args.values():
@@ -529,44 +538,99 @@ def _iter_clause_nodes(
                 pending.extend(item for item in value if isinstance(item, exp.Expression))
 
 
-def _scope_aliases(select: exp.Expression) -> set[str]:
-    """Return lowercase aliases declared directly on *select* (projection, WITH, ARRAY JOIN)."""
+def _scalar_with_aliases(select: exp.Expression) -> set[str]:
+    """Return lowercase aliases of ClickHouse scalar ``WITH expr AS name`` items on *select*."""
     aliases: set[str] = set()
-    for expr in select.args.get("expressions") or []:
-        if isinstance(expr, exp.Alias) and expr.alias:
-            aliases.add(expr.alias.lower())
     with_clause = select.args.get("with")
     if isinstance(with_clause, exp.With):
         for cte in with_clause.expressions:
             if isinstance(cte, exp.CTE) and cte.args.get("scalar") and cte.alias:
                 aliases.add(cte.alias.lower())
+    return aliases
+
+
+def _safe_having_aliases(select: exp.Expression, column: str, aliases: set[str]) -> set[str]:
+    """Return lowercase aliases on *select* whose RHS has no unaggregated *column* reference.
+
+    A bare name in ``HAVING`` resolves to a projection, scalar ``WITH`` or
+    ``ARRAY JOIN`` alias before the table column. Only an alias that does not
+    itself carry the raw time column (for example ``max(span_start_time) AS
+    span_start_time`` or a constant/map-key alias) is safe to exempt.
+    """
+    candidates: list[tuple[str, exp.Expression]] = []
+    for expr in select.args.get("expressions") or []:
+        if isinstance(expr, exp.Alias) and expr.alias:
+            candidates.append((expr.alias.lower(), expr.this))
+    with_clause = select.args.get("with")
+    if isinstance(with_clause, exp.With):
+        for cte in with_clause.expressions:
+            if isinstance(cte, exp.CTE) and cte.args.get("scalar") and cte.alias:
+                candidates.append((cte.alias.lower(), cte.this))
     for join in select.args.get("joins") or []:
         if isinstance(join, exp.Join) and join.kind == "ARRAY":
             for node in _iter_clause_nodes(join.this, stop_at=(exp.Query, exp.Subquery)):
                 if isinstance(node, exp.Alias) and node.alias:
-                    aliases.add(node.alias.lower())
-    return aliases
+                    candidates.append((node.alias.lower(), node.this))
+
+    safe: set[str] = set()
+    unsafe: set[str] = set()
+    for name, rhs in candidates:
+        has_raw_time = any(
+            _is_time_column(node, column, aliases, False)
+            for node in _iter_clause_nodes(rhs, stop_at=_HAVING_STOP_AT, skip_agg_filter=True)
+        )
+        if has_raw_time:
+            unsafe.add(name)
+        else:
+            safe.add(name)
+    return safe - unsafe
 
 
 def _scope_joins(select: exp.Expression) -> list[exp.Join]:
-    """Collect JOIN nodes belonging directly to *select*, including bracketed joins in FROM."""
-    joins: list[exp.Join] = [j for j in (select.args.get("joins") or []) if isinstance(j, exp.Join)]
+    """Collect JOIN nodes belonging directly to *select*, including bracketed joins."""
+    joins: list[exp.Join] = []
+    roots: list[exp.Expression] = []
     from_clause = select.args.get("from")
     if isinstance(from_clause, exp.From) and isinstance(from_clause.this, exp.Subquery):
-        for node in _iter_clause_nodes(
-            from_clause.this, stop_at=(exp.Select, exp.Union, exp.Intersect, exp.Except)
-        ):
+        roots.append(from_clause.this)
+    for join in select.args.get("joins") or []:
+        if isinstance(join, exp.Join):
+            joins.append(join)
+            if isinstance(join.this, exp.Subquery):
+                roots.append(join.this)
+    for root in roots:
+        for node in _iter_clause_nodes(root, stop_at=_JOIN_BOUNDARY):
             if isinstance(node, exp.Join):
                 joins.append(node)
     return joins
+
+
+def _is_cross_table_diff(expr: exp.Expression, aliases: set[str]) -> bool:
+    """True when *expr* is a difference between columns of distinct table aliases.
+
+    Relative predicates like ``abs(dateDiff('second', s.span_start_time, t.trace_start_time)) <= 60``
+    or ``s.span_start_time - t.trace_start_time < INTERVAL 1 HOUR`` compare two
+    tables against each other, not one table's time column against a constant.
+    """
+    node = expr
+    while isinstance(node, _DIFF_WRAPPERS):
+        node = node.this
+    if not isinstance(node, _DIFF_OPS):
+        return False
+    cols = [
+        c
+        for c in _iter_clause_nodes(node, stop_at=(exp.Query, exp.Subquery))
+        if isinstance(c, exp.Column)
+    ]
+    has_own_alias = any(not c.table or c.table.lower() in aliases for c in cols)
+    has_other_alias = any(c.table and c.table.lower() not in aliases for c in cols)
+    return has_own_alias and has_other_alias
 
 
 def _check_unscoped_time_filters(
     select: exp.Expression,
     column: str,
     aliases: set[str],
-    qualified: bool,
-    scope_aliases: set[str],
 ) -> None:
     """Refuse time-column filters in HAVING and constant ones in JOIN ... ON.
 
@@ -575,23 +639,39 @@ def _check_unscoped_time_filters(
     open-bounded, so a newer version outside the requested window can win
     ``LIMIT 1 BY`` deduplication and then be dropped by that clause, silently
     hiding an older in-window version.
+
+    Passes ``qualified=False`` to ``_is_time_column`` so unqualified
+    ``span_start_time`` / ``trace_start_time`` fail closed even when two public
+    tables are joined (they do not share time-column names).
     """
     having = select.args.get("having")
     if isinstance(having, exp.Having):
-        for node in _iter_clause_nodes(
-            having.this, stop_at=(exp.AggFunc, exp.Window, exp.Query, exp.Subquery)
-        ):
-            if _is_time_column(node, column, aliases, qualified) and not (
-                not node.table and node.name.lower() in scope_aliases
+        safe_aliases = _safe_having_aliases(select, column, aliases)
+        for node in _iter_clause_nodes(having.this, stop_at=_HAVING_STOP_AT, skip_agg_filter=True):
+            if _is_time_column(node, column, aliases, False) and not (
+                not node.table and node.name.lower() in safe_aliases
             ):
                 raise SqlValidationError(
                     f"Query filters on `{column}` in HAVING, which cannot be scoped to the "
                     f"view's time window. Move the filter on `{column}` to the WHERE clause."
                 )
 
-    def mentions_time(expr: exp.Expression) -> bool:
+    scalar_with = _scalar_with_aliases(select)
+
+    def is_scope_constant(expr: exp.Expression) -> bool:
+        return (
+            isinstance(expr, exp.Subquery)
+            or (
+                isinstance(expr, exp.Column) and not expr.table and expr.name.lower() in scalar_with
+            )
+            or _is_constant_bound(expr)
+        )
+
+    def mentions_single_table_time(expr: exp.Expression) -> bool:
+        if _is_cross_table_diff(expr, aliases):
+            return False
         return any(
-            _is_time_column(col, column, aliases, qualified)
+            _is_time_column(col, column, aliases, False)
             for col in _iter_clause_nodes(expr, stop_at=(exp.Query, exp.Subquery))
         )
 
@@ -606,28 +686,36 @@ def _check_unscoped_time_filters(
             continue
         for node in _iter_clause_nodes(on, stop_at=(exp.Query, exp.Subquery)):
             if isinstance(node, _CONSTANT_TIME_OPS) and any(
-                _is_constant_bound(other) and mentions_time(side)
+                is_scope_constant(other) and mentions_single_table_time(side)
                 for side, other in (
                     (node.this, node.expression),
                     (node.expression, node.this),
                 )
             ):
                 raise SqlValidationError(join_error)
-            if (
-                isinstance(node, exp.Between)
-                and any(
-                    b is not None and _is_constant_bound(b)
-                    for b in (node.args.get("low"), node.args.get("high"))
+            if isinstance(node, exp.Between):
+                parts = [
+                    p
+                    for p in (node.this, node.args.get("low"), node.args.get("high"))
+                    if isinstance(p, exp.Expression)
+                ]
+                if any(
+                    mentions_single_table_time(part)
+                    and any(is_scope_constant(other) for j, other in enumerate(parts) if j != i)
+                    for i, part in enumerate(parts)
+                ):
+                    raise SqlValidationError(join_error)
+            if isinstance(node, exp.In):
+                field = node.args.get("field")
+                rhs = list(node.expressions) + (
+                    [field] if isinstance(field, exp.Expression) else []
                 )
-                and mentions_time(node.this)
-            ):
-                raise SqlValidationError(join_error)
-            if (
-                isinstance(node, exp.In)
-                and any(_is_constant_bound(e) for e in node.expressions)
-                and mentions_time(node.this)
-            ):
-                raise SqlValidationError(join_error)
+                if (
+                    mentions_single_table_time(node.this) and any(is_scope_constant(e) for e in rhs)
+                ) or (
+                    is_scope_constant(node.this) and any(mentions_single_table_time(e) for e in rhs)
+                ):
+                    raise SqlValidationError(join_error)
 
 
 def _bounds_by_table(tree: exp.Expression) -> dict[int, _Bounds]:
@@ -677,7 +765,6 @@ def _bounds_by_table(tree: exp.Expression) -> dict[int, _Bounds]:
             and source.name.lower() in TABLE_VIEW_MAP
         ]
         qualified = len(public) > 1
-        scope_aliases = _scope_aliases(select) if isinstance(select, exp.Expression) else set()
 
         for name, source in public:
             column = _TIME_COLUMN[source.name.lower()]
@@ -685,7 +772,7 @@ def _bounds_by_table(tree: exp.Expression) -> dict[int, _Bounds]:
             if source.alias:
                 aliases.add(source.alias.lower())
             if isinstance(select, exp.Expression):
-                _check_unscoped_time_filters(select, column, aliases, qualified, scope_aliases)
+                _check_unscoped_time_filters(select, column, aliases)
             start, end = _extract_time_bounds(where, column, aliases, qualified)
             trace_column = _TRACE_ID_COLUMN.get(source.name.lower())
             trace_ids: list[exp.Literal] = []

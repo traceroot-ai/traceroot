@@ -1810,6 +1810,32 @@ HAVING_REFUSED = [
         " JOIN e AS span_start_time ON s.trace_id = span_start_time.trace_id"
         " HAVING span_start_time >= '2026-09-01'",
     ),
+    (
+        "pass-through projection alias wrapping the raw time column",
+        "SELECT s.span_id, s.span_start_time AS span_start_time FROM spans AS s"
+        " HAVING span_start_time >= '2026-09-01'",
+    ),
+    (
+        "wrapped projection alias around the raw time column",
+        "SELECT s.span_id, toDate(s.span_start_time) AS span_start_time FROM spans AS s"
+        " HAVING span_start_time >= '2026-09-01'",
+    ),
+    (
+        "scalar WITH alias wrapping the raw time column",
+        "WITH s.span_start_time AS span_start_time"
+        " SELECT s.span_id FROM spans AS s HAVING span_start_time >= '2026-09-01'",
+    ),
+    (
+        "ARRAY JOIN alias wrapping the raw time column",
+        "SELECT span_id FROM spans ARRAY JOIN toDate(span_start_time) AS span_start_time"
+        " HAVING span_start_time >= '2026-09-01'",
+    ),
+    (
+        "unqualified time column in HAVING when two public tables are joined",
+        "SELECT s.span_id, t.trace_id FROM spans AS s"
+        " JOIN traces AS t ON s.trace_id = t.trace_id"
+        " HAVING span_start_time >= '2026-09-01'",
+    ),
 ]
 
 HAVING_ALLOWED = [
@@ -1845,6 +1871,11 @@ HAVING_ALLOWED = [
         "ClickHouse countIf",
         "SELECT trace_id FROM spans GROUP BY trace_id"
         " HAVING countIf(span_start_time >= '2026-09-01') > 0",
+    ),
+    (
+        "aggregate FILTER (WHERE ...)",
+        "SELECT trace_id FROM spans GROUP BY trace_id"
+        " HAVING count() FILTER (WHERE span_start_time >= '2026-09-01') > 0",
     ),
     (
         "aggregate alias shadowing column name",
@@ -1951,6 +1982,66 @@ JOIN_ON_REFUSED = [
         "SELECT s.span_id FROM spans AS s JOIN traces AS t"
         " ON (s.span_start_time, t.trace_start_time) = ('2026-09-01', '2026-09-02')",
     ),
+    (
+        "reversed BETWEEN with constant target",
+        "SELECT s.span_id FROM spans AS s JOIN traces AS t"
+        " ON s.trace_id = t.trace_id"
+        " AND '2026-09-01' BETWEEN s.span_start_time AND '2026-09-02'",
+    ),
+    (
+        "reversed IN with constant target",
+        "SELECT s.span_id FROM spans AS s JOIN traces AS t"
+        " ON s.trace_id = t.trace_id AND '2026-09-01' IN (s.span_start_time)",
+    ),
+    (
+        "single-value IN stored in field arg",
+        "SELECT s.span_id FROM spans AS s JOIN traces AS t"
+        " ON s.trace_id = t.trace_id AND s.span_start_time IN toDateTime('2026-09-01')",
+    ),
+    (
+        "right-nested bracketed join inside JOIN (...)",
+        "SELECT s.span_id FROM spans AS s JOIN"
+        " (traces AS t JOIN spans AS s2 ON t.trace_id = s2.trace_id"
+        " AND s2.span_start_time >= '2026-09-01') ON s.trace_id = t.trace_id",
+    ),
+    (
+        "LIKE on formatted time column in JOIN ON",
+        "SELECT s.span_id FROM spans AS s JOIN traces AS t"
+        " ON s.trace_id = t.trace_id AND toString(s.span_start_time) LIKE '2026-09%'",
+    ),
+    (
+        "ILIKE on formatted time column in JOIN ON",
+        "SELECT s.span_id FROM spans AS s JOIN traces AS t"
+        " ON s.trace_id = t.trace_id AND toString(s.span_start_time) ILIKE '2026-09%'",
+    ),
+    (
+        "scalar WITH constant alias bound in JOIN ON",
+        "WITH toDateTime('2026-09-01') AS cutoff"
+        " SELECT s.span_id FROM spans AS s JOIN traces AS t"
+        " ON s.trace_id = t.trace_id AND s.span_start_time >= cutoff",
+    ),
+    (
+        "scalar subquery bound in JOIN ON",
+        "SELECT s.span_id FROM spans AS s JOIN traces AS t"
+        " ON s.trace_id = t.trace_id AND s.span_start_time >= (SELECT toDateTime('2026-09-01'))",
+    ),
+    (
+        "dateDiff against constant in JOIN ON",
+        "SELECT s.span_id FROM spans AS s JOIN traces AS t"
+        " ON s.trace_id = t.trace_id"
+        " AND abs(dateDiff('second', s.span_start_time, toDateTime('2026-09-01'))) <= 60",
+    ),
+    (
+        "coalesce mixing two tables against constant in JOIN ON",
+        "SELECT s.span_id FROM spans AS s JOIN traces AS t"
+        " ON s.trace_id = t.trace_id"
+        " AND coalesce(s.span_start_time, t.trace_start_time) >= '2026-09-01'",
+    ),
+    (
+        "unqualified time column in JOIN ON when two public tables are joined",
+        "SELECT s.span_id FROM spans AS s JOIN traces AS t"
+        " ON s.trace_id = t.trace_id AND span_start_time >= '2026-09-01'",
+    ),
 ]
 
 JOIN_ON_ALLOWED = [
@@ -1963,6 +2054,24 @@ JOIN_ON_ALLOWED = [
         "ASOF JOIN on timestamps",
         "SELECT s.span_id FROM spans AS s ASOF JOIN traces AS t"
         " ON s.trace_id = t.trace_id AND s.span_start_time >= t.trace_start_time",
+    ),
+    (
+        "abs(dateDiff) between two tables against constant",
+        "SELECT s.span_id FROM spans AS s JOIN traces AS t"
+        " ON s.trace_id = t.trace_id"
+        " AND abs(dateDiff('second', s.span_start_time, t.trace_start_time)) <= 60",
+    ),
+    (
+        "dateDiff BETWEEN constants across two tables",
+        "SELECT s.span_id FROM spans AS s JOIN traces AS t"
+        " ON s.trace_id = t.trace_id"
+        " AND dateDiff('millisecond', t.trace_start_time, s.span_start_time) BETWEEN 0 AND 5000",
+    ),
+    (
+        "timestamp subtraction across two tables against INTERVAL",
+        "SELECT s.span_id FROM spans AS s JOIN traces AS t"
+        " ON s.trace_id = t.trace_id"
+        " AND s.span_start_time - t.trace_start_time < INTERVAL 1 HOUR",
     ),
     (
         "filtered subquery on joined table",
