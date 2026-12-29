@@ -706,3 +706,89 @@ def test_realistic_5mb_payload_within_budget():
     )
     assert ratio < _RATIO_LIMIT
     assert ms < 5 * 500
+
+
+def test_custom_prefix_redacts_matching_token_and_preserves_prefix():
+    from shared.secret_redaction import CustomPrefixRule
+
+    rules = (CustomPrefixRule(prefix="acme_", min_length=16),)
+    secret = "acme_1234567890abcdef"
+    out, counts = redact_text(f"token={secret} end", custom_prefixes=rules)
+    assert out == "token=acme_[REDACTED] end"
+    assert counts == {"custom_prefix:acme_": 1}
+    # Idempotent: redacting redacted output changes nothing.
+    out2, counts2 = redact_text(out, custom_prefixes=rules)
+    assert out2 == out
+    assert counts2 == {}
+
+
+def test_custom_prefix_respects_min_length_and_boundaries():
+    from shared.secret_redaction import CustomPrefixRule
+
+    rules = (CustomPrefixRule(prefix="acme_", min_length=16),)
+    # Too short (15 chars total < 16).
+    short = "acme_1234567890"
+    assert redact_text(short, custom_prefixes=rules) == (short, {})
+    # Inside an identifier / base64 run — must not match.
+    embedded = "xxacme_1234567890abcdef"
+    assert redact_text(embedded, custom_prefixes=rules) == (embedded, {})
+
+
+def test_custom_prefix_escapes_regex_metacharacters():
+    from shared.secret_redaction import CustomPrefixRule
+
+    rules = (CustomPrefixRule(prefix="my.tok$", min_length=14),)
+    secret = "my.tok$ABCDEF12345"
+    out, counts = redact_text(f"val={secret}", custom_prefixes=rules)
+    assert out == "val=my.tok$[REDACTED]"
+    assert counts == {"custom_prefix:my.tok$": 1}
+    # Must not treat `.` as a wildcard.
+    non_match = "myXtok$ABCDEF12345"
+    assert redact_text(non_match, custom_prefixes=rules) == (non_match, {})
+
+
+def test_validate_custom_prefix_rules_rejects_unsafe_inputs():
+    from shared.secret_redaction import CustomPrefixRule, validate_custom_prefix_rules
+
+    assert validate_custom_prefix_rules(None) == ()
+    assert validate_custom_prefix_rules([{"prefix": "acme_", "minLength": 16}]) == (
+        CustomPrefixRule(prefix="acme_", min_length=16),
+    )
+    # Deduplicates identical prefixes.
+    assert (
+        len(
+            validate_custom_prefix_rules(
+                [{"prefix": "acme_", "min_length": 16}, {"prefix": "acme_", "min_length": 20}]
+            )
+        )
+        == 1
+    )
+    for bad in [
+        "not-a-list",
+        [{"prefix": "ab", "min_length": 16}],
+        [{"prefix": "bad prefix", "min_length": 16}],
+        [{"prefix": 'bad"pre', "min_length": 16}],
+        [{"prefix": "acme_", "min_length": True}],
+        [{"prefix": "acme_", "min_length": 4}],
+        [{"prefix": f"p{i}_", "min_length": 12} for i in range(40)],
+    ]:
+        with pytest.raises(ValueError):
+            validate_custom_prefix_rules(bad)
+
+
+def test_redact_records_applies_custom_prefixes_without_logging_secret(caplog):
+    from shared.secret_redaction import CustomPrefixRule
+
+    secret = "acme_SUPERSECRETVALUE99"
+    records = [{"input": f"use {secret}"}]
+    with caplog.at_level(logging.INFO, logger="shared.secret_redaction"):
+        redact_records(
+            records,
+            ("input",),
+            project_id="proj-1",
+            kind="spans",
+            custom_prefixes=(CustomPrefixRule(prefix="acme_", min_length=16),),
+        )
+    assert records[0]["input"] == "use acme_[REDACTED]"
+    assert "custom_prefix:acme_" in caplog.text
+    assert secret not in caplog.text

@@ -205,16 +205,79 @@ export interface RedactionTally {
   redactions: number;
 }
 
+export interface CustomPrefixRule {
+  prefix: string;
+  minLength: number;
+}
+
+export const MIN_CUSTOM_PREFIX_LENGTH = 3;
+export const MAX_CUSTOM_PREFIX_LENGTH = 64;
+export const MAX_CUSTOM_PREFIX_RULES = 32;
+export const MIN_CUSTOM_SECRET_LENGTH = 8;
+export const MAX_CUSTOM_SECRET_LENGTH = 256;
+
+const DISALLOWED_PREFIX_CHARS = /[\s"'\\]/;
+
+function isAscii(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    if (value.charCodeAt(i) > 0x7f) return false;
+  }
+  return true;
+}
+
+function escapeRegExp(literal: string): string {
+  return literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function compileCustomPrefixPatterns(
+  rules: readonly CustomPrefixRule[] | undefined,
+): Array<[RegExp, Replacer]> {
+  if (!rules?.length) return [];
+  const patterns: Array<[RegExp, Replacer]> = [];
+  const seen = new Set<string>();
+  for (const rule of rules) {
+    if (seen.size >= MAX_CUSTOM_PREFIX_RULES) break;
+    const { prefix, minLength } = rule;
+    if (
+      typeof prefix !== "string" ||
+      prefix.length < MIN_CUSTOM_PREFIX_LENGTH ||
+      prefix.length > MAX_CUSTOM_PREFIX_LENGTH ||
+      !isAscii(prefix) ||
+      DISALLOWED_PREFIX_CHARS.test(prefix) ||
+      !Number.isInteger(minLength) ||
+      minLength < MIN_CUSTOM_SECRET_LENGTH ||
+      minLength > MAX_CUSTOM_SECRET_LENGTH ||
+      seen.has(prefix)
+    ) {
+      continue;
+    }
+    seen.add(prefix);
+    const bodyMin = Math.max(minLength - prefix.length, 1);
+    const re = token(`(${escapeRegExp(prefix)})[A-Za-z0-9._~+=-]{${bodyMin},}(?![A-Za-z0-9_-])`);
+    patterns.push([re, keepPrefix]);
+  }
+  return patterns;
+}
+
 export interface RedactOptions {
   /** Incremented once per value replaced. */
   tally?: RedactionTally;
   /** When set, an object that lost a value lists the affected keys under this field. */
   redactedKeysField?: string;
+  /** Optional project-configured literal credential prefixes (no regex). */
+  customPrefixes?: readonly CustomPrefixRule[];
 }
 
-export function redactSecrets(text: string, tally?: RedactionTally): string {
+export function redactSecrets(
+  text: string,
+  tally?: RedactionTally,
+  customPrefixes?: readonly CustomPrefixRule[],
+): string {
   let out = text;
-  for (const [re, replace] of PATTERNS) {
+  const patterns = customPrefixes?.length
+    ? [...PATTERNS, ...compileCustomPrefixPatterns(customPrefixes)]
+    : PATTERNS;
+  for (const [re, replace] of patterns) {
     out = out.replace(re, (match, ...args) => {
       const replaced = replace(match, ...args);
       if (tally && replaced !== match) tally.redactions++;
@@ -250,15 +313,19 @@ function redactText(text: string, options: RedactOptions = {}): string {
     try {
       parsed = JSON.parse(text);
     } catch {
-      return redactSecrets(text, options.tally);
+      return redactSecrets(text, options.tally, options.customPrefixes);
     }
     if (parsed !== null && typeof parsed === "object") {
       const redacted = safeRedactStructured(parsed, options);
       if (redacted === REDACTED) return REDACTED;
-      return redactSecrets(redacted === parsed ? text : JSON.stringify(redacted), options.tally);
+      return redactSecrets(
+        redacted === parsed ? text : JSON.stringify(redacted),
+        options.tally,
+        options.customPrefixes,
+      );
     }
   }
-  return redactSecrets(text, options.tally);
+  return redactSecrets(text, options.tally, options.customPrefixes);
 }
 
 /** Deeper than any tool result worth keeping; far shallower than any runtime's stack. */

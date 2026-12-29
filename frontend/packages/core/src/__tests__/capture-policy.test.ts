@@ -868,3 +868,30 @@ describe("redaction time", () => {
     expect(performance.now() - started).toBeLessThan(1_000);
   });
 });
+
+describe("custom literal prefix redaction", () => {
+  const rules = [{ prefix: "acme_", minLength: 16 }];
+
+  it("redacts matching tokens while keeping the prefix and is idempotent", () => {
+    const out = redactSecrets("use acme_1234567890abcdef end", undefined, rules);
+    expect(out).toBe("use acme_[REDACTED] end");
+    expect(redactSecrets(out, undefined, rules)).toBe(out);
+  });
+
+  it("respects minLength and left boundaries", () => {
+    expect(redactSecrets("acme_1234567890", undefined, rules)).toBe("acme_1234567890");
+    expect(redactSecrets("xxacme_1234567890abcdef", undefined, rules)).toBe(
+      "xxacme_1234567890abcdef",
+    );
+  });
+
+  it("escapes regex metacharacters in prefixes and matches literally", () => {
+    const metaRules = [{ prefix: "my.tok$", minLength: 14 }];
+    expect(redactSecrets("val=my.tok$ABCDEF12345", undefined, metaRules)).toBe(
+      "val=my.tok$[REDACTED]",
+    );
+    expect(redactSecrets("val=myXtok$ABCDEF12345", undefined, metaRules)).toBe(
+      "val=myXtok$ABCDEF12345",
+    );
+  });
+});
