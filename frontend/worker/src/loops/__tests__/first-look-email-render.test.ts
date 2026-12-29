@@ -305,6 +305,14 @@ describe("buildFirstLookEmail", () => {
     { summary: "Insufficient evidence.\nLooks healthy: cost." },
     { summary: "Your app looks healthy." },
     { summary: "Your app looks healthy.\nLooks healthy: cost." },
+    {
+      summary:
+        "Your app looks healthy.\nLooks healthy: setup, noise, bugs. Insufficient evidence for cost or speed.",
+    },
+    {
+      summary:
+        "Your app looks healthy so far, but the review is incomplete.\nLooks healthy: setup, cost, speed, noise, bugs.",
+    },
   ])("keeps uncertain outcomes neutral %o", (over) => {
     const email = buildFirstLookEmail(
       input({
