@@ -84,7 +84,12 @@ describe("run counting with segmented assistant rows", () => {
     expect(mocks.queryRaw).toHaveBeenCalledTimes(1);
     const [strings, ...values] = mocks.queryRaw.mock.calls[0]!;
     const sql = strings.join("?").replace(/\s+/g, " ");
+    expect(sql).toContain("workspace_id = ?");
+    expect(sql).toContain("kind = 'chat'");
+    expect(sql).toContain("role = 'assistant'");
     expect(sql).toContain("input_tokens IS NOT NULL");
+    expect(sql).toContain("create_time >= ?");
+    expect(sql).toContain("create_time < ?");
     expect(sql).toContain("ORDER BY create_time ASC, id ASC OFFSET ?");
     expect(sql).toContain("WHERE is_byok = false");
     expect(values).toEqual(["ws-1", WINDOW.createTime.gte, WINDOW.createTime.lt, 100]);
