@@ -2,6 +2,15 @@
 import { z } from "zod";
 import type { LoopRunDto } from "./contracts.ts";
 
+// Markup is a known HTML element, or any tag that carries an attribute. A bare
+// <void> or <order_id> is not: generics and placeholders are code the reader needs.
+const HTML_ELEMENTS =
+  "a|b|blockquote|br|code|del|details|div|em|h[1-6]|hr|i|iframe|img|li|ol|p|pre|s|script|span|strong|style|sub|sup|svg|table|tbody|td|th|thead|tr|u|ul";
+const MARKUP = new RegExp(
+  `</?(?:${HTML_ELEMENTS})(?![\\w:-])\\s*/?>|</?[a-zA-Z][\\w:-]*\\s+[a-zA-Z_:][\\w:.-]*\\s*=[^<>]*>`,
+  "g",
+);
+
 /**
  * Unlike plainFindingText, this matches tags narrowly so comparisons
  * such as "a < b" survive. URL removal stops before quotes, brackets and
@@ -13,8 +22,8 @@ export function plainReportText(value: unknown): string {
   return (
     String(value ?? "")
       .replace(/\r\n?/g, "\n")
-      // Require a tag name followed by a close or an attribute assignment. Preserve x<limit && y>0.
-      .replace(/<\/?[a-z][\w:-]*(?:\s*\/?|\s+[a-z_:][\w:.-]*\s*=[^<>]*)>/gi, " ")
+      // Preserves x<limit && y>0, Array<User> and <order_id>.
+      .replace(MARKUP, " ")
       .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
       // A URL ends at whitespace, a quote, a bracket or a parenthesis, so the
       // text around it survives. Bare "www." hosts go too: mail clients link
