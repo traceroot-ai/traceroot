@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   optionsFailed: false,
   retryOptions: vi.fn(),
   keyword: "",
+  searchQuery: undefined as string | undefined,
   deleteMutate: vi.fn(),
   statusMutate: vi.fn(),
   useDeleteAlert: vi.fn(),
@@ -36,7 +37,11 @@ vi.mock("@/lib/hooks/use-list-page-state", async () => {
       const [page, setPage] = useState(0);
       return {
         state: { keyword: mocks.keyword, page, limit: 50 },
-        queryOptions: { page, limit: 50, search_query: mocks.keyword || undefined },
+        queryOptions: {
+          page,
+          limit: 50,
+          search_query: mocks.searchQuery || mocks.keyword || undefined,
+        },
         updateKeyword: vi.fn(),
         updateLimit: vi.fn(),
         goToPage: setPage,
@@ -171,6 +176,7 @@ afterEach(() => {
   mocks.optionsFailed = false;
   mocks.retryOptions.mockClear();
   mocks.keyword = "";
+  mocks.searchQuery = undefined;
   mocks.capacity = undefined;
   mocks.useAlertList.mockReset();
   mocks.useAlertList.mockReturnValue(populatedList);
@@ -236,6 +242,32 @@ describe("AlertsPage", () => {
 
     expect(screen.queryByTestId("onboarding")).toBeNull();
     expect(screen.getByText(/No alerts match/)).toBeTruthy();
+  });
+
+  it("keeps the search bar mounted and hides onboarding while a cleared empty search debounces", () => {
+    mocks.keyword = "";
+    mocks.searchQuery = "checkout";
+    mocks.useAlertList.mockReturnValue({ ...emptyList, isPlaceholderData: false });
+
+    render(<AlertsPage />);
+
+    expect(screen.queryByTestId("onboarding")).toBeNull();
+    expect(screen.getByPlaceholderText("Search...")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "New alert" })).toBeTruthy();
+    expect(screen.getByText("Loading alerts...")).toBeTruthy();
+  });
+
+  it("keeps the search bar mounted and hides onboarding while placeholder data lingers during refetch", () => {
+    mocks.keyword = "";
+    mocks.searchQuery = undefined;
+    mocks.useAlertList.mockReturnValue({ ...emptyList, isPlaceholderData: true });
+
+    render(<AlertsPage />);
+
+    expect(screen.queryByTestId("onboarding")).toBeNull();
+    expect(screen.getByPlaceholderText("Search...")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "New alert" })).toBeTruthy();
+    expect(screen.getByText("Loading alerts...")).toBeTruthy();
   });
 
   it("shows a loading state instead of the empty splash while the list is in flight", () => {
