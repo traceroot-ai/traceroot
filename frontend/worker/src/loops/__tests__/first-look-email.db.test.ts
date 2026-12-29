@@ -121,6 +121,7 @@ describe.skipIf(!url)("First look email on Postgres", () => {
   });
   beforeEach(() => {
     vi.stubEnv("FIRST_LOOK_EMAIL_ENABLED", "true");
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://app.example.test");
     vi.stubEnv("TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET", "db-test-secret");
     vi.stubEnv("RESEND_API_KEY", "");
     vi.spyOn(console, "log").mockImplementation(() => {});
