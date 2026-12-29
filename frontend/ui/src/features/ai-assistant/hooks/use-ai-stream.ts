@@ -492,9 +492,10 @@ export function useAIStream(options?: UseAIStreamOptions) {
                 if (eventData.type === "message_end") {
                   const msg = eventData.message;
 
-                  if (msg?.stopReason === "error" && msg.errorMessage) {
-                    showError(msg.errorMessage);
-                  }
+                  const errorId =
+                    msg?.stopReason === "error" && msg.errorMessage
+                      ? showError(msg.errorMessage)
+                      : null;
 
                   if (msg?.usage) {
                     const lastId = currentTextId ?? lastFrozenId;
@@ -514,6 +515,11 @@ export function useAIStream(options?: UseAIStreamOptions) {
                       );
                     }
                   }
+
+                  // The run's trace event goes on the bubble showing this error, the
+                  // row a reload shows it on. Set only after the usage above: this
+                  // call's numbers keep the bubble they went to before.
+                  if (errorId) lastFrozenId = errorId;
                 }
 
                 // Tool call starts: freeze current text bubble, then append the tool step

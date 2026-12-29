@@ -713,6 +713,72 @@ describe("useAIStream live tool-result callback", () => {
     ]);
     logged.mockRestore();
   });
+
+  // A failed model call ends with its message_end (stopReason "error"), then the
+  // trace event and the end of the run. In the review's sequence the run's named
+  // `error` follows the message_end: the same failure, so it adds nothing. Either
+  // way a reload shows the call's error once, with the trace link on that row.
+  const failedCall = {
+    type: "message_end",
+    message: {
+      stopReason: "error",
+      errorMessage: "overloaded",
+      usage: { input: 900, output: 10, totalTokens: 910, cost: { total: 0 } },
+    },
+  };
+  const callEnd = {
+    type: "message_end",
+    message: { usage: { input: 800, output: 20, totalTokens: 820, cost: { total: 0 } } },
+  };
+  const failModelCall = async (
+    namedError: boolean,
+    before: (sse: ReturnType<typeof createSSE>) => void,
+  ) => {
+    const sse = createSSE();
+    const { result } = renderHook(() => useAIStream());
+    const send = startSend(result, sse);
+
+    before(sse);
+    sse.emit(failedCall);
+    if (namedError) sse.emitNamed("error", { message: "run failed" });
+    sse.emitNamed("trace", { status: "available", traceId: "tr-1" });
+    if (!namedError) sse.emitNamed("done", {});
+    sse.close();
+    await act(() => send);
+    return afterUser(result);
+  };
+
+  for (const namedError of [true, false]) {
+    const label = namedError ? "then the run's error" : "alone";
+
+    it(`failed model call after text: trace link on its error bubble (${label})`, async () => {
+      const rows = await failModelCall(namedError, (sse) => sse.emit(textDelta("partial")));
+      expect(rows).toEqual([["assistant", "partial\n\nError: overloaded", "tr-1"]]);
+    });
+
+    it(`failed model call after a tool: trace link on its error bubble (${label})`, async () => {
+      const rows = await failModelCall(namedError, (sse) => {
+        sse.emit(textDelta("looking"));
+        sse.emit(callEnd);
+        sse.emit({
+          type: "tool_execution_start",
+          toolCallId: "tc1",
+          toolName: "create_dashboard",
+        });
+        sse.emit(toolEndEvent);
+      });
+      expect(rows).toEqual([
+        ["assistant", "looking", undefined],
+        ["tool_step", "", undefined],
+        ["assistant", "Error: overloaded", "tr-1"],
+      ]);
+    });
+
+    it(`failed model call before any output: trace link on its error bubble (${label})`, async () => {
+      const rows = await failModelCall(namedError, () => {});
+      expect(rows).toEqual([["assistant", "Error: overloaded", "tr-1"]]);
+    });
+  }
 });
 
 describe("useAIStream confirmation_pending", () => {
