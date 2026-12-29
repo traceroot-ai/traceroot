@@ -104,7 +104,11 @@ async function loopDueAt(nextRunAt: Date | null, status = "active", projectId = 
 
 async function runOf(
   loopId: string,
-  data: { status: "pending" | "running"; attempts?: number; trigger?: "schedule" | "first_look" },
+  data: {
+    status: "pending" | "running";
+    attempts?: number;
+    trigger?: "schedule" | "first_look" | "manual";
+  },
   projectId = ids.project,
 ) {
   return prisma.$transaction((tx) =>
@@ -356,6 +360,53 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
   });
 
   describe("finishLoopRun", () => {
+    it("saves a quiet First look report only for the winning attempt", async () => {
+      const loop = await loopDueAt(null);
+      const run = await runOf(loop.id, { status: "running", trigger: "first_look" });
+      const target = { ...run, fromStatus: "running" as const, metadata: { model: "test" } };
+      const finish = {
+        status: "quiet" as const,
+        summary: "Limited sample.\nOnly two traces.",
+        metadata: { agentStatus: "budget_exhausted" },
+      };
+      expect(await finishLoopRun(target, finish, NOW, async () => false)).toBe(false);
+      const untouched = await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } });
+      expect(untouched.summary).toBeNull();
+      expect(untouched.metadata ?? {}).not.toHaveProperty("reportV1");
+      expect(await finishLoopRun(target, finish, NOW)).toBe(true);
+      expect(await finishLoopRun(target, { ...finish, summary: "Late." }, NOW)).toBe(false);
+      expect(await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } })).toMatchObject({
+        status: "quiet",
+        summary: finish.summary,
+        metadata: {
+          model: "test",
+          agentStatus: "budget_exhausted",
+          reportV1: {
+            version: 1,
+            blocks: [
+              { kind: "headline", text: "Limited sample." },
+              { kind: "paragraph", lines: ["Only two traces."] },
+            ],
+          },
+        },
+      });
+    });
+
+    it.each([
+      ["manual", "quiet"],
+      ["schedule", "quiet"],
+      ["first_look", "timed_out"],
+      ["first_look", "failed"],
+    ] as const)("leaves %s / %s summaries untouched", async (trigger, status) => {
+      const loop = await loopDueAt(null);
+      const run = await runOf(loop.id, { status: "running", trigger });
+      const summary = "Original\n1. **Slow.**\nFix prompt: Cache.";
+      await finishLoopRun({ ...run, fromStatus: "running" }, { status, summary }, NOW);
+      const saved = await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } });
+      expect(saved.summary).toBe(summary);
+      expect(saved.metadata ?? {}).not.toHaveProperty("reportV1");
+    });
+
     it("lands once when a reclaim and a late worker finish the same run", async () => {
       const loop = await loopDueAt(null);
       const run = await runOf(loop.id, { status: "running" });
@@ -1150,7 +1201,10 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
     const run = await runOf(loop.id, { status: "running", trigger: "first_look" });
     await attemptOf(run, {
       deadline: new Date(Date.now() + 60_000),
-      result: stored(overCapFindings),
+      result: {
+        ...stored(overCapFindings),
+        summary: "Repeated reads.\n1. [Speed] Six reads.\nFix prompt: Cache the result.",
+      },
     });
 
     await reconcileDurableRuns(new Date());
@@ -1158,6 +1212,17 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
     expect(await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } })).toMatchObject({
       status: "succeeded",
       findingKeys: overCapFindings.map((finding) => finding.key),
+      summary: "Repeated reads.\n1. [Speed] Six reads.",
+      metadata: {
+        agentStatus: "submitted",
+        reportV1: {
+          version: 1,
+          blocks: [
+            { kind: "headline", text: "Repeated reads." },
+            { kind: "item", item: { lines: ["Six reads."], fix: ["Cache the result."] } },
+          ],
+        },
+      },
     });
     expect(await pendingOf(run.id)).toBeUndefined();
     expect(mocks.writeDetectorFinding).toHaveBeenCalledTimes(overCapFindings.length);

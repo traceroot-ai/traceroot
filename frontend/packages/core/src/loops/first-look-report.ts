@@ -1,11 +1,6 @@
-/**
- * The First look report, as its email reads it: the run's summary is
- * model-written plain text in the First look report format, a headline, "What
- * to fix first:" with numbered items (each "[Area] ..." and a "Fix prompt: ..."
- * line), "Looks healthy: ...", and a closing limit sentence. Each item's fix
- * prompt is read apart from its text, so the email can leave it out. Pure:
- * safe for client code.
- */
+/** Pure First look report parsing and storage, shared by the worker and the app. */
+import { z } from "zod";
+import type { LoopRunDto } from "./contracts.ts";
 
 /**
  * Unlike plainFindingText, this matches tags narrowly so comparisons
@@ -35,29 +30,33 @@ export function plainReportText(value: unknown): string {
   );
 }
 
-export interface ReportItem {
-  number: string;
-  area: string | null;
-  /** What they saw and what they get, one entry per line. */
-  lines: string[];
-  /** The ready-to-paste prompt, one entry per line; empty when the item has none. */
-  fix: string[];
-}
+const reportItem = z.object({
+  number: z.string(),
+  area: z.string().nullable(),
+  lines: z.array(z.string()),
+  /** Empty when the prompt is absent or its boundaries are unclear. */
+  fix: z.array(z.string()),
+});
+export type ReportItem = z.infer<typeof reportItem>;
 
-export type ReportBlock =
-  | { kind: "headline"; text: string }
-  | { kind: "heading"; text: string }
-  | { kind: "item"; item: ReportItem }
-  | { kind: "labelled"; label: string; text: string }
-  | { kind: "paragraph"; lines: string[] };
+const reportBlock = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("headline"), text: z.string() }),
+  z.object({ kind: z.literal("heading"), text: z.string() }),
+  z.object({ kind: z.literal("item"), item: reportItem }),
+  z.object({ kind: z.literal("labelled"), label: z.string(), text: z.string() }),
+  z.object({ kind: z.literal("paragraph"), lines: z.array(z.string()) }),
+]);
+export type ReportBlock = z.infer<typeof reportBlock>;
+
+const savedReport = z.object({ version: z.literal(1), blocks: z.array(reportBlock).min(1) });
 
 const ITEM_START = /^(\d{1,2})[.)]\s+(.*)$/;
-const FIX_PROMPT = /\bfix prompt:\s*/i;
+const FIX_PROMPT = /\bfix prompt\s*:\s*/i;
 const AREA = /^\[([A-Za-z][A-Za-z /&-]{0,23})\]\s*/;
 const HEADING = /^what to fix first:?$/i;
 const LABELLED = /^(looks healthy):\s*(.*)$/i;
-/** A line led by a short label ("Also recorded: ...", "Main limit: ..."): it ends a fix prompt. */
-const LABEL_LINE = /^[A-Z][A-Za-z]*(?: [A-Za-z]+){0,2}:\s/;
+/** A prompt itself may contain labels such as "Verify:" or numbered steps. */
+const REPORT_FOOTER = /^(?:also recorded|main limit|limitations?):/i;
 
 /** Split the cleaned report into the blocks the email lays out. */
 export function parseReport(summary: string): ReportBlock[] {
@@ -118,9 +117,14 @@ export function parseReport(summary: string): ReportBlock[] {
     }
     const start = ITEM_START.exec(line);
     if (start) {
-      close();
       const rest = start[2]!;
       const area = AREA.exec(rest);
+      if (item && inFixPrompt(item) && !area) {
+        // A numbered instruction must not become a finding in the display summary.
+        item.fix.push(line);
+        continue;
+      }
+      close();
       const next: ReportItem = {
         number: start[1]!,
         area: area ? area[1]! : null,
@@ -131,7 +135,7 @@ export function parseReport(summary: string): ReportBlock[] {
       item = next;
       continue;
     }
-    if (item && inFixPrompt(item) && LABEL_LINE.test(line)) close();
+    if (item && inFixPrompt(item) && REPORT_FOOTER.test(line)) close();
     if (item) {
       addToItem(item, line);
       continue;
@@ -151,4 +155,59 @@ export function reportItemTitle(item: ReportItem): string {
 /** The item's text, one line. */
 export function reportItemText(item: ReportItem): string {
   return item.lines.join(" ").trim();
+}
+
+/** Keep the numbered plain-text format for existing summary readers, without prompt lines. */
+function displayText(block: ReportBlock): string {
+  switch (block.kind) {
+    case "headline":
+      return block.text;
+    case "heading":
+      return `${block.text}:`;
+    case "item": {
+      const { number, area, lines } = block.item;
+      return `${number}. ${area ? `[${area}] ` : ""}${lines.join("\n")}`.trimEnd();
+    }
+    case "labelled":
+      return `${block.label}: ${block.text}`;
+    case "paragraph":
+      return block.lines.join("\n");
+  }
+}
+
+const PROMPT_MARKER = /\bfix[\s_-]*prompts?\b/i;
+
+/** A prompt outside a finding must never become a headline or ordinary email paragraph. */
+export function buildFirstLookReport(summary: string): {
+  summary: string;
+  reportV1: z.infer<typeof savedReport>;
+} {
+  const blocks = parseReport(plainReportText(summary));
+  for (const [index, block] of blocks.entries()) {
+    if (block.kind !== "item") continue;
+    const { lines, fix } = block.item;
+    // An unlabelled closing limit is indistinguishable from another line of the last prompt.
+    if (
+      !lines.length ||
+      fix.some((line) => PROMPT_MARKER.test(line) || ITEM_START.test(line)) ||
+      (fix.length > 1 && index === blocks.length - 1)
+    ) {
+      block.item.fix = [];
+    }
+  }
+  // On a malformed marker keep only the safe prefix. Never fall back to the raw summary.
+  const unbound = blocks.findIndex((block) => PROMPT_MARKER.test(displayText(block)));
+  if (unbound !== -1) blocks.length = unbound;
+  if (!blocks.length) blocks.push({ kind: "headline", text: "First look finished." });
+  return {
+    summary: blocks.map(displayText).join("\n"),
+    reportV1: { version: 1, blocks },
+  };
+}
+
+/** Older runs have only the agent's original summary. Never rewrite them on read. */
+export function readFirstLookReport(run: Pick<LoopRunDto, "metadata" | "summary">): ReportBlock[] {
+  const saved = savedReport.safeParse(run.metadata?.reportV1);
+  if (saved.success) return saved.data.blocks;
+  return run.summary?.trim() ? buildFirstLookReport(run.summary).reportV1.blocks : [];
 }

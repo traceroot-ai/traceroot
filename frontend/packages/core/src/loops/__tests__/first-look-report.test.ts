@@ -1,11 +1,121 @@
 import { describe, expect, it } from "vitest";
 import { FIRST_LOOK_COPY } from "../first-look-copy";
 import {
+  buildFirstLookReport,
   parseReport,
   plainReportText,
+  readFirstLookReport,
   reportItemText,
   reportItemTitle,
 } from "../first-look-report";
+
+describe("saved First look reports", () => {
+  const source = [
+    "Two issues.",
+    "What to fix first:",
+    "1. [Speed] Repeated reads.",
+    "",
+    "Fix prompt: Cache the result.",
+    "Verify the second read.",
+    "2. [Bug] Lost writes. Fix prompt: Check the response.",
+    "Looks healthy: Setup.",
+    "Only six sessions.",
+  ].join("\r\n");
+
+  it("keeps prompts with their items, out of the summary and readable after a JSON round trip", () => {
+    const { summary, reportV1 } = buildFirstLookReport(source);
+    expect(summary).toBe(
+      [
+        "Two issues.",
+        "What to fix first:",
+        "1. [Speed] Repeated reads.",
+        "2. [Bug] Lost writes.",
+        "Looks healthy: Setup.",
+        "Only six sessions.",
+      ].join("\n"),
+    );
+    const blocks = readFirstLookReport({
+      summary: "Other text.",
+      metadata: JSON.parse(JSON.stringify({ reportV1 })),
+    });
+    expect(blocks).toMatchObject([
+      { kind: "headline", text: "Two issues." },
+      { kind: "heading" },
+      {
+        kind: "item",
+        item: {
+          area: "Speed",
+          lines: ["Repeated reads."],
+          fix: ["Cache the result.", "Verify the second read."],
+        },
+      },
+      {
+        kind: "item",
+        item: { area: "Bug", lines: ["Lost writes."], fix: ["Check the response."] },
+      },
+      { kind: "labelled", label: "Looks healthy", text: "Setup." },
+      { kind: "paragraph", lines: ["Only six sessions."] },
+    ]);
+  });
+
+  it.each([
+    null,
+    {},
+    { reportV1: { version: 2, blocks: [] } },
+    {
+      reportV1: { version: 1, blocks: [{ kind: "item", item: { fix: "bad" } }] },
+    },
+  ])("falls back to legacy text when the stored report is missing or invalid", (metadata) => {
+    expect(
+      readFirstLookReport({ summary: "Old.\n1. Slow.\nFix prompt: Cache.", metadata }),
+    ).toMatchObject([
+      { kind: "headline", text: "Old." },
+      { kind: "item", item: { lines: ["Slow."], fix: ["Cache."] } },
+    ]);
+  });
+
+  it("does not invent a report when there is no summary", () => {
+    expect(readFirstLookReport({ summary: null, metadata: null })).toEqual([]);
+    expect(readFirstLookReport({ summary: "  ", metadata: null })).toEqual([]);
+  });
+
+  it.each([
+    "Fix prompt: Test it.\nOnly one repository.",
+    "Fix prompt:\n1. Inspect the config.\n2. Retry.",
+    "Fix prompt: Test.\nVerify: Run again.",
+    "Fix prompt: Test it.\nFix prompt: Retry.",
+    "Fix prompt:",
+    "",
+  ])("does not offer an ambiguous or missing prompt for copying", (tail) => {
+    const summary = "Headline\n1. [Setup] Some text.\n" + tail;
+    expect(buildFirstLookReport(summary).summary).toBe("Headline\n1. [Setup] Some text.");
+    expect(readFirstLookReport({ summary, metadata: null })).toMatchObject([
+      { kind: "headline" },
+      { kind: "item", item: { fix: [] } },
+    ]);
+  });
+
+  it.each([
+    ["Fix prompt: Private.", "First look finished."],
+    ["https://example.org", "First look finished."],
+    ["Headline\nFix prompt: Private.", "Headline"],
+    ["Head\n1. Slow.\nFix prompt - Private.", "Head"],
+  ])("keeps only safe text for %s", (summary, expected) => {
+    const saved = buildFirstLookReport(summary);
+    expect(saved.summary).toBe(expected);
+    expect(JSON.stringify(saved)).not.toContain("Private.");
+  });
+
+  it("keeps a delimited verification step inside the prompt", () => {
+    const { summary, reportV1 } = buildFirstLookReport(
+      "Repeated calls.\n1. [Cost] Extra reads.\nFix prompt: Cache.\nVerify: Compare runs.\nLooks healthy: Setup.",
+    );
+    expect(summary).toBe("Repeated calls.\n1. [Cost] Extra reads.\nLooks healthy: Setup.");
+    expect(reportV1.blocks[1]).toMatchObject({
+      item: { fix: ["Cache.", "Verify: Compare runs."] },
+    });
+  });
+});
 
 describe("plainReportText and parseReport", () => {
   it.each([null, undefined, "", "  \t\r\n "])("returns no blocks for %j", (summary) => {
