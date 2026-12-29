@@ -158,28 +158,13 @@ def test_in_region_ids_aws_does_not_confirm_record_no_cost(model_id):
 # An in-region ID called in AWS GovCloud (US). AWS bills it at its GovCloud rate, not
 # the commercial premium: GPT-5.4's model card lists in-region (bedrock-mantle) at 2.75 /
 # 0.275 / 16.50 per 1M in commercial regions and 3.375 / 0.3375 / 20.25 in us-gov-west-1.
+# The price file's us-gov.openai.gpt-5.4 row holds the GovCloud rates.
 # ---------------------------------------------------------------------------
 
-# Shaped like the price file's us-gov. rows: the ID as an anchored pattern, no premium.
-GOVCLOUD_ROWS = [
-    {
-        "model_name": "us-gov.openai.gpt-5.4",
-        "match_pattern": r"(?i)^us-gov\.openai\.gpt-5\.4$",
-        "regional_premium": None,
-        "prices": {"input": 3.375e-6, "output": 2.025e-5, "cacheRead": 3.375e-7},
-    },
-]
 GPT_54_GOVCLOUD = (3.375, 20.25, 0.3375, 0.0)
 GPT_54_COMMERCIAL = (2.75, 16.5, 0.275, 0.0)
 
 GOVCLOUD_MANTLE = "bedrock-mantle.us-gov-west-1.api.aws"
-
-
-@pytest.fixture
-def govcloud_rows():
-    cache = sorted(_price_cache() + GOVCLOUD_ROWS, key=lambda entry: entry["model_name"])
-    with patch("worker.tokens.pricing._load_cache", lambda: cache):
-        yield
 
 
 @pytest.mark.parametrize(
@@ -213,7 +198,7 @@ def govcloud_rows():
         {"cloud.region": "us-east-1", "server.address": GOVCLOUD_MANTLE},
     ],
 )
-def test_a_govcloud_span_prices_an_in_region_id_from_its_govcloud_row(govcloud_rows, endpoint):
+def test_a_govcloud_span_prices_an_in_region_id_from_its_govcloud_row(endpoint):
     record = _ingest("openai.gpt-5.4", endpoint)
     expected = _expected(*GPT_54_GOVCLOUD)
 
@@ -237,7 +222,7 @@ def test_a_govcloud_span_prices_an_in_region_id_from_its_govcloud_row(govcloud_r
         {"gen_ai.openai.api_base": "http://[not-a-host/v1"},
     ],
 )
-def test_other_spans_keep_the_commercial_in_region_rate(govcloud_rows, endpoint):
+def test_other_spans_keep_the_commercial_in_region_rate(endpoint):
     record = _ingest("openai.gpt-5.4", endpoint)
     expected = _expected(*GPT_54_COMMERCIAL)
 
@@ -260,7 +245,7 @@ def test_other_spans_keep_the_commercial_in_region_rate(govcloud_rows, endpoint)
         {"gen_ai.openai.api_base": f"https://proxy.example.com\\@{GOVCLOUD_MANTLE}/v1"},
     ],
 )
-def test_a_host_that_is_not_bedrocks_names_no_govcloud_region(govcloud_rows, endpoint):
+def test_a_host_that_is_not_bedrocks_names_no_govcloud_region(endpoint):
     record = _ingest("openai.gpt-5.4", endpoint)
     expected = _expected(*GPT_54_COMMERCIAL)
 
@@ -278,7 +263,7 @@ def test_a_host_that_is_not_bedrocks_names_no_govcloud_region(govcloud_rows, end
         },
     ],
 )
-def test_a_commercial_bedrock_endpoint_beats_a_govcloud_cloud_region(govcloud_rows, endpoint):
+def test_a_commercial_bedrock_endpoint_beats_a_govcloud_cloud_region(endpoint):
     # cloud.region can be the resource's region copied onto the span, not the endpoint's.
     record = _ingest("openai.gpt-5.4", endpoint)
     expected = _expected(*GPT_54_COMMERCIAL)
@@ -287,7 +272,7 @@ def test_a_commercial_bedrock_endpoint_beats_a_govcloud_cloud_region(govcloud_ro
     assert _breakdown(record) == pytest.approx(expected)
 
 
-def test_a_govcloud_span_with_no_govcloud_row_records_no_cost(govcloud_rows):
+def test_a_govcloud_span_with_no_govcloud_row_records_no_cost():
     # No us-gov. row for GPT-6 Sol (AWS sells it in-region only in us-east-1), so the
     # call is priced like us-gov.openai.gpt-6-sol: not at all, never at the commercial x1.1.
     record = _ingest("openai.gpt-6-sol", {"server.address": GOVCLOUD_MANTLE})
@@ -298,9 +283,9 @@ def test_a_govcloud_span_with_no_govcloud_row_records_no_cost(govcloud_rows):
 
 
 def test_a_govcloud_span_of_a_model_with_no_govcloud_price_records_no_cost():
-    # The real price file. AWS serves Haiku 4.5 in-region in us-gov-west-1 but lists no
-    # GovCloud price for it, so the file has no us-gov. row for it: no cost, and not the
-    # commercial premium the same ID is priced at elsewhere.
+    # AWS serves Haiku 4.5 in-region in us-gov-west-1 but lists no GovCloud price for it,
+    # so the price file has no us-gov. row for it: no cost, and not the commercial premium
+    # the same ID is priced at elsewhere.
     commercial = _ingest(
         "anthropic.claude-haiku-4-5", {"server.address": "bedrock-mantle.us-east-1.api.aws"}
     )
@@ -319,7 +304,7 @@ def test_a_govcloud_span_of_a_model_with_no_govcloud_price_records_no_cost():
         ("global.openai.gpt-6-sol", (2.0, 10.0, 0.2, 2.5)),
     ],
 )
-def test_a_profile_id_on_a_govcloud_span_is_priced_as_sent(govcloud_rows, model_id, rates):
+def test_a_profile_id_on_a_govcloud_span_is_priced_as_sent(model_id, rates):
     record = _ingest(model_id, {"server.address": GOVCLOUD_MANTLE})
     expected = _expected(*rates)
 
@@ -342,7 +327,7 @@ def _ingest_text(model_id: str, endpoint: dict) -> dict:
     return record
 
 
-def test_an_estimated_govcloud_span_is_priced_from_its_govcloud_row(govcloud_rows):
+def test_an_estimated_govcloud_span_is_priced_from_its_govcloud_row():
     commercial_mantle = {"server.address": "bedrock-mantle.us-east-1.api.aws"}
     commercial = _ingest_text("openai.gpt-5.4", commercial_mantle)
     govcloud = _ingest_text("openai.gpt-5.4", {"server.address": GOVCLOUD_MANTLE})
