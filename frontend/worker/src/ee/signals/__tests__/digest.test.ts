@@ -390,6 +390,19 @@ describe("First look's own email", () => {
       expect(mockEmail).toHaveBeenCalledTimes(1);
     });
 
+    it.each(["B@example.com", "b@example.com"])(
+      "sends one filtered digest to the first address when repeated as %s",
+      async (duplicate) => {
+        mockRecipients.mockResolvedValue({
+          ...recipients,
+          emailAddresses: ["A@example.com", "B@example.com", duplicate],
+        });
+        const { db } = fakeDb([loopSig()], marked);
+        await flushSignalDigest("p1", T0, withLoop(db) as never);
+        expect(mockEmail.mock.calls.map(([mail]) => mail.to)).toEqual([["B@example.com"]]);
+      },
+    );
+
     it("sends uncovered items separately even for readers with identical content", async () => {
       mockRecipients.mockResolvedValue({
         ...recipients,

@@ -167,8 +167,11 @@ export function planSignalDigest(input: {
 function digestEmailBatches(addresses: string[], plan: DigestPlan) {
   if (!plan.emailOmitted.length)
     return addresses.length ? [{ to: addresses, items: plan.items }] : [];
+  const seen = new Set<string>();
   return addresses.flatMap((address) => {
     const key = recipientKey(address);
+    if (seen.has(key)) return [];
+    seen.add(key);
     const omit = new Set(
       plan.emailOmitted.filter((o) => o.recipientKeys.includes(key)).map((o) => o.signalId),
     );
