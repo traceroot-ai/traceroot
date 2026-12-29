@@ -66,11 +66,11 @@ describe("saved First look reports", () => {
       reportV1: { version: 1, blocks: [{ kind: "item", item: { fix: "bad" } }] },
     },
   ])("falls back to legacy text when the stored report is missing or invalid", (metadata) => {
-    expect(
-      readFirstLookReport({ summary: "Old.\n1. Slow.\nFix prompt: Cache.", metadata }),
-    ).toMatchObject([
+    const summary = "Old.\n1. Slow.\nFix prompt: Cache.\n2. Lost writes.\nFix prompt: Retry.";
+    expect(readFirstLookReport({ summary, metadata })).toMatchObject([
       { kind: "headline", text: "Old." },
       { kind: "item", item: { lines: ["Slow."], fix: ["Cache."] } },
+      { kind: "item", item: { lines: ["Lost writes."], fix: ["Retry."] } },
     ]);
   });
 
@@ -83,6 +83,8 @@ describe("saved First look reports", () => {
     "Fix prompt: Test it.\nOnly one repository.",
     "Fix prompt: Test it.\nThe sample covered two repositories.",
     "Fix prompt:\n1. Inspect the config.\n2. Retry.",
+    "Fix prompt:\n1. [Backend] Cache the result.\n2. [Tests] Check it.",
+    "Fix prompt: Try this.\n1. Inspect.\n2. [Tests] Retry.",
     "Fix prompt: Test it.\nFix prompt: Retry.",
     "Fix prompt:",
     "",
@@ -100,6 +102,8 @@ describe("saved First look reports", () => {
     ["https://example.org", "First look finished."],
     ["Headline\nFix prompt: Private.", "Headline"],
     ["Head\n1. Slow.\nFix prompt - Private.", "Head"],
+    ["Head\nFix_prompt： Private.", "Head"],
+    ["Head\nFix prompt\nPrivate.", "Head"],
   ])("keeps only safe text for %s", (summary, expected) => {
     const saved = buildFirstLookReport(summary);
     expect(saved.summary).toBe(expected);
@@ -107,13 +111,31 @@ describe("saved First look reports", () => {
     expect(JSON.stringify(parseReport(plainReportText(summary)))).not.toContain("Private.");
   });
 
-  it("preserves comparisons and a final multiline prompt without a footer", () => {
+  it("resumes at a real finding after numbered prompt steps", () => {
     const { summary, reportV1 } = buildFirstLookReport(
-      "Thresholds.\n1. [Cost] <b>Extra</b> calls when x<limit && y>0.\nFix prompt: Cache the first read.\nCheck both outcomes.",
+      "Head\n1. [Cost] Calls.\nFix prompt:\n1. [Backend] Cache.\n2. [Tests] Check.\n2. [Bug] Errors.\nFix prompt: Retry.",
+    );
+    expect(summary).toBe("Head\n1. [Cost] Calls.\n2. [Bug] Errors.");
+    expect(reportV1.blocks[2]).toMatchObject({ item: { fix: ["Retry."] } });
+  });
+
+  it("keeps mentions of fix prompts in prose", () => {
+    const text =
+      "Two fix prompts could help.\n1. [Bug] Returned a fix prompt instead of an answer.";
+    const { summary, reportV1 } = buildFirstLookReport(
+      `${text}\nFix prompt: Fix prompt wording.\n2. [Cost] Slow.`,
+    );
+    expect(summary).toBe(`${text}\n2. [Cost] Slow.`);
+    expect(reportV1.blocks[1]).toMatchObject({ item: { fix: ["Fix prompt wording."] } });
+  });
+
+  it("preserves comparisons and exponents in a final multiline prompt without a footer", () => {
+    const { summary, reportV1 } = buildFirstLookReport(
+      "Thresholds.\n1. [Cost] <b>Extra</b> calls when x<limit && y>0.\n**Fix prompt:** Use 2 ** attempt or 2**n.\nCheck **both** outcomes.",
     );
     expect(summary).toBe("Thresholds.\n1. [Cost] Extra calls when x<limit && y>0.");
     expect(reportV1.blocks[1]).toMatchObject({
-      item: { fix: ["Cache the first read.", "Check both outcomes."] },
+      item: { fix: ["Use 2 ** attempt or 2**n.", "Check both outcomes."] },
     });
   });
 

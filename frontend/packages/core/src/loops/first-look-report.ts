@@ -21,7 +21,8 @@ export function plainReportText(value: unknown): string {
       // them, and the text comes from traces anyone can write to.
       .replace(/\b(?:https?|ftp):\/\/[^\s"'<>()[\]]+/gi, "")
       .replace(/\bwww\.[^\s"'<>()[\]]+/gi, "")
-      .replace(/\*\*|`/g, "")
+      // Strip paired bold marks without deleting exponentiation in a fix.
+      .replace(/(?<!\w)\*\*(?!\s)([^*\n]+)(?<!\s)\*\*(?!\w)|`/g, "$1")
       .replace(/^#{1,6}[ \t]+/gm, "")
       .replace(/[ \t]+/g, " ")
       .replace(/ *\n */g, "\n")
@@ -58,27 +59,32 @@ const LABELLED = /^looks healthy:(.*)$/i;
 /** A prompt itself may contain labels such as "Verify:" or numbered steps. */
 const REPORT_FOOTER = /^(?:also recorded|main limit|limitations?):/i;
 
-const PROMPT_MARKER = /\bfix[\s_-]*prompts?\b/i;
+// Only label-shaped markers should truncate a report.
+const PROMPT_MARKER = /\bfix[\s_-]*prompts?\s*[:：–—-]|^fix[\s_-]*prompts?$/im;
 // An unlabelled scope note may follow a prompt without the usual healthy section.
 const SCOPE_NOTE =
   /^(?:only (?:\d+|one|a few|a single)\b|(?:this|the) (?:review|sample|scope|window|coverage|evidence)\b)/i;
+const ambiguousPromptLine = (line: string, index: number) =>
+  PROMPT_MARKER.test(line) || ITEM_START.test(line) || (index > 0 && SCOPE_NOTE.test(line));
 
 /** Split the cleaned report into the blocks the email lays out. */
 export function parseReport(summary: string): ReportBlock[] {
   const blocks: ReportBlock[] = [];
   let item: ReportItem | null = null;
   let paragraph: string[] | null = null;
-  /** Items whose "Fix prompt:" ended its line: the prompt starts on the next one. */
-  const fixOpened = new WeakSet<ReportItem>();
-  const inFixPrompt = (target: ReportItem) => target.fix.length > 0 || fixOpened.has(target);
+  let inPrompt = false;
   const close = () => {
-    if (item) blocks.push({ kind: "item", item });
+    if (item) {
+      if (!item.lines.length || item.fix.some(ambiguousPromptLine)) item.fix = [];
+      blocks.push({ kind: "item", item });
+    }
     if (paragraph) blocks.push({ kind: "paragraph", lines: paragraph });
     item = null;
     paragraph = null;
+    inPrompt = false;
   };
   const addToItem = (target: ReportItem, line: string) => {
-    if (inFixPrompt(target)) {
+    if (inPrompt) {
       target.fix.push(line);
       return;
     }
@@ -89,17 +95,25 @@ export function parseReport(summary: string): ReportBlock[] {
     }
     const before = line.slice(0, at).trim();
     const after = line.slice(at).replace(FIX_PROMPT, "").trim();
+    inPrompt = true;
     if (before) target.lines.push(before);
     if (after) target.fix.push(after);
-    else fixOpened.add(target);
   };
 
+  const lines = summary.split("\n").map((line) => line.trim());
+  const hasOwnPrompt = (start: number) => {
+    for (let i = start; i < lines.length; i++) {
+      const line = lines[i]!;
+      if (i > start && (ITEM_START.test(line) || LABELLED.test(line) || HEADING.test(line))) break;
+      if (FIX_PROMPT.test(line)) return true;
+    }
+    return false;
+  };
   let blankAfterItem = false;
-  for (const raw of summary.split("\n")) {
-    const line = raw.trim();
+  for (const [index, line] of lines.entries()) {
     if (!line) {
       // A prompt can start or continue after a blank line.
-      if (item) blankAfterItem = !inFixPrompt(item);
+      if (item) blankAfterItem = !inPrompt;
       else close();
       continue;
     }
@@ -124,23 +138,21 @@ export function parseReport(summary: string): ReportBlock[] {
     if (start) {
       const rest = start[2]!.trimStart();
       const area = AREA.exec(rest);
-      if (item && inFixPrompt(item) && !area) {
-        // A numbered instruction must not become a finding in the display summary.
-        item.fix.push(line);
-        continue;
+      if (item && inPrompt) {
+        // Numbered steps can have bracketed labels too. Resume only at a clear next finding.
+        const consecutive = Number(start[1]) === Number(item.number) + 1;
+        const ambiguous = !area || !item.fix.length || item.fix.some(ambiguousPromptLine);
+        if (!consecutive || (ambiguous && !hasOwnPrompt(index))) {
+          item.fix.push(line);
+          continue;
+        }
       }
       close();
-      const next: ReportItem = {
-        number: start[1]!,
-        area: area ? area[1]! : null,
-        lines: [],
-        fix: [],
-      };
-      addToItem(next, area ? rest.slice(area[0].length) : rest);
-      item = next;
+      item = { number: start[1]!, area: area?.[1] ?? null, lines: [], fix: [] };
+      addToItem(item, area ? rest.slice(area[0].length) : rest);
       continue;
     }
-    if (item && inFixPrompt(item) && REPORT_FOOTER.test(line)) close();
+    if (item && inPrompt && REPORT_FOOTER.test(line)) close();
     if (item) {
       addToItem(item, line);
       continue;
@@ -149,19 +161,6 @@ export function parseReport(summary: string): ReportBlock[] {
     paragraph.push(line);
   }
   close();
-  for (const block of blocks) {
-    if (block.kind !== "item") continue;
-    const { lines, fix } = block.item;
-    if (
-      !lines.length ||
-      fix.some(
-        (line, index) =>
-          PROMPT_MARKER.test(line) || ITEM_START.test(line) || (index > 0 && SCOPE_NOTE.test(line)),
-      )
-    ) {
-      block.item.fix = [];
-    }
-  }
   // On a malformed marker keep only the safe prefix. Never fall back to the raw summary.
   const unbound = blocks.findIndex((block) => PROMPT_MARKER.test(displayText(block)));
   if (unbound !== -1) blocks.length = unbound;
