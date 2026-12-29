@@ -31,7 +31,7 @@ Policy summary
     (they appear as ``Alias(Column(...))`` inside a ``Join``), so no special
     ARRAY JOIN skip logic is required.
 6.  CTE shadow: a CTE whose alias matches a public table name is rejected.
-7.  ``project_id`` is blocked as a column reference and as an output alias.
+7.  ``project_id`` is blocked in every identifier position.
 8.  ``SETTINGS`` clause is blocked at any nesting level.
 9.  ``FORMAT`` clause is blocked (``SELECT ... FORMAT JSON``).
     ``INTO OUTFILE`` raises a ``ParseError`` at step 2 and is already rejected.
@@ -520,15 +520,8 @@ def validate(sql: str) -> exp.Query:
 
             # CTE alias references are allowed only when the CTE is visible
             # in this table's own scope (scope-aware; see cte_ref_ids above).
-            #
-            # The reserved-alias check has to happen BEFORE that `continue`,
-            # because `continue` skips the rest of this node's walk, check 7
-            # included. Without it, `FROM some_cte AS project_id` was accepted
-            # while `FROM spans AS project_id` was refused: same alias, same
-            # reserved name, different verdict depending on what it aliased.
-            if node.alias.lower() == "project_id":
-                raise SqlValidationError("Access to a restricted column is not allowed")
-
+            # Child identifier nodes (including table and column aliases on the
+            # CTE reference) are still visited by the walk and checked by rule 7.
             if id(node) in cte_ref_ids:
                 continue
 
@@ -537,28 +530,18 @@ def validate(sql: str) -> exp.Query:
                 raise SqlValidationError("Table is not in the allowed public schema")
 
         # 7. The reserved tenant-scoping name `project_id` is blocked in EVERY
-        #    identifier position, for policy consistency: a column reference
-        #    (SELECT project_id / WHERE project_id = …), a column's table
-        #    qualifier (project_id.col), an output alias (… AS project_id), a
-        #    table alias (FROM spans AS project_id), and the two alias positions
-        #    that introduce a NAME rather than reference one — a CTE
-        #    (WITH project_id AS …) and a derived table
-        #    (FROM (…) AS project_id). All share the same generic
-        #    wording so the error never names the reserved column. (Tenant scoping
-        #    itself is enforced by the rewriter's view injection, independent of
-        #    these checks; this keeps the surface tidy and free of footguns.)
-        if isinstance(node, exp.Column) and (
-            node.name.lower() == "project_id" or node.table.lower() == "project_id"
-        ):
-            raise SqlValidationError("Access to a restricted column is not allowed")
-
-        if isinstance(node, exp.Alias) and node.alias.lower() == "project_id":
-            raise SqlValidationError("Access to a restricted column is not allowed")
-
-        if isinstance(node, exp.Table) and node.alias.lower() == "project_id":
-            raise SqlValidationError("Access to a restricted column is not allowed")
-
-        if isinstance(node, (exp.CTE, exp.Subquery)) and node.alias.lower() == "project_id":
+        #    identifier position, for policy consistency: column references,
+        #    qualifiers (including 3-part db.table.col), output/table/CTE/derived-
+        #    table aliases, column-alias lists (AS s(project_id), WITH c(project_id)),
+        #    JOIN ... USING (project_id), and named WINDOW definitions/references.
+        #    Checking exp.Identifier directly covers all of them without having to
+        #    enumerate parent AST nodes, while leaving string literals, map keys
+        #    (metadata['project_id']), and bound parameters ({project_id:String},
+        #    handled by rule 11) untouched. Parent Table nodes are visited before
+        #    their child Identifiers, so FROM project_id still reports the table-
+        #    allowlist error. All hits share the same generic wording so the error
+        #    never names the reserved column.
+        if isinstance(node, exp.Identifier) and node.name.lower() == "project_id":
             raise SqlValidationError("Access to a restricted column is not allowed")
 
         # 11. Reserved bound-parameter names ({name:Type}). ClickHouse

@@ -978,3 +978,101 @@ def test_sample_clause_rejected(sql: str) -> None:
     with pytest.raises(SqlValidationError) as exc_info:
         validate(sql)
     assert str(exc_info.value) == "SAMPLE clause is not allowed"
+
+
+# ---------------------------------------------------------------------------
+# Reserved identifier `project_id` is blocked in all remaining identifier
+# positions (JOIN USING, column-alias lists, named windows, 3-part qualifiers),
+# while string literals, map keys, and ordinary uses of those clauses stay valid.
+# ---------------------------------------------------------------------------
+RESERVED_IDENTIFIER_CASES = [
+    pytest.param(
+        "SELECT * FROM spans s JOIN traces t USING (project_id)",
+        id="join-using",
+    ),
+    pytest.param(
+        "SELECT * FROM spans s JOIN traces t USING (trace_id, PROJECT_ID)",
+        id="join-using-mixed-case",
+    ),
+    pytest.param(
+        'SELECT * FROM spans s JOIN traces t USING ("project_id")',
+        id="join-using-quoted",
+    ),
+    pytest.param(
+        "SELECT * FROM spans s JOIN traces t USING project_id",
+        id="join-using-unparenthesized",
+    ),
+    pytest.param(
+        "WITH c (project_id) AS (SELECT 1) SELECT * FROM c",
+        id="cte-column-list",
+    ),
+    pytest.param(
+        "WITH c AS (SELECT 1) SELECT * FROM c AS s(project_id)",
+        id="cte-ref-column-list",
+    ),
+    pytest.param(
+        "SELECT * FROM spans AS s(project_id)",
+        id="table-column-list",
+    ),
+    pytest.param(
+        "SELECT * FROM spans AS s(a, PROJECT_ID)",
+        id="table-column-list-mixed-case",
+    ),
+    pytest.param(
+        "SELECT * FROM (SELECT 1) AS s(project_id)",
+        id="derived-table-column-list",
+    ),
+    pytest.param(
+        "SELECT * FROM spans WINDOW project_id AS (ORDER BY span_start_time)",
+        id="named-window-def",
+    ),
+    pytest.param(
+        "SELECT count() OVER project_id FROM spans WINDOW project_id AS (ORDER BY span_start_time)",
+        id="named-window-ref-and-def",
+    ),
+    pytest.param(
+        "SELECT count() OVER project_id FROM spans",
+        id="named-window-ref",
+    ),
+    pytest.param(
+        "SELECT project_id.spans.span_id FROM spans",
+        id="three-part-column-qualifier",
+    ),
+]
+
+
+@pytest.mark.parametrize("sql", RESERVED_IDENTIFIER_CASES)
+def test_reserved_identifier_is_refused_in_all_positions(sql: str) -> None:
+    with pytest.raises(SqlValidationError) as exc_info:
+        validate(sql)
+    assert str(exc_info.value) == "Access to a restricted column is not allowed"
+    assert "project_id" not in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        pytest.param("SELECT metadata['project_id'] FROM spans", id="map-key-literal"),
+        pytest.param("SELECT 'project_id' AS label FROM spans", id="string-literal"),
+        pytest.param("SELECT * FROM spans s JOIN traces t USING (trace_id)", id="join-using-ok"),
+        pytest.param("WITH c (x, y) AS (SELECT 1, 2) SELECT x, y FROM c", id="cte-column-list-ok"),
+        pytest.param(
+            "SELECT count() OVER w FROM spans WINDOW w AS (ORDER BY span_start_time)",
+            id="named-window-ok",
+        ),
+    ],
+)
+def test_non_reserved_identifiers_and_project_id_literals_still_pass(sql: str) -> None:
+    assert isinstance(validate(sql), exp.Query)
+
+
+def test_table_named_project_id_still_reports_table_allowlist_error() -> None:
+    with pytest.raises(SqlValidationError) as exc_info:
+        validate("SELECT * FROM project_id")
+    assert str(exc_info.value) == "Table is not in the allowed public schema"
+
+    with pytest.raises(SqlValidationError) as exc_info:
+        validate("SELECT * FROM default.project_id")
+    assert (
+        str(exc_info.value) == "Qualified table names (db.table / catalog.db.table) are not allowed"
+    )
