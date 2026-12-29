@@ -125,7 +125,36 @@ describe("GET /api/billing/subscription-info scheduledChange", () => {
     const res = await GET(makeRequest());
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.scheduledChange?.newPlan).toBe("starter");
+    expect(body.scheduledChange).toEqual({
+      switchAt: new Date(NEXT_PHASE_START * 1000).toISOString(),
+      newPlan: "starter",
+    });
+  });
+
+  it("ignores phase items without a usable price ID", async () => {
+    setupScheduledDowngrade([
+      { price: "" },
+      { price: null },
+      { price: {} },
+      { price: "price_starter" },
+    ]);
+
+    const res = await GET(makeRequest());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.scheduledChange).toEqual({
+      switchAt: new Date(NEXT_PHASE_START * 1000).toISOString(),
+      newPlan: "starter",
+    });
+  });
+
+  it("omits scheduledChange when all phase items lack a usable price ID", async () => {
+    setupScheduledDowngrade([{ price: "" }, { price: null }, { price: {} }]);
+
+    const res = await GET(makeRequest());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.scheduledChange).toBeNull();
   });
 
   it("omits scheduledChange when next phase has only metered items", async () => {
