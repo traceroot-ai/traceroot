@@ -2021,9 +2021,33 @@ JOIN_ON_REFUSED = [
         " ON s.trace_id = t.trace_id AND s.span_start_time >= cutoff",
     ),
     (
+        "compound expression with scalar WITH constant alias in JOIN ON",
+        "WITH toDateTime('2026-09-01') AS cutoff"
+        " SELECT s.span_id FROM spans AS s JOIN traces AS t"
+        " ON s.trace_id = t.trace_id AND s.span_start_time >= cutoff + INTERVAL 1 DAY",
+    ),
+    (
         "scalar subquery bound in JOIN ON",
         "SELECT s.span_id FROM spans AS s JOIN traces AS t"
         " ON s.trace_id = t.trace_id AND s.span_start_time >= (SELECT toDateTime('2026-09-01'))",
+    ),
+    (
+        "compound expression with scalar subquery bound in JOIN ON",
+        "SELECT s.span_id FROM spans AS s JOIN traces AS t"
+        " ON s.trace_id = t.trace_id"
+        " AND s.span_start_time >= (SELECT toDateTime('2026-09-01')) + INTERVAL 1 DAY",
+    ),
+    (
+        "obfuscated subtraction with unrelated table column in JOIN ON",
+        "SELECT s.span_id FROM spans AS s JOIN traces AS t"
+        " ON s.trace_id = t.trace_id AND s.span_start_time - length(t.name) * 0 >= '2026-09-01'",
+    ),
+    (
+        "obfuscated dateDiff minus unrelated table column in JOIN ON",
+        "SELECT s.span_id FROM spans AS s JOIN traces AS t"
+        " ON s.trace_id = t.trace_id"
+        " AND dateDiff('second', s.span_start_time, toDateTime('2026-09-01'))"
+        " - length(t.name) * 0 <= 60",
     ),
     (
         "dateDiff against constant in JOIN ON",
@@ -2072,6 +2096,12 @@ JOIN_ON_ALLOWED = [
         "SELECT s.span_id FROM spans AS s JOIN traces AS t"
         " ON s.trace_id = t.trace_id"
         " AND s.span_start_time - t.trace_start_time < INTERVAL 1 HOUR",
+    ),
+    (
+        "scalar WITH alias for another table's column in JOIN ON",
+        "WITH t.trace_start_time AS t_start"
+        " SELECT s.span_id FROM spans AS s JOIN traces AS t"
+        " ON s.trace_id = t.trace_id AND s.span_start_time >= t_start",
     ),
     (
         "filtered subquery on joined table",

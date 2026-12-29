@@ -538,13 +538,18 @@ def _iter_clause_nodes(
                 pending.extend(item for item in value if isinstance(item, exp.Expression))
 
 
-def _scalar_with_aliases(select: exp.Expression) -> set[str]:
-    """Return lowercase aliases of ClickHouse scalar ``WITH expr AS name`` items on *select*."""
+def _constant_with_aliases(select: exp.Expression) -> set[str]:
+    """Return lowercase aliases of column-free ClickHouse scalar ``WITH`` items on *select*."""
     aliases: set[str] = set()
     with_clause = select.args.get("with")
     if isinstance(with_clause, exp.With):
         for cte in with_clause.expressions:
-            if isinstance(cte, exp.CTE) and cte.args.get("scalar") and cte.alias:
+            if (
+                isinstance(cte, exp.CTE)
+                and cte.args.get("scalar")
+                and cte.alias
+                and _is_constant_bound(cte.this)
+            ):
                 aliases.add(cte.alias.lower())
     return aliases
 
@@ -606,25 +611,37 @@ def _scope_joins(select: exp.Expression) -> list[exp.Join]:
 
 
 def _is_cross_table_diff(expr: exp.Expression, aliases: set[str]) -> bool:
-    """True when *expr* is a difference between columns of distinct table aliases.
+    """True when *expr* is a direct difference between columns of distinct table aliases.
 
     Relative predicates like ``abs(dateDiff('second', s.span_start_time, t.trace_start_time)) <= 60``
     or ``s.span_start_time - t.trace_start_time < INTERVAL 1 HOUR`` compare two
     tables against each other, not one table's time column against a constant.
+    Only direct column operands qualify so expressions like
+    ``s.span_start_time - length(t.name) * 0`` stay refused.
     """
     node = expr
     while isinstance(node, _DIFF_WRAPPERS):
         node = node.this
     if not isinstance(node, _DIFF_OPS):
         return False
-    cols = [
-        c
-        for c in _iter_clause_nodes(node, stop_at=(exp.Query, exp.Subquery))
-        if isinstance(c, exp.Column)
-    ]
-    has_own_alias = any(not c.table or c.table.lower() in aliases for c in cols)
-    has_other_alias = any(c.table and c.table.lower() not in aliases for c in cols)
-    return has_own_alias and has_other_alias
+    operands = []
+    for raw in (node.this, node.expression):
+        op = raw
+        while isinstance(op, (exp.Paren, exp.Cast)):
+            op = op.this
+        if not isinstance(op, exp.Column):
+            return False
+        operands.append(op)
+    left, right = operands
+    return (
+        (not left.table or left.table.lower() in aliases)
+        and bool(right.table)
+        and right.table.lower() not in aliases
+    ) or (
+        (not right.table or right.table.lower() in aliases)
+        and bool(left.table)
+        and left.table.lower() not in aliases
+    )
 
 
 def _check_unscoped_time_filters(
@@ -656,15 +673,12 @@ def _check_unscoped_time_filters(
                     f"view's time window. Move the filter on `{column}` to the WHERE clause."
                 )
 
-    scalar_with = _scalar_with_aliases(select)
+    constant_with = _constant_with_aliases(select)
 
     def is_scope_constant(expr: exp.Expression) -> bool:
-        return (
-            isinstance(expr, exp.Subquery)
-            or (
-                isinstance(expr, exp.Column) and not expr.table and expr.name.lower() in scalar_with
-            )
-            or _is_constant_bound(expr)
+        return not any(
+            isinstance(n, exp.Column) and not (not n.table and n.name.lower() in constant_with)
+            for n in _iter_clause_nodes(expr, stop_at=(exp.Query, exp.Subquery))
         )
 
     def mentions_single_table_time(expr: exp.Expression) -> bool:
