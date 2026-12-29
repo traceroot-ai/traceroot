@@ -212,6 +212,31 @@ class TestGetSpanKind:
     def test_infer_from_traceroot_llm_model(self):
         assert get_span_kind({"traceroot.llm.model": "gpt-4o"}, None) == "LLM"
 
+    @pytest.mark.parametrize("spring_ai_kind", ["chat_client", "advisor"])
+    def test_spring_ai_wrapper_is_span(self, spring_ai_kind):
+        attrs = {
+            "gen_ai.operation.name": "framework",
+            "gen_ai.system": "spring_ai",
+            "spring.ai.kind": spring_ai_kind,
+        }
+        assert get_span_kind(attrs, None) == "SPAN"
+
+    def test_spring_ai_model_call_is_llm(self):
+        attrs = {
+            "gen_ai.operation.name": "chat",
+            "gen_ai.system": "openai",
+            "gen_ai.request.model": "gpt-4o-mini",
+        }
+        assert get_span_kind(attrs, None) == "LLM"
+
+    def test_explicit_traceroot_type_wins_over_framework_operation(self):
+        attrs = {
+            "traceroot.span.type": "agent",
+            "gen_ai.operation.name": "framework",
+            "gen_ai.system": "spring_ai",
+        }
+        assert get_span_kind(attrs, None) == "AGENT"
+
     def test_default_is_span(self):
         assert get_span_kind({}, None) == "SPAN"
 

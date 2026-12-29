@@ -735,6 +735,10 @@ def get_span_kind(attrs: dict[str, Any], otel_kind: int | str | None) -> str:
     # so the model fallback below cannot flip them to LLM.
     if operation_name == "invoke_agent":
         return SpanKind.AGENT
+    # Spring AI's ChatClient and advisor spans carry gen_ai.system but only wrap the
+    # model call, which has its own span.
+    if operation_name == "framework":
+        return SpanKind.SPAN
 
     # Infer from LLM-related attributes
     if (
