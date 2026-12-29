@@ -98,15 +98,10 @@ export function firstLookResultsUrl(
   return `${firstLookLoopsUrl(input)}/${encodeURIComponent(input.loopId)}?report=${encodeURIComponent(input.runId)}`;
 }
 
-/**
- * Model-written text for the HTML part: escaped, and with a zero-width space
- * after each dot that leads into letters, so mail clients do not turn a host
- * in it ("site.example/login") into a link. The report's text comes from
- * traces anyone can write to. The break is invisible; the HTML part carries
- * no prompt to paste, and the plain-text part keeps the text as written.
- */
-function reportHtml(text: string): string {
-  return escapeHtml(text).replace(/\.(?=[A-Za-z])/g, ".&#8203;");
+// Mail clients can turn a bare host in model prose into a clickable link,
+// even in plain text. Break it in both parts, leaving trusted URLs alone.
+function reportText(text: string | undefined): string {
+  return plainReportText(text).replace(/\.(?=\p{L})/gu, ".\u200b");
 }
 
 const COPY = FIRST_LOOK_COPY.email;
@@ -186,25 +181,25 @@ function pushReport(
   html: string[],
   text: string[],
 ): boolean {
-  const headline = plainReportText(blocks.find((b) => b.kind === "headline")?.text);
+  const headline = reportText(blocks.find((b) => b.kind === "headline")?.text);
   // Omit oversized blocks whole. Clipping an item could change its meaning
   // or incorrectly suppress a later digest that covers it in full.
   let remaining = SUMMARY_CAP;
   if (headline && headline.length <= 160) {
-    html.push(paragraph(`<strong>${reportHtml(headline)}</strong>`));
+    html.push(paragraph(`<strong>${escapeHtml(headline)}</strong>`));
     text.push(headline);
     remaining -= headline.length;
   }
   const items = blocks.filter((b) => b.kind === "item");
   let listed = 0;
   for (const { item } of items.slice(0, 5)) {
-    const title = plainReportText(reportItemTitle(item));
-    const body = plainReportText(reportItemText(item));
+    const title = reportText(reportItemTitle(item));
+    const body = reportText(reportItemText(item));
     const line = `${title}\n${body}`;
     if (!body || line.length > 550 || line.length > remaining) break;
     html.push(
-      `<p style="margin:24px 0 0;${TEXT};color:${C.ink}"><strong>${reportHtml(title)}</strong></p>`,
-      paragraph(reportHtml(body), 4),
+      `<p style="margin:24px 0 0;${TEXT};color:${C.ink}"><strong>${escapeHtml(title)}</strong></p>`,
+      paragraph(escapeHtml(body), 4),
     );
     text.push(line);
     remaining -= line.length;
