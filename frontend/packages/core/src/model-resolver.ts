@@ -18,7 +18,7 @@ import type { Api, Model } from "@earendil-works/pi-ai";
 import { prisma } from "./lib/prisma.ts";
 import { decryptKey } from "./lib/encryption.ts";
 import { assertPublicProviderUrl, InvalidProviderUrlError } from "./provider-url.ts";
-import { hasTierRates, priceFileRow } from "./model-pricing/lookup.ts";
+import { hasTierRates, isRegionalProfileId, priceFileRow } from "./model-pricing/lookup.ts";
 import standardModels from "./standard-model-prices.json" with { type: "json" };
 import {
   SYSTEM_MODELS,
@@ -117,10 +117,22 @@ function catalogRowCost(modelId: string): FlatCost | undefined {
   const row = (
     standardModels as Array<{
       modelName: string;
+      regionalPremium?: number | null;
       prices: Record<string, number | null | undefined>;
     }>
   ).find((entry) => entry.modelName === modelId);
-  return row ? flatCost(row.prices) : undefined;
+  if (!row) return undefined;
+  // A regional profile row (us.…, in.…) holds the global card plus regionalPremium, as
+  // the price lookup applies it. A bare-name row keeps its card: the premium is for
+  // the regional IDs its pattern also matches.
+  const premium = row.regionalPremium && isRegionalProfileId(modelId) ? row.regionalPremium : 1;
+  const cost = flatCost(row.prices);
+  return {
+    input: cost.input * premium,
+    output: cost.output * premium,
+    cacheRead: cost.cacheRead * premium,
+    cacheWrite: cost.cacheWrite * premium,
+  };
 }
 
 /**

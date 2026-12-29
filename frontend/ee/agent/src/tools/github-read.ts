@@ -2,6 +2,7 @@ import { Type } from "@earendil-works/pi-ai";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { agentInternalSecret } from "../internal-secret.js";
 import { isValidRepo } from "./git-clone.js";
+import { MAX_TOKEN_BYTES, discardBody, readBody, readJson } from "./read-body.js";
 import { truncateHead } from "./truncate.js";
 
 const GITHUB_API = "https://api.github.com";
@@ -25,43 +26,6 @@ function clampLimit(limit: number | undefined): number {
   return Math.min(Math.max(Math.trunc(limit), 1), MAX_LIST);
 }
 
-/** Keep network input bounded before rendering; never parse a partial JSON body. */
-async function readBody(response: Response, maxBytes: number, signal?: AbortSignal) {
-  signal?.throwIfAborted();
-  if (!response.body) return { body: "", truncated: false };
-  const reader = response.body.getReader();
-  const abort = () => {
-    void reader.cancel().catch(() => {});
-  };
-  signal?.addEventListener("abort", abort, { once: true });
-  const parts: Uint8Array[] = [];
-  let size = 0;
-  let truncated = false;
-  try {
-    while (true) {
-      signal?.throwIfAborted();
-      const { done, value } = await reader.read();
-      signal?.throwIfAborted();
-      if (done) break;
-      const remaining = maxBytes - size;
-      parts.push(value.subarray(0, remaining));
-      size += Math.min(value.length, remaining);
-      if (value.length > remaining) {
-        truncated = true;
-        void reader.cancel().catch(() => {});
-        break;
-      }
-    }
-    const bytes = Buffer.concat(parts);
-    // Avoid returning a byte-cut partial character when the stream is capped.
-    const body = new TextDecoder().decode(bytes, { stream: truncated });
-    return { body, truncated };
-  } finally {
-    signal?.removeEventListener("abort", abort);
-    reader.releaseLock();
-  }
-}
-
 /** Read-only requests; the installation token stays on the agent host. */
 async function githubGet(
   workspaceId: string,
@@ -81,12 +45,10 @@ async function githubGet(
     });
     signal?.throwIfAborted();
     if (!tokenRes.ok) {
-      void tokenRes.body?.cancel().catch(() => {});
+      discardBody(tokenRes);
       return { ok: false, message: "No GitHub App installed for this repository." };
     }
-    const tokenBody = await readBody(tokenRes, 64 * 1024, signal);
-    if (tokenBody.truncated) throw new Error("Oversized token response");
-    const parsed = JSON.parse(tokenBody.body) as { token?: unknown };
+    const parsed = (await readJson(tokenRes, MAX_TOKEN_BYTES, signal)) as { token?: unknown };
     if (typeof parsed.token !== "string" || !parsed.token) throw new Error("Invalid token");
     token = parsed.token;
   } catch {
