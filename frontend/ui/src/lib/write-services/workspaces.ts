@@ -9,7 +9,13 @@
  * the core is shared on purpose.
  */
 import type { Prisma } from "@prisma/client";
-import { prisma, Role, hasMinRole } from "@traceroot/core";
+import {
+  prisma,
+  Role,
+  getStripeOrThrow,
+  hasMinRole,
+  stopSubscriptionRenewal,
+} from "@traceroot/core";
 import { isPrismaKnownError } from "@/lib/eval/prisma-errors";
 import { userMembershipWhere } from "@/lib/demo-workspace";
 import { writeAudit } from "./audit";
@@ -143,6 +149,13 @@ const WORKSPACE_NAME_TAKEN = {
   status: 409,
   error: "A workspace with this name already exists",
 } as const;
+const SUBSCRIPTION_NOT_CANCELED = {
+  ok: false,
+  status: 503,
+  error: "Could not cancel the workspace's subscription, so it was not deleted. Try again.",
+} as const;
+// Leaves room for the Stripe calls, which are bounded to 9 seconds in total.
+const DELETE_TRANSACTION_TIMEOUT_MS = 15_000;
 
 /**
  * The in-transaction ADMIN gate for administrative writes. Workspace membership is
@@ -249,6 +262,10 @@ export async function updateWorkspace(input: {
  * enforces, not just the client. The caller's only workspace is refused,
  * counted under a lock on their user row so concurrent deletes cannot each
  * pass the guard.
+ *
+ * A paid workspace's subscription is stopped first, because the row holds the
+ * only stored link to it. If Stripe cannot confirm that, nothing is deleted
+ * and the caller can retry.
  */
 export async function deleteWorkspace(input: {
   actorUserId: string;
@@ -262,52 +279,69 @@ export async function deleteWorkspace(input: {
 
   let outcome: Awaited<EditOutcome<DeleteResult>>;
   try {
-    outcome = await prisma.$transaction(async (tx): EditOutcome<DeleteResult> => {
-      const access = await requireWorkspaceAdmin(tx, input.workspaceId, input.actorUserId);
-      if (!access.ok) return { result: access };
+    outcome = await prisma.$transaction(
+      async (tx): EditOutcome<DeleteResult> => {
+        const access = await requireWorkspaceAdmin(tx, input.workspaceId, input.actorUserId);
+        if (!access.ok) return { result: access };
 
-      const existing = await tx.workspace.findUnique({ where: { id: input.workspaceId } });
-      if (!existing) return { result: WORKSPACE_NOT_FOUND };
-      if (input.name !== existing.name) {
-        return { result: { ok: false, status: 409, error: "Workspace name does not match" } };
-      }
-      // The count below is only a guard if nothing else deletes meanwhile:
-      // two concurrent deletes of the caller's last two workspaces would each
-      // count two and both cascade. Locking the caller's user row serializes
-      // them, so the second counts what the first left. Raw because Prisma
-      // has no row-lock API; the table name is the mapped one from the schema.
-      await tx.$queryRaw`SELECT id FROM users WHERE id = ${input.actorUserId} FOR UPDATE`;
-      // The demo workspace is not one of the user's own, so it does not count.
-      const memberships = await tx.workspaceMember.count({
-        where: userMembershipWhere(input.actorUserId, "exclude-demo"),
-      });
-      if (memberships <= 1) {
-        return { result: { ok: false, status: 409, error: "Cannot delete your only workspace" } };
-      }
+        const existing = await tx.workspace.findUnique({ where: { id: input.workspaceId } });
+        if (!existing) return { result: WORKSPACE_NOT_FOUND };
+        if (input.name !== existing.name) {
+          return { result: { ok: false, status: 409, error: "Workspace name does not match" } };
+        }
+        // The count below is only a guard if nothing else deletes meanwhile:
+        // two concurrent deletes of the caller's last two workspaces would each
+        // count two and both cascade. Locking the caller's user row serializes
+        // them, so the second counts what the first left. Raw because Prisma
+        // has no row-lock API; the table name is the mapped one from the schema.
+        await tx.$queryRaw`SELECT id FROM users WHERE id = ${input.actorUserId} FOR UPDATE`;
+        // The demo workspace is not one of the user's own, so it does not count.
+        const memberships = await tx.workspaceMember.count({
+          where: userMembershipWhere(input.actorUserId, "exclude-demo"),
+        });
+        if (memberships <= 1) {
+          return { result: { ok: false, status: 409, error: "Cannot delete your only workspace" } };
+        }
 
-      const cascaded = {
-        projects: await tx.project.count({ where: { workspaceId: existing.id, deleteTime: null } }),
-      };
-      await tx.workspace.delete({ where: { id: existing.id } });
-      return {
-        result: {
-          ok: true,
-          data: { id: existing.id, name: existing.name },
-          reason: reason.reason,
-          cascaded,
-        },
-        audit: {
-          actorUserId: input.actorUserId,
-          operation: "delete_workspace",
-          resourceType: "workspace",
-          resourceId: existing.id,
-          workspaceId: existing.id,
-          summary: { name: existing.name, reason: reason.reason, cascaded },
-          transport: input.provenance.transport,
-          agentSessionId: input.provenance.agentSessionId ?? null,
-        },
-      };
-    });
+        const cascaded = {
+          projects: await tx.project.count({
+            where: { workspaceId: existing.id, deleteTime: null },
+          }),
+        };
+        // Last step before the delete, so a refused delete never touches billing.
+        if (existing.billingSubscriptionId) {
+          try {
+            await stopSubscriptionRenewal(getStripeOrThrow(), existing.billingSubscriptionId);
+          } catch (e) {
+            console.error(
+              `Workspace ${existing.id} not deleted: could not cancel subscription ${existing.billingSubscriptionId}:`,
+              e,
+            );
+            return { result: SUBSCRIPTION_NOT_CANCELED };
+          }
+        }
+        await tx.workspace.delete({ where: { id: existing.id } });
+        return {
+          result: {
+            ok: true,
+            data: { id: existing.id, name: existing.name },
+            reason: reason.reason,
+            cascaded,
+          },
+          audit: {
+            actorUserId: input.actorUserId,
+            operation: "delete_workspace",
+            resourceType: "workspace",
+            resourceId: existing.id,
+            workspaceId: existing.id,
+            summary: { name: existing.name, reason: reason.reason, cascaded },
+            transport: input.provenance.transport,
+            agentSessionId: input.provenance.agentSessionId ?? null,
+          },
+        };
+      },
+      { timeout: DELETE_TRANSACTION_TIMEOUT_MS },
+    );
   } catch (e) {
     if (isPrismaKnownError(e, "P2025")) return WORKSPACE_NOT_FOUND;
     throw e;

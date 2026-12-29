@@ -133,6 +133,8 @@ export function GeneralTab({ workspaceId }: GeneralTabProps) {
               This action cannot be undone. This will permanently delete the workspace &quot;
               <span className="font-semibold">{workspace?.name}</span>&quot; and all associated
               projects and data.
+              {workspace?.billingSubscriptionId &&
+                " Its paid subscription will be canceled and will not renew."}
             </DialogDescription>
           </DialogHeader>
           <div>

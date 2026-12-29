@@ -3,7 +3,7 @@ import { DELETE_REASON_MESSAGE, NO_FIELDS_MESSAGE } from "./update-support";
 
 // The transaction client and the root client carry separate auditLog mocks so
 // the tests can tell which one the audit row was written through.
-const { tx, root, order } = vi.hoisted(() => ({
+const { tx, root, order, stripe, stopSubscriptionRenewal } = vi.hoisted(() => ({
   tx: {
     workspace: { findUnique: vi.fn(), update: vi.fn(), delete: vi.fn() },
     workspaceMember: { findUnique: vi.fn(), count: vi.fn() },
@@ -14,6 +14,8 @@ const { tx, root, order } = vi.hoisted(() => ({
   },
   root: { auditLog: { create: vi.fn() } },
   order: [] as string[],
+  stripe: {},
+  stopSubscriptionRenewal: vi.fn(),
 }));
 vi.mock("@traceroot/core", () => {
   const ROLE_ORDER = ["VIEWER", "MEMBER", "ADMIN"];
@@ -26,6 +28,8 @@ vi.mock("@traceroot/core", () => {
       },
       auditLog: root.auditLog,
     },
+    getStripeOrThrow: () => stripe,
+    stopSubscriptionRenewal,
     Role: { VIEWER: "VIEWER", MEMBER: "MEMBER", ADMIN: "ADMIN" },
     hasMinRole: (userRole: string, minRole: string) =>
       ROLE_ORDER.indexOf(userRole) >= ROLE_ORDER.indexOf(minRole),
@@ -86,6 +90,10 @@ beforeEach(() => {
   tx.$queryRaw.mockImplementation(async () => {
     order.push("lock");
     return [{ id: "u1" }];
+  });
+  stopSubscriptionRenewal.mockReset();
+  stopSubscriptionRenewal.mockImplementation(async () => {
+    order.push("cancel");
   });
   root.auditLog.create.mockReset();
   root.auditLog.create.mockImplementation(async () => {
@@ -302,6 +310,51 @@ describe("deleteWorkspace", () => {
         },
       }),
     });
+  });
+
+  describe("with a paid subscription", () => {
+    beforeEach(() => {
+      mockAccess();
+      tx.workspace.findUnique.mockResolvedValue({
+        ...storedWorkspace,
+        billingSubscriptionId: "sub_1",
+      });
+    });
+
+    it("cancels the subscription before the row that links to it is deleted", async () => {
+      expect(await remove()).toMatchObject({ ok: true, data: { id: "w1" } });
+      expect(stopSubscriptionRenewal).toHaveBeenCalledExactlyOnceWith(stripe, "sub_1");
+      expect(order).toEqual(["lock", "count", "cancel", "delete", "commit", "audit"]);
+    });
+
+    it("keeps the workspace and answers 503 when Stripe cannot cancel", async () => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      stopSubscriptionRenewal.mockRejectedValue(new Error("stripe is down"));
+      expect(await remove()).toEqual({
+        ok: false,
+        status: 503,
+        error: "Could not cancel the workspace's subscription, so it was not deleted. Try again.",
+      });
+      expect(tx.workspace.delete).not.toHaveBeenCalled();
+      expect(root.auditLog.create).not.toHaveBeenCalled();
+      expect(logged).toHaveBeenCalledTimes(1);
+      logged.mockRestore();
+    });
+
+    it("leaves the subscription alone when the delete is refused", async () => {
+      expect(await remove({ name: "acme" })).toMatchObject({ ok: false, status: 409 });
+      tx.workspaceMember.count.mockResolvedValue(1);
+      expect(await remove()).toMatchObject({ ok: false, status: 409 });
+      mockAccess("MEMBER");
+      expect(await remove()).toMatchObject({ ok: false, status: 403 });
+      expect(stopSubscriptionRenewal).not.toHaveBeenCalled();
+    });
+  });
+
+  it("does not call Stripe for a workspace without a subscription", async () => {
+    mockAccess();
+    expect(await remove()).toMatchObject({ ok: true });
+    expect(stopSubscriptionRenewal).not.toHaveBeenCalled();
   });
 
   it("maps a concurrent delete to 404", async () => {

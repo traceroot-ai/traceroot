@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
     id: "w1",
     name: "Acme Corp",
     role: "ADMIN" satisfies WorkspaceRole,
+    billingSubscriptionId: null as string | null,
   },
   deleteWorkspace: vi.fn<(workspaceId: string) => Promise<void>>().mockResolvedValue(void 0),
   updateWorkspace: vi
@@ -52,6 +53,21 @@ afterEach(() => {
 });
 
 describe("GeneralTab workspace delete dialog", () => {
+  it.each([
+    ["sub_1", true],
+    [null, false],
+  ])("with subscription %s, mentions the cancellation: %s", (subscriptionId, mentioned) => {
+    mocks.workspace.billingSubscriptionId = subscriptionId;
+    try {
+      renderTab();
+      fireEvent.click(screen.getByRole("button", { name: /delete workspace/i }));
+      const text = screen.getByRole("dialog").textContent ?? "";
+      expect(text.includes("subscription will be canceled")).toBe(mentioned);
+    } finally {
+      mocks.workspace.billingSubscriptionId = null;
+    }
+  });
+
   it("saves a changed workspace name and disables saving an empty name", async () => {
     renderTab();
     const input = screen.getByPlaceholderText("Workspace name");
