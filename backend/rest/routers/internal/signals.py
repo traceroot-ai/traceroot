@@ -84,7 +84,8 @@ def list_waiting_hits(
     params = {
         "project_id": project_id,
         "detector_id": detector_id,
-        "since": _ms_to_utc(since_ms),
+        # clickhouse-connect strips _64 and preserves the fractional second.
+        "since_64": _ms_to_utc(since_ms),
         "limit": limit,
     }
     runs = ch.query(
@@ -266,7 +267,8 @@ def reassign_signal_assignments(body: ReassignPayload):
             "project_id": body.project_id,
             "detector_id": body.detector_id,
             "signal_id": body.signal_id,
-            "assigned_at": _ms_to_utc(body.assigned_at_ms),
+            # A move truncated to seconds can sort before the original assignment.
+            "assigned_at_64": _ms_to_utc(body.assigned_at_ms),
             "run_ids": body.run_ids,
         },
     )
@@ -281,7 +283,7 @@ class UnsettledRunsPayload(BaseModel):
 
 
 @router.post("/unsettled-runs", dependencies=[Depends(verify_internal_secret)])
-async def list_unsettled_runs(body: UnsettledRunsPayload):
+def list_unsettled_runs(body: UnsettledRunsPayload):
     """List the fired runs of these findings that have no assignment row yet.
 
     The worker starts a trace's RCA only once every hit of the trace is
@@ -301,7 +303,7 @@ async def list_unsettled_runs(body: UnsettledRunsPayload):
     params = {
         "project_id": body.project_id,
         "finding_ids": body.finding_ids,
-        "since": _ms_to_utc(body.since_ms),
+        "since_64": _ms_to_utc(body.since_ms),
     }
     result = ch.query(
         """

@@ -5,6 +5,7 @@ The SQL runs against a stubbed ClickHouse client here; the queries' semantics
 ClickHouse when the endpoints were written.
 """
 
+import asyncio
 import json
 from datetime import UTC, datetime
 from unittest.mock import MagicMock
@@ -87,7 +88,7 @@ class TestWaitingHits:
         mock_ch.query.side_effect = [_result([], RUN_COLS)]
         resp = client.get(
             f"{BASE}/waiting-hits",
-            params={"project_id": "p1", "detector_id": "d1", "since_ms": 1_000, "limit": 50},
+            params={"project_id": "p1", "detector_id": "d1", "since_ms": 1_001, "limit": 50},
             headers=HEADERS,
         )
         assert resp.json() == {"data": []}
@@ -112,7 +113,7 @@ class TestWaitingHits:
             < sql.index("finding_id IS NOT NULL")
         )
         assert "ORDER BY timestamp_ms, run_id" in sql
-        assert params["since"] == datetime(1970, 1, 1, 0, 0, 1, tzinfo=UTC)
+        assert params["since_64"] == datetime(1970, 1, 1, 0, 0, 1, 1000, tzinfo=UTC)
         assert params["limit"] == 50
         assert params["project_id"] == "p1" and params["detector_id"] == "d1"
 
@@ -284,7 +285,7 @@ class TestReassign:
             "project_id": "p1",
             "detector_id": "d1",
             "signal_id": "s2",
-            "assigned_at": datetime(2026, 9, 21, 14, 13, 20, 123000, tzinfo=UTC),
+            "assigned_at_64": datetime(2026, 9, 21, 14, 13, 20, 123000, tzinfo=UTC),
             "run_ids": ["r1", "r2"],
         }
 
@@ -311,6 +312,22 @@ class TestReassign:
 
 
 class TestUnsettledRuns:
+    def test_clickhouse_query_runs_off_the_event_loop(self, client, mock_ch):
+        def query(*args, **kwargs):
+            with pytest.raises(RuntimeError):
+                asyncio.get_running_loop()
+            return _result([])
+
+        mock_ch.query.side_effect = query
+        resp = client.post(
+            f"{BASE}/unsettled-runs",
+            json={"project_id": "p1", "finding_ids": ["f1"], "since_ms": 500},
+            headers=HEADERS,
+        )
+        assert resp.status_code == 200
+        assert resp.json() == {"data": []}
+        mock_ch.query.assert_called_once()
+
     def test_lists_fired_runs_of_the_findings_with_no_assignment_row(self, client, mock_ch):
         mock_ch.query.return_value = _result([("f1", "r1", "d1", 1000), ("f2", "r2", "d2", 2000)])
         resp = client.post(
@@ -333,7 +350,7 @@ class TestUnsettledRuns:
         assert "run_id IN (" in assignments and "finding_id IN" in assignments
         params = mock_ch.query.call_args.kwargs["parameters"]
         assert params["finding_ids"] == ["f1", "f2"]
-        assert params["since"] == datetime.fromtimestamp(0.5, tz=UTC)
+        assert params["since_64"] == datetime.fromtimestamp(0.5, tz=UTC)
 
     def test_rejects_an_empty_or_oversized_finding_list(self, client):
         for ids in ([], ["f"] * 501):
