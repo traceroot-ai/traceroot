@@ -24,10 +24,11 @@ from rest.rate_limit import (
     resolve_limit,
 )
 from rest.routers.public.deps import KeyStampedAuth, require_admin_key_scope
+from rest.routers.public.request_body import CappedBodyRoute
 from rest.schemas.eval import ErrorResponse
 from rest.services.trace_deletion_requests import get_deletion, request_deletion
 
-router = APIRouter(prefix="/public/trace-deletions", tags=["Traces"])
+router = APIRouter(prefix="/public/trace-deletions", tags=["Traces"], route_class=CappedBodyRoute)
 
 AdminScope = Annotated[None, Depends(require_admin_key_scope)]
 

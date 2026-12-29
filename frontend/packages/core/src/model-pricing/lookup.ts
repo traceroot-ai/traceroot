@@ -1,5 +1,6 @@
 import { prisma } from "../lib/prisma.ts";
 import { registerCacheClear } from "./sync-standard-prices.ts";
+import standardModels from "../standard-model-prices.json" with { type: "json" };
 
 export interface LongContextPrices {
   input: number | null;
@@ -65,6 +66,77 @@ function compileMatchPattern(matchPattern: string, modelName: string): RegExp | 
   }
 }
 
+/** One catalogue row as the price table stores it: rates by usage type, `*_long` for the long card. */
+function toCachedModel(
+  row: {
+    modelName: string;
+    matchPattern: string;
+    regionalPremium: number | null;
+    longContextThreshold: number | null;
+  },
+  priceMap: Record<string, number>,
+): CachedModel {
+  const threshold = row.longContextThreshold;
+  return {
+    modelName: row.modelName,
+    matcher: compileMatchPattern(row.matchPattern, row.modelName),
+    regionalPremium: row.regionalPremium,
+    prices: {
+      input: priceMap["input"] ?? 0,
+      output: priceMap["output"] ?? 0,
+      cacheRead: priceMap["cacheRead"] ?? null,
+      cacheWrite: priceMap["cacheWrite"] ?? null,
+      cacheWrite1h: priceMap["cacheWrite1h"] ?? null,
+      long:
+        threshold == null
+          ? null
+          : {
+              threshold,
+              prices: {
+                input: priceMap["input_long"] ?? null,
+                output: priceMap["output_long"] ?? null,
+                cacheRead: priceMap["cacheRead_long"] ?? null,
+                cacheWrite: priceMap["cacheWrite_long"] ?? null,
+                cacheWrite1h: priceMap["cacheWrite1h_long"] ?? null,
+              },
+            },
+    },
+  };
+}
+
+type FileRates = Record<string, number | null | undefined>;
+interface PriceFileRow {
+  modelName: string;
+  matchPattern: string;
+  regionalPremium?: number | null;
+  longContext?: { thresholdTokens: number; prices: FileRates } | null;
+  prices: FileRates;
+}
+
+/**
+ * The price file this build ships, read the way syncStandardPrices writes it to the
+ * table. The model resolver reads the same file when it zeroes a long-context row's
+ * stream rates, so the call is priced from the card that zeroing assumed.
+ */
+const fileModels: CachedModel[] = (standardModels as PriceFileRow[]).map((row) => {
+  const priceMap: Record<string, number> = {};
+  for (const [usageType, price] of Object.entries(row.prices)) {
+    if (price != null) priceMap[usageType] = price;
+  }
+  for (const [usageType, price] of Object.entries(row.longContext?.prices ?? {})) {
+    if (price != null) priceMap[`${usageType}_long`] = price;
+  }
+  return toCachedModel(
+    {
+      modelName: row.modelName,
+      matchPattern: row.matchPattern,
+      regionalPremium: row.regionalPremium ?? null,
+      longContextThreshold: row.longContext?.thresholdTokens ?? null,
+    },
+    priceMap,
+  );
+});
+
 let cache: CachedModel[] | null = null;
 
 function clearCache(): void {
@@ -86,32 +158,15 @@ async function loadCache(): Promise<CachedModel[]> {
     for (const p of m.prices) {
       priceMap[p.usageType] = Number(p.price);
     }
-    const threshold = m.longContextThreshold ?? null;
-    return {
-      modelName: m.modelName,
-      matcher: compileMatchPattern(m.matchPattern, m.modelName),
-      regionalPremium: m.regionalPremium == null ? null : Number(m.regionalPremium),
-      prices: {
-        input: priceMap["input"] ?? 0,
-        output: priceMap["output"] ?? 0,
-        cacheRead: priceMap["cacheRead"] ?? null,
-        cacheWrite: priceMap["cacheWrite"] ?? null,
-        cacheWrite1h: priceMap["cacheWrite1h"] ?? null,
-        long:
-          threshold == null
-            ? null
-            : {
-                threshold,
-                prices: {
-                  input: priceMap["input_long"] ?? null,
-                  output: priceMap["output_long"] ?? null,
-                  cacheRead: priceMap["cacheRead_long"] ?? null,
-                  cacheWrite: priceMap["cacheWrite_long"] ?? null,
-                  cacheWrite1h: priceMap["cacheWrite1h_long"] ?? null,
-                },
-              },
+    return toCachedModel(
+      {
+        modelName: m.modelName,
+        matchPattern: m.matchPattern,
+        regionalPremium: m.regionalPremium == null ? null : Number(m.regionalPremium),
+        longContextThreshold: m.longContextThreshold ?? null,
       },
-    };
+      priceMap,
+    );
   });
 
   return cache;
@@ -163,14 +218,7 @@ function cardForPrompt(pricing: ModelPricing, promptTokens: number): ModelPricin
   };
 }
 
-/**
- * Look up pricing for a model by name.
- * Tries exact match on modelName first, then regex matchPattern fallback.
- * Returns prices in USD per token, or null if not found.
- */
-export async function getModelPricing(modelId: string): Promise<ModelPricing | null> {
-  const models = await loadCache();
-
+function findRates(models: CachedModel[], modelId: string): ModelPricing | null {
   // Exact match
   const exact = models.find((m) => m.modelName === modelId);
   if (exact) return ratesFor(modelId, exact);
@@ -182,6 +230,20 @@ export async function getModelPricing(modelId: string): Promise<ModelPricing | n
   }
 
   return null;
+}
+
+/**
+ * Look up pricing for a model by name.
+ * Tries exact match on modelName first, then regex matchPattern fallback.
+ * Returns prices in USD per token, or null if not found.
+ *
+ * The price file this build ships is searched first. The price table is read only for
+ * a model the file does not cover, such as a row a later file dropped. Each process
+ * loads the table once and reloads it only after its own sync, so for a row the file
+ * has, the table can still hold an older card, or no row at all.
+ */
+export async function getModelPricing(modelId: string): Promise<ModelPricing | null> {
+  return findRates(fileModels, modelId) ?? findRates(await loadCache(), modelId);
 }
 
 /**

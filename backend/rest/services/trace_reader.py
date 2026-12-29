@@ -112,8 +112,8 @@ def _evaluation_trace_ids(
     ``environment`` is the customer's own deployment tag — free text passed straight
     through from ``TRACEROOT_ENVIRONMENT`` — so overloading it as the evaluation marker
     would make a team that names a pre-prod stack "evaluation" lose its entire trace list.
-    ``is_evaluation`` is set by ingest from the SDK's eval span kinds and a customer cannot
-    collide with it. It is ``UInt8 DEFAULT 0``, never NULL.
+    ``is_evaluation`` is set by ingest only for spans the SDK's eval engine stamped, so a
+    customer's own span kind cannot collide with it. It is ``UInt8 DEFAULT 0``, never NULL.
 
     A trace_id SET, never a predicate on a deduped row: ingest makes the flag monotonic
     only within a batch, so a later batch carrying only non-eval-kind spans rewrites the
@@ -1695,12 +1695,12 @@ class TraceReaderService:
             params["search_kw"] = f"%{escape_ilike(search_query)}%"
 
         # Date range filtering
-        if start_after:
+        if start_after is not None:
             conditions.append("t.trace_start_time >= {start_after:DateTime64(3)}")
             params["start_after"] = to_utc_naive(start_after)
 
-        if end_before:
-            conditions.append("t.trace_start_time <= {end_before:DateTime64(3)}")
+        if end_before is not None:
+            conditions.append("t.trace_start_time < {end_before:DateTime64(3)}")
             params["end_before"] = to_utc_naive(end_before)
 
         if not include_evaluations:
