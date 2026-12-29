@@ -1,0 +1,17 @@
+Digest-first integration with real model execution, local PostgreSQL, ClickHouse, Redis, SMTP and Chrome
+The sender used development mode on loopback. A fresh worker processed the Signal digest before any delivery tick. The readiness clock was advanced. All subscribers were synthetic.
+
+One new seeded project. 55 eligible customer traces and two email recipients, one opted out of product email.
+First look sweep created a run with the readiness clock advanced 25 hours.
+Model result succeeded after 159 seconds. Findings 3 traces read 11 items 3 fixes 3
+All First look Signal windows matched the exact run settlement time.
+Outbox pending. All signals 9 including 3 for First look. Confirmed item links 3
+Disabled delivery skipped both worker entry points. Report and pending state preserved.
+Digest arrived before the First look email scheduler. Outbox sent. All findings displayed. Omitted 3 of 9 eligible Signals for the First look recipient.
+Total receipts 3
+First look receipt for the eligible subscriber only. Exact Run 1 URL and signed opt-out in HTML and plain text. No prompts or raw report metadata.
+Every filtered SMTP digest addressed a single reader.
+Product opt-out retained 9 of 9 Signal links in HTML and text. Correctly suppressed 0
+First look recipient retained 6 of 9 Signal links in HTML and text. Correctly suppressed 3
+Replaying the digest and two concurrent First look senders produced zero additional messages.
+Browser opened the delivered email, followed its single CTA to the exact historical run, and copied the visible preview with the correct project Loops URL. No recipient checkpoint data in the report API.

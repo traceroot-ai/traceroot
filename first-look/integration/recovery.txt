@@ -1,0 +1,17 @@
+Worker interruption and First look-first integration
+Real model execution, PostgreSQL, ClickHouse, Redis, Chrome and a loopback SMTP inbox. A local relay delayed the second recipient. The test advanced the readiness and lease clocks.
+
+One new seeded project. 55 eligible customer traces and three email recipients, one opted out of product email.
+First look sweep created a run with the readiness clock advanced 25 hours.
+Model result succeeded after 155 seconds. Findings 3 traces read 11 items 3 fixes 3
+One SMTP receipt checkpointed while the relay delayed the second recipient. A competing worker could not acquire the lease. Stopping this sender before it settled.
+A new process respected the active lease. Two workers raced at simulated lease expiry. Only one reclaimed, sending only to the remaining eligible reader.
+Two distinct First look receipts, zero to the opt-out. Stored report unchanged. HTML and plain text contained the original report URL and signed opt-out. Both signed links succeeded and tampered tokens returned 400.
+All First look Signal windows matched the exact run settlement time.
+Flushed the Signal digest after First look delivery. Initial Signal count 8 including 3 for First look. Covered items 3
+Every filtered SMTP digest addressed a single reader.
+Product opt-out retained 8 of 8 Signal links in HTML and text. Correctly suppressed 0
+Original recipient retained 5 of 8 Signal links in HTML and text. Correctly suppressed 3
+Recovered recipient retained 5 of 8 Signal links in HTML and text. Correctly suppressed 3
+A second digest flush and concurrent First look scheduler ticks produced zero additional messages.
+Browser opened the delivered email, followed its single CTA to the exact historical run, and copied the visible preview with the correct project Loops URL. No recipient checkpoint data in the report API.

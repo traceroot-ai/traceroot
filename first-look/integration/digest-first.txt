@@ -1,0 +1,26 @@
+Digest-first integration with local SMTP and real seeded Signals
+Both test cases ran the digest in a new worker after a real model review. Only synthetic subscribers were configured. The local clock advanced past the First look gate.
+
+Complete report with one unambiguous item match
+A real review produced four items from four findings. Only one cited a full trace ID exclusive to a single finding. The other three were retained in the digest.
+Model result succeeded after 154 seconds. Findings 4 traces read 10 items 4 fixes 4
+Outbox pending. All signals 10 including 4 for First look. Confirmed item links 1
+Disabled delivery skipped both worker entry points. Report and pending state preserved.
+Digest arrived before the First look email scheduler. Outbox sent. All items displayed. One omission among 10 candidate Signals.
+Total receipts 3
+First look receipt for the eligible subscriber only. Exact Run 1 URL and signed opt-out in HTML and plain text. No prompts or raw report metadata.
+Product opt-out retained 10 of 10 Signal links in HTML and text. Correctly suppressed 0
+First look recipient retained 9 of 10 Signal links in HTML and text. Correctly suppressed 1
+Replaying the digest and two concurrent First look senders produced zero additional messages.
+
+Partial report without key metadata
+The review had three findings and two report items. Missing coverage proof preserved every Signal in the digest.
+Model result succeeded after 185 seconds. Findings 3 traces read 10 items 2 fixes 2
+Outbox pending. All signals 9 including 3 for First look. Confirmed item links 0
+Disabled delivery skipped both worker entry points. Report and pending state preserved.
+Digest arrived before the First look email scheduler. Outbox sent. Incomplete list. Zero omissions among 9 candidate Signals.
+Total receipts 2
+First look receipt for the eligible subscriber only. Exact Run 1 URL and signed opt-out in HTML and plain text. No prompts or raw report metadata.
+Product opt-out retained 9 of 9 Signal links in HTML and text. Correctly suppressed 0
+First look recipient retained 9 of 9 Signal links in HTML and text. Correctly suppressed 0
+Replaying the digest and two concurrent First look senders produced zero additional messages.

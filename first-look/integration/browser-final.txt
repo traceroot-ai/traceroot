@@ -1,0 +1,10 @@
+Historical email link in Chrome
+The local integration build paired the First look report with the email and digest stack. The seeded worker had Signals disabled. The model service remained live. Automated browser assertions followed a real SMTP delivery.
+Inbox receipt targets Run 1. Current run 2. Signals for this loop 0.
+A missing report showed Report unavailable.
+A non-member received HTTP 403 without report data.
+Keyboard return restored focus and the same runs page.
+Exact Run 1 opened with its first finding expanded and the prompt collapsed.
+Clipboard matched the visible preview exactly and ended with one local project Loops URL.
+Back showed manual Run 2 above the original First look Run 1.
+Zero document or report overflow at 1440, 1024, 768 and 390 pixels in both themes.
