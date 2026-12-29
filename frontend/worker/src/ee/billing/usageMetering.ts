@@ -590,20 +590,23 @@ async function processWorkspace(
     // hosted-inference meter. Only from this run's numbers: when the Loop meter
     // failed, nothing is reported until it reads again.
     if (loopMeter && loopUsage) {
+      // First look's hosted cost is complimentary: not billed, even past the threshold.
+      const billableLoopCost = Math.max(0, loopUsage.systemTokenCost - loopMeter.complimentaryCost);
       Object.assign(
         loopUsage,
         await reportMeterDelta({
           source: "loop",
           totalUnits: hostedOverageUnits(
             loopUsage.runsUsed,
-            loopUsage.systemTokenCost,
+            billableLoopCost,
             LOOP_HOSTED_LLM_FREE_THRESHOLD,
           ),
           previous: loopUsage,
           ...meterTarget,
           detail:
             `runsUsed=${loopUsage.runsUsed}, included=${LOOP_HOSTED_LLM_FREE_THRESHOLD}, ` +
-            `totalCost=$${loopUsage.systemTokenCost.toFixed(4)}`,
+            `totalCost=$${loopUsage.systemTokenCost.toFixed(4)}, ` +
+            `complimentary=$${loopMeter.complimentaryCost.toFixed(4)}`,
         }),
       );
     }

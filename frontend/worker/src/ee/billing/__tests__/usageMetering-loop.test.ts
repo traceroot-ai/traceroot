@@ -85,14 +85,17 @@ function workspace(overrides: Record<string, unknown> = {}) {
 
 const written = () => mocks.workspaceUpdate.mock.calls[0]![0].data;
 
-/** Hosted and BYOK cost of the period's Loop turns, as the aIMessage aggregate returns it. */
-let loopCost = { system: 0.25, byok: 0 };
+/**
+ * Hosted and BYOK cost of the period's Loop turns, as the aIMessage aggregate returns it;
+ * firstLook is the part of the hosted cost from unmetered (First look) sessions.
+ */
+let loopCost = { system: 0.25, byok: 0, firstLook: 0 };
 
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.loopRunSessions.mockReturnValue([]);
   delete process.env.STRIPE_SECRET_KEY;
-  loopCost = { system: 0.25, byok: 0 };
+  loopCost = { system: 0.25, byok: 0, firstLook: 0 };
   mocks.workspaceUpdate.mockResolvedValue({});
   mocks.meterEventsCreate.mockResolvedValue({});
   mocks.aIMessageAggregate.mockImplementation(async ({ where }) =>
@@ -102,7 +105,11 @@ beforeEach(() => {
           _sum: {
             inputTokens: 1000,
             outputTokens: 200,
-            cost: where.isByok ? loopCost.byok : loopCost.system,
+            cost: where.session
+              ? loopCost.firstLook
+              : where.isByok
+                ? loopCost.byok
+                : loopCost.system,
           },
         }
       : { _count: { id: 0 }, _sum: {} },
@@ -277,7 +284,7 @@ describe("Loop hosted inference on paid plans", () => {
 
   it("bills the hosted cost past the first 30 runs at 1.05x, on the detector meter, once", async () => {
     mocks.loopRunSessions.mockReturnValue(runSessions(40));
-    loopCost = { system: 1.0, byok: 5.0 };
+    loopCost = { system: 1.0, byok: 5.0, firstLook: 0 };
 
     await runBillingJob();
 
@@ -297,14 +304,35 @@ describe("Loop hosted inference on paid plans", () => {
 
     // More runs: 50 runs, $2.00 x 20/50 x 1.05 = 84 units in all, of which 58 are new.
     mocks.loopRunSessions.mockReturnValue(runSessions(50));
-    loopCost = { system: 2.0, byok: 0 };
+    loopCost = { system: 2.0, byok: 0, firstLook: 0 };
     await runBillingJob();
     expect(loopEvents().map((event) => event.payload.value)).toEqual(["26", "58"]);
   });
 
+  it("never bills First look's hosted cost, even past the first 30 runs", async () => {
+    mocks.loopRunSessions.mockReturnValue(runSessions(40));
+    // $0.20 of the $1.00 is First look's: $0.80 x 10/40 x 1.05 = $0.21 = 21 units.
+    loopCost = { system: 1.0, byok: 0, firstLook: 0.2 };
+
+    await runBillingJob();
+
+    expect(loopEvents().map((event) => event.payload.value)).toEqual(["21"]);
+    // The usage card still shows every Loop turn's cost.
+    expect(saved).toMatchObject({ loop: { systemTokenCost: 1.0 } });
+  });
+
+  it("bills nothing when all the hosted cost is First look's", async () => {
+    mocks.loopRunSessions.mockReturnValue(runSessions(40));
+    loopCost = { system: 1.0, byok: 0, firstLook: 1.0 };
+
+    await runBillingJob();
+
+    expect(loopEvents()).toEqual([]);
+  });
+
   it("bills nothing within the first 30 runs", async () => {
     mocks.loopRunSessions.mockReturnValue(runSessions(30));
-    loopCost = { system: 3.0, byok: 0 };
+    loopCost = { system: 3.0, byok: 0, firstLook: 0 };
 
     await runBillingJob();
 
@@ -313,7 +341,7 @@ describe("Loop hosted inference on paid plans", () => {
 
   it("keeps the baseline when Stripe refuses the report, and retries the delta", async () => {
     mocks.loopRunSessions.mockReturnValue(runSessions(40));
-    loopCost = { system: 1.0, byok: 0 };
+    loopCost = { system: 1.0, byok: 0, firstLook: 0 };
     mocks.meterEventsCreate.mockRejectedValueOnce(new Error("stripe 503"));
 
     await runBillingJob();

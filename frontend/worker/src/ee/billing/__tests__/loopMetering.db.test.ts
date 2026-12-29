@@ -255,6 +255,8 @@ describe.skipIf(!url)("meterLoopRuns on Postgres", () => {
     expect(after.usage.runsUsed).toBe(0);
     expect(after.usage.systemInputTokens).toBe(1000);
     expect(after.usage.systemTokenCost).toBeCloseTo(0.01);
+    // Its hosted cost is complimentary: the overage leaves it out.
+    expect(after.complimentaryCost).toBeCloseTo(0.01);
   });
 
   it("counts a later manual run on the First look Loop", async () => {
@@ -262,9 +264,12 @@ describe.skipIf(!url)("meterLoopRuns on Postgres", () => {
     await addAgentRun(ids, "first_look");
     await addAgentRun(ids);
 
-    const { usage } = await meter(ids, PlanType.FREE);
+    const { usage, complimentaryCost } = await meter(ids, PlanType.FREE);
     expect(usage.runsUsed).toBe(1);
     expect(usage.systemInputTokens).toBe(2000);
+    // Only the First look's hosted cost is complimentary; the manual run's is billable.
+    expect(usage.systemTokenCost).toBeCloseTo(0.02);
+    expect(complimentaryCost).toBeCloseTo(0.01);
   });
 
   it("keeps a Free workspace blocked after it deletes the Loop that used its runs", async () => {
