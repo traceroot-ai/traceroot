@@ -228,7 +228,7 @@ class TestReadonlyClient:
         monkeypatch.setattr(ch, "ro_password", "ro-secret", raising=False)
 
         thread_count = 8
-        start = threading.Barrier(thread_count)
+        start = threading.Barrier(thread_count, timeout=5)
         entered = threading.Barrier(2)
         calls = 0
         calls_lock = threading.Lock()
@@ -237,33 +237,42 @@ class TestReadonlyClient:
             nonlocal calls
             with calls_lock:
                 calls += 1
+                call_num = calls
             # Without _ro_client_lock, multiple threads enter concurrently and break through
             # together; with the lock, the first times out cleanly while the rest wait.
             try:
-                entered.wait(timeout=0.05)
+                entered.wait(timeout=0.15)
             except threading.BrokenBarrierError:
                 pass
-            return MagicMock(name=f"ro-client-{calls}")
+            return MagicMock(name=f"ro-client-{call_num}")
 
         monkeypatch.setattr(ClickHouseClient, "readonly_from_settings", staticmethod(build_client))
 
         results: list[object] = []
-        results_lock = threading.Lock()
+        errors: list[BaseException] = []
+        state_lock = threading.Lock()
 
         def worker():
-            start.wait()
-            client = ch_client_mod.get_readonly_clickhouse_client()
-            with results_lock:
+            try:
+                start.wait()
+                client = ch_client_mod.get_readonly_clickhouse_client()
+            except BaseException as exc:
+                with state_lock:
+                    errors.append(exc)
+                return
+            with state_lock:
                 results.append(client)
 
-        threads = [threading.Thread(target=worker) for _ in range(thread_count)]
+        threads = [threading.Thread(target=worker, daemon=True) for _ in range(thread_count)]
         for t in threads:
             t.start()
         for t in threads:
             t.join(timeout=5)
             assert not t.is_alive()
 
+        assert not errors
         assert calls == 1
+        assert len(results) == thread_count
         assert len({id(c) for c in results}) == 1
 
     def test_concurrent_fallback_init_does_not_deadlock(self, monkeypatch):
@@ -273,7 +282,7 @@ class TestReadonlyClient:
         monkeypatch.setattr(ch_client_mod, "_client", None)
 
         thread_count = 4
-        start = threading.Barrier(thread_count)
+        start = threading.Barrier(thread_count, timeout=5)
         default_calls = 0
         default_calls_lock = threading.Lock()
         default_entered = threading.Barrier(2)
@@ -282,29 +291,38 @@ class TestReadonlyClient:
             nonlocal default_calls
             with default_calls_lock:
                 default_calls += 1
+                call_num = default_calls
             try:
-                default_entered.wait(timeout=0.05)
+                default_entered.wait(timeout=0.15)
             except threading.BrokenBarrierError:
                 pass
-            return ClickHouseClient(MagicMock(name=f"default-{default_calls}"))
+            return ClickHouseClient(MagicMock(name=f"default-{call_num}"))
 
         monkeypatch.setattr(ClickHouseClient, "from_settings", staticmethod(build_default))
 
         results: list[object] = []
-        results_lock = threading.Lock()
+        errors: list[BaseException] = []
+        state_lock = threading.Lock()
 
         def worker():
-            start.wait()
-            client = ch_client_mod.get_readonly_clickhouse_client()
-            with results_lock:
+            try:
+                start.wait()
+                client = ch_client_mod.get_readonly_clickhouse_client()
+            except BaseException as exc:
+                with state_lock:
+                    errors.append(exc)
+                return
+            with state_lock:
                 results.append(client)
 
-        threads = [threading.Thread(target=worker) for _ in range(thread_count)]
+        threads = [threading.Thread(target=worker, daemon=True) for _ in range(thread_count)]
         for t in threads:
             t.start()
         for t in threads:
             t.join(timeout=5)
             assert not t.is_alive()
 
+        assert not errors
         assert default_calls == 1
+        assert len(results) == thread_count
         assert len({id(c) for c in results}) == 1
