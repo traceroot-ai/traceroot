@@ -249,7 +249,9 @@ async function openResult(text: RegExp = /charged twice/) {
 }
 
 const UNAVAILABLE = /this result's trace has expired or isn't ingested yet/i;
-const tryAgain = () => screen.getByRole("button", { name: "Try again" }) as HTMLButtonElement;
+const tryAgain = () => screen.getByRole("button", { name: "Try again" });
+/** Whether Try again is checking: marked disabled, so it keeps focus. */
+const checking = () => tryAgain().getAttribute("aria-disabled") === "true";
 
 beforeEach(() => {
   lastPanel = {};
@@ -392,17 +394,17 @@ describe("result → real trace, against the trace endpoint", () => {
     mount();
     await openResult();
     expect(await screen.findByText(UNAVAILABLE)).toBeDefined();
-    expect(tryAgain().disabled).toBe(false);
+    expect(checking()).toBe(false);
 
     const release = holdTraceRequests();
     const settledAt = panelIds.length;
     fireEvent.click(tryAgain());
-    await waitFor(() => expect(tryAgain().disabled).toBe(true));
+    await waitFor(() => expect(checking()).toBe(true));
     expect(screen.getByText(UNAVAILABLE)).toBeDefined();
 
     // Still not found: back to the same state, ready to check again.
     release();
-    await waitFor(() => expect(tryAgain().disabled).toBe(false));
+    await waitFor(() => expect(checking()).toBe(false));
     expect(screen.getByText(UNAVAILABLE)).toBeDefined();
     // At no point did the panel drop to the real trace's loading state.
     expect(new Set(panelIds.slice(settledAt))).toEqual(new Set(["eval-res1"]));
@@ -424,9 +426,9 @@ describe("result → real trace, against the trace endpoint", () => {
     fireEvent.click(screen.getByRole("button", { name: "Previous result" }));
     await waitFor(() => expect(traceRequests.tr_1).toBe(requestsBefore + 1));
     expect(screen.getByText(UNAVAILABLE)).toBeDefined();
-    expect(tryAgain().disabled).toBe(true);
+    expect(checking()).toBe(true);
     release();
-    await waitFor(() => expect(tryAgain().disabled).toBe(false));
+    await waitFor(() => expect(checking()).toBe(false));
     expect(new Set(panelIds.slice(steppedAt))).toEqual(new Set(["eval-res1"]));
   });
 

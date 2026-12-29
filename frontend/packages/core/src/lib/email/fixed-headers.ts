@@ -13,6 +13,7 @@ export const fixedHeaders = {
   last_note: lines.followUp("last_note"),
   connect_slack_github: lines.followUp("connect_slack_github"),
   first_eval: lines.followUp("first_eval"),
+  first_loop: lines.followUp("first_loop"),
 };
 
 export const emailAssets =

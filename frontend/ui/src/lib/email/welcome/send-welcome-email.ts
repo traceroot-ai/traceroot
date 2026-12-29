@@ -13,12 +13,36 @@ import {
 import { env } from "@/env";
 import { clientEnv } from "@/env.client";
 import { isCloud } from "@/lib/server/cloud";
+import { userMembershipWhere } from "@/lib/demo-workspace";
 import { followUpMode } from "@/lib/lifecycle/follow-up-job";
 import { demoProjectUrl } from "../demo-link";
 import { renderFounderEmail } from "../founder-email";
 import { founderWelcomeCopy, type WelcomeVariant } from "./founder-copy";
 import { slackInviteLineFor } from "./slack-invite-line";
 import { displayFirstName, renderWelcome } from "./render";
+
+// A CLI signup skips the connect screen. The timed welcome can also arrive
+// before a workspace exists, in which case there's no settings link to offer.
+async function welcomeIntegrations(userId: string) {
+  const workspace = await prisma.workspace.findFirst({
+    where: {
+      createdBy: userId,
+      members: { some: { ...userMembershipWhere(userId, "exclude-demo"), role: "ADMIN" } },
+    },
+    orderBy: { createTime: "asc" },
+    select: {
+      id: true,
+      slackIntegration: { select: { channelId: true } },
+      _count: { select: { githubInstallations: true } },
+    },
+  });
+  if (!workspace) return;
+  return {
+    url: `${env.NEXT_PUBLIC_APP_URL}/workspaces/${workspace.id}/settings/integrations`,
+    needsSlack: !workspace.slackIntegration?.channelId,
+    needsGitHub: workspace._count.githubInstallations === 0,
+  };
+}
 
 export async function sendWelcomeEmail(
   input: {
@@ -34,10 +58,13 @@ export async function sendWelcomeEmail(
   // The cloud service's welcome is the founder's; a self-hosted install keeps
   // the original one, signed by the team.
   const cloud = isCloud();
-  // A link to the app instead of the demo project is better than no welcome.
-  const demoUrl = cloud
-    ? await demoProjectUrl(env.NEXT_PUBLIC_APP_URL).catch(() => env.NEXT_PUBLIC_APP_URL)
-    : "";
+  // Neither optional link should block the welcome.
+  const [demoUrl, integrations] = cloud
+    ? await Promise.all([
+        demoProjectUrl(env.NEXT_PUBLIC_APP_URL).catch(() => env.NEXT_PUBLIC_APP_URL),
+        welcomeIntegrations(userId).catch(() => undefined),
+      ])
+    : (["", undefined] as const);
   return sendOnce(
     options.db ?? prisma,
     { userId, campaign: "welcome", kind: "product" },
@@ -52,6 +79,7 @@ export async function sendWelcomeEmail(
               variant: input.variant ?? "generic",
               appUrl: env.NEXT_PUBLIC_APP_URL,
               demoUrl,
+              integrations,
               bookingUrl: clientEnv.NEXT_PUBLIC_FOUNDERS_CAL_URL,
               githubUrl: clientEnv.NEXT_PUBLIC_GITHUB_REPO_URL,
               // Promised only while the follow-ups are actually being sent.

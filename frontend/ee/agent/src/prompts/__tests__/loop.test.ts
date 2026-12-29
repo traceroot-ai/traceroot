@@ -112,6 +112,22 @@ describe("getLoopSystemPrompt", () => {
     expect(run).not.toContain("Dry run");
   });
 
+  it("allows sample counts only for First look checks that SQL cannot measure", () => {
+    for (const trigger of ["first_look", "schedule", "manual"] as const) {
+      const prompt = getLoopSystemPrompt({ ...CTX, run: { seq: 1, trigger } });
+      const compare = prompt.split("\n").find((line) => line.startsWith("4. Compare:"));
+      expect(compare).toContain("Run SQL queries one at a time.");
+      if (trigger === "first_look") {
+        expect(compare).toContain("count every observable pattern across the whole window");
+        expect(compare).toContain("only verified sample counts");
+        expect(compare).toContain("never extrapolate");
+      } else {
+        expect(compare).toContain("whether what you saw holds across the rest of the window");
+        expect(compare).not.toContain("sample counts");
+      }
+    }
+  });
+
   it("lets a First look's instructions set the bar per area, in place of the recurring-problem bar", () => {
     const prompt = getLoopSystemPrompt({
       ...CTX,

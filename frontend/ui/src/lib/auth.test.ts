@@ -1,3 +1,5 @@
+import { runWithTransaction } from "@better-auth/core/context";
+import { memoryAdapter } from "better-auth/adapters/memory";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { signupEmailError } from "@/lib/signup/email-policy";
 
@@ -33,7 +35,17 @@ vi.mock("@traceroot/core", () => ({ prisma: {} }));
 const captureServerEventMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/posthog-server", () => ({ captureServerEvent: captureServerEventMock }));
 const onUserCreatedMock = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => undefined));
-vi.mock("@/lib/signup/on-user-created", () => ({ onUserCreated: onUserCreatedMock }));
+const onEmailVerifiedMock = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => undefined));
+vi.mock("@/lib/signup/on-user-created", () => ({
+  onUserCreated: onUserCreatedMock,
+  onEmailVerified: onEmailVerifiedMock,
+}));
+const sendVerificationEmailMock = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => undefined));
+vi.mock("@/lib/signup/verification-email", () => ({
+  // Read at import time; the env var lets one test reload auth.ts without mail.
+  isVerificationMailConfigured: () => process.env.TEST_NO_VERIFICATION_MAIL !== "1",
+  sendVerificationEmail: sendVerificationEmailMock,
+}));
 const sendPasswordResetEmailMock = vi.hoisted(() =>
   vi.fn(async (..._args: unknown[]) => undefined),
 );
@@ -90,7 +102,21 @@ const options = betterAuthMock.mock.calls[0]?.[0] as {
   plugins: { id: string }[];
   advanced: { ipAddress: { trustedProxies: string[]; disableIpTracking?: boolean } };
   rateLimit: { customRules: Record<string, { window: number; max: number }> };
+  emailVerification: {
+    sendVerificationEmail: (data: {
+      user: { id: string; email: string };
+      url: string;
+    }) => Promise<void>;
+    sendOnSignIn: boolean;
+    afterEmailVerification: (user: {
+      id: string;
+      email: string;
+      name: string;
+      createdAt: Date;
+    }) => Promise<void>;
+  };
   emailAndPassword: {
+    requireEmailVerification: boolean;
     sendResetPassword: (data: { user: { email: string }; url: string }) => Promise<void>;
     revokeSessionsOnPasswordReset: boolean;
   };
@@ -203,16 +229,20 @@ describe("auth options", () => {
       { path: "/sign-up/email" },
     );
     const user = { id: "u1", email: "a@example.com", name: null, createdAt };
-    expect(onUserCreatedMock).toHaveBeenCalledWith(user, {
-      path: "/sign-up/email",
-      attribution: { utm_source: "github" },
-    });
+    expect(onUserCreatedMock).toHaveBeenCalledWith(
+      user,
+      {
+        path: "/sign-up/email",
+        attribution: { utm_source: "github" },
+      },
+      { awaitingVerification: true },
+    );
   });
 
   it("hands a social sign-up's provider id from the callback route param", async () => {
     const { after } = options.databaseHooks.user.create;
     await after(
-      { id: "u3", email: "agent@agentmail.to" },
+      { id: "u3", email: "agent@agentmail.to", emailVerified: true },
       {
         path: "/callback/:id",
         params: { id: "agentid" },
@@ -221,7 +251,41 @@ describe("auth options", () => {
     expect(onUserCreatedMock).toHaveBeenCalledWith(
       expect.objectContaining({ id: "u3" }),
       expect.objectContaining({ path: "/callback/:id", provider: "agentid" }),
+      { awaitingVerification: false },
     );
+  });
+
+  it("requires verification for email sign-in and resends the link on an attempt", () => {
+    expect(options.emailAndPassword.requireEmailVerification).toBe(true);
+    expect(options.emailVerification.sendOnSignIn).toBe(true);
+  });
+
+  it("does not hold back the follow-up for an account that arrives verified", async () => {
+    const { after } = options.databaseHooks.user.create;
+    await after({ id: "u3", email: "g@acme.io", emailVerified: true }, { path: "/callback/:id" });
+    expect(onUserCreatedMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ path: "/callback/:id" }),
+      { awaitingVerification: false },
+    );
+  });
+
+  it("runs the held follow-up once the address is verified, without awaiting it", async () => {
+    const createdAt = new Date();
+    const verifiedUser = { id: "u1", email: "a@acme.io", name: "A", createdAt };
+    let reject!: (error: Error) => void;
+    onEmailVerifiedMock.mockReturnValueOnce(new Promise<undefined>((_, r) => (reject = r)));
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    await expect(
+      options.emailVerification.afterEmailVerification(verifiedUser),
+    ).resolves.toBeUndefined();
+    expect(onEmailVerifiedMock).toHaveBeenCalledWith(verifiedUser);
+    const error = new Error("slack down");
+    reject(error);
+    await vi.waitFor(() =>
+      expect(spy).toHaveBeenCalledWith("[signup] verified follow-up failed:", error),
+    );
+    spy.mockRestore();
   });
 
   it("resolves before the follow-up settles and logs its later rejection", async () => {
@@ -234,6 +298,46 @@ describe("auth options", () => {
     reject(error);
     await vi.waitFor(() => expect(spy).toHaveBeenCalledWith("[signup] follow-up failed:", error));
     spy.mockRestore();
+  });
+});
+
+describe("verification mail", () => {
+  const data = { user: { id: "u1", email: "a@acme.io" }, url: "https://x/verify-email?token=t" };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    afterResponse.length = 0;
+  });
+
+  it("commits sign-up before scheduling delivery and keeps mail latency off the request", async () => {
+    await runWithTransaction(memoryAdapter({})({}), async () => {
+      await options.emailVerification.sendVerificationEmail(data);
+      expect(afterResponse).toHaveLength(0);
+      expect(sendVerificationEmailMock).not.toHaveBeenCalled();
+    });
+    expect(sendVerificationEmailMock).not.toHaveBeenCalled();
+    expect(afterResponse).toHaveLength(1);
+    await afterResponse[0]!();
+    expect(sendVerificationEmailMock).toHaveBeenCalledExactlyOnceWith(data);
+  });
+
+  it("never schedules a verification link for a rolled-back account", async () => {
+    await expect(
+      runWithTransaction(memoryAdapter({})({}), async () => {
+        await options.emailVerification.sendVerificationEmail(data);
+        throw new Error("rollback");
+      }),
+    ).rejects.toThrow("rollback");
+    expect(afterResponse).toHaveLength(0);
+    expect(sendVerificationEmailMock).not.toHaveBeenCalled();
+  });
+
+  it("still schedules a resend outside a sign-up transaction", async () => {
+    await options.emailVerification.sendVerificationEmail(data);
+    expect(sendVerificationEmailMock).not.toHaveBeenCalled();
+    expect(afterResponse).toHaveLength(1);
+    await afterResponse[0]!();
+    expect(sendVerificationEmailMock).toHaveBeenCalledExactlyOnceWith(data);
   });
 });
 
@@ -298,6 +402,24 @@ describe("auth options with AgentID configured", () => {
     expect(config).toEqual([
       expect.objectContaining({ providerId: "agentid", clientId: "agentid-client" }),
     ]);
+  });
+});
+
+describe("auth options without verification mail", () => {
+  it("does not require verification, so new accounts are not locked out", async () => {
+    vi.resetModules();
+    betterAuthMock.mockClear();
+    process.env.TEST_NO_VERIFICATION_MAIL = "1";
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await import("./auth");
+      const reloaded = betterAuthMock.mock.calls[0]?.[0] as typeof options;
+      expect(reloaded.emailAndPassword.requireEmailVerification).toBe(false);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("email verification is off"));
+    } finally {
+      delete process.env.TEST_NO_VERIFICATION_MAIL;
+      warn.mockRestore();
+    }
   });
 });
 

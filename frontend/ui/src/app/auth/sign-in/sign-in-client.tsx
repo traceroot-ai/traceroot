@@ -49,7 +49,8 @@ function SignInContent({
   const router = useRouter();
   const searchParams = useSearchParams();
   // Attacker-suppliable query param; only same-origin destinations may pass.
-  const callbackUrl = safeCallbackUrl(searchParams.get("callbackUrl"));
+  const rawCallbackUrl = safeCallbackUrl(searchParams.get("callbackUrl"));
+  const callbackUrl = rawCallbackUrl.split("?")[0] === "/redeem" ? "/redeem" : rawCallbackUrl;
   // Preserve the callback when switching to sign-up so a new user finishes the
   // same round-trip (e.g. a device login returns to /device to approve).
   const signUpHref =
@@ -77,8 +78,13 @@ function SignInContent({
       const { error } = await authClient.signIn.email({
         email: data.email,
         password: data.password,
+        // Where a fresh verification link lands if the account is unverified,
+        // so a device login resumes instead of dropping the user at "/".
+        callbackURL: callbackUrl,
       });
-      if (error) {
+      if (error?.code === "EMAIL_NOT_VERIFIED") {
+        setError("Please verify your email first. Check your inbox for a new verification link.");
+      } else if (error) {
         setError(error.message || "Invalid credentials");
       } else {
         router.push(callbackUrl);
