@@ -41,8 +41,16 @@ function validMailOrigin() {
   const raw = process.env.NEXT_PUBLIC_APP_URL;
   if (!raw || !/^https?:\/\/[^\s\\/?#@]+\/?$/i.test(raw) || !URL.canParse(raw)) return false;
   const url = new URL(raw);
-  const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-  if (local) return process.env.NODE_ENV !== "production" && !isProductMailConfigured();
+  const host = url.hostname.replace(/\.$/, "");
+  const local =
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host === "[::1]" ||
+    /^127\.\d+\.\d+\.\d+$/.test(host);
+  if (local) {
+    const mode = process.env.NODE_ENV;
+    return (mode === "development" || mode === "test") && !isProductMailConfigured();
+  }
   return url.protocol === "https:";
 }
 
@@ -320,11 +328,12 @@ export async function sendFirstLookEmails(now: Date, batch = 10) {
   await mapWithConcurrency(due, 2, async ({ id, expired }) => {
     try {
       if (expired) {
-        counts.gave_up += await prisma.$executeRaw`
+        const expiredCount = await prisma.$executeRaw`
           UPDATE loop_runs SET metadata = jsonb_set(metadata - 'firstLookEmailLease' - 'firstLookEmailUntil',
              '{firstLookEmail}', '"gave_up"')
           WHERE id=${id} AND (metadata->>'firstLookEmail' = 'pending' OR
             (metadata->>'firstLookEmail' = 'sending' AND (metadata->>'firstLookEmailUntil')::bigint <= ${now.getTime()}))`;
+        counts.gave_up += expiredCount;
         return;
       }
       // A later batch may start minutes after the scan. Give it a full lease.
