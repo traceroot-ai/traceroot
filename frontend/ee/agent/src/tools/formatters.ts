@@ -283,9 +283,11 @@ export function formatDashboardDetail(data: unknown): string {
   const widgetLines = widgets.map((w: any, i: number) => {
     const full = w.spec != null ? JSON.stringify(w.spec) : "(none)";
     const shown = truncate(full, 500);
-    // A summary line, not the text to edit from: a cut spec names the read that has it whole.
+    // A summary line, not the text to edit from: a cut spec names the read to edit from.
     const spec =
-      shown === full ? full : `${shown}… (cut: get_widget with widget_id ${w.id} shows it whole)`;
+      shown === full
+        ? full
+        : `${shown}… (cut: read get_widget with widget_id ${w.id} before editing)`;
     return `#${i + 1} ${w.id} | ${w.title || "(untitled)"} | type: ${w.type ?? "unknown"}\n   Spec: ${spec}`;
   });
 

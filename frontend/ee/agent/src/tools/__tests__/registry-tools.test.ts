@@ -1263,12 +1263,12 @@ describe("formatters", () => {
     expect(text).not.toContain("p".repeat(16_001));
   });
 
-  it("formatDashboardDetail says when a widget spec is cut and which read has it whole", () => {
+  it("formatDashboardDetail says when a widget spec is cut and which read to edit from", () => {
     const text = formatDashboardDetail({
       id: "d1",
       widgets: [{ id: "w1", title: "t", type: "query", spec: { note: "x".repeat(600) } }],
     });
-    expect(text).toContain("… (cut: get_widget with widget_id w1 shows it whole)");
+    expect(text).toContain("… (cut: read get_widget with widget_id w1 before editing)");
   });
 
   it("formatAlertDetail shows long filters whole", () => {
