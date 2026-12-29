@@ -1,0 +1,6 @@
+check: three seed members configured, one opted out
+check: simultaneous senders yielded retry + taken; one SMTP receipt and one retry pending
+check: two distinct individual receipts, zero for the opted-out member, extra send returned taken
+check: both bodies have exact report URL, signed opt-out and postal footer; no raw report or fix prompt
+check: both signatures match the intended recipient and both GETs succeeded; invalid tokens returned HTTP 400
+check: local fake product provider returned 429, 200, 422. Real shared sender propagated HTTP status, stable idempotency key/body, topic, reply-to, one-click headers, and one postal footer in each MIME part.

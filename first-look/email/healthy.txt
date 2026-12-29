@@ -1,0 +1,14 @@
+Subject: TraceRoot's first scan: your agent looks healthy
+
+Hi Sam,
+
+TraceRoot is a self-improving layer for your agent. When your first runs arrived in Coding assistant, a Loop called First look scanned them automatically. This first scan is complimentary from TraceRoot. It checked your tracing setup, cost, speed, noise and errors, and found nothing worth fixing yet.
+
+View report: https://app.example.invalid/projects/p1/loops/first?report=run1
+
+First look is auto-triggered and runs only once. For Loop setup instructions, run npx -y traceroot-cli@latest loops create --help in your terminal. You can also use the web app:
+Set up a Loop: https://app.example.invalid/projects/p1/loops
+
+Unsubscribe from product emails: https://app.example.invalid/api/email/unsubscribe
+
+traceroot, Inc. · 989 Market St, San Francisco, CA 94103
