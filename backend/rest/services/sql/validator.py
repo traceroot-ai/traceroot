@@ -53,6 +53,8 @@ Sqlglot findings / surprises
 * ``FINAL`` is represented as ``exp.Final`` wrapping the ``Table``; it is NOT
   stored as ``table.args["final"]``.
 * ``SAMPLE`` / ``TABLESAMPLE`` both parse to ``exp.TableSample``.
+* ``WITH TOTALS`` has no node of its own; it is ``args["totals"]`` on the
+  ``exp.Group``.
 """
 
 from __future__ import annotations
@@ -496,6 +498,13 @@ def validate(sql: str) -> exp.Query:
         # SAMPLE: views cannot be sampled, and the rewriter would silently drop it.
         if isinstance(node, exp.TableSample):
             raise SqlValidationError("SAMPLE clause is not allowed")
+
+        # WITH TOTALS: ClickHouse sends the totals apart from the rows, and the
+        # driver never returns them, so the caller would silently lose them.
+        if isinstance(node, exp.Group) and node.args.get("totals"):
+            raise SqlValidationError(
+                "WITH TOTALS is not allowed; use WITH ROLLUP to get a total row"
+            )
 
         # 5b. Table whitelist.
         if isinstance(node, exp.Table):
