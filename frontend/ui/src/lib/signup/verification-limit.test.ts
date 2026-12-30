@@ -11,7 +11,7 @@ const config = {
   SIGNUP_GUARD_REDIS_URL: "redis://localhost",
 };
 const baseURL = "https://cloud.example.test";
-function fixture(db: Redis) {
+function fixture(db: Redis, disableIpTracking = false) {
   const guard = verificationLimiter(config, db)!;
   const delivered: string[] = [];
   const database = { user: [], session: [], account: [], verification: [] };
@@ -19,6 +19,7 @@ function fixture(db: Redis) {
     secret: config.BETTER_AUTH_SECRET,
     baseURL,
     database: memoryAdapter(database),
+    advanced: { ipAddress: { disableIpTracking } },
     emailAndPassword: { enabled: true, requireEmailVerification: true },
     emailVerification: {
       sendOnSignIn: false,
@@ -111,6 +112,24 @@ describe.skipIf(!socket)("verification budgets across replicas", () => {
     expect(delivered).toEqual([email]);
     expect(database.session).toHaveLength(0);
   });
+  it("shares a bounded fallback across replicas when Better Auth cannot resolve an IP", async () => {
+    const replicas = [fixture(connect(), true), fixture(connect(), true)];
+    for (let i = 0; i < 10; i++) {
+      const res = await replicas[i % 2].post(
+        "send-verification-email",
+        "member" + i + "@example.test",
+      );
+      expect(res.status).toBe(200);
+    }
+    const blocked = await replicas[0].post("sign-up/email", "fallback@example.test");
+    expect(blocked.status).toBe(429);
+    expect(replicas[0].database.user).toHaveLength(0);
+    expect(replicas[0].delivered).toEqual([]);
+    const known = fixture(connect());
+    expect(
+      (await known.post("send-verification-email", "fallback@example.test", "192.0.2.173")).status,
+    ).toBe(200);
+  }, 15000);
   it("limits distinct addresses across endpoints and permits another network", async () => {
     const { post } = fixture(connect());
     const ip = "192.0.2.66";
