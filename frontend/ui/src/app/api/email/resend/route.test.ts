@@ -5,7 +5,7 @@ import { signedRequest, secret } from "./signed-request.fixture";
 
 const db = vi.hoisted(() => ({
   emailSend: { findMany: vi.fn() },
-  productEmailBounce: { createMany: vi.fn() },
+  productEmailBounce: { createMany: vi.fn(), update: vi.fn() },
 }));
 vi.mock("@traceroot/core", () => ({ prisma: db }));
 
@@ -83,6 +83,18 @@ describe("Resend delivery events", () => {
     expect((await post()).status).toBe(204);
     expect((await post()).status).toBe(204);
     expect((await post()).status).toBe(503);
+    expect(db.emailSend.findMany).toHaveBeenLastCalledWith({
+      where: {
+        kind: "product",
+        OR: [
+          { providerId: permanent.data.email_id, sentAt: { not: null } },
+          { sentAt: null, user: { email: { equals: address, mode: "insensitive" } } },
+        ],
+      },
+      select: { sentAt: true, user: { select: { email: true } } },
+      orderBy: { sentAt: { sort: "desc", nulls: "last" } },
+      take: 2,
+    });
     expect((await post({ to: ["sam+2@example.test"] })).status).toBe(204);
     expect(saved).not.toHaveBeenCalled();
     expect(provider).not.toHaveBeenCalled();
@@ -94,8 +106,17 @@ describe("Resend delivery events", () => {
       .mockImplementationOnce(async () => new Response(null, { status: 404 }));
     expect((await post()).status).toBe(503);
     expect(saved.mock.invocationCallOrder[0]).toBeLessThan(provider.mock.invocationCallOrder[0]);
+    const where = { addressHash: saved.mock.calls[0][0].data[0].addressHash };
+    expect(db.productEmailBounce.update).toHaveBeenLastCalledWith({
+      where,
+      data: { removalPending: true },
+    });
     saved.mockResolvedValue({ count: 0 });
     expect((await post()).status).toBe(204);
+    expect(db.productEmailBounce.update).toHaveBeenLastCalledWith({
+      where,
+      data: { removalPending: false },
+    });
     expect(saved).toHaveBeenCalledWith({
       data: [
         {

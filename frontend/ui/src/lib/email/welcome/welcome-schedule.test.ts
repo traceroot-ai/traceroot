@@ -21,6 +21,7 @@ const db = vi.hoisted(() => ({
   onboarding: [] as Row[],
   sends: [] as Send[],
   nextId: 0,
+  bounceLookup: vi.fn(async () => null),
 }));
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -70,7 +71,7 @@ vi.mock("@traceroot/core", async (importOriginal) => {
             )
             .map((r) => ({ userId: r.userId })),
       },
-      productEmailBounce: { findUnique: async () => null },
+      productEmailBounce: { findUnique: db.bounceLookup },
       // The unique (user, campaign) index, as the claim relies on it.
       emailSend: {
         create: async ({ data }: { data: { userId: string; campaign: string } }) => {
@@ -192,6 +193,20 @@ describe("welcomeVariant", () => {
 });
 
 describe("the welcome after the questions", () => {
+  it("retries a failed bounce lookup without delaying other recipients", async () => {
+    await signUp("u1");
+    await signUp("u2");
+    db.bounceLookup.mockRejectedValueOnce(new Error("temporarily offline"));
+    expect(await runWelcomeFallback({ now: at(20), fetchImpl })).toMatchObject({
+      due: 2,
+      sent: 1,
+      notSent: 1,
+    });
+    expect(db.sends.map((s) => s.userId)).toEqual(["u2"]);
+    expect(await runWelcomeFallback({ now: at(30), fetchImpl })).toMatchObject({ due: 1, sent: 1 });
+    expect(db.sends.map((s) => s.userId)).toEqual(["u2", "u1"]);
+  });
+
   it("answering just looking around sends the look-around version", async () => {
     await signUp("u1");
     answer("u1", ["exploring"]);

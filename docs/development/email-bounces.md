@@ -9,7 +9,7 @@ Delivery failures and subscription preferences are separate. The handler never c
 1. Apply the Prisma migrations before updating the web service and the newsletter import job. The new table starts empty. It does not import past bounces.
 2. Register `POST /api/email/resend` on the environment's own HTTPS host for `email.bounced` events. Store that endpoint's [signing secret](https://resend.com/docs/webhooks/verify-webhooks-requests) as `RESEND_WEBHOOK_SECRET` on the web service. Keep staging and production secrets separate. The endpoint is disabled without the secret or a recognized `TRACEROOT_CLOUD_ENV`.
 3. Test staging with approved internal aliases. Check that a signed permanent event blocks only the intended alias, a replay creates no duplicate, a temporary failure leaves the control eligible and the subscription history is unchanged. Staging does not remove contacts from production's segment.
-4. Before enabling production, verify `RESEND_NEWSLETTER_SEGMENT_ID`, `RESEND_PRODUCT_TOPIC_ID` and the API key's access to read broadcasts and remove segment members. Use a separate release for production.
+4. Before enabling production, verify `RESEND_NEWSLETTER_SEGMENT_ID`, `RESEND_PRODUCT_TOPIC_ID` and the API key's access to read broadcasts and remove segment members. Scheduled enrollment also requires `NEWSLETTER_SEGMENT_ENABLED=true` and an ISO signup cutoff in `NEWSLETTER_START_AT`. Use a separate release for production.
 
 ## Diagnose a delivery
 

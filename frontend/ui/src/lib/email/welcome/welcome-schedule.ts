@@ -80,7 +80,12 @@ export async function sendScheduledWelcome(
   });
   const row = user?.onboarding;
   if (!user || !row?.welcomeDueAt) return { status: "not_scheduled" };
-  if (await hasHardBounce(prisma, user.email)) return { status: "skipped", reason: "hard-bounce" };
+  try {
+    if (await hasHardBounce(prisma, user.email))
+      return { status: "skipped", reason: "hard-bounce" };
+  } catch {
+    return { status: "failed", error: "Could not check email delivery status" };
+  }
   // Resend delivers topic mail to non-contacts, and the opt-out needs a record.
   const contact = await ensureContact(
     { email: user.email, name: user.name },

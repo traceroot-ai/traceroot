@@ -273,6 +273,14 @@ describe("who is left out", () => {
 describe("permanent delivery failures", () => {
   it("excludes bounced addresses before the import limit and preserves preferences", async () => {
     person("blocked", new Date(+START - 3 * DAY));
+    const preferences = {
+      unsubscribedAt: null,
+      newsletterAddedAt: null,
+      emailPreferenceAt: START,
+      emailProviderSettledAt: START,
+      emailPreferenceVersion: 3,
+    };
+    users[0].onboarding = { ...preferences };
     person("healthy", new Date(+START - DAY));
     const store = {
       ...db,
@@ -289,7 +297,7 @@ describe("permanent delivery failures", () => {
         log: () => {},
       });
       expect(result).toMatchObject({ added: 1, excluded: { hard_bounce: 1 }, remaining: 0 });
-      expect(users[0].onboarding).toBeNull();
+      expect(users[0].onboarding).toEqual(preferences);
       expect([...segment]).toEqual(apply ? ["healthy@acme.test"] : []);
     }
   });
