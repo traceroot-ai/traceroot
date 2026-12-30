@@ -287,7 +287,7 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
               onKeyDown={(e) => e.key === "Enter" && handleSaveNote()}
             />
           </div>
-          {updateMutation.error instanceof ImpersonationError && (
+          {updateMutation.error && (
             <p role="alert" className="text-sm text-destructive">
               {updateMutation.error.message}
             </p>
@@ -338,7 +338,7 @@ export function AccessKeysTab({ projectId }: AccessKeysTabProps) {
               className="h-8 text-[13px]"
             />
           </div>
-          {deleteMutation.error instanceof ImpersonationError && (
+          {deleteMutation.error && (
             <p role="alert" className="text-sm text-destructive">
               {deleteMutation.error.message}
             </p>

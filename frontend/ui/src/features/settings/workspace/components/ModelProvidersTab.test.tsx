@@ -107,6 +107,27 @@ describe("ModelProvidersTab - Test Connection error display", () => {
     open();
     expect(screen.queryByRole("alert")).toBeNull();
   });
+  it("shows a non-impersonation delete error alert", async () => {
+    mocks.getModelProviders.mockResolvedValue({
+      byokEnabled: true,
+      providers: [
+        {
+          id: "provider-1",
+          adapter: "openai",
+          provider: "OpenAI",
+          keyPreview: "sk-...",
+          customModels: [],
+          enabled: true,
+        },
+      ],
+    });
+    mocks.deleteModelProvider.mockRejectedValue(new Error("Internal server error"));
+    renderTab();
+    await screen.findByRole("button", { name: "Edit" });
+    fireEvent.click(within(screen.getAllByRole("row")[1]).getAllByRole("button").at(-1)!);
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Internal server error");
+  });
   it("shows an impersonation restriction, not a connection failure", async () => {
     const message = "Providers cannot be tested while impersonating, including as an admin.";
     mocks.testModelProvider.mockRejectedValue(new ImpersonationError(message));

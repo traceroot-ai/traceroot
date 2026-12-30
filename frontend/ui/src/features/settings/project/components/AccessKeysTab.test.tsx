@@ -119,6 +119,28 @@ it.each(["create", "update", "delete"] as const)(
   },
 );
 
+it.each(["update", "delete"] as const)(
+  "shows a non-impersonation %s error alert",
+  async (action) => {
+    vi.mocked(getAccessKeys).mockResolvedValue({
+      access_keys: [{ ...keyRow("key-1", "ingest", "tr-1234"), name: "Test key" }],
+    });
+    const api = { update: updateAccessKey, delete: deleteAccessKey }[action];
+    vi.mocked(api).mockRejectedValue(new Error("Internal server error"));
+    renderTab();
+    await screen.findByText("Test key");
+    if (action === "update") fireEvent.click(screen.getByText("Test key"));
+    else fireEvent.click(within(screen.getAllByRole("row")[1]).getAllByRole("button").at(-1)!);
+    const dialog = within(screen.getByRole("dialog"));
+    if (action === "delete")
+      fireEvent.change(dialog.getByRole("textbox"), { target: { value: "Test key" } });
+    fireEvent.click(
+      dialog.getByRole("button", { name: action === "update" ? "Save" : "Delete API Key" }),
+    );
+    expect((await dialog.findByRole("alert")).textContent).toContain("Internal server error");
+  },
+);
+
 it.each([
   ["the default", null, "ingest"],
   ["Read only", /^Read only/, "read"],

@@ -763,7 +763,7 @@ export function ModelProvidersTab({ workspaceId }: ModelProvidersTabProps) {
               will no longer be available.
             </DialogDescription>
           </DialogHeader>
-          {deleteMutation.error instanceof ImpersonationError && (
+          {deleteMutation.error && (
             <p role="alert" className="text-sm text-destructive">
               {deleteMutation.error.message}
             </p>
