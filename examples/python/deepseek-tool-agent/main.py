@@ -290,7 +290,13 @@ class ReActAgent:
             msg = self._stream_completion()
 
             if not msg.tool_calls:
-                self.messages.append({"role": "assistant", "content": msg.content, "reasoning_content": msg.reasoning_content})
+                self.messages.append(
+                    {
+                        "role": "assistant",
+                        "content": msg.content,
+                        "reasoning_content": msg.reasoning_content,
+                    }
+                )
                 return msg.content
 
             self.messages.append(
