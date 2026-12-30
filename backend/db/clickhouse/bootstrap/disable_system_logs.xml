@@ -1,26 +1,12 @@
 <!--
-  Turns off ClickHouse's own debug log tables in the Compose stacks.
-  Mounted into /etc/clickhouse-server/config.d/ by docker-compose.yml and
-  docker-compose.prod.yml.
+  Stops ClickHouse's own debug log tables, which can outgrow the trace data.
+  Mounted into /etc/clickhouse-server/config.d/ by both Compose files.
+  query_log and error_log stay on for debugging.
 
-  Left at their defaults these tables (text_log, trace_log, metric_log and
-  friends) grow faster than the trace data itself: one self-hosted report
-  measured 1.36 GB of system log tables plus 0.9 GB of text logs in the
-  clickhouse_logs volume after a week, against roughly 160 MB a week of
-  traces. The AWS Terraform setup already disables them for the same reason;
-  this brings Compose in line.
+  This only stops new writes. To reclaim space on an existing volume, drop each
+  table removed below, for example: DROP TABLE IF EXISTS system.text_log
 
-  query_log and error_log stay enabled: they are the ones worth having when
-  debugging a slow query or a failed insert, and they are small next to the
-  tables removed here. The logger level drops to warning so the server also
-  stops writing informational lines to the text log files.
-
-  Removing a log here only stops new writes. Tables an existing volume
-  already created stay on disk until they are dropped by hand, for example:
-  DROP TABLE IF EXISTS system.text_log. Repeat for each table named below.
-
-  Note for editors: XML forbids a double hyphen inside a comment, so this
-  block avoids them.
+  XML forbids a double hyphen inside a comment.
 -->
 <clickhouse>
     <logger>
