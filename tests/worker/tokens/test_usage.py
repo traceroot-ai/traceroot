@@ -1,5 +1,6 @@
 """Unit tests for token counting."""
 
+import pytest
 import tiktoken
 
 from tests.fixtures.otel_payloads import make_attr, make_otel_payload, make_span
@@ -23,6 +24,17 @@ class TestCountTokens:
         """Unknown models fall back to cl100k_base encoding."""
         tokens = count_tokens("Hello, world!", "some-unknown-model")
         assert tokens > 0
+
+    @pytest.mark.parametrize("model", ["gpt-5", "gpt-5.1", "gpt-5.5", "gpt-5.6-sol"])
+    def test_gpt_5_versions_use_o200k_base(self, model):
+        """A tiktoken without gpt-5.x sends these to the cl100k_base fallback.
+
+        The text is not English because the two encodings count English almost the same.
+        """
+        text = "请总结这段客户支持对话并列出后续步骤"
+        expected = len(tiktoken.get_encoding("o200k_base").encode(text))
+        assert expected != len(tiktoken.get_encoding("cl100k_base").encode(text))
+        assert count_tokens(text, model) == expected
 
     def test_empty_text_returns_zero(self):
         assert count_tokens("", "gpt-4o") == 0

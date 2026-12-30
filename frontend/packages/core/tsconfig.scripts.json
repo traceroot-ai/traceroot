@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "./dist/cli",
+    "declaration": false,
+    "declarationMap": false
+  },
+  "include": ["scripts/promo-codes.ts"]
+}

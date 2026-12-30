@@ -145,11 +145,11 @@ const WORKSPACE_NAME_TAKEN = {
 } as const;
 
 /**
- * The ADMIN gate for the two administrative writes. Workspace membership is
+ * The in-transaction ADMIN gate for administrative writes. Workspace membership is
  * the tenancy here, so a non-member is a 403 rather than a 404, as on the
  * project create and the cookie routes.
  */
-async function requireWorkspaceAdmin(
+export async function requireWorkspaceAdmin(
   tx: Prisma.TransactionClient,
   workspaceId: string,
   actorUserId: string,

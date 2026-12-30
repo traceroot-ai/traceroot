@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from rest.schemas.dashboards import WidgetSpec
-from rest.services.widget_query import compile_widget_query
+from rest.services.widget_query import MAX_GROUPS, compile_widget_query
 
 from .conftest import DATABASE, T0, _insert, _span
 
@@ -27,6 +27,36 @@ ERROR_TYPES = {"TimeoutError": 3, "ValueError": 2, "unknown": 1}
 # scatter a time window across the base sort key, which is what makes the projection win.
 VOL_START = "2026-05-01 00:00:00"
 VOL_ROWS = 300_000
+
+
+def test_breakdown_ties_keep_the_same_models_and_order(gateway):
+    project = "proj_tied_models"
+    models = [f"model-{i:03}" for i in range(MAX_GROUPS + 2)]
+    # The last model wins by count. The remaining slots tie, with three
+    # occurrences per model and two models folded into 'other'.
+    names = models * 3 + [models[-1]]
+    _insert(
+        gateway.admin,
+        "spans",
+        [_span(project, f"s{i}", f"t{i}", T0, model=name) for i, name in enumerate(names)],
+    )
+    spec = WidgetSpec.model_validate(
+        {
+            "view": "spans",
+            "metric": {"measure": "count", "agg": "count"},
+            "breakdown": "model_name",
+            "display": {"type": "bar"},
+        }
+    )
+    # A day either side: naive bounds shift by the runner's UTC offset.
+    sql, params = compile_widget_query(
+        spec, project, T0 - timedelta(days=1), T0 + timedelta(days=1)
+    )
+    expected = [("other", 6), (models[-1], 4)] + [(m, 3) for m in models[: MAX_GROUPS - 1]]
+    for settings in ({}, {"group_by_two_level_threshold": 1}):
+        for _ in range(5):
+            result = gateway.admin.query(sql, parameters=params, settings=settings)
+            assert result.result_rows == expected
 
 
 @pytest.fixture(scope="module")
