@@ -167,8 +167,10 @@ Open [localhost:3000](http://localhost:3000). See the [self-hosting guide](https
 #### Self-hosting with pre-built images
 
 For releases that include `selfhost.tar.gz`, extract it in an empty directory.
-Run `make env-secrets`, set `TRACEROOT_VERSION` in `.env` to the release
-number without the leading `v`, then run `make prod-lite`. Docker Compose
+Run `make env-secrets`, then `make prod-lite`. Release archives default to
+the packaged version. To override it, set `TRACEROOT_VERSION` in `.env`
+to the exact release tag without the leading `v`, retaining any `-rc.N`
+suffix. Unversioned builds default to `latest`. Docker Compose
 pulls the images from `ghcr.io/traceroot-ai`. The images include enterprise
 code covered by [ee/LICENSE](ee/LICENSE) alongside Apache-2.0 code.
 See the [installation guide](https://traceroot.ai/docs/developer/self-hosting)
