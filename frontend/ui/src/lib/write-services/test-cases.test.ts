@@ -349,6 +349,16 @@ describe("saveTraceAsTestCase: a new case", () => {
     expect(init.signal).toBeInstanceOf(AbortSignal);
   });
 
+  it("reads the span's input from customer traffic only, like the trace it picked the span from", async () => {
+    await save({ traceId: "tr 1", spanId: "sp_root" });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const backend = process.env.BACKEND_INTERNAL_URL || "http://localhost:8000";
+    expect(String(fetchMock.mock.calls[1][0])).toBe(
+      `${backend}/api/v1/projects/p1/traces/tr%201/spans/sp_root/io?customer_only=true`,
+    );
+  });
+
   it("takes the first root span when the trace has several", async () => {
     store.spans = [
       { span_id: "sp_a", parent_span_id: null, name: "first", span_kind: "AGENT" },
