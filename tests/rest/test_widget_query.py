@@ -990,27 +990,3 @@ def test_non_finite_string_rejected_on_number_fields_only(raw_value):
     sql, params = compile_(make_spec(filters=[text, keyed], breakdown=None))
     assert params["f0"] == params["f1"] == raw_value
     assert "model_name = {f0:String}" in sql
-
-
-def test_breakdown_top_n_subquery_excludes_null_without_dropping_outer_rows():
-    """NULL always folds into 'other' via the outer if(), so letting it enter the
-    top-N subquery wastes one of the 50 slots on Nullable breakdown columns."""
-    sql, _ = compile_(make_spec(display={"type": "bar"}, filters=[], breakdown="model_name"))
-    subquery = sql.split(" IN (", 1)[1].split("GROUP BY model_name ORDER BY", 1)[0]
-    assert "WHERE model_name IS NOT NULL" in subquery
-    outer_where = sql.split("AS model_name", 1)[1].split("GROUP BY model_name", 1)[0]
-    assert "model_name IS NOT NULL" not in outer_where
-
-    filtered_sql, _ = compile_(
-        make_spec(
-            display={"type": "bar"},
-            filters=[{"field": "status", "op": "=", "value": "ERROR"}],
-            breakdown="model_name",
-        )
-    )
-    filtered_subquery = filtered_sql.split(" IN (", 1)[1].split("GROUP BY model_name ORDER BY", 1)[
-        0
-    ]
-    assert "status = {f0:String} AND model_name IS NOT NULL" in filtered_subquery
-    filtered_outer = filtered_sql.split("AS model_name", 1)[1].split("GROUP BY model_name", 1)[0]
-    assert "model_name IS NOT NULL" not in filtered_outer

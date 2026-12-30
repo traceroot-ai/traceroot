@@ -8,6 +8,7 @@ migrations 001 to 013 applied as written and asserts the projection is used.
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import datetime, timedelta
 
 import pytest
@@ -57,6 +58,41 @@ def test_breakdown_ties_keep_the_same_models_and_order(gateway):
         for _ in range(5):
             result = gateway.admin.query(sql, parameters=params, settings=settings)
             assert result.result_rows == expected
+
+
+@pytest.mark.parametrize("display", ["bar", "line"])
+def test_null_breakdown_group_takes_no_top_n_slot(gateway, display):
+    """A dominant NULL group folds into 'other' without displacing a real model."""
+    project = f"proj_null_model_{display}"
+    models = [f"model-{i:03}" for i in range(MAX_GROUPS)]
+    rows = [(name, "OK") for name in [*models, None, None, None]]
+    # Filtered out, so it must not take a slot either.
+    rows += [("model-failed", "ERROR")] * 2
+    _insert(
+        gateway.admin,
+        "spans",
+        [
+            _span(project, f"s{i}", f"t{i}", T0, model=name, status=status)
+            for i, (name, status) in enumerate(rows)
+        ],
+    )
+    spec = WidgetSpec.model_validate(
+        {
+            "view": "spans",
+            "filters": [{"field": "status", "op": "=", "value": "OK"}],
+            "metric": {"measure": "count", "agg": "count"},
+            "breakdown": "model_name",
+            "display": {"type": display},
+        }
+    )
+    sql, params = compile_widget_query(
+        spec, project, T0 - timedelta(days=1), T0 + timedelta(days=1)
+    )
+    totals = Counter()
+    for *_, model, value in gateway.admin.query(sql, parameters=params).result_rows:
+        totals[model] += value
+    # Unary plus drops the zero-valued gap rows of the line display.
+    assert +totals == {"other": 3} | dict.fromkeys(models, 1)
 
 
 @pytest.fixture(scope="module")
