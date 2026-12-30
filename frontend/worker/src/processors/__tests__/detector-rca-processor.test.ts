@@ -1037,6 +1037,66 @@ describe("processRcaJob — digest scheduling at the flush seam", () => {
     );
   });
 
+  it("skips re-running the LLM session when retrying after a transient digest failure", async () => {
+    const { prisma: p } = await import("@traceroot/core");
+    vi.spyOn(p.workspace, "findUnique").mockResolvedValue({
+      billingPlan: "pro",
+      rcaBlocked: false,
+    } as any);
+    vi.spyOn(p.detectorRca, "upsert").mockResolvedValue({} as any);
+    vi.spyOn(p.detectorRca, "update").mockResolvedValue({} as any);
+    vi.spyOn(p.gitHubInstallation, "count").mockResolvedValue(0);
+    vi.spyOn(p.project, "findUnique").mockResolvedValue({
+      rcaModel: null,
+      rcaProvider: null,
+      rcaSource: null,
+      alertConfig: { alertWindow: "30m" },
+    } as any);
+
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ id: "s1" }) })
+      .mockResolvedValueOnce(sseBody([textDeltaFrame]));
+    digestAddMock.mockRejectedValueOnce(new Error("redis down")).mockResolvedValueOnce({});
+
+    const job: any = {
+      data: {
+        findingId: "f1",
+        projectId: "p1",
+        traceId: "t1",
+        workspaceId: "ws1",
+        findings: [{ detectorName: "d1", summary: "s1", detectorId: "did1" }],
+        findingTimestamp: 1_700_000_123_456,
+      },
+      updateData: vi.fn(async (next: any) => {
+        job.data = next;
+      }),
+    };
+
+    const fetchBefore = mockFetch.mock.calls.length;
+    const allocBefore = allocateExecutionMock.mock.calls.length;
+    const { processRcaJob } = await import("../detector-rca-processor.js");
+    await expect(processRcaJob(job)).rejects.toThrow("redis down");
+    expect(job.updateData).toHaveBeenCalledWith(
+      expect.objectContaining({ rcaCompleted: true, alertWindow: "30m" }),
+    );
+    expect(mockFetch).toHaveBeenCalledTimes(fetchBefore + 2);
+    expect(allocateExecutionMock).toHaveBeenCalledTimes(allocBefore + 1);
+
+    // Retry jumps straight to scheduling the digest with the preserved window.
+    await processRcaJob(job);
+    expect(mockFetch).toHaveBeenCalledTimes(fetchBefore + 2);
+    expect(allocateExecutionMock).toHaveBeenCalledTimes(allocBefore + 1);
+    expect(digestAddMock).toHaveBeenCalledTimes(2);
+    expect(digestAddMock).toHaveBeenLastCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        projectId: "p1",
+        windowMs: 1_800_000,
+      }),
+      expect.any(Object),
+    );
+  });
+
   it("falls back to a current-window key when a legacy job carries no findingTimestamp", async () => {
     await runWithAlertConfig({ alertWindow: "30m" }, undefined);
 

@@ -296,6 +296,10 @@ export async function processRcaJob(job: Job<RcaJob>, token?: string) {
     };
   } else {
     data = job.data;
+    if (data.rcaCompleted) {
+      await scheduleFindingDigest(data.projectId, data.findingTimestamp, data.alertWindow ?? null);
+      return;
+    }
   }
   const { findingId, projectId, traceId, workspaceId, findings, findingTimestamp } = data;
 
@@ -511,9 +515,14 @@ export async function processRcaJob(job: Job<RcaJob>, token?: string) {
     throw e; // re-throw so BullMQ marks job as failed
   }
 
-  // RCA state is persisted above; schedule the digest outside the try so a
-  // transient enqueue failure retries the job without the catch reverting a
-  // completed RCA to "failed".
+  // RCA state is persisted above; checkpoint completion for legacy jobs so a
+  // transient digest-enqueue failure retries only digest scheduling instead of
+  // allocating a new execution and re-running the LLM session.
+  if (!signalContext) {
+    await job.updateData?.({ ...data, rcaCompleted: true, alertWindow }).catch((err) => {
+      console.warn(`[RCA] finding ${findingId}: failed to checkpoint rcaCompleted:`, err);
+    });
+  }
   await scheduleDigestFlush();
 
   // Another hit of this trace opened a signal while the agent ran: its add was

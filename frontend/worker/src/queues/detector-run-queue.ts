@@ -36,6 +36,11 @@ export interface DetectorRcaJob {
   // because legacy jobs serialized to Redis before this field existed deserialize
   // without it — scheduleDigestFlush guards the undefined case.
   findingTimestamp?: number;
+  // Set after finishFindingIfLatest("done") persists on legacy jobs so a retry
+  // triggered by a transient scheduleFindingDigest error skips re-running the
+  // LLM RCA session and jumps straight to scheduling the digest.
+  rcaCompleted?: boolean;
+  alertWindow?: string | null;
 }
 
 /**
