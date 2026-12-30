@@ -325,7 +325,9 @@ describe("FilterBuilder (Basic row)", () => {
     renderBuilder([UNKNOWN]);
     pickField(/Mystery/);
     // DOM order of buttons: [field, operator, Add filter] — open the operator dropdown.
-    fireEvent.click(screen.getAllByRole("button")[1]);
+    const operatorButton = screen.getAllByRole("button")[1];
+    expect(operatorButton.textContent).toBe("—");
+    fireEvent.click(operatorButton);
     expect(screen.queryAllByRole("option")).toHaveLength(0);
     // With no operator selected, entering a value must still build nothing — "Add filter"
     // stays disabled rather than silently falling through to a bound.
