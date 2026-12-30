@@ -3,7 +3,7 @@ DeepSeek ReAct agent with tool use, streaming, and traceroot observability.
 
 DeepSeek's API is OpenAI-wire-compatible, so we use the official `openai`
 SDK with `base_url` pointed at DeepSeek and a DeepSeek model name
-(e.g. "deepseek-chat" for V3, "deepseek-reasoner" for R1).
+(e.g. "deepseek-flash").
 traceroot's existing OpenAI integration captures the calls automatically —
 no extra wiring needed.
 
@@ -202,10 +202,9 @@ def _build_deepseek_client() -> openai.OpenAI:
 class ReActAgent:
     """ReAct-style agent that reasons and acts in a loop with streaming."""
 
-    # "deepseek-chat" = V3 (general-purpose, supports tool use).
-    # "deepseek-reasoner" = R1 (reasoning model with thinking tokens; not used here
-    # because its response shape needs different handling than the ReAct loop below).
-    def __init__(self, model: str = "deepseek-chat"):
+    # deepseek-flash supports tool use; thinking mode is on by default,
+    # so reasoning_content must be passed back on tool-calling turns.
+    def __init__(self, model: str = "deepseek-flash"):
         self.client = _build_deepseek_client()
         self.model = model
         self.messages: list[dict] = [
@@ -241,6 +240,7 @@ class ReActAgent:
         )
 
         content = ""
+        reasoning_content = ""
         tool_calls: dict[int, dict] = {}
 
         for chunk in stream:
@@ -248,6 +248,8 @@ class ReActAgent:
                 continue
             delta = chunk.choices[0].delta
 
+            if getattr(delta, "reasoning_content", None):
+                reasoning_content += delta.reasoning_content
             if delta.content:
                 content += delta.content
 
@@ -266,6 +268,7 @@ class ReActAgent:
 
         return SimpleNamespace(
             content=content,
+            reasoning_content=reasoning_content,
             tool_calls=[
                 SimpleNamespace(
                     id=tc["id"],
@@ -287,13 +290,14 @@ class ReActAgent:
             msg = self._stream_completion()
 
             if not msg.tool_calls:
-                self.messages.append({"role": "assistant", "content": msg.content})
+                self.messages.append({"role": "assistant", "content": msg.content, "reasoning_content": msg.reasoning_content})
                 return msg.content
 
             self.messages.append(
                 {
                     "role": "assistant",
                     "content": msg.content,
+                    "reasoning_content": msg.reasoning_content,
                     "tool_calls": [
                         {
                             "id": tc.id,

@@ -2,7 +2,7 @@
 
 ReAct-style agent that calls [DeepSeek](https://www.deepseek.com/) models using the official `openai` Python SDK, instrumented with [traceroot](https://traceroot.ai).
 
-DeepSeek's API is OpenAI-wire-compatible — point the SDK at `https://api.deepseek.com`, pick `deepseek-chat` (V3) or `deepseek-reasoner` (R1), and traceroot's existing OpenAI integration captures the calls automatically.
+DeepSeek's API is OpenAI-wire-compatible — point the SDK at `https://api.deepseek.com`, use `deepseek-flash` (or `deepseek-v4-pro`), and traceroot's existing OpenAI integration captures the calls automatically.
 
 ## Setup
 
@@ -33,8 +33,10 @@ Tools: `get_weather`, `get_stock_price`, `calculate`, `get_current_time`
 
 | Model | Notes |
 |---|---|
-| `deepseek-chat` (default) | DeepSeek-V3 — fast, supports tool calling, used by this demo |
-| `deepseek-reasoner` | DeepSeek-R1 — reasoning model with thinking tokens; needs custom response handling, not wired into the ReAct loop here |
+| `deepseek-flash` (default) | DeepSeek-V4.1-Flash — fast, supports tool calling, used by this demo |
+| `deepseek-v4-pro` | Larger DeepSeek V4 model |
+
+Thinking mode is on by default: on tool-calling turns the loop passes `reasoning_content` back to the API, as DeepSeek requires.
 
 Switch the default by passing `model=` to `ReActAgent(...)`.
 
