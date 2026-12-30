@@ -109,6 +109,8 @@ def test_a_chunked_body_is_stopped_once_it_passes_the_cap(
     [
         ("/api/v1/public/labels", 1 * MIB),
         ("/api/v1/public/evaluation-runs/x/results", 8 * MIB),
+        # The test case save carries the eval routes' text fields, so it shares their cap.
+        ("/api/v1/public/datasets/x/test-cases", 8 * MIB),
     ],
 )
 def test_a_body_at_the_cap_reaches_auth(

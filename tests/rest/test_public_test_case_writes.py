@@ -21,7 +21,7 @@ from rest.main import app
 from rest.routers.public import deps
 from rest.routers.public.deps import AuthResult, authenticate_api_key
 from rest.routers.public.jwks_cache import JwksCache
-from rest.schemas.eval import EVAL_METADATA_MAX
+from rest.schemas.eval import EVAL_METADATA_MAX, EVAL_PAYLOAD_TEXT_MAX
 from shared.config import settings
 from tests.rest.test_oauth_access_auth import ISSUER, KID, RESOURCE
 from tests.rest.test_oauth_access_auth import JWKS_URL as OAUTH_JWKS_URL
@@ -451,6 +451,50 @@ def test_metadata_with_an_escaped_surrogate_pair_is_forwarded():
 
     assert resp.status_code == 200
     assert _sent(write)["metadata"] == {"k": "😀"}
+
+
+MIB = 1024 * 1024
+
+
+@respx.mock
+def test_a_body_over_one_mib_within_the_field_caps_is_saved():
+    """The body is capped at the eval routes' 8 MiB, not the 1 MiB default: an ASCII
+    ``expected`` at its cap beside metadata at its own cap is already over 1 MiB."""
+    _mock_account_auth()
+    write = _mock_write(WRITE_URL, SAVED)
+    frame = len('{"blob":""}')
+    payload = {
+        **BODY,
+        "expected": "x" * EVAL_PAYLOAD_TEXT_MAX,
+        "metadata": {"blob": "b" * (EVAL_METADATA_MAX - frame)},
+    }
+    body = json.dumps(payload).encode()
+    assert len(body) > MIB
+
+    resp = _client().post(
+        PATH, content=body, headers={**USER_HEADER, "Content-Type": "application/json"}
+    )
+
+    assert resp.status_code == 200
+    sent = _sent(write)
+    assert sent["expected"] == payload["expected"]
+    assert sent["metadata"] == payload["metadata"]
+
+
+@respx.mock
+def test_a_body_over_the_eval_routes_cap_is_a_413_before_auth():
+    auth = _mock_account_auth()
+    write = _mock_write(WRITE_URL, SAVED)
+    body = b'{"pad": "' + b"x" * (8 * MIB + 1 - len(b'{"pad": ""}')) + b'"}'
+
+    resp = _client().post(
+        PATH, content=body, headers={**USER_HEADER, "Content-Type": "application/json"}
+    )
+
+    assert resp.status_code == 413
+    assert resp.json() == {"detail": "Request body too large"}
+    assert auth.call_count == 0
+    assert write.call_count == 0
 
 
 @respx.mock
