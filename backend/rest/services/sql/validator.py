@@ -151,16 +151,36 @@ ALLOWED_FUNCTIONS: frozenset[str] = frozenset(
         "mapcontains",  # ClickHouse mapContains()
         # --- Conditional aggregates. Every one of these is expressible with
         # functions already allowed: countIf(c) is count(CASE WHEN c THEN 1 END),
-        # sumIf(x, c) is sum(if(c, x, 0)). So they add no reach, only the spelling
-        # a caller writing ClickHouse reaches for first, and refusing them taught
-        # nothing except that the gateway is fussy. Note the two spellings:
-        # sqlglot models countIf as exp.CountIf ("count_if") and leaves the rest
-        # Anonymous with their own names, which the per-function tests pin.
+        # sumIf(x, c) is sum(if(c, x, 0)), quantileIf(0.95)(x, c) is
+        # quantile(0.95)(if(c, x, NULL)) over the same rows. So they add no
+        # reach, only the spelling a caller writing ClickHouse reaches for
+        # first, and refusing them taught nothing except that the gateway is
+        # fussy. That argument covers the -If form of every aggregate already
+        # allowed above, so the whole family is here, not just the first five.
+        # Note the spellings: sqlglot models countIf as exp.CountIf
+        # ("count_if") and the rest as CombinedAggFunc /
+        # CombinedParameterizedAgg with their own names preserved, which the
+        # per-function tests pin.
         "count_if",  # ClickHouse countIf() -> exp.CountIf
-        "sumif",  # exp.AnonymousAggFunc, name preserved
-        "avgif",  # exp.AnonymousAggFunc, name preserved
-        "minif",  # exp.AnonymousAggFunc, name preserved
-        "maxif",  # exp.AnonymousAggFunc, name preserved
+        "sumif",
+        "avgif",
+        "minif",
+        "maxif",
+        "quantileif",
+        "quantilesif",
+        "quantileexactif",
+        "uniqif",
+        "uniqexactif",
+        "argmaxif",
+        "argminif",
+        "grouparrayif",
+        "stddevpopif",
+        "stddevsampif",
+        "topkif",
+        # countDistinct(x) is uniqExact(x) / count(DISTINCT x), both already
+        # allowed; refusing the spelling only pushed callers to the others.
+        # sqlglot models it as exp.CombinedAggFunc with the name preserved.
+        "countdistinct",
         # topK returns the K most frequent values of a column as one array. It
         # reads nothing outside the rows already in scope, and its result is
         # bounded by the profile's max_result_bytes like any other, so the only
