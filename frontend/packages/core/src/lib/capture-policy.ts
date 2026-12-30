@@ -217,6 +217,13 @@ export const MIN_CUSTOM_SECRET_LENGTH = 8;
 export const MAX_CUSTOM_SECRET_LENGTH = 256;
 
 const DISALLOWED_PREFIX_CHARS = /[\s"'\\]/;
+const B64_RUN_CHARS = new Set(
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/_-".split(""),
+);
+const HEX_CHARS = new Set("0123456789abcdefABCDEF".split(""));
+const LONG_B64_RUN_MIN = 1024;
+const LONG_B64_RUN = /(?<![A-Za-z0-9+/_-])(?:[A-Za-z0-9+/_-]|\\\/){1024,}=*/g;
+const DATA_URI_B64 = /;base64,([A-Za-z0-9+/]*(?:\\\/[A-Za-z0-9+/]*)*={0,2})(?![A-Za-z0-9+/=_.~-])/g;
 
 function isAscii(value: string): boolean {
   for (let i = 0; i < value.length; i++) {
@@ -225,38 +232,131 @@ function isAscii(value: string): boolean {
   return true;
 }
 
+function allHex(text: string, begin: number, end: number): boolean {
+  for (let i = begin; i < end; i++) {
+    if (!HEX_CHARS.has(text[i])) return false;
+  }
+  return true;
+}
+
+/**
+ * Mirrors Python's `_left_boundary_ok` / `_left_boundary_or_slash_ok`: matches at
+ * start-of-text, after a non-base64 char, after a JSON/percent escape, or after a
+ * raw `/` when the prefix contains `-` or `_` (URL path segment).
+ */
+function customLeftBoundaryOk(text: string, start: number, allowSlash: boolean): boolean {
+  if (start === 0) return true;
+  const prev = text[start - 1];
+  if (allowSlash && prev === "/") return true;
+  if (!B64_RUN_CHARS.has(prev)) return true;
+  if (start >= 2 && text[start - 2] === "\\" && "nrtbf/".includes(prev)) return true;
+  if (start >= 6 && text.slice(start - 6, start - 4) === "\\u" && allHex(text, start - 4, start)) {
+    return true;
+  }
+  return start >= 3 && text[start - 3] === "%" && allHex(text, start - 2, start);
+}
+
+/** Collect [start, end) ranges of long base64 runs and valid `;base64,` data URI bodies. */
+function base64Regions(text: string): Array<[number, number]> {
+  const ranges: Array<[number, number]> = [];
+  if (text.length >= LONG_B64_RUN_MIN) {
+    LONG_B64_RUN.lastIndex = 0;
+    for (let m = LONG_B64_RUN.exec(text); m !== null; m = LONG_B64_RUN.exec(text)) {
+      ranges.push([m.index, m.index + m[0].length]);
+    }
+  }
+  if (text.includes(";base64,")) {
+    DATA_URI_B64.lastIndex = 0;
+    for (let m = DATA_URI_B64.exec(text); m !== null; m = DATA_URI_B64.exec(text)) {
+      const body = m[1];
+      if (body.length >= 4 && body.replace(/\\\//g, "/").length % 4 === 0) {
+        const bodyStart = m.index + ";base64,".length;
+        ranges.push([bodyStart, bodyStart + body.length]);
+      }
+    }
+  }
+  return ranges;
+}
+
+function insideRanges(ranges: Array<[number, number]>, pos: number): boolean {
+  for (const [start, end] of ranges) {
+    if (pos >= start && pos < end) return true;
+  }
+  return false;
+}
+
 function escapeRegExp(literal: string): string {
   return literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function compileCustomPrefixPatterns(
+/**
+ * Validate project-configured literal prefix rules. Fails closed by throwing on
+ * invalid or over-limit rule sets rather than silently skipping entries.
+ */
+export function validateCustomPrefixRules(
   rules: readonly CustomPrefixRule[] | undefined,
-): Array<[RegExp, Replacer]> {
-  if (!rules?.length) return [];
-  const patterns: Array<[RegExp, Replacer]> = [];
+): CustomPrefixRule[] {
+  if (rules === undefined) return [];
+  if (!Array.isArray(rules)) {
+    throw new TypeError("customPrefixes must be an array of rules");
+  }
+  if (rules.length > MAX_CUSTOM_PREFIX_RULES) {
+    throw new RangeError(`At most ${MAX_CUSTOM_PREFIX_RULES} custom prefix rules are allowed`);
+  }
+  const validated: CustomPrefixRule[] = [];
   const seen = new Set<string>();
   for (const rule of rules) {
-    if (seen.size >= MAX_CUSTOM_PREFIX_RULES) break;
+    if (!rule || typeof rule !== "object") {
+      throw new TypeError("Each custom prefix rule must be an object");
+    }
     const { prefix, minLength } = rule;
     if (
       typeof prefix !== "string" ||
       prefix.length < MIN_CUSTOM_PREFIX_LENGTH ||
-      prefix.length > MAX_CUSTOM_PREFIX_LENGTH ||
-      !isAscii(prefix) ||
-      DISALLOWED_PREFIX_CHARS.test(prefix) ||
+      prefix.length > MAX_CUSTOM_PREFIX_LENGTH
+    ) {
+      throw new RangeError(
+        `Prefix length must be between ${MIN_CUSTOM_PREFIX_LENGTH} and ${MAX_CUSTOM_PREFIX_LENGTH}`,
+      );
+    }
+    if (!isAscii(prefix) || DISALLOWED_PREFIX_CHARS.test(prefix)) {
+      throw new RangeError("Prefix must be ASCII with no whitespace, quotes, or backslashes");
+    }
+    if (
       !Number.isInteger(minLength) ||
       minLength < MIN_CUSTOM_SECRET_LENGTH ||
-      minLength > MAX_CUSTOM_SECRET_LENGTH ||
-      seen.has(prefix)
+      minLength > MAX_CUSTOM_SECRET_LENGTH
     ) {
-      continue;
+      throw new RangeError(
+        `minLength must be an integer between ${MIN_CUSTOM_SECRET_LENGTH} and ${MAX_CUSTOM_SECRET_LENGTH}`,
+      );
     }
+    if (seen.has(prefix)) continue;
     seen.add(prefix);
-    const bodyMin = Math.max(minLength - prefix.length, 1);
-    const re = token(`(${escapeRegExp(prefix)})[A-Za-z0-9._~+=-]{${bodyMin},}(?![A-Za-z0-9_-])`);
-    patterns.push([re, keepPrefix]);
+    validated.push({ prefix, minLength });
   }
-  return patterns;
+  return validated;
+}
+
+function compileCustomPrefixPatterns(
+  rules: readonly CustomPrefixRule[],
+  protectedRanges: Array<[number, number]>,
+): Array<[RegExp, Replacer]> {
+  const validated = validateCustomPrefixRules(rules);
+  return validated.map(({ prefix, minLength }) => {
+    const bodyMin = Math.max(minLength - prefix.length, 1);
+    const allowSlash = prefix.includes("-") || prefix.includes("_");
+    const re = new RegExp(
+      `(${escapeRegExp(prefix)})[A-Za-z0-9._~+=-]{${bodyMin},}(?![A-Za-z0-9_-])`,
+      "g",
+    );
+    const replace: Replacer = (match, head: string, offset: number, source: string) => {
+      if (!customLeftBoundaryOk(source, offset, allowSlash)) return match;
+      if (insideRanges(protectedRanges, offset)) return match;
+      return `${head}${REDACTED}`;
+    };
+    return [re, replace];
+  });
 }
 
 export interface RedactOptions {
@@ -273,9 +373,11 @@ export function redactSecrets(
   tally?: RedactionTally,
   customPrefixes?: readonly CustomPrefixRule[],
 ): string {
+  const validatedCustom = customPrefixes?.length ? validateCustomPrefixRules(customPrefixes) : [];
   let out = text;
-  const patterns = customPrefixes?.length
-    ? [...PATTERNS, ...compileCustomPrefixPatterns(customPrefixes)]
+  const protectedRanges = validatedCustom.length ? base64Regions(out) : [];
+  const patterns = validatedCustom.length
+    ? [...PATTERNS, ...compileCustomPrefixPatterns(validatedCustom, protectedRanges)]
     : PATTERNS;
   for (const [re, replace] of patterns) {
     out = out.replace(re, (match, ...args) => {
@@ -465,16 +567,20 @@ function truncateTo(text: string, bytes: number): { text: string; truncated: boo
  * pattern); the cut is byte-safe, so a CJK or emoji text lands under the
  * same ceiling as ASCII instead of three times over it.
  */
-export function boundedText(text: string, bytes: number): string {
-  return capText(text, bytes).text;
+export function boundedText(text: string, bytes: number, options?: RedactOptions): string {
+  return capText(text, bytes, options).text;
 }
 
 /** `boundedText`, and whether the cut happened — for a caller that marks the span it cut. */
-export function capText(text: string, bytes: number): { text: string; truncated: boolean } {
+export function capText(
+  text: string,
+  bytes: number,
+  options?: RedactOptions,
+): { text: string; truncated: boolean } {
   // The JSON-aware form: a text that is itself a JSON document (a prompt
   // that pastes a config, an answer that quotes one) takes the key walk,
   // so `{"apiToken": …}` is blanked by its key, not left to the patterns.
-  return truncateTo(redactText(text), bytes);
+  return truncateTo(redactText(text, options), bytes);
 }
 
 /**
@@ -506,6 +612,8 @@ export function applyCapturePolicy(
      * rebuild and the chat cards read the outcome back from the stored row.
      */
     keepOutput?: boolean;
+    /** Optional project-configured literal credential prefixes applied to args and results. */
+    customPrefixes?: readonly CustomPrefixRule[];
   },
   state: { spentBytes: number },
   budget: CaptureBudget = DEFAULT_CAPTURE_BUDGET,
@@ -531,6 +639,10 @@ export function applyCapturePolicy(
   // want more than fits, the args may take at most half of it: a large args
   // payload (a dashboard spec, a file body) must not starve the result — the
   // created resource's id — that the session rebuild reads back later.
+  const customPrefixes = input.customPrefixes?.length
+    ? validateCustomPrefixRules(input.customPrefixes)
+    : undefined;
+  const redactOptions: RedactOptions | undefined = customPrefixes ? { customPrefixes } : undefined;
   const keep = input.keepOutput === true || OUTPUT_ALLOWLIST.has(input.toolName);
   const wantArgs = serializedBytes(input.args);
   const wantResult = keep ? serializedBytes(input.result) : 0;
@@ -539,7 +651,13 @@ export function applyCapturePolicy(
       ? budget.perStepBytes
       : Math.max(Math.floor(budget.perStepBytes / 2), budget.perStepBytes - wantResult);
   const step = { remaining: Math.min(budget.perStepBytes, argsAllowance) };
-  const { args, truncated: argsTruncated } = capArgs(input.args, state, budget, step);
+  const { args, truncated: argsTruncated } = capArgs(
+    input.args,
+    state,
+    budget,
+    step,
+    redactOptions,
+  );
   // Whatever the args left of the step goes to the result.
   step.remaining += budget.perStepBytes - Math.min(budget.perStepBytes, argsAllowance);
   // `outputBytes` is what the tool actually returned — the size a withheld
@@ -560,7 +678,10 @@ export function applyCapturePolicy(
     // A string result gets the key walk if it parses as JSON (the text
     // patterns cannot see a credential-shaped key once it is just text), and
     // the text patterns otherwise; then the cut.
-    const { text, truncated } = truncateTo(redactSecrets(redactText(input.result)), remaining);
+    const { text, truncated } = truncateTo(
+      redactSecrets(redactText(input.result, redactOptions), undefined, customPrefixes),
+      remaining,
+    );
     state.spentBytes += Buffer.byteLength(text, "utf8");
     return {
       args,
@@ -578,12 +699,14 @@ export function applyCapturePolicy(
   // of the step, so a small field survives beside a large one. A value nested
   // too deeply to walk degrades whole to the marker, as a string would.
   const probe =
-    typeof input.result === "object" ? safeRedactStructured(input.result) : input.result;
+    typeof input.result === "object"
+      ? safeRedactStructured(input.result, redactOptions)
+      : input.result;
   if (probe === REDACTED) {
     state.spentBytes += Buffer.byteLength(JSON.stringify(REDACTED), "utf8");
     return { args, result: REDACTED, outputBytes, truncated: argsTruncated, withheld: null };
   }
-  const { args: result, truncated } = capArgs(input.result, state, budget, step);
+  const { args: result, truncated } = capArgs(input.result, state, budget, step, redactOptions);
   return {
     args,
     result: result as CapturedResult,
@@ -639,6 +762,7 @@ function capArgs(
   state: { spentBytes: number },
   budget: CaptureBudget,
   step: { remaining: number },
+  redactOptions?: RedactOptions,
 ): { args: unknown; truncated: boolean } {
   let truncated = false;
   // Both budgets bind everywhere below: the step's remaining allowance is
@@ -668,7 +792,7 @@ function capArgs(
       // `\\`, control characters), so the cut is bounded by that size too:
       // start from the raw allowance and shrink by the overshoot until the
       // escaped form fits — a string with no escapes converges in one pass.
-      const redacted = redactText(value);
+      const redacted = redactText(value, redactOptions);
       let target = room - 2;
       let cut = truncateTo(redacted, target);
       let escapedBytes = Buffer.byteLength(JSON.stringify(cut.text), "utf8");

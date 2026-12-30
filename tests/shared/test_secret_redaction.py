@@ -732,6 +732,16 @@ def test_custom_prefix_respects_min_length_and_boundaries():
     # Inside an identifier / base64 run — must not match.
     embedded = "xxacme_1234567890abcdef"
     assert redact_text(embedded, custom_prefixes=rules) == (embedded, {})
+    # Prefix containing `_` or `-` matches after a raw `/` in a URL path.
+    url_secret = "https://host/acme_1234567890abcdef"
+    assert redact_text(url_secret, custom_prefixes=rules) == (
+        "https://host/acme_[REDACTED]",
+        {"custom_prefix:acme_": 1},
+    )
+    # Alnum-only prefixes keep the plain boundary after a raw `/`.
+    alnum_rules = (CustomPrefixRule(prefix="ACME", min_length=16),)
+    alnum_url = "https://host/ACME1234567890abcdef"
+    assert redact_text(alnum_url, custom_prefixes=alnum_rules) == (alnum_url, {})
 
 
 def test_custom_prefix_escapes_regex_metacharacters():

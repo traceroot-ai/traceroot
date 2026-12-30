@@ -605,6 +605,13 @@ def _compile_custom_patterns(rules: tuple[CustomPrefixRule, ...]) -> tuple[_Patt
         body_min = max(rule.min_length - len(rule.prefix), 1)
         # Possessive quantifier prevents backtracking; literal prefix is found via str.find.
         regex = re.compile(rf"({re.escape(rule.prefix)})[A-Za-z0-9._~+=-]{{{body_min},}}+{_RB}")
+        # Prefixes containing `-` or `_` cannot appear inside a standard base64 run
+        # (and base64url has no `/`), so allow a raw `/` URL path boundary for them.
+        boundary = (
+            _left_boundary_or_slash_ok
+            if ("-" in rule.prefix or "_" in rule.prefix)
+            else _left_boundary_ok
+        )
         patterns.append(
             _Pattern(
                 name=f"custom_prefix:{rule.prefix}",
@@ -612,7 +619,7 @@ def _compile_custom_patterns(rules: tuple[CustomPrefixRule, ...]) -> tuple[_Patt
                 regex=regex,
                 replace=_keep_prefix,
                 ci=False,
-                boundary=_left_boundary_ok,
+                boundary=boundary,
                 skip_base64=True,
             )
         )

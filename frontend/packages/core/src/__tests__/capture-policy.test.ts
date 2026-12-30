@@ -883,6 +883,56 @@ describe("custom literal prefix redaction", () => {
     expect(redactSecrets("xxacme_1234567890abcdef", undefined, rules)).toBe(
       "xxacme_1234567890abcdef",
     );
+    // Prefixes with `-` or `_` match after a raw `/` in a URL path.
+    expect(redactSecrets("https://host/acme_1234567890abcdef", undefined, rules)).toBe(
+      "https://host/acme_[REDACTED]",
+    );
+    // Alnum-only prefixes keep the strict boundary after `/`.
+    const alnumRules = [{ prefix: "ACME", minLength: 16 }];
+    expect(redactSecrets("https://host/ACME1234567890abcdef", undefined, alnumRules)).toBe(
+      "https://host/ACME1234567890abcdef",
+    );
+  });
+
+  it("skips matches inside base64 runs and data URI bodies", () => {
+    const b64Payload = "A".repeat(1024) + "acme_1234567890abcdef" + "A".repeat(100);
+    expect(redactSecrets(b64Payload, undefined, rules)).toBe(b64Payload);
+  });
+
+  it("fails closed on invalid or over-limit rule sets", () => {
+    expect(() => redactSecrets("hello", undefined, [{ prefix: "ab", minLength: 16 }])).toThrow();
+    expect(() =>
+      redactSecrets("hello", undefined, [{ prefix: "bad prefix", minLength: 16 }]),
+    ).toThrow();
+    expect(() => redactSecrets("hello", undefined, [{ prefix: "acme_", minLength: 4 }])).toThrow();
+    const tooMany = Array.from({ length: 33 }, (_, i) => ({ prefix: `p${i}_`, minLength: 12 }));
+    expect(() => redactSecrets("hello", undefined, tooMany)).toThrow();
+  });
+
+  it("threads customPrefixes through applyCapturePolicy args and results", () => {
+    const secret = "acme_SUPERSECRETVALUE99";
+    const captured = applyCapturePolicy(
+      {
+        toolName: "download_traces",
+        args: { note: `use ${secret}` },
+        result: `returned ${secret}`,
+        customPrefixes: rules,
+      },
+      { spentBytes: 0 },
+    );
+    expect(captured.args).toEqual({ note: "use acme_[REDACTED]" });
+    expect(captured.result).toBe("returned acme_[REDACTED]");
+
+    const structured = applyCapturePolicy(
+      {
+        toolName: "download_traces",
+        args: {},
+        result: { payload: `saw ${secret}` },
+        customPrefixes: rules,
+      },
+      { spentBytes: 0 },
+    );
+    expect(structured.result).toEqual({ payload: "saw acme_[REDACTED]" });
   });
 
   it("escapes regex metacharacters in prefixes and matches literally", () => {
