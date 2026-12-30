@@ -174,6 +174,24 @@ def test_metadata_that_is_not_valid_unicode_is_refused_with_a_plain_message(meta
     assert "surrogates not allowed" not in message
 
 
+@pytest.mark.parametrize(
+    ("metadata", "message"),
+    [
+        ({"t": "b" * (EVAL_METADATA_MAX - _FRAME + 1)}, _SERVICE_MESSAGE),
+        ({"t": float("nan")}, "must not contain NaN or Infinity"),
+        ({"t": "\ud800"}, "metadata must be valid Unicode text"),
+    ],
+    ids=["over-the-cap", "non-finite", "not-unicode"],
+)
+def test_each_metadata_refusal_is_one_plain_error_at_the_field(metadata, message):
+    """The 422 sentence is built from the first error's location and message, and
+    counts the rest: one error at ``metadata``, with no "Value error, " prefix."""
+    with pytest.raises(ValidationError) as excinfo:
+        CreateTestCaseFromTraceRequest.model_validate({**BODY, "metadata": metadata})
+
+    assert [(e["loc"], e["msg"]) for e in excinfo.value.errors()] == [(("metadata",), message)]
+
+
 def test_metadata_with_a_whole_surrogate_pair_is_accepted():
     # The parser joins an escaped pair ("\ud83d\ude00") into this one character.
     req = CreateTestCaseFromTraceRequest.model_validate({**BODY, "metadata": {"t": "😀"}})
