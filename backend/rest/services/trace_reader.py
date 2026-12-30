@@ -679,6 +679,7 @@ class TraceReaderService:
         filters: list[Predicate] | None,
         include_evaluations: bool,
         source_predicate: str,
+        end_before_id: str | None = None,
     ) -> tuple[str, dict]:
         """Build the shared scope for trace rows, totals, and labeled candidate IDs."""
         # Build WHERE conditions
@@ -707,8 +708,22 @@ class TraceReaderService:
 
         normalized_end = to_utc_naive(end_before) if end_before is not None else None
         if normalized_end is not None:
-            conditions.append("t.trace_start_time < {end_before:DateTime64(3)}")
             params["end_before"] = normalized_end
+            if end_before_id:
+                # Keyset cursor on the list's (trace_start_time, trace_id)
+                # order (#1747): traces sharing the cursor's millisecond stay
+                # reachable, where a bare exclusive time bound would skip the
+                # rest of the tie group. The id is the last row of the
+                # previous page, so strictly-after in DESC order is
+                # (earlier time) OR (same time AND smaller id).
+                conditions.append(
+                    "(t.trace_start_time < {end_before:DateTime64(3)} "
+                    "OR (t.trace_start_time = {end_before:DateTime64(3)} "
+                    "AND t.trace_id < {end_before_id:String}))"
+                )
+                params["end_before_id"] = end_before_id
+            else:
+                conditions.append("t.trace_start_time < {end_before:DateTime64(3)}")
 
         # Multi-field keyword search (trace_id, name, session_id, user_id)
         if search_query:
@@ -786,6 +801,7 @@ class TraceReaderService:
         trace_ids: list[str] | None = None,
         start_after: datetime | None = None,
         end_before: datetime | None = None,
+        end_before_id: str | None = None,
         search_query: str | None = None,
         filters: list[Predicate] | None = None,
         include_evaluations: bool = False,
@@ -816,6 +832,7 @@ class TraceReaderService:
             filters,
             include_evaluations,
             customer_traffic_only("t"),
+            end_before_id=end_before_id,
         )
         params.update(limit=limit, offset=offset)
 

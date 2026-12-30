@@ -17007,7 +17007,7 @@
             }
           },
           {
-            "description": "Only traces that started before this time (exclusive, ISO 8601)",
+            "description": "Only traces that started before this time (exclusive, ISO 8601). With end_before_id, traces at exactly this time are included when their trace_id is smaller than end_before_id (keyset cursor).",
             "in": "query",
             "name": "end_before",
             "required": false,
@@ -17021,8 +17021,27 @@
                   "type": "null"
                 }
               ],
-              "description": "Only traces that started before this time (exclusive, ISO 8601)",
+              "description": "Only traces that started before this time (exclusive, ISO 8601). With end_before_id, traces at exactly this time are included when their trace_id is smaller than end_before_id (keyset cursor).",
               "title": "End Before"
+            }
+          },
+          {
+            "description": "Keyset cursor companion to end_before: the trace_id of the last row of the previous page, whose start time is end_before. Lets paging continue through traces that share one start millisecond instead of skipping the rest of that tie group.",
+            "in": "query",
+            "name": "end_before_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Keyset cursor companion to end_before: the trace_id of the last row of the previous page, whose start time is end_before. Lets paging continue through traces that share one start millisecond instead of skipping the rest of that tie group.",
+              "title": "End Before Id"
             }
           },
           {

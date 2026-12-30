@@ -188,6 +188,29 @@ class TestPublicListTraces:
         assert kwargs["start_after"] == datetime(2024, 1, 1, 0, 0, 0, tzinfo=UTC)
         assert kwargs["end_before"] == datetime(2024, 1, 31, 23, 59, 59, tzinfo=UTC)
 
+    def test_forwards_end_before_id_keyset_cursor(self, client, mock_reader):
+        mock_reader.list_traces.return_value = {
+            "data": [],
+            "meta": {"page": 0, "limit": 50, "total": 0},
+        }
+        resp = client.get(
+            "/api/v1/public/traces?end_before=2024-01-31T23:59:59Z&end_before_id=trace-b",
+            headers=AUTH_HEADER,
+        )
+        assert resp.status_code == 200
+        kwargs = mock_reader.list_traces.call_args.kwargs
+        assert kwargs["end_before"] == datetime(2024, 1, 31, 23, 59, 59, tzinfo=UTC)
+        assert kwargs["end_before_id"] == "trace-b"
+
+    def test_end_before_id_without_end_before_is_400(self, client, mock_reader):
+        resp = client.get(
+            "/api/v1/public/traces?end_before_id=trace-b",
+            headers=AUTH_HEADER,
+        )
+        assert resp.status_code == 400
+        assert "end_before_id requires end_before" in resp.json()["detail"]
+        mock_reader.list_traces.assert_not_called()
+
     def test_forwards_name_user_id_and_search_query(self, client, mock_reader):
         mock_reader.list_traces.return_value = {
             "data": [],
