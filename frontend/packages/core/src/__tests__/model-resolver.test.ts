@@ -23,7 +23,11 @@ import {
   invalidateProviderConfigCache,
   type ProviderModelConfig,
 } from "../model-resolver.ts";
-import { SYSTEM_MODELS, DETECTOR_SYSTEM_DEFAULT_MODEL_ID } from "../llm-providers.ts";
+import {
+  SYSTEM_MODELS,
+  DETECTOR_SYSTEM_DEFAULT_MODEL_ID,
+  isValidAwsRegion,
+} from "../llm-providers.ts";
 import { prisma } from "../lib/prisma.ts";
 import { decryptKey } from "../lib/encryption.ts";
 
@@ -37,6 +41,41 @@ describe("resolvePiModel", () => {
         config: null,
       }),
     ).toThrow(/local or private/);
+  });
+
+  it("rejects a saved Bedrock provider with temporary ASIA credentials before building a model", () => {
+    expect(() =>
+      resolvePiModel("anthropic.claude-3-5-sonnet-20241022-v2:0", {
+        adapter: "amazon-bedrock",
+        key: JSON.stringify({
+          awsAccessKeyId: "ASIAEXAMPLE",
+          awsSecretAccessKey: "secret",
+        }),
+        baseUrl: null,
+        config: { awsRegion: "us-east-1" },
+      }),
+    ).toThrow(/Temporary AWS credentials \(ASIA\.\.\.\) are not supported/);
+  });
+
+  it("allows a saved Bedrock provider with AKIA credentials or default credentials", () => {
+    const withAkia = resolvePiModel("anthropic.claude-3-5-sonnet-20241022-v2:0", {
+      adapter: "amazon-bedrock",
+      key: JSON.stringify({
+        awsAccessKeyId: "AKIAEXAMPLE",
+        awsSecretAccessKey: "secret",
+      }),
+      baseUrl: null,
+      config: { awsRegion: "us-east-1" },
+    });
+    expect(withAkia.provider).toBe("amazon-bedrock");
+
+    const withDefault = resolvePiModel("anthropic.claude-3-5-sonnet-20241022-v2:0", {
+      adapter: "amazon-bedrock",
+      key: "__BEDROCK_DEFAULT_CREDENTIALS__",
+      baseUrl: null,
+      config: { awsRegion: "us-east-1" },
+    });
+    expect(withDefault.provider).toBe("amazon-bedrock");
   });
 
   it("uses anthropic-messages for system Claude", () => {
@@ -486,5 +525,38 @@ describe("byokProviderMissingMessage", () => {
     expect(byokProviderMissingMessage("my-openai")).toBe(
       'BYOK provider "my-openai" not found or disabled in workspace settings',
     );
+  });
+});
+
+describe("isValidAwsRegion", () => {
+  it.each([
+    "us-east-1",
+    " us-west-2 ",
+    "eu-central-1",
+    "ap-southeast-2",
+    "us-gov-west-1",
+    "us-iso-east-1",
+    "eusc-de-east-1",
+    "fips-us-east-1",
+    "us-east-1-fips",
+    "fips-us-gov-west-1",
+    "us-gov-west-1-fips",
+  ])("accepts valid AWS/FIPS region %s", (region) => {
+    expect(isValidAwsRegion(region)).toBe(true);
+  });
+
+  it.each([
+    "",
+    "   ",
+    null,
+    undefined,
+    "not-a-region",
+    "us-east-0",
+    "fips-us-east-1-fips",
+    "US-EAST-1",
+    "us-east-1; rm -rf /",
+    "mars-east-1",
+  ])("rejects invalid region %s", (region) => {
+    expect(isValidAwsRegion(region)).toBe(false);
   });
 });

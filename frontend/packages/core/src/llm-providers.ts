@@ -493,3 +493,36 @@ export function isDecisionModelId(modelId: string): boolean {
 }
 
 export const BEDROCK_USE_DEFAULT_CREDENTIALS = "__BEDROCK_DEFAULT_CREDENTIALS__";
+
+export const BEDROCK_TEMP_CREDENTIALS_ERROR =
+  "Temporary AWS credentials (ASIA...) are not supported. Use a long-term access key (AKIA...) or the default AWS credential chain.";
+
+export const BEDROCK_REGION_REQUIRED_ERROR = "AWS region is required for AWS Bedrock providers.";
+
+export const BEDROCK_REGION_INVALID_ERROR =
+  "Invalid AWS region format. Use an AWS region such as us-east-1, us-gov-west-1, or a FIPS region (fips-us-east-1 or us-east-1-fips).";
+
+const AWS_REGION_BASE_PATTERN =
+  "(?:us|eu|ap|ca|sa|me|af|il|mx|cn|eusc)-(?:gov-|iso[a-z]?-|de-)?(?:north|south|east|west|central|northeast|northwest|southeast|southwest)-[1-9]\\d*";
+const AWS_REGION_RE = new RegExp(
+  `^(?:fips-${AWS_REGION_BASE_PATTERN}|${AWS_REGION_BASE_PATTERN}(?:-fips)?)$`,
+);
+
+export function isValidAwsRegion(region: string | null | undefined): boolean {
+  if (typeof region !== "string") return false;
+  return AWS_REGION_RE.test(region.trim());
+}
+
+export function isTemporaryAwsAccessKeyId(accessKeyId: string | null | undefined): boolean {
+  return typeof accessKeyId === "string" && accessKeyId.trim().toUpperCase().startsWith("ASIA");
+}
+
+export function parseBedrockStoredAccessKeyId(key: string): string | null {
+  if (!key || key === BEDROCK_USE_DEFAULT_CREDENTIALS) return null;
+  try {
+    const parsed = JSON.parse(key) as { awsAccessKeyId?: unknown };
+    return typeof parsed.awsAccessKeyId === "string" ? parsed.awsAccessKeyId : null;
+  } catch {
+    return null;
+  }
+}

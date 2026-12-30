@@ -7,7 +7,16 @@ import {
 import { withImpersonationPolicy } from "@/lib/support/route-guard";
 import { NextRequest } from "next/server";
 import { z } from "zod";
-import { Role, LLMAdapter, ADAPTER_DEFAULT_BASE_URL } from "@traceroot/core";
+import {
+  Role,
+  LLMAdapter,
+  ADAPTER_DEFAULT_BASE_URL,
+  BEDROCK_TEMP_CREDENTIALS_ERROR,
+  BEDROCK_REGION_REQUIRED_ERROR,
+  BEDROCK_REGION_INVALID_ERROR,
+  isTemporaryAwsAccessKeyId,
+  isValidAwsRegion,
+} from "@traceroot/core";
 import {
   requireAuth,
   requireWorkspaceMembership,
@@ -157,7 +166,7 @@ async function testProvider(request: NextRequest) {
     return errorResponse(result.error.issues[0].message, 400);
   }
 
-  const { adapter, baseUrl, awsAccessKeyId, awsSecretAccessKey, useDefaultCredentials } =
+  const { adapter, baseUrl, awsAccessKeyId, awsSecretAccessKey, awsRegion, useDefaultCredentials } =
     result.data;
 
   // Keep input validation separate from failures discovered during DNS lookup.
@@ -171,15 +180,26 @@ async function testProvider(request: NextRequest) {
   }
 
   if (adapter === "amazon-bedrock") {
-    // Bedrock validates the credential format without a network request.
+    // Bedrock validates the credential format and region without a network request.
+    if (!awsRegion?.trim()) {
+      return successResponse({ success: false, error: BEDROCK_REGION_REQUIRED_ERROR });
+    }
+    if (!isValidAwsRegion(awsRegion)) {
+      return successResponse({ success: false, error: BEDROCK_REGION_INVALID_ERROR });
+    }
     if (useDefaultCredentials) return successResponse({ success: true });
-    if (!awsAccessKeyId || !awsSecretAccessKey) {
+    const trimmedKeyId = awsAccessKeyId?.trim();
+    const trimmedSecret = awsSecretAccessKey?.trim();
+    if (!trimmedKeyId || !trimmedSecret) {
       return successResponse({
         success: false,
         error: "AWS Access Key ID and Secret Access Key are required",
       });
     }
-    if (!awsAccessKeyId.startsWith("AKIA") && !awsAccessKeyId.startsWith("ASIA")) {
+    if (isTemporaryAwsAccessKeyId(trimmedKeyId)) {
+      return successResponse({ success: false, error: BEDROCK_TEMP_CREDENTIALS_ERROR });
+    }
+    if (!trimmedKeyId.startsWith("AKIA")) {
       return successResponse({ success: false, error: "Invalid AWS Access Key ID format" });
     }
     return successResponse({ success: true });
