@@ -19,6 +19,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { bouncedUserIds, hardBounce, markRemovalPending } from "./hard-bounce.ts";
 import { ensureContact, resendConfig } from "./resend.ts";
+import { emailRecipientsAllowed, isStagingMail } from "./recipient-policy.ts";
 import { normalizeEmail } from "./unsubscribe.ts";
 
 const RESEND_API_URL = "https://api.resend.com";
@@ -51,7 +52,10 @@ export function audienceSettings(env: NodeJS.ProcessEnv = process.env): Audience
   const start = env.NEWSLETTER_START_AT?.trim();
   const startAt = start ? new Date(start) : null;
   return {
-    segmentId: env.RESEND_NEWSLETTER_SEGMENT_ID?.trim() || undefined,
+    // Both the import and the scheduled job target the live broadcast audience.
+    segmentId: isStagingMail(env)
+      ? undefined
+      : env.RESEND_NEWSLETTER_SEGMENT_ID?.trim() || undefined,
     teamDomains: list(env.TEAM_EMAIL_DOMAINS, "traceroot.ai"),
     skipEmails: list(env.SKIP_EMAILS),
     startAt: startAt && !Number.isNaN(startAt.getTime()) ? startAt : null,
@@ -203,9 +207,9 @@ const MAX_TOPIC_PAGES = 20;
  */
 export async function providerState(
   email: string,
-  options: { apiKey: string; productTopicId?: string; fetchImpl: Fetch },
+  options: { apiKey: string; productTopicId?: string; fetchImpl: Fetch; env?: NodeJS.ProcessEnv },
 ): Promise<ProviderState> {
-  if (!options.productTopicId) return "unknown";
+  if (!options.productTopicId || !emailRecipientsAllowed([email], options.env)) return "unknown";
   const path = `/contacts/${encodeURIComponent(normalizeEmail(email))}`;
   const contact = await call("GET", path, options.apiKey, options.fetchImpl);
   if (contact.status === 404) return "no_contact";
@@ -398,6 +402,7 @@ export async function runNewsletterAudience(
     }
     if (await blocked(person)) continue;
     const state = await providerState(person.email, {
+      env: options.env,
       apiKey: config.apiKey,
       productTopicId: config.productTopicId,
       fetchImpl,

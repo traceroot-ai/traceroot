@@ -1,4 +1,4 @@
-import { prepareEmailHeader } from "@traceroot/core/smtp";
+import { emailRecipientsAllowed, prepareEmailHeader } from "@traceroot/core/smtp";
 import nodemailer from "nodemailer";
 import { emailHeaderLines, renderEmailCard } from "@traceroot/core";
 import { env } from "@/env";
@@ -21,6 +21,7 @@ export async function sendPasswordResetEmail({
   to: string;
   resetUrl: string;
 }): Promise<void> {
+  if (!emailRecipientsAllowed([to])) return;
   const smtpUrl = env.TRACEROOT_SMTP_URL;
   const mailFrom = env.TRACEROOT_SMTP_MAIL_FROM;
   if (!smtpUrl || !mailFrom) {

@@ -515,6 +515,20 @@ describe("a batch never fills up with people it will not add", () => {
 });
 
 describe("does nothing without its settings", () => {
+  it("cannot add staging contacts to the broadcast audience, even with a copied segment", async () => {
+    person("old1", new Date(START.getTime() - DAY));
+    for (const mode of [{ kind: "import" }, { kind: "scheduled", now: new Date() }] as const) {
+      const result = await runNewsletterAudience(db, {
+        mode,
+        apply: true,
+        env: { ...ENV, TRACEROOT_CLOUD_ENV: "staging", RESEND_STAGING_PRODUCT_TOPIC_ID: "test" },
+        fetchImpl: providerFetch,
+      });
+      expect(result).toMatchObject({ notRun: "no_segment", considered: 0, added: 0 });
+      expect(calls).toEqual([]);
+    }
+  });
+
   it.each([
     ["RESEND_NEWSLETTER_SEGMENT_ID", "no_segment"],
     ["RESEND_API_KEY", "no_api_key"],

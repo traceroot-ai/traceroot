@@ -1314,6 +1314,27 @@ describe("per-rule destinations", () => {
     expect(deliveryWrites()[0].data.pageEmailRecipient).toBe(email);
   });
 
+  it.each([true, false])(
+    "records a policy refusal separately from an SMTP outage (Slack enabled: %s)",
+    async (slack) => {
+      vi.stubEnv("TRACEROOT_CLOUD_ENV", "staging");
+      vi.stubEnv("TRACEROOT_STAGING_EMAIL_ALLOWLIST", "qa@traceroot.ai");
+      alertFindUnique.mockResolvedValue(alertRow({ ...rule, slackEnabled: slack }));
+      const { sendAlertNotification } = await importModule();
+      await sendAlertNotification({
+        ...compensableJob,
+        targets: slack ? { email, slack: "" } : { email },
+      });
+      expect(openingSmtp).not.toHaveBeenCalled();
+      expect(postMessage).toHaveBeenCalledTimes(slack ? 1 : 0);
+      expect(notifyWrites()[0].data).toMatchObject({
+        lastNotifyStatus: slack ? "DELIVERED" : "FAILED",
+        lastNotifyError: slack ? "partial-email-failed" : "email-policy-blocked",
+      });
+      expect(stateWrites()).toHaveLength(0);
+    },
+  );
+
   it("reports partial delivery without rolling back the successful Slack page", async () => {
     alertFindUnique.mockResolvedValue(alertRow(rule));
     vi.stubEnv("TRACEROOT_SMTP_URL", "");
