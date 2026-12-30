@@ -17,6 +17,7 @@ export const authSecret = () =>
 
 const serverSchema = z.object({
   BETTER_AUTH_SECRET: authSecret(),
+  TRACEROOT_STAGING_EMAIL_ALLOWLIST: z.string().optional(),
   SIGNUP_ZEROBOUNCE_API_KEY: z.string().optional(),
   TURNSTILE_SECRET_KEY: z.string().optional(),
   TURNSTILE_SITE_KEY: z.string().optional(),

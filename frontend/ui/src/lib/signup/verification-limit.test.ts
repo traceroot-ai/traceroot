@@ -13,10 +13,23 @@ const config = {
   SIGNUP_GUARD_REDIS_URL: "redis://localhost",
 };
 const baseURL = "https://cloud.example.test";
-function fixture(db: Redis, { screening = false, disableIpTracking = false } = {}) {
+function fixture(
+  db: Redis,
+  {
+    screening = false,
+    disableIpTracking = false,
+    stagingList,
+  }: {
+    screening?: boolean;
+    disableIpTracking?: boolean;
+    stagingList?: string;
+  } = {},
+) {
   const settings = {
     ...config,
     BETTER_AUTH_URL: baseURL,
+    TRACEROOT_CLOUD_ENV: screening && stagingList === undefined ? "production" : "staging",
+    TRACEROOT_STAGING_EMAIL_ALLOWLIST: stagingList,
     ...(screening
       ? {
           SIGNUP_ZEROBOUNCE_API_KEY: "local-only",
@@ -202,6 +215,22 @@ describe.skipIf(!socket)("verification budgets across replicas", () => {
     });
     return check;
   }
+  it("only screens explicitly allowed internal test recipients in staging", async () => {
+    const db = connect();
+    const check = providers();
+    const { post } = fixture(db, {
+      screening: true,
+      stagingList: " QA+one@traceroot.ai ,fixture1234567890@gmail.com",
+    });
+    const ip = "192.0.2.185";
+    const empty = fixture(db, { screening: true, stagingList: "" });
+    await empty.post("send-verification-email", "qa+one@traceroot.ai", ip);
+    await post("send-verification-email", "fixture1234567890@gmail.com", ip);
+    await post("send-verification-email", "qa+other@traceroot.ai", ip);
+    expect(check).not.toHaveBeenCalled();
+    expect((await post("sign-up/email", "qa+one@traceroot.ai", ip)).status).toBe(400);
+    expect(check.mock.calls).toEqual([["qa+one@traceroot.ai"]]);
+  });
   it("orders human verification, network limits and optional checks before account creation", async () => {
     const db = connect();
     const { post, database, delivered } = fixture(db, { screening: true });
@@ -226,7 +255,7 @@ describe.skipIf(!socket)("verification budgets across replicas", () => {
     expect((await post("sign-up/email", "unknown@guard-fixture.org", ip)).status).toBe(200);
     expect(delivered).toEqual(["unknown@guard-fixture.org"]);
     expect(check).toHaveBeenCalledTimes(2);
-    expect((await db.keys("traceroot:staging:verification:*")).join()).not.toContain("@");
+    expect((await db.keys("traceroot:production:verification:*")).join()).not.toContain("@");
   });
   it("shares in-flight checks and caps vendor spend, with one warning per surge", async () => {
     const one = connect(),
@@ -238,7 +267,7 @@ describe.skipIf(!socket)("verification budgets across replicas", () => {
     });
     const guards = [fixture(one, { screening: true }), fixture(two, { screening: true })];
     const ip = "192.0.2.190";
-    const key = "traceroot:staging:verification:";
+    const key = "traceroot:production:verification:";
     const now = Number((await one.time())[0]);
     for (let i = 0; i < 31; i++) await one.zadd(key + "site", now, "synthetic" + i);
     const statuses = await Promise.all(

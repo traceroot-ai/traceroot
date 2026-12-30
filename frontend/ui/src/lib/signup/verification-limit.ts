@@ -51,6 +51,7 @@ return redis.call('ZCARD', KEYS[1])
 
 type Config = {
   SIGNUP_GUARD_REDIS_URL?: string;
+  TRACEROOT_STAGING_EMAIL_ALLOWLIST?: string;
   SIGNUP_ZEROBOUNCE_API_KEY?: string;
   TRACEROOT_CLOUD_ENV?: string;
   BETTER_AUTH_SECRET: string;
@@ -59,6 +60,14 @@ type Config = {
 export function verificationLimiter(config: Config, existing?: Redis) {
   if (!limitsEnabled(config)) return null;
   const apiKey = config.SIGNUP_ZEROBOUNCE_API_KEY?.trim();
+  // Screening happens before the mail transport can enforce its recipient list.
+  // Exercise the real provider on staging fixtures only, even on a quiet network.
+  const staging = config.TRACEROOT_CLOUD_ENV === "staging";
+  const testRecipients = new Set(
+    config.TRACEROOT_STAGING_EMAIL_ALLOWLIST?.split(",")
+      .map((entry) => entry.trim().toLowerCase())
+      .filter((entry) => /^[a-z0-9._+-]+@traceroot\.ai$/.test(entry)),
+  );
   const prefix = "traceroot:" + config.TRACEROOT_CLOUD_ENV + ":verification:";
   const digest = (value: string) =>
     createHmac("sha256", config.BETTER_AUTH_SECRET)
@@ -101,11 +110,16 @@ export function verificationLimiter(config: Config, existing?: Redis) {
           distinctRecipients: 31,
         });
       }
-      if (apiKey && originCount >= 0 && !signupEmailError(email)) {
+      if (
+        apiKey &&
+        originCount >= 0 &&
+        (!staging || testRecipients.has(email)) &&
+        !signupEmailError(email)
+      ) {
         // Only a signal to check, never grounds to deny an address on its own.
         // A site-wide spike alone must neither disclose ordinary addresses
         // to the provider nor block them when the paid budget is exhausted.
-        const highRisk = !ip || originCount > 5 || /\d{10,}@gmail\.com$/.test(email);
+        const highRisk = staging || !ip || originCount > 5 || /\d{10,}@gmail\.com$/.test(email);
         screening = await screenMailbox(db, prefix, recipient, email, apiKey, highRisk);
       }
     } catch {
