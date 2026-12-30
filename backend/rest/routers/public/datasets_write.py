@@ -37,6 +37,7 @@ from rest.routers.public.account_write import (
     _write_service_error,
 )
 from rest.routers.public.deps import AccountStampedAuth
+from rest.routers.public.request_body import CappedBodyRoute
 from rest.schemas.eval import ErrorResponse
 from rest.schemas.public_write import (
     CreateTestCaseFromTraceRequest,
@@ -46,7 +47,7 @@ from rest.schemas.public_write import (
 from rest.url_utils import build_dataset_url
 from shared.config import settings
 
-router = APIRouter(prefix="/public", tags=["Offline Eval"])
+router = APIRouter(prefix="/public", tags=["Offline Eval"], route_class=CappedBodyRoute)
 
 
 @router.post(

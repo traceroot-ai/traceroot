@@ -413,6 +413,46 @@ def test_metadata_at_the_services_cap_is_forwarded_and_one_over_is_a_422():
     assert write.call_count == 1
 
 
+def _raw_metadata_body(value_json: str) -> str:
+    """A request body as sent on the wire, with ``value_json`` as the metadata's one value."""
+    return '{"project_id": "proj-1", "trace_id": "trace-1", "metadata": {"k": ' + value_json + "}}"
+
+
+@respx.mock
+@pytest.mark.parametrize("escape", [r'"\ud800"', r'"\udc00"'], ids=["lone-high", "lone-low"])
+def test_metadata_with_a_lone_surrogate_is_a_422_with_a_plain_message(escape):
+    _mock_account_auth()
+    write = _mock_write(WRITE_URL, SAVED)
+
+    resp = _client().post(
+        PATH,
+        content=_raw_metadata_body(escape),
+        headers={**USER_HEADER, "Content-Type": "application/json"},
+    )
+
+    assert resp.status_code == 422
+    detail = resp.json()["detail"]
+    assert detail.startswith("metadata")
+    assert "metadata must be valid Unicode text" in detail
+    assert "codec" not in detail
+    assert write.call_count == 0
+
+
+@respx.mock
+def test_metadata_with_an_escaped_surrogate_pair_is_forwarded():
+    _mock_account_auth()
+    write = _mock_write(WRITE_URL, SAVED)
+
+    resp = _client().post(
+        PATH,
+        content=_raw_metadata_body(r'"\ud83d\ude00"'),
+        headers={**USER_HEADER, "Content-Type": "application/json"},
+    )
+
+    assert resp.status_code == 200
+    assert _sent(write)["metadata"] == {"k": "😀"}
+
+
 @respx.mock
 def test_non_finite_metadata_is_a_422_not_a_503():
     _mock_account_auth()
