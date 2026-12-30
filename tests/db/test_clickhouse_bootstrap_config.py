@@ -24,6 +24,7 @@ from defusedxml.ElementTree import parse as parse_xml
 _ROOT = Path(__file__).resolve().parents[2]
 _BOOTSTRAP = _ROOT / "backend" / "db" / "clickhouse" / "bootstrap"
 _XML = _BOOTSTRAP / "sql_gateway_bootstrap_user.xml"
+_SYSTEM_LOGS_XML = _BOOTSTRAP / "disable_system_logs.xml"
 _COMPOSE = [_ROOT / "docker-compose.yml", _ROOT / "docker-compose.prod.yml"]
 
 
@@ -37,6 +38,47 @@ def test_bootstrap_xml_comments_have_no_double_hyphen():
     easy way to write one by accident, and it takes the server down."""
     for comment in re.findall(r"<!--(.*?)-->", _XML.read_text(), re.DOTALL):
         assert "--" not in comment, "double hyphen inside an XML comment"
+
+
+def test_system_logs_xml_is_well_formed():
+    """Same boot risk as the bootstrap user XML: a malformed config.d file is an
+    exit-232 server, not a failing test."""
+    parse_xml(_SYSTEM_LOGS_XML)
+    for comment in re.findall(r"<!--(.*?)-->", _SYSTEM_LOGS_XML.read_text(), re.DOTALL):
+        assert "--" not in comment, "double hyphen inside an XML comment"
+
+
+def test_debug_system_logs_are_disabled_but_query_and_error_logs_stay():
+    """The debug log tables outgrow the trace data in the Compose stacks, so they
+    are removed; query_log and error_log are the ones worth keeping for debugging
+    and must not be removed by accident."""
+    root = parse_xml(_SYSTEM_LOGS_XML).getroot()
+    removed = {child.tag for child in root if child.get("remove") == "1"}
+    assert removed == {
+        "text_log",
+        "trace_log",
+        "metric_log",
+        "asynchronous_metric_log",
+        "processors_profile_log",
+        "part_log",
+        "latency_log",
+        "query_views_log",
+    }
+    assert "query_log" not in removed
+    assert "error_log" not in removed
+    assert root.find("logger").find("level").text == "warning"
+
+
+@pytest.mark.parametrize("path", _COMPOSE, ids=lambda p: p.name)
+def test_both_compose_stacks_mount_the_system_logs_config(path):
+    """Disabling the tables in one stack only would leave the other still growing
+    them; both clickhouse services must mount the config.d override read-only."""
+    volumes = yaml.safe_load(path.read_text())["services"]["clickhouse"]["volumes"]
+    mount = (
+        "./backend/db/clickhouse/bootstrap/disable_system_logs.xml"
+        ":/etc/clickhouse-server/config.d/zz-disable-system-logs.xml:ro"
+    )
+    assert mount in volumes, f"{path.name}: clickhouse does not mount {mount}"
 
 
 def test_only_the_bootstrap_account_holds_access_management():

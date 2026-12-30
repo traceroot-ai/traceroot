@@ -80,6 +80,10 @@ services:
       # Defines sql_gateway_bootstrap, the only account holding access management.
       # Kept off the application account, which rest/worker/billing/detector all use.
       - ./backend/db/clickhouse/bootstrap/sql_gateway_bootstrap_user.xml:/etc/clickhouse-server/users.d/zz-sql-gateway-bootstrap.xml:ro
+      # Disables ClickHouse's own debug log tables (text_log, trace_log, metric_log,
+      # ...), which otherwise outgrow the trace data. query_log/error_log stay on.
+      # Tables an existing volume already created need a manual DROP to reclaim space.
+      - ./backend/db/clickhouse/bootstrap/disable_system_logs.xml:/etc/clickhouse-server/config.d/zz-disable-system-logs.xml:ro
     healthcheck:
       test: wget --no-verbose --tries=1 --spider http://localhost:8123/ping || exit 1
       interval: 5s
