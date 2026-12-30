@@ -5,3 +5,7 @@ export * from "./keys.ts";
 export * from "./writes.ts";
 export * from "./queries.ts";
 export * from "./first-look.ts";
+export * from "./durable.ts";
+export * from "./settings.ts";
+export * from "./first-look-report.ts";
+export * from "./first-look-copy.ts";

@@ -18,6 +18,7 @@ import type { Api, Model } from "@earendil-works/pi-ai";
 import { prisma } from "./lib/prisma.ts";
 import { decryptKey } from "./lib/encryption.ts";
 import { assertPublicProviderUrl, InvalidProviderUrlError } from "./provider-url.ts";
+import { isRegionalProfileId } from "./model-pricing/lookup.ts";
 import standardModels from "./standard-model-prices.json" with { type: "json" };
 import {
   SYSTEM_MODELS,
@@ -94,6 +95,34 @@ function catalogHasLongContext(modelId: string): boolean {
 
 /** Flat zeros so pi-ai's calculateCost still runs and reports total 0. */
 const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+
+/**
+ * The exact catalogue row's flat rates in dollars per million tokens, as pi-ai
+ * expects (the row is per token). Zeros for a row with a long-context tier, so
+ * the price file prices each call. Undefined when no row has this name.
+ */
+function catalogRowCost(modelId: string): typeof ZERO_COST | undefined {
+  const row = (
+    standardModels as Array<{
+      modelName: string;
+      longContext?: unknown;
+      regionalPremium?: number | null;
+      prices: Record<string, number | null | undefined>;
+    }>
+  ).find((entry) => entry.modelName === modelId);
+  if (!row) return undefined;
+  if (row.longContext != null) return { ...ZERO_COST };
+  // A regional profile row (us.…, in.…) holds the global card plus regionalPremium, as
+  // the price lookup applies it. A bare-name row keeps its card: the premium is for
+  // the regional IDs its pattern also matches.
+  const premium = row.regionalPremium && isRegionalProfileId(modelId) ? row.regionalPremium : 1;
+  return {
+    input: (row.prices.input ?? 0) * 1_000_000 * premium,
+    output: (row.prices.output ?? 0) * 1_000_000 * premium,
+    cacheRead: (row.prices.cacheRead ?? 0) * 1_000_000 * premium,
+    cacheWrite: (row.prices.cacheWrite ?? 0) * 1_000_000 * premium,
+  };
+}
 
 /**
  * Build a pi-ai Model object with the correct `api` protocol while preserving
@@ -235,6 +264,13 @@ export function resolvePiModel(
         piAIProvider,
         providerConfig.adapter === "openai" ? byokFallbacks[fallbackModelId] : undefined,
       );
+      // A BYOK model with a catalogue row carries that row's rates, not pi-ai's
+      // registry rates, which can differ. Hosted models keep their rates: their
+      // recorded cost is what overage billing charges.
+      const rowCost = catalogRowCost(fallbackModelId);
+      if (rowCost) {
+        (model as { cost: typeof ZERO_COST }).cost = rowCost;
+      }
       const baseUrl = providerConfig.baseUrl || ADAPTER_DEFAULT_BASE_URL[providerConfig.adapter];
       if (baseUrl) {
         (model as { baseUrl: string }).baseUrl = baseUrl;

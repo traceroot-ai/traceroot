@@ -6,7 +6,7 @@
  * them (see publish.ts).
  */
 import { prisma, type Prisma } from "@traceroot/core";
-import { LOOP_LIMITS, type LoopRunStatus } from "@traceroot/core/loops";
+import { buildFirstLookReport, LOOP_LIMITS, type LoopRunStatus } from "@traceroot/core/loops";
 
 /**
  * A run's end state. The gates' skips are written by startLoopRun; an empty
@@ -29,7 +29,7 @@ export interface LoopRunFinish {
   metadata?: Record<string, unknown>;
 }
 
-interface FinishTarget {
+export interface FinishTarget {
   id: string;
   loopId: string;
   trigger: string;
@@ -43,6 +43,9 @@ interface FinishTarget {
   metadata?: Prisma.JsonValue | null;
 }
 
+/** Checked first in the finish's transaction; false leaves the run as it is. */
+export type FinishGuard = (tx: Prisma.TransactionClient) => Promise<boolean>;
+
 /**
  * Finish a run once: the update only lands while the run is still this try's
  * (it has `fromStatus` and was not reclaimed since), so a reclaim and a late
@@ -52,21 +55,30 @@ export async function finishLoopRun(
   run: FinishTarget,
   finish: LoopRunFinish,
   now: Date = new Date(),
+  guard?: FinishGuard,
 ): Promise<boolean> {
+  const report =
+    run.trigger === "first_look" &&
+    (finish.status === "succeeded" || finish.status === "quiet") &&
+    finish.summary
+      ? buildFirstLookReport(finish.summary)
+      : null;
   const metadata =
-    finish.metadata === undefined
+    finish.metadata === undefined && !report
       ? undefined
       : ({
           ...((run.metadata as Record<string, unknown> | null) ?? {}),
           ...finish.metadata,
+          ...(report && { reportV1: report.reportV1 }),
         } as Prisma.InputJsonObject);
   return prisma.$transaction(async (tx) => {
+    if (guard && !(await guard(tx))) return false;
     const written = await tx.loopRun.updateMany({
       where: { id: run.id, status: run.fromStatus, attempts: run.attempts },
       data: {
         status: finish.status,
         finishedAt: now,
-        summary: finish.summary ?? null,
+        summary: report?.summary ?? finish.summary ?? null,
         error: finish.error ?? null,
         findingKeys: finish.findingKeys ?? [],
         ...(finish.tracesRead !== undefined && { tracesRead: finish.tracesRead }),

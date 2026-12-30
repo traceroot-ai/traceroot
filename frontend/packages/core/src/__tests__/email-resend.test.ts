@@ -57,7 +57,13 @@ describe("sendEmail", () => {
   });
 
   it("sends product mail with topic, idempotency key, headers, sanitized tags and footer", async () => {
-    const api = mockResend(200, { id: "email-1" });
+    const api = mockResend(
+      200,
+      { id: "email-1" },
+      {
+        TRACEROOT_SMTP_MAIL_FROM: "noreply@example.org",
+      },
+    );
     const headers = { "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" };
     const html = "<body><p>hello</p></body>";
     const product = { ...email, html, idempotencyKey: "w/u1", tags: { t: "a b" }, headers };
@@ -74,7 +80,7 @@ describe("sendEmail", () => {
       to: ["a@x.io"],
       subject: "Hi",
       text: "hello\n\ntraceroot, Inc. · 989 Market St, San Francisco, CA 94103",
-      html: '<body><p>hello</p><p style="font-size:12px;color:#777">traceroot, Inc. · 989 Market St, San Francisco, CA 94103</p></body>',
+      html: '<body><p>hello</p><p style="font-size:12px;color:#5F646B">traceroot, Inc. · 989 Market St, San Francisco, CA 94103</p></body>',
       topic_id: "topic-123",
       headers,
       tags: [{ name: "t", value: "a_b" }],
@@ -93,12 +99,20 @@ describe("sendEmail", () => {
   });
 
   it("sends transactional mail with no topic, no reply-to and the text unchanged", async () => {
-    const api = mockResend(200, { id: "email-2" }, { TRACEROOT_UPDATES_EMAIL_REPLY_TO: undefined });
+    const api = mockResend(200, { id: "email-2" }, { TRACEROOT_SMTP_MAIL_FROM: "  " });
     await sendEmail({ ...email, kind: "transactional" }, api);
     const { body } = api.sent();
+    expect(body.from).toBe(env.TRACEROOT_UPDATES_EMAIL_FROM);
     expect(body.text).toBe("hello");
     expect(body).not.toHaveProperty("topic_id");
     expect(body).not.toHaveProperty("reply_to");
+  });
+
+  it("keeps a formatted transactional sender intact", async () => {
+    const from = "Support <noreply@example.org>";
+    const api = mockResend(200, { id: "email-4" }, { TRACEROOT_SMTP_MAIL_FROM: from });
+    await sendEmail({ ...email, kind: "transactional" }, api);
+    expect(api.sent().body.from).toBe(from);
   });
 
   it("throws on a non-2xx with the status and never the key", async () => {

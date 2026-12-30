@@ -231,9 +231,9 @@ class DetectorReaderService:
             limit (int): Max findings in the returned page (already validated by the router).
             start_after (datetime | None): Inclusive lower bound on ``timestamp``.
             end_before (datetime | None): Exclusive upper bound on ``timestamp``.
-            detector (str | None): Optional selector (id / name / template); resolved
-                server-side to the matching detector names+ids and matched against
-                the stored payload. An unresolved token simply matches nothing.
+            detector (str | None): Optional selector (id / name / template). Match
+                resolved ids, falling back to names for entries without an id.
+                Unresolved tokens match the stored id or name directly.
             trace_id (str | None): Optional restriction to a single trace's finding.
 
         Returns:
@@ -258,16 +258,19 @@ class DetectorReaderService:
             outer_conditions.append("timestamp < {end_before:DateTime64(3)}")
             params["end_before"] = to_utc_naive(end_before)
         if detector is not None:
-            # Backend-owned resolution: match a finding whose payload contains any
-            # of the resolved tokens by detectorName OR detectorId. The raw token is
-            # always included, so `detector=<id>` matches a payload detectorId even
-            # when Postgres resolves nothing; an unresolved token matches nothing
-            # (empty list, not an error).
-            params["detector_names"] = self._resolve_detector_names(project_id, detector)
+            # Names are snapshots and may be reused after a rename. Prefer stable IDs
+            # when the catalog resolves the selector and the entry has an ID. Keep
+            # raw matching for deleted detectors and when Postgres is unavailable.
+            matches = self._resolve_detectors(project_id, detector)
+            params["detector_ids"] = [detector_id for detector_id, _ in matches] or [detector]
+            params["detector_names"] = [name for _, name in matches] or [detector]
+            name_match = "JSONExtractString(x, 'detectorName') IN {detector_names:Array(String)}"
+            if matches:
+                name_match = f"empty(JSONExtractString(x, 'detectorId')) AND {name_match}"
             outer_conditions.append(
                 "arrayExists("
-                "x -> JSONExtractString(x, 'detectorName') IN {detector_names:Array(String)} "
-                "OR JSONExtractString(x, 'detectorId') IN {detector_names:Array(String)}, "
+                "x -> JSONExtractString(x, 'detectorId') IN {detector_ids:Array(String)} "
+                f"OR ({name_match}), "
                 "JSONExtractArrayRaw(payload))"
             )
 
@@ -355,24 +358,17 @@ class DetectorReaderService:
             logger.warning("run_id lookup failed; run_ids will be empty", exc_info=True)
             return {}
 
-    def _resolve_detector_names(self, project_id: str, token: str) -> list[str]:
-        """Resolve a `--detector` token to the set of matching detector names.
-
-        Always includes the raw token (so a name typed directly still matches the
-        payload), plus any project detector whose id, name, or template equals the
-        token. A Postgres failure degrades to just the raw token.
-        """
-        names = {token}
+    def _resolve_detectors(self, project_id: str, token: str) -> list[tuple[str, str]]:
+        """Look up current detector IDs and names by ID, name or template."""
         try:
-            rows = self._pg_rows(
-                "SELECT name FROM detectors "
-                "WHERE project_id = %s AND (id = %s OR name = %s OR template = %s)",
+            return self._pg_rows(
+                "SELECT id, name FROM detectors "
+                "WHERE project_id = %s AND owner = 'user' AND (id = %s OR name = %s OR template = %s)",
                 (project_id, token, token, token),
             )
-            names.update(r[0] for r in rows if r and r[0] is not None)
         except Exception:
             logger.warning("detector resolution failed; using raw token", exc_info=True)
-        return list(names)
+            return []
 
     # ------------------------------------------------------------------ #
     # detail

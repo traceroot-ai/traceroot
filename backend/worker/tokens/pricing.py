@@ -24,9 +24,9 @@ from .usage import count_tokens
 logger = logging.getLogger(__name__)
 
 # Bedrock regional and country inference profiles. global. is the base rate.
-# India sits with Japan and Australia: same kind of profile, same 10% premium.
+# India and Canada sit with Japan and Australia: same kind of profile, same 10% premium.
 # The catalogue patterns and the TypeScript lookup keep this same list.
-_REGIONAL_PREFIXES = ("us", "eu", "apac", "jp", "au", "in")
+_REGIONAL_PREFIXES = ("us", "eu", "apac", "jp", "au", "in", "ca")
 _REGIONAL_PROFILE = re.compile(
     rf"^(?:{'|'.join(_REGIONAL_PREFIXES)})\.",
     re.IGNORECASE,
@@ -304,6 +304,17 @@ def cost_breakdown_from_buckets(
     return {key: float(value) for key, value in terms.items()}
 
 
+def estimated_cost(model: str, input_tokens: int, output_tokens: int) -> float | None:
+    """The catalog price of token counts estimated from text, or None for an unlisted model.
+
+    Text estimation has no cache visibility, so cache buckets are zero. Routing through
+    cost_from_buckets keeps one cost formula across paths.
+    """
+    return cost_from_buckets(
+        get_model_price(model), TokenBuckets(input_uncached=input_tokens, output=output_tokens)
+    )
+
+
 def calculate_cost(
     model: str,
     input_text: str | None,
@@ -333,18 +344,6 @@ def calculate_cost(
     result["output_tokens"] = output_tokens
     result["total_tokens"] = total_tokens
 
-    prices = get_model_price(model)
-    if prices:
-        # Text estimation has no cache visibility, so cache buckets are zero.
-        # Routing through cost_from_buckets keeps one cost formula across paths.
-        result["cost"] = cost_from_buckets(
-            prices,
-            TokenBuckets(
-                input_uncached=input_tokens,
-                output=output_tokens,
-                cache_read=0,
-                cache_write=0,
-            ),
-        )
+    result["cost"] = estimated_cost(model, input_tokens, output_tokens)
 
     return result

@@ -3,6 +3,8 @@
 // contact calls never throw: they log one `[resend]` line (never the key) and return {ok:false}.
 // Product mail needs a topic (opt-out) and a reply-to, and always carries the postal footer (legal).
 
+import type { EmailHeader } from "../email-header.ts";
+import { prepareEmailHeader } from "./prepare-header.ts";
 import { normalizeEmail, unsubscribeSecrets } from "./unsubscribe.ts";
 
 const RESEND_API_URL = "https://api.resend.com";
@@ -14,6 +16,8 @@ function nonBlank(value: string | undefined): string | undefined {
   return value && value.trim() ? value.trim() : undefined;
 }
 
+export type EmailKind = "transactional" | "product";
+
 export interface ResendConfig {
   apiKey?: string;
   from?: string;
@@ -21,10 +25,21 @@ export interface ResendConfig {
   productTopicId?: string;
 }
 
-export function resendConfig(env: NodeJS.ProcessEnv = process.env): ResendConfig {
+export function resendConfig(
+  env: NodeJS.ProcessEnv = process.env,
+  kind: EmailKind = "product",
+): ResendConfig {
+  const apiKey = nonBlank(env.RESEND_API_KEY);
+  const smtpFrom = nonBlank(env.TRACEROOT_SMTP_MAIL_FROM);
+  const updatesFrom = nonBlank(env.TRACEROOT_UPDATES_EMAIL_FROM);
+  if (kind === "transactional") {
+    // Match password reset mail. Installations with only an updates sender can still verify.
+    const from = smtpFrom && !smtpFrom.includes("<") ? `traceroot <${smtpFrom}>` : smtpFrom;
+    return { apiKey, from: from ?? updatesFrom };
+  }
   return {
-    apiKey: nonBlank(env.RESEND_API_KEY),
-    from: nonBlank(env.TRACEROOT_UPDATES_EMAIL_FROM) ?? nonBlank(env.TRACEROOT_SMTP_MAIL_FROM),
+    apiKey,
+    from: updatesFrom ?? smtpFrom,
     replyTo: nonBlank(env.TRACEROOT_UPDATES_EMAIL_REPLY_TO),
     productTopicId: nonBlank(env.RESEND_PRODUCT_TOPIC_ID),
   };
@@ -85,16 +100,15 @@ function warn(action: string, result: { status: number | null; detail: string })
   console.warn(`[resend] ${action} failed ${describeFailure(result)}`);
 }
 
-export type EmailKind = "transactional" | "product";
-
 export interface OutboundEmail {
   to: string;
   subject: string;
   text: string;
   html?: string;
+  header?: EmailHeader;
   kind: EmailKind;
   replyTo?: string;
-  /** Resend returns the original id for a repeat within 24h, so a retry cannot double-deliver. */
+  /** Resend replays the original response for an identical request within 24 hours. */
   idempotencyKey?: string;
   tags?: Record<string, string>;
   headers?: Record<string, string>;
@@ -122,7 +136,7 @@ function withProductFooter(email: Pick<OutboundEmail, "text" | "html">): {
       html: email.html.replace(PRODUCT_FOOTER_SLOT, `traceroot, Inc. · ${POSTAL_ADDRESS}`),
     };
   }
-  const footer = `<p style="font-size:12px;color:#777">traceroot, Inc. · ${POSTAL_ADDRESS}</p>`;
+  const footer = `<p style="font-size:12px;color:#5F646B">traceroot, Inc. · ${POSTAL_ADDRESS}</p>`;
   const close = email.html.lastIndexOf("</body>");
   const html =
     close === -1
@@ -144,7 +158,7 @@ export async function sendEmail(
   email: OutboundEmail,
   options: ResendOptions = {},
 ): Promise<SendResult> {
-  const config = resendConfig(options.env);
+  const config = resendConfig(options.env, email.kind);
   const replyTo = nonBlank(email.replyTo) ?? config.replyTo;
   if (!config.apiKey) return { sent: false, reason: "no-api-key" };
   if (!config.from) return { sent: false, reason: "no-sender" };
@@ -164,7 +178,17 @@ export async function sendEmail(
     subject: email.subject,
     text,
   };
-  if (html) body.html = html;
+  if (html) {
+    const prepared = await prepareEmailHeader({ html, header: email.header }, email.idempotencyKey);
+    body.html = prepared.html;
+    if (prepared.attachments) {
+      body.attachments = prepared.attachments.map(({ filename, content, cid }) => ({
+        filename,
+        content: content.toString("base64"),
+        content_id: cid,
+      }));
+    }
+  }
   if (replyTo) body.reply_to = replyTo;
   if (email.headers && Object.keys(email.headers).length > 0) body.headers = email.headers;
   if (email.tags && Object.keys(email.tags).length > 0) {

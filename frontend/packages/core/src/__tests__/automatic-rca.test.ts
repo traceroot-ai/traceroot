@@ -36,3 +36,27 @@ describe("automatic RCA requests across worker and agent versions", () => {
     expect(JSON.parse(input.data)).toEqual({ request: legacy });
   });
 });
+
+it.each(["signal", "detector"] as const)(
+  "preserves later %s hits after an oversized first summary",
+  (mode) => {
+    const request = formatAutomaticRcaRequest(mode, {
+      ...evidence,
+      findings: [
+        { ...evidence.findings[0], summary: "x".repeat(50_000) },
+        { number: 2, detectorName: "Second", signalTitle: "later signal", summary: "later cause" },
+      ],
+    });
+    const parsed = JSON.parse(automaticRcaModelInput(request).data);
+    expect(parsed.findings).toHaveLength(2);
+    expect(parsed.findings[0].summary).toContain("42000 chars omitted");
+    expect(parsed.findings[0].summary.length).toBeLessThan(8100);
+    expect(parsed.findings[1]).toEqual({
+      number: 2,
+      detectorName: "Second",
+      signalTitle: "later signal",
+      summary: "later cause",
+    });
+    expect(request).toContain(mode === "signal" ? "one section per hit" : "Report one root cause");
+  },
+);

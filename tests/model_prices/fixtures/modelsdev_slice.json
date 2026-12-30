@@ -573,6 +573,61 @@
       }
     }
   },
+  "mistral": {
+    "id": "mistral",
+    "env": [
+      "MISTRAL_API_KEY"
+    ],
+    "npm": "@ai-sdk/mistral",
+    "name": "Mistral",
+    "doc": "https://docs.mistral.ai/getting-started/models/",
+    "models": {
+      "mistral-large-latest": {
+        "id": "mistral-large-latest",
+        "name": "Mistral Large (latest)",
+        "description": "Mistral's 1T-parameter multimodal MoE for reasoning, coding, and agentic work",
+        "family": "mistral-large",
+        "attachment": true,
+        "reasoning": true,
+        "reasoning_options": [
+          {
+            "type": "effort",
+            "values": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        ],
+        "tool_call": true,
+        "structured_output": true,
+        "temperature": true,
+        "release_date": "2026-10-05",
+        "last_updated": "2026-10-05",
+        "modalities": {
+          "input": [
+            "text",
+            "image",
+            "pdf"
+          ],
+          "output": [
+            "text"
+          ]
+        },
+        "open_weights": true,
+        "limit": {
+          "context": 1048576,
+          "output": 262144
+        },
+        "cost": {
+          "input": 0.7,
+          "output": 2.1,
+          "cache_read": 0.07
+        },
+        "canonical_model_id": "mistral/mistral-large-4"
+      }
+    }
+  },
   "amazon-bedrock": {
     "id": "amazon-bedrock",
     "env": [
