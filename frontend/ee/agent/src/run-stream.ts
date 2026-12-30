@@ -18,6 +18,7 @@ import {
 } from "./session.js";
 import { withAgentTrace, currentToolSpanIds, type AgentTraceMeta } from "./self-trace.js";
 import { publicErrorMessage } from "@traceroot/core/public-error";
+import { callEndpoint } from "@traceroot/core";
 import { endedWithoutReason, NO_REASON_ERROR, sanitizeEventErrors } from "./forwarded-errors.js";
 
 /**
@@ -158,8 +159,9 @@ export async function runAgentStream(
     tokenUsage?: TokenUsageData,
   ) =>
     options.sessionManager.appendMessage(role, content, options.attribution, metadata, tokenUsage);
-  // Accumulates token usage across all message_end events (tool-use loops)
-  const usageAccumulator = new UsageAccumulator();
+  // Accumulates token usage across all message_end events (tool-use loops), priced
+  // against the endpoint the run's model calls.
+  const usageAccumulator = new UsageAccumulator(callEndpoint(agent.state?.model));
   let loggedFirstUpdate = false;
   let modelError: string | null = null;
   // A failure the agent SDK caught inside its run loop (see agent_end below).

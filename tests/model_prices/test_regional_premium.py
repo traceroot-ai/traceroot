@@ -91,7 +91,6 @@ def test_every_regional_prefix_bills_every_rate_at_the_premium(prefix):
     "model_id",
     [
         "claude-k-5",
-        "anthropic.claude-k-5",
         "global.anthropic.claude-k-5",
         "us-gov.anthropic.claude-k-5",
         "anthropic/claude-k-5",
@@ -99,6 +98,34 @@ def test_every_regional_prefix_bills_every_rate_at_the_premium(prefix):
 )
 def test_global_govcloud_and_bare_ids_bill_the_rows_own_rates(model_id):
     assert billed_for(claude(1.1), model_id) == billed_for(claude(), model_id)
+
+
+@pytest.mark.parametrize("vendor", ["anthropic", "openai", "xai", "Anthropic"])
+def test_an_in_region_id_bills_every_rate_at_the_premium(vendor):
+    # Bedrock's in-region IDs carry only the vendor; AWS bills them like a regional
+    # profile. A row with no premium bills them at its own rates, like the worker.
+    priced = claude(1.1)
+    priced["prices"] = {**priced["prices"], "cacheRead": 2e-7, "cacheWrite": 2.5e-6}
+    model_id = f"{vendor}.claude-k-5"
+
+    assert billed_for(priced, model_id) == {
+        "input": pytest.approx(2.2e-6),
+        "output": pytest.approx(1.1e-5),
+        "cacheRead": pytest.approx(2.2e-7),
+        "cacheWrite": pytest.approx(2.75e-6),
+        "cacheWrite1h": pytest.approx(2.75e-6),
+    }
+    assert billed_for(claude(), model_id) == billed_for(claude(), "claude-k-5")
+
+
+def test_an_in_region_id_the_host_lists_at_the_premium_is_fixed_by_the_premium():
+    litellm = {
+        **LITELLM,
+        "anthropic.claude-k-5": ll_entry("bedrock_converse", input_=2.2e-6, output=1.1e-5),
+    }
+
+    assert "anthropic.claude-k-5" in report_for([claude()], litellm, MODELSDEV)["host_rates"]
+    assert "anthropic.claude-k-5" not in report_for([claude(1.1)], litellm, MODELSDEV)["host_rates"]
 
 
 def test_a_row_given_the_premium_its_host_charges_fixes_rather_than_adds(run, tmp_path):

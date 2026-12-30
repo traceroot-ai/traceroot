@@ -16,7 +16,7 @@ from shared.span_attributes import (
     SPAN_TREE_ATTRIBUTES,
 )
 from worker.tokens.buckets import TokenBuckets, reconcile_cache_write_1h
-from worker.tokens.pricing import cost_breakdown_from_buckets, get_model_price
+from worker.tokens.pricing import cost_breakdown_from_buckets, get_model_price, govcloud_model
 
 # Lookback for the trace-detail spans query lower bound:
 # span_start_time >= trace_start_time - this value.
@@ -283,17 +283,22 @@ def span_cost_details(
         cache_write=cache_write,
         cache_write_1h=cache_write_1h,
     )
-    prices = get_model_price(model_name)
-    details = cost_breakdown_from_buckets(prices, buckets) or {}
-    # A span that sums several calls is stored on the short card. Try that when the
-    # long card does not add up to the stored cost.
-    if not math.isclose(sum(details.values()), cost, abs_tol=1e-8):
-        details = cost_breakdown_from_buckets(prices, buckets, long_context=False) or {}
-    # `cost` is Decimal64(9), so storage rounding stays far below this, while a
-    # caller-reported cost or a since-changed list price differs by much more.
-    if not math.isclose(sum(details.values()), cost, abs_tol=1e-8):
-        return {}
-    return details
+    # The stored span doesn't say where it was served. An in-region ID that AWS GovCloud
+    # served was priced as its us-gov. ID, so that card is tried after the model's own.
+    for price_model in (model_name, govcloud_model(model_name)):
+        if price_model is None:
+            continue
+        prices = get_model_price(price_model)
+        details = cost_breakdown_from_buckets(prices, buckets) or {}
+        # A span that sums several calls is stored on the short card. Try that when the
+        # long card does not add up to the stored cost.
+        if not math.isclose(sum(details.values()), cost, abs_tol=1e-8):
+            details = cost_breakdown_from_buckets(prices, buckets, long_context=False) or {}
+        # `cost` is Decimal64(9), so storage rounding stays far below this, while a
+        # caller-reported cost or a since-changed list price differs by much more.
+        if math.isclose(sum(details.values()), cost, abs_tol=1e-8):
+            return details
+    return {}
 
 
 def _extract_span_path_attr(attribute: str) -> str:
