@@ -77,8 +77,13 @@ function SignInContent({
       const { error } = await authClient.signIn.email({
         email: data.email,
         password: data.password,
+        // Where a fresh verification link lands if the account is unverified,
+        // so a device login resumes instead of dropping the user at "/".
+        callbackURL: callbackUrl,
       });
-      if (error) {
+      if (error?.code === "EMAIL_NOT_VERIFIED") {
+        setError("Please verify your email first. Check your inbox for a new verification link.");
+      } else if (error) {
         setError(error.message || "Invalid credentials");
       } else {
         router.push(callbackUrl);
