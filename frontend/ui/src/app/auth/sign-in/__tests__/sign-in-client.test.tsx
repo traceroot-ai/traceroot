@@ -153,6 +153,23 @@ describe("SignInClient", () => {
     await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/"));
   });
 
+  it("asks an unverified user to check their inbox without claiming delivery", async () => {
+    setParams({ callbackUrl: NESTED_CALLBACK });
+    mocks.signInEmail.mockResolvedValue({
+      error: { code: "EMAIL_NOT_VERIFIED", message: "Email not verified", status: 403 },
+    });
+
+    render(<SignInClient socialProviders={[]} />);
+    fillAndSubmit();
+
+    expect(await screen.findByText(/verify your email first\. check your inbox/i)).toBeTruthy();
+    expect(mocks.push).not.toHaveBeenCalled();
+    // The resent link returns to the same nested callback.
+    expect(mocks.signInEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ callbackURL: NESTED_CALLBACK }),
+    );
+  });
+
   it("drops a foreign callback rather than forwarding it to sign-up", () => {
     setParams({ callbackUrl: "https://evil.example.com/steal" });
 
@@ -358,4 +375,40 @@ describe("configuredSocialProviders", () => {
   ])("%s", (_, env, expected) => {
     expect(configuredSocialProviders({ ...unset, ...env })).toEqual(expected);
   });
+});
+
+it.each(["google", "github"] as const)(
+  "keeps the canonical redemption callback through %s",
+  async (provider) => {
+    setParams({
+      callbackUrl: "/redeem?code=ignored",
+      utm_source: "partner",
+      utm_campaign: "seasonal",
+    });
+    mocks.signInSocial.mockResolvedValue({ error: null });
+    render(<SignInClient socialProviders={[provider]} />);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: provider === "google" ? "Continue with Google" : "Continue with GitHub",
+      }),
+    );
+    await waitFor(() =>
+      expect(mocks.signInSocial).toHaveBeenCalledWith({ provider, callbackURL: "/redeem" }),
+    );
+  },
+);
+
+it("passes the canonical redemption callback when resending email verification on sign-in", async () => {
+  setParams({ callbackUrl: "/redeem?code=ignored" });
+  mocks.signInEmail.mockResolvedValue({
+    error: { code: "EMAIL_NOT_VERIFIED", message: "Email not verified", status: 403 },
+  });
+
+  render(<SignInClient socialProviders={[]} />);
+  fillAndSubmit();
+
+  expect(await screen.findByText(/verify your email first\. check your inbox/i)).toBeTruthy();
+  expect(mocks.signInEmail).toHaveBeenCalledWith(
+    expect.objectContaining({ callbackURL: "/redeem" }),
+  );
 });

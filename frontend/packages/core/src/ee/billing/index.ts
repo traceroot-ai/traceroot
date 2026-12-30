@@ -28,6 +28,8 @@ export {
   planFeatures,
   getPlanOrder,
   mapPriceIdToPlan,
+  isEntitledStatus,
+  planForSubscription,
   isUpgrade,
   isDowngrade,
   // Entitlement helpers

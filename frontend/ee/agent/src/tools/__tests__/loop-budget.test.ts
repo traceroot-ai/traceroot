@@ -112,6 +112,11 @@ describe("withBudget", () => {
     expect(findingRecordCap(2, 500)).toBe(3 * LOOP_LIMITS.findingsPerRun);
   });
 
+  it("bounds a run with no key cap by its tool-call budget only", () => {
+    expect(findingRecordCap(null, 0)).toBe(LOOP_LIMITS.toolCalls);
+    expect(findingRecordCap(null, 500)).toBe(LOOP_LIMITS.toolCalls);
+  });
+
   it("refuses loop_record_finding past its own cap and stops a run that spins on it", async () => {
     const onRunaway = vi.fn();
     const state = newLoopRunState();

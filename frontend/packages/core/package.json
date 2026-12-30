@@ -6,6 +6,8 @@
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
+    "./redeem": "./src/ee/billing/redeem.ts",
+    "./settlement": "./src/ee/billing/settlement.ts",
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"
@@ -91,7 +93,7 @@
     "db:generate": "dotenv -e ../../../.env -- prisma generate",
     "db:migrate": "dotenv -e ../../../.env -- prisma migrate dev",
     "db:push": "dotenv -e ../../../.env -- prisma db push",
-    "build": "dotenv -e ../../../.env -- prisma generate && tsc",
+    "build": "dotenv -e ../../../.env -- prisma generate && tsc && tsc -p tsconfig.scripts.json",
     "clean": "rm -rf dist",
     "loops:seed": "dotenv -e ../../../.env -- tsx scripts/seed-loops.ts",
     "test": "vitest run",
