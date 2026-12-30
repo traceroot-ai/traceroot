@@ -409,12 +409,18 @@ export function useTraceTestCases(projectId: string, traceId: string) {
   });
 }
 
+export interface DeleteRunsResult {
+  deletedIds: string[];
+  failedIds: string[];
+  firstError: unknown;
+}
+
 /** Delete one or more evaluation runs (cascades their results + scores). */
 export function useDeleteRuns(projectId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (runIds: string[]) =>
-      Promise.all(
+    mutationFn: async (runIds: string[]): Promise<DeleteRunsResult> => {
+      const results = await Promise.allSettled(
         runIds.map((id) =>
           sendJson<{ deleted: boolean }>(
             `/api/projects/${projectId}/evaluations/runs/${id}`,
@@ -422,8 +428,21 @@ export function useDeleteRuns(projectId: string) {
             undefined,
           ),
         ),
-      ),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ["evaluations", "runs"] }),
+      );
+      const deletedIds: string[] = [];
+      const failedIds: string[] = [];
+      let firstError: unknown;
+      results.forEach((result, i) => {
+        if (result.status === "fulfilled") {
+          deletedIds.push(runIds[i]);
+        } else {
+          failedIds.push(runIds[i]);
+          if (failedIds.length === 1) firstError = result.reason;
+        }
+      });
+      return { deletedIds, failedIds, firstError };
+    },
+    onSettled: () => void qc.invalidateQueries({ queryKey: ["evaluations", "runs"] }),
   });
 }
 
