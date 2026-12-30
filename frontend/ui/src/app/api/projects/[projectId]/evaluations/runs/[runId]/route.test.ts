@@ -341,9 +341,19 @@ it("groups repeated attempts by sourceTestCaseId when comparing against the base
   const body = (await (await GET({} as never, params)).json()) as {
     run: {
       baselineComparable: boolean;
-      comparison: { scorers: Array<{ name: string; baselineMean: number; candidateMean: number; pairedCount: number }> };
+      comparison: {
+        scorers: Array<{
+          name: string;
+          baselineMean: number;
+          candidateMean: number;
+          pairedCount: number;
+        }>;
+      };
     };
-    results: Array<{ id: string; comparison: { pairing: string; baselineTraceId: string | null } | null }>;
+    results: Array<{
+      id: string;
+      comparison: { pairing: string; baselineTraceId: string | null } | null;
+    }>;
   };
 
   // Both raw attempt rows are returned, paired against the grouped logical case,

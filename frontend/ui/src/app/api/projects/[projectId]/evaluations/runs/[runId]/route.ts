@@ -7,7 +7,7 @@ import {
   errorResponse,
   successResponse,
 } from "@/lib/auth-helpers";
-import { groupPairAttempts, scorerPolicyMap } from "@/lib/eval/attempts";
+import { groupPairAttempts, logicalCaseId, scorerPolicyMap } from "@/lib/eval/attempts";
 import { compareRuns } from "@/lib/eval/comparison";
 import { parseScorers, toComparisonRun, toComparisonResults } from "@/lib/eval/comparison-db";
 import { countResultStatuses } from "@/lib/eval/result-status-counts";

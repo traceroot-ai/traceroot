@@ -260,7 +260,9 @@ export interface AggregatableResultRow extends CaseKeyed {
   taskError: string | null;
   durationMs: number | null;
   cost: number | null;
-  scores: Array<ComparisonScore & { id: string; passed: boolean | null; explanation: string | null }>;
+  scores: Array<
+    ComparisonScore & { id: string; passed: boolean | null; explanation: string | null }
+  >;
 }
 
 /**
@@ -295,9 +297,7 @@ export function aggregateResultAttempts<T extends AggregatableResultRow>(
   const costMean = finiteOrNull(attempts.map((a) => a.cost));
   const status = aggregateStatus(attempts);
   const scored = hasAnyScoredValue(scores);
-  const taskError = scored
-    ? null
-    : (attempts.find((a) => a.taskError !== null)?.taskError ?? null);
+  const taskError = scored ? null : (attempts.find((a) => a.taskError !== null)?.taskError ?? null);
 
   return {
     result: {
@@ -316,9 +316,7 @@ export function aggregateResultAttempts<T extends AggregatableResultRow>(
 /** Pick the single representative attempt for a logical case: first non-errored
  *  attempt if any, else the first attempt. Used identically for aggregate fields
  *  and linked trace selection. */
-export function pickRepresentativeAttempt<T extends { status: string }>(
-  attempts: readonly T[],
-): T {
+export function pickRepresentativeAttempt<T extends { status: string }>(attempts: readonly T[]): T {
   return attempts.find((a) => a.status !== "errored") ?? attempts[0];
 }
 
@@ -443,10 +441,7 @@ export function groupPairAttempts(
 } {
   const cand = aggregateComparisonResults(candidateResults, declaredPolicy);
   const base = aggregateComparisonResults(baselineResults, declaredPolicy);
-  const coerced = new Set([
-    ...cand.booleanAggregatedScorers,
-    ...base.booleanAggregatedScorers,
-  ]);
+  const coerced = new Set([...cand.booleanAggregatedScorers, ...base.booleanAggregatedScorers]);
   return {
     candidateResults: normalizeBooleanScoresForPair(cand.results, coerced),
     baselineResults: normalizeBooleanScoresForPair(base.results, coerced),
@@ -456,16 +451,16 @@ export function groupPairAttempts(
 
 /** Whether an aggregated result row actually holds at least one averaged value
  *  (a numeric score mean, mean duration, or mean cost). */
-function hasAveragedValue(
-  result?: {
-    durationMs: number | null;
-    cost: number | null;
-    scores: readonly ComparisonScore[];
-  },
-): boolean {
+function hasAveragedValue(result?: {
+  durationMs: number | null;
+  cost: number | null;
+  scores: readonly ComparisonScore[];
+}): boolean {
   if (!result) return false;
   if (result.durationMs !== null || result.cost !== null) return true;
-  return result.scores.some((s) => typeof s.numericValue === "number" && Number.isFinite(s.numericValue));
+  return result.scores.some(
+    (s) => typeof s.numericValue === "number" && Number.isFinite(s.numericValue),
+  );
 }
 
 /** Human-readable description of a multi-attempt row for tooltips. Uses "mean of"

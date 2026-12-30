@@ -208,7 +208,9 @@ describe("aggregateResultAttempts", () => {
   });
 
   it("respects declared categorical policy and never averages numeric values", () => {
-    const policy = new Map([["tier", { valueType: "categorical" as const, direction: "none" as const }]]);
+    const policy = new Map([
+      ["tier", { valueType: "categorical" as const, direction: "none" as const }],
+    ]);
     const split = aggregateResultAttempts(
       [
         row("tc_1~1", { scores: [score("tier", { numericValue: 1 })] }),
