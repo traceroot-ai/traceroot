@@ -199,7 +199,15 @@ export function matchesFilter(
     return model.runs.some(({ run }) => {
       if (!isAny(runId) && run.id !== runId) return false;
       const result = row.byRun.get(run.id);
-      return kind === "unmatched" ? !result : !!result && hasError(model, result, scorer);
+      if (kind === "unmatched") return !result;
+      if (!result) return false;
+      // Check raw attempts when a row aggregates multiple attempts, because partial
+      // task failures are cleared from the aggregate row to keep valid means visible.
+      const attempts = row.attemptsByRun?.get(run.id);
+      if (attempts && attempts.length > 1) {
+        return hasError(model, result, scorer) || attempts.some((a) => hasError(model, a, scorer));
+      }
+      return hasError(model, result, scorer);
     });
   }
   const picks = PICKS[kind];

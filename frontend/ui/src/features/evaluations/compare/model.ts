@@ -312,13 +312,18 @@ export function buildCompareModel(
   // sharing a logical case id (`sourceTestCaseId ?? testCaseId`) are aggregated into one
   // representative row per case. A row's input is the input of the run that first brought
   // it, the baseline for its own rows.
+  const declared = declaredScorers(byAge);
   const idRowsByInput = new Map<string, ReturnType<typeof rowAt>[]>();
   for (const b of runs.filter(onBaselineDataset)) {
     for (const [id, attempts] of groupByLogicalCase(b.results, logicalCaseId)) {
       const key = `id:${id}`;
       const isNew = !rows.has(key);
       const row = rowAt(key);
-      const { result: r, booleanAggregatedScorers } = aggregateResultAttempts(attempts, id);
+      const { result: r, booleanAggregatedScorers } = aggregateResultAttempts(
+        attempts,
+        id,
+        declared,
+      );
       recordBoolAgg(b.run.id, booleanAggregatedScorers);
       if (isNew) {
         const input = inputKeyOf(r);
@@ -339,7 +344,11 @@ export function buildCompareModel(
     if (hasSourceIds) {
       logicalRows = [];
       for (const [id, attempts] of groupByLogicalCase(b.results, logicalCaseId)) {
-        const { result: agg, booleanAggregatedScorers } = aggregateResultAttempts(attempts, id);
+        const { result: agg, booleanAggregatedScorers } = aggregateResultAttempts(
+          attempts,
+          id,
+          declared,
+        );
         recordBoolAgg(b.run.id, booleanAggregatedScorers);
         logicalRows.push(agg);
         if (attempts.length > 1) attemptsByResult.set(agg, attempts);
@@ -362,7 +371,6 @@ export function buildCompareModel(
   const cases: CaseRow[] = [...rows.values()].map(({ attemptsByRun, ...rest }) =>
     attemptsByRun.size > 0 ? { ...rest, attemptsByRun } : rest,
   );
-  const declared = declaredScorers(byAge);
   return {
     runs,
     baselineRunId: baseline.run.id,

@@ -243,7 +243,9 @@ export function CaseLine({
         label={label}
         isBaseline={isBaseline}
         attemptCount={attempts && attempts.length > 1 ? attempts.length : undefined}
-        attemptSummary={attempts && attempts.length > 1 ? attemptSummaryText(attempts) : undefined}
+        attemptSummary={
+          attempts && attempts.length > 1 ? attemptSummaryText(attempts, result) : undefined
+        }
         className={cn(RUN_COLUMN, PINNED_FILL, edge)}
       />
       {shows("output") && <Td className={cn("max-w-[320px] align-top", edge)}>{output()}</Td>}

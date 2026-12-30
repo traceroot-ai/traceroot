@@ -189,6 +189,51 @@ describe("aggregateResultAttempts", () => {
     expect(result.scores[0].error).toBe("judge failed 1");
     expect(result.scores[0].numericValue).toBeNull();
   });
+
+  it("emits null for mixed numeric and boolean scorer values instead of averaging them", () => {
+    const { result, booleanAggregatedScorers } = aggregateResultAttempts(
+      [
+        row("tc_1~1", { scores: [score("s", { boolValue: true })] }),
+        row("tc_1~2", { scores: [score("s", { numericValue: 0.2 })] }),
+      ],
+      "tc_1",
+    );
+    expect(result.scores[0]).toMatchObject({
+      numericValue: null,
+      boolValue: null,
+      stringValue: null,
+      error: null,
+    });
+    expect(booleanAggregatedScorers.size).toBe(0);
+  });
+
+  it("respects declared categorical policy and never averages numeric values", () => {
+    const policy = new Map([["tier", { valueType: "categorical" as const, direction: "none" as const }]]);
+    const split = aggregateResultAttempts(
+      [
+        row("tc_1~1", { scores: [score("tier", { numericValue: 1 })] }),
+        row("tc_1~2", { scores: [score("tier", { numericValue: 3 })] }),
+      ],
+      "tc_1",
+      policy,
+    );
+    expect(split.result.scores[0]).toMatchObject({
+      numericValue: null,
+      boolValue: null,
+      stringValue: null,
+      error: null,
+    });
+
+    const unanimous = aggregateResultAttempts(
+      [
+        row("tc_1~1", { scores: [score("tier", { numericValue: 2 })] }),
+        row("tc_1~2", { scores: [score("tier", { numericValue: 2 })] }),
+      ],
+      "tc_1",
+      policy,
+    );
+    expect(unanimous.result.scores[0].numericValue).toBe(2);
+  });
 });
 
 describe("aggregateComparisonResults and groupPairAttempts", () => {
@@ -255,5 +300,29 @@ describe("attemptSummaryText", () => {
     expect(
       attemptSummaryText([{ status: "passed" }, { status: "errored" }, { status: "failed" }]),
     ).toBe("mean of 3 attempts · 1 errored");
+  });
+
+  it("uses neutral wording when the aggregated row has no averaged values", () => {
+    expect(
+      attemptSummaryText([{ status: "passed" }, { status: "passed" }], {
+        durationMs: null,
+        cost: null,
+        scores: [score("route", { stringValue: "billing" })],
+      }),
+    ).toBe("2 attempts");
+    expect(
+      attemptSummaryText([{ status: "errored" }, { status: "errored" }], {
+        durationMs: null,
+        cost: null,
+        scores: [],
+      }),
+    ).toBe("2 attempts · 2 errored");
+    expect(
+      attemptSummaryText([{ status: "errored" }, { status: "passed" }], {
+        durationMs: 500,
+        cost: null,
+        scores: [],
+      }),
+    ).toBe("mean of 2 attempts · 1 errored");
   });
 });

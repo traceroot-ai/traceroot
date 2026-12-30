@@ -343,6 +343,7 @@ export function toCsv({ meta, rows }: ComparisonExport): string {
       `${label} · status`,
       `${label} · latency ms`,
       `${label} · cost`,
+      `${label} · attempts`,
       ...meta.scorers.flatMap(({ name }) =>
         SCORE_PARTS.map((part) => `${label} · ${name} · ${part}`),
       ),
@@ -358,6 +359,7 @@ export function toCsv({ meta, rows }: ComparisonExport): string {
       r.status,
       r.latencyMs,
       r.cost,
+      r.attempts ?? null,
       ...r.scores.flatMap((s) => [s.value, s.change, s.classification, s.notCompared]),
     ]),
   ]);

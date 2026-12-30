@@ -13,7 +13,13 @@ import {
   readScore,
   type ComparisonResult,
   type ComparisonScore,
+  type ComparisonScorerMeta,
+  type ScorerDirection,
+  type ScorerValueType,
 } from "./comparison";
+
+export type DeclaredScorerPolicy = Pick<ComparisonScorerMeta, "valueType" | "direction">;
+export type ScorerPolicyMap = ReadonlyMap<string, DeclaredScorerPolicy>;
 
 export interface CaseKeyed {
   testCaseId: string;
@@ -64,21 +70,27 @@ function finiteOrNull(values: readonly (number | null | undefined)[]): number | 
 /**
  * Aggregate per-scorer score rows across `k > 1` attempts of one logical case.
  *
- * - Numeric scorers average all finite values (ignoring missing/errored attempts).
+ * - Numeric scorers average finite numeric values (ignoring missing/errored attempts).
  * - Boolean scorers average as a pass-rate proportion in `[0, 1]` stored in
  *   `numericValue` (with `boolValue: null`), and the scorer name is recorded in
  *   `booleanAggregatedScorers` so a paired single-attempt boolean can be normalized
  *   to `0`/`1` numeric instead of producing a spurious `type_mismatch`.
+ * - Scorers declared `valueType: "categorical"` are never averaged, even if a row
+ *   carries a numeric or boolean value; they keep the value only when unanimous and
+ *   otherwise emit `null`.
+ * - Mixed observed kinds within one case (e.g. numeric + boolean, or numeric +
+ *   categorical) emit `null` rather than fabricating a mean across incompatible types.
  * - Categorical scorers keep the value only when every scored attempt agrees; when
  *   attempts disagree, the cell becomes unscored (`null`) rather than inventing a
  *   winner on a tie.
- * - If every attempt carries a different `scorerVersion`, only rows matching the
- *   highest version (matching `latestScoreByName`) contribute to the mean.
+ * - If attempts carry different `scorerVersion`s, only rows matching the highest
+ *   version (matching `latestScoreByName`) contribute to the aggregate.
  * - If all non-missing attempts errored, the first error message is preserved.
  */
 export function aggregateScoreRows<S extends ComparisonScore>(
   attempts: readonly { scores: readonly S[] }[],
   buildRow: (base: S, patch: ComparisonScore) => S,
+  declaredPolicy?: ScorerPolicyMap,
 ): { scores: S[]; booleanAggregatedScorers: Set<string> } {
   const booleanAggregatedScorers = new Set<string>();
   const byScorer = new Map<string, S[]>();
@@ -108,43 +120,89 @@ export function aggregateScoreRows<S extends ComparisonScore>(
     }
     const versionRows = rows.filter((r) => r.scorerVersion === winningVersion);
     const template = versionRows[0];
+    const policy = declaredPolicy?.get(scorerName);
+    const declaredCategorical = policy?.valueType === "categorical";
 
-    const nums: number[] = [];
+    const numericValues: number[] = [];
+    const boolValues: number[] = [];
     const labels: string[] = [];
-    let hasBoolean = false;
+    const rawValues: Array<number | boolean | string> = [];
     let firstError: string | null = null;
 
     for (const r of versionRows) {
       const v = readScore(r);
       if (v.kind === "value") {
         if (v.valueType === "boolean") {
-          hasBoolean = true;
-          nums.push(v.value ? 1 : 0);
+          boolValues.push(v.value ? 1 : 0);
+          rawValues.push(v.value);
         } else if (v.valueType === "numeric") {
           if (typeof v.value === "number" && Number.isFinite(v.value)) {
-            nums.push(v.value);
+            numericValues.push(v.value);
+            rawValues.push(v.value);
           }
         } else {
           labels.push(String(v.value));
+          rawValues.push(String(v.value));
         }
       } else if (v.kind === "error" && firstError === null) {
         firstError = r.error ?? "";
       }
     }
 
-    if (nums.length > 0 && labels.length === 0) {
-      if (hasBoolean) booleanAggregatedScorers.add(scorerName);
+    const observedKinds =
+      (numericValues.length > 0 ? 1 : 0) +
+      (boolValues.length > 0 ? 1 : 0) +
+      (labels.length > 0 ? 1 : 0);
+
+    // Mixed kinds (e.g. boolean + numeric, or numeric + categorical) cannot be averaged.
+    if (observedKinds > 1) {
       scores.push(
         buildRow(template, {
           scorerName,
           scorerVersion: winningVersion,
-          numericValue: meanOf(nums),
+          numericValue: null,
           boolValue: null,
           stringValue: null,
           error: null,
         }),
       );
-    } else if (labels.length > 0 && nums.length === 0) {
+    } else if (declaredCategorical && rawValues.length > 0) {
+      const unanimous = rawValues.every((v) => v === rawValues[0]);
+      const only = rawValues[0];
+      scores.push(
+        buildRow(template, {
+          scorerName,
+          scorerVersion: winningVersion,
+          numericValue: unanimous && typeof only === "number" ? only : null,
+          boolValue: unanimous && typeof only === "boolean" ? only : null,
+          stringValue: unanimous && typeof only === "string" ? only : null,
+          error: null,
+        }),
+      );
+    } else if (numericValues.length > 0) {
+      scores.push(
+        buildRow(template, {
+          scorerName,
+          scorerVersion: winningVersion,
+          numericValue: meanOf(numericValues),
+          boolValue: null,
+          stringValue: null,
+          error: null,
+        }),
+      );
+    } else if (boolValues.length > 0) {
+      booleanAggregatedScorers.add(scorerName);
+      scores.push(
+        buildRow(template, {
+          scorerName,
+          scorerVersion: winningVersion,
+          numericValue: meanOf(boolValues),
+          boolValue: null,
+          stringValue: null,
+          error: null,
+        }),
+      );
+    } else if (labels.length > 0) {
       const unanimous = labels.every((l) => l === labels[0]);
       scores.push(
         buildRow(template, {
@@ -153,17 +211,6 @@ export function aggregateScoreRows<S extends ComparisonScore>(
           numericValue: null,
           boolValue: null,
           stringValue: unanimous ? labels[0] : null,
-          error: null,
-        }),
-      );
-    } else if (nums.length > 0 && labels.length > 0) {
-      scores.push(
-        buildRow(template, {
-          scorerName,
-          scorerVersion: winningVersion,
-          numericValue: null,
-          boolValue: null,
-          stringValue: null,
           error: null,
         }),
       );
@@ -227,18 +274,23 @@ export interface AggregatableResultRow extends CaseKeyed {
 export function aggregateResultAttempts<T extends AggregatableResultRow>(
   attempts: readonly T[],
   caseId: string = logicalCaseId(attempts[0]),
+  declaredPolicy?: ScorerPolicyMap,
 ): { result: T; booleanAggregatedScorers: Set<string> } {
   if (attempts.length === 1) {
     return { result: attempts[0], booleanAggregatedScorers: new Set() };
   }
 
   const representative = attempts.find((a) => a.status !== "errored") ?? attempts[0];
-  const { scores, booleanAggregatedScorers } = aggregateScoreRows(attempts, (base, patch) => ({
-    ...base,
-    ...patch,
-    passed: null,
-    explanation: null,
-  }));
+  const { scores, booleanAggregatedScorers } = aggregateScoreRows(
+    attempts,
+    (base, patch) => ({
+      ...base,
+      ...patch,
+      passed: null,
+      explanation: null,
+    }),
+    declaredPolicy,
+  );
   const durationMean = finiteOrNull(attempts.map((a) => a.durationMs));
   const costMean = finiteOrNull(attempts.map((a) => a.cost));
   const status = aggregateStatus(attempts);
@@ -261,27 +313,68 @@ export function aggregateResultAttempts<T extends AggregatableResultRow>(
   };
 }
 
+/** Pick the single representative attempt for a logical case: first non-errored
+ *  attempt if any, else the first attempt. Used identically for aggregate fields
+ *  and linked trace selection. */
+export function pickRepresentativeAttempt<T extends { status: string }>(
+  attempts: readonly T[],
+): T {
+  return attempts.find((a) => a.status !== "errored") ?? attempts[0];
+}
+
+/**
+ * Build a `ScorerPolicyMap` from parsed `ComparisonScorerMeta` lists (later entries
+ * take precedence per field, matching `model.ts`'s declared policy merge).
+ */
+export function scorerPolicyMap(
+  ...manifests: readonly (readonly ComparisonScorerMeta[])[]
+): Map<string, DeclaredScorerPolicy> {
+  const map = new Map<string, DeclaredScorerPolicy>();
+  for (const list of manifests) {
+    for (const meta of list) {
+      const prev = map.get(meta.name);
+      map.set(meta.name, {
+        valueType: meta.valueType ?? prev?.valueType ?? null,
+        direction: meta.direction ?? prev?.direction ?? null,
+      });
+    }
+  }
+  return map;
+}
+
 /**
  * Aggregate a run's `ComparisonResult[]` by `logicalCaseId` for the pure comparison
  * engine (`compareRuns`). Single-attempt runs return the input array untouched.
  */
 export function aggregateComparisonResults(
   results: readonly ComparisonResult[],
-): { results: ComparisonResult[]; booleanAggregatedScorers: Set<string> } {
+  declaredPolicy?: ScorerPolicyMap,
+): {
+  results: ComparisonResult[];
+  booleanAggregatedScorers: Set<string>;
+  representativeIndexByCase: Map<string, number>;
+} {
   const groups = groupByLogicalCase(results);
   const booleanAggregatedScorers = new Set<string>();
+  const representativeIndexByCase = new Map<string, number>();
+  const indexOf = new Map<ComparisonResult, number>();
+  results.forEach((r, i) => indexOf.set(r, i));
+
   let anyRepeated = false;
-  for (const list of groups.values()) {
-    if (list.length > 1) {
-      anyRepeated = true;
-      break;
-    }
+  for (const [caseId, list] of groups) {
+    const rep = pickRepresentativeAttempt(list);
+    representativeIndexByCase.set(caseId, indexOf.get(rep) ?? 0);
+    if (list.length > 1) anyRepeated = true;
   }
   const anyRemapped = results.some(
     (r) => r.sourceTestCaseId != null && r.sourceTestCaseId !== r.testCaseId,
   );
   if (!anyRepeated && !anyRemapped) {
-    return { results: results as ComparisonResult[], booleanAggregatedScorers };
+    return {
+      results: results as ComparisonResult[],
+      booleanAggregatedScorers,
+      representativeIndexByCase,
+    };
   }
 
   const out: ComparisonResult[] = [];
@@ -291,8 +384,8 @@ export function aggregateComparisonResults(
       out.push(only.testCaseId === caseId ? only : { ...only, testCaseId: caseId });
       continue;
     }
-    const rep = attempts.find((a) => a.status !== "errored") ?? attempts[0];
-    const agg = aggregateScoreRows(attempts, (_base, patch) => patch);
+    const rep = pickRepresentativeAttempt(attempts);
+    const agg = aggregateScoreRows(attempts, (_base, patch) => patch, declaredPolicy);
     for (const name of agg.booleanAggregatedScorers) booleanAggregatedScorers.add(name);
     const durationMean = finiteOrNull(attempts.map((a) => a.durationMs));
     out.push({
@@ -303,7 +396,7 @@ export function aggregateComparisonResults(
       scores: agg.scores,
     });
   }
-  return { results: out, booleanAggregatedScorers };
+  return { results: out, booleanAggregatedScorers, representativeIndexByCase };
 }
 
 /**
@@ -342,9 +435,14 @@ export function normalizeBooleanScoresForPair(
 export function groupPairAttempts(
   candidateResults: readonly ComparisonResult[],
   baselineResults: readonly ComparisonResult[],
-): { candidateResults: ComparisonResult[]; baselineResults: ComparisonResult[] } {
-  const cand = aggregateComparisonResults(candidateResults);
-  const base = aggregateComparisonResults(baselineResults);
+  declaredPolicy?: ScorerPolicyMap,
+): {
+  candidateResults: ComparisonResult[];
+  baselineResults: ComparisonResult[];
+  baselineRepresentativeIndexByCase: Map<string, number>;
+} {
+  const cand = aggregateComparisonResults(candidateResults, declaredPolicy);
+  const base = aggregateComparisonResults(baselineResults, declaredPolicy);
   const coerced = new Set([
     ...cand.booleanAggregatedScorers,
     ...base.booleanAggregatedScorers,
@@ -352,13 +450,40 @@ export function groupPairAttempts(
   return {
     candidateResults: normalizeBooleanScoresForPair(cand.results, coerced),
     baselineResults: normalizeBooleanScoresForPair(base.results, coerced),
+    baselineRepresentativeIndexByCase: base.representativeIndexByCase,
   };
 }
 
-/** Human-readable description of an aggregated multi-attempt cell for tooltips. */
-export function attemptSummaryText(attempts: readonly { status: string }[]): string {
+/** Whether an aggregated result row actually holds at least one averaged value
+ *  (a numeric score mean, mean duration, or mean cost). */
+function hasAveragedValue(
+  result?: {
+    durationMs: number | null;
+    cost: number | null;
+    scores: readonly ComparisonScore[];
+  },
+): boolean {
+  if (!result) return false;
+  if (result.durationMs !== null || result.cost !== null) return true;
+  return result.scores.some((s) => typeof s.numericValue === "number" && Number.isFinite(s.numericValue));
+}
+
+/** Human-readable description of a multi-attempt row for tooltips. Uses "mean of"
+ *  only when the aggregated row actually contains averaged values. */
+export function attemptSummaryText(
+  attempts: readonly { status: string }[],
+  aggregated?: {
+    durationMs: number | null;
+    cost: number | null;
+    scores: readonly ComparisonScore[];
+  },
+): string {
   const total = attempts.length;
   const errored = attempts.filter((a) => a.status === "errored").length;
-  if (errored === 0) return `mean of ${total} attempts`;
-  return `mean of ${total} attempts · ${errored} errored`;
+  const prefix =
+    aggregated === undefined || hasAveragedValue(aggregated)
+      ? `mean of ${total} attempts`
+      : `${total} attempts`;
+  if (errored === 0) return prefix;
+  return `${prefix} · ${errored} errored`;
 }

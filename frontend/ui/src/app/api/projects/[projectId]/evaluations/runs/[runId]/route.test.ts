@@ -299,6 +299,18 @@ it("groups repeated attempts by sourceTestCaseId when comparing against the base
       baseline({
         results: [
           {
+            id: "b_err",
+            testCaseId: "t0~b0",
+            sourceTestCaseId: "t0",
+            traceId: "btr_err",
+            input: "a",
+            expectedOutput: "billing",
+            candidateOutput: null,
+            status: "errored",
+            durationMs: null,
+            scores: [],
+          },
+          {
             id: "b_1",
             testCaseId: "t0~b1",
             sourceTestCaseId: "t0",
@@ -334,7 +346,8 @@ it("groups repeated attempts by sourceTestCaseId when comparing against the base
     results: Array<{ id: string; comparison: { pairing: string; baselineTraceId: string | null } | null }>;
   };
 
-  // Both raw attempt rows are returned, paired against the grouped logical case.
+  // Both raw attempt rows are returned, paired against the grouped logical case,
+  // and baselineTraceId matches the non-errored representative attempt.
   expect(body.results).toHaveLength(2);
   expect(body.results.map((r) => r.comparison?.pairing)).toEqual(["paired", "paired"]);
   expect(body.results[0].comparison?.baselineTraceId).toBe("btr_1");
