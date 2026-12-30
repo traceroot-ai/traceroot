@@ -116,6 +116,7 @@ export function pivotRows(
 export const fmtNumber = (v: unknown) => {
   const n = coerceNumeric(v);
   if (typeof n !== "number") return String(n ?? "—");
+  if (!Number.isFinite(n)) return "—";
   const abs = Math.abs(n);
   // Tiny non-zero values (e.g. sub-millidollar costs) would round to "0" with
   // maximumFractionDigits:4; fall back to significant-digit formatting instead.
@@ -522,7 +523,7 @@ function PieView({
 // and the font clamps to the tile's width for narrow resizes.
 export const fmtStatNumber = (v: unknown) => {
   const n = coerceNumeric(v);
-  if (typeof n === "number" && Math.abs(n) >= 100_000) {
+  if (typeof n === "number" && Number.isFinite(n) && Math.abs(n) >= 100_000) {
     return Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(n);
   }
   return fmtNumber(v);
@@ -530,6 +531,8 @@ export const fmtStatNumber = (v: unknown) => {
 
 function NumberView({ result, unit }: { result: WidgetQueryResult; unit?: FieldUnit }) {
   const value = result.rows[0]?.[result.columns.length - 1];
+  const text = fmtStatNumber(value);
+  const showUnit = Boolean(unit && text !== "—");
   return (
     <div className="flex h-full items-center justify-center overflow-hidden [container-type:inline-size]">
       <div className="flex min-w-0 items-baseline gap-1">
@@ -537,10 +540,12 @@ function NumberView({ result, unit }: { result: WidgetQueryResult; unit?: FieldU
           className="whitespace-nowrap font-semibold"
           style={{ fontSize: "clamp(1rem, 19cqw, 1.875rem)" }}
         >
-          {unit?.prefix}
-          {fmtStatNumber(value)}
+          {showUnit ? unit?.prefix : null}
+          {text}
         </span>
-        {unit?.suffix && <span className="text-[13px] text-muted-foreground">{unit.suffix}</span>}
+        {showUnit && unit?.suffix && (
+          <span className="text-[13px] text-muted-foreground">{unit.suffix}</span>
+        )}
       </div>
     </div>
   );
