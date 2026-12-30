@@ -135,7 +135,14 @@ it.skipIf(!url)(
     expect((await bounce(control.email)).status).toBe(204);
     expect((await bounce(blocked.email, randomUUID())).status).toBe(204);
     expect(await hasHardBounce(prisma, blocked.email)).toBe(false);
+    const corrected = fixture + "+corrected@example.test";
+    await prisma.user.update({ where: { id: blocked.id }, data: { email: corrected } });
+    expect((await bounce(corrected)).status).toBe(204);
+    expect(await hasHardBounce(prisma, corrected)).toBe(false);
     expect((await bounce(blocked.email.toUpperCase())).status).toBe(204);
+    expect(await hasHardBounce(prisma, blocked.email)).toBe(true);
+    expect(await hasHardBounce(prisma, corrected)).toBe(false);
+    await prisma.user.update({ where: { id: blocked.id }, data: { email: blocked.email } });
     expect((await bounce(blocked.email)).status).toBe(204);
     expect(await prisma.productEmailBounce.count({ where: { providerId } })).toBe(1);
     expect(await hasHardBounce(prisma, blocked.email)).toBe(true);
@@ -178,9 +185,6 @@ it.skipIf(!url)(
       ),
     ).toBe(false);
     expect(await preferences()).toEqual(before);
-    const corrected = fixture + "+corrected@example.test";
-    await prisma.user.update({ where: { id: blocked.id }, data: { email: corrected } });
-    expect(await hasHardBounce(prisma, corrected)).toBe(false);
   },
   20000,
 );

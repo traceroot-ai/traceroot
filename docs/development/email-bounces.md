@@ -13,6 +13,8 @@ Delivery failures and subscription preferences are separate. The handler never c
 
 ## Diagnose a delivery
 
+The send ledger records the recipient hash alongside the provider ID. A later account edit cannot redirect a bounce. Sends from before this migration lack that snapshot. Treat hashes as personal data. During a pending segment removal the queue also holds the original address. A confirmed removal clears it. The next applied newsletter run retries pending removals even for already enrolled users.
+
 Product mail must match a local send ID and recipient. Verification emails carry the deployment tag. Broadcasts must match the configured production segment and, when present, the product Topic. A valid but unrelated event gets a 204. Missing or invalid signatures and ambiguous recipients get a 400. A 503 asks Resend to [retry](https://resend.com/docs/webhooks/retries-and-replays) after an in-flight send, a database failure or a provider error. Check failed deliveries in Resend and replay after recovery. The local block is committed before segment removal.
 
 Run the end-to-end fixture with a disposable migrated Postgres database from `frontend/ui`.

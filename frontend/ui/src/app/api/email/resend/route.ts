@@ -4,7 +4,7 @@ import { prisma } from "@traceroot/core";
 import { readBodyLimited } from "@/lib/read-json-limited";
 import {
   isNewsletterBroadcast,
-  markRemovalPending,
+  addressHash,
   recordHardBounce,
   removeBouncedMember,
 } from "@traceroot/core/email";
@@ -36,13 +36,13 @@ async function belongsHere(data: z.infer<typeof bounce>, environment: string): P
         { sentAt: null, user: { email: { equals: email, mode: "insensitive" } } },
       ],
     },
-    select: { sentAt: true, user: { select: { email: true } } },
+    select: { sentAt: true, recipientHash: true },
     orderBy: { sentAt: { sort: "desc", nulls: "last" } },
     take: 2,
   });
   if (!sends.length) return false;
   if (!sends[0].sentAt) throw new Error("Delivery still in flight");
-  return !sends[1]?.sentAt && sends[0].user.email.trim().toLowerCase() === email;
+  return !sends[1]?.sentAt && sends[0].recipientHash === addressHash(email);
 }
 
 export async function POST(request: Request) {
@@ -81,11 +81,8 @@ export async function POST(request: Request) {
     if (data.bounce.type === "Permanent" && (await belongsHere(data, environment))) {
       // Commit the local block first. A failed segment removal can then safely be retried.
       await recordHardBounce(prisma, data.to[0], data.email_id);
-      if (environment === "production") {
-        const removed = await removeBouncedMember(data.to[0]);
-        await markRemovalPending(prisma, data.to[0], !removed);
-        if (!removed) return new Response(null, { status: 503 });
-      }
+      if (!(await removeBouncedMember(prisma, data.to[0])))
+        return new Response(null, { status: 503 });
     }
   } catch {
     // Resend retries non-2xx responses. Never log the payload, credentials or Prisma arguments.

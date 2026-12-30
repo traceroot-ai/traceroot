@@ -17,7 +17,7 @@
 // writes nothing and calls only the provider's read endpoints. Logs carry
 // counts and user ids, never addresses.
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { bouncedUserIds, hardBounce, markRemovalPending } from "./hard-bounce.ts";
+import { addressHash, bouncedUserIds, hasHardBounce } from "./hard-bounce.ts";
 import { ensureContact, resendConfig } from "./resend.ts";
 import { normalizeEmail } from "./unsubscribe.ts";
 
@@ -125,17 +125,34 @@ function segmentPath(email: string, segment: string) {
 
 /** Only the configured newsletter segment is ours to change. Never delete the contact. */
 export async function removeBouncedMember(
+  db: Pick<PrismaClient, "productEmailBounce">,
   email: string,
   env: NodeJS.ProcessEnv = process.env,
   fetchImpl: Fetch = fetch,
 ): Promise<boolean> {
   const { segmentId } = audienceSettings(env);
   if (!segmentId || env.TRACEROOT_CLOUD_ENV !== "production") return true;
+  // Keep the exact address until Resend confirms removal, even after a user changes email.
+  const hash = addressHash(email);
+  const { removalAttempt } = await db.productEmailBounce.update({
+    where: { addressHash: hash },
+    data: { pendingRemovalEmail: normalizeEmail(email), removalAttempt: { increment: 1 } },
+    select: { removalAttempt: true },
+  });
   const { apiKey } = resendConfig(env);
   if (!apiKey) return false;
   const result = await call("DELETE", segmentPath(email, segmentId), apiKey, fetchImpl);
-  if (result.status === 404) return true; // Already absent, including a webhook replay.
-  return result.status === 200 && (result.body as { deleted?: unknown } | null)?.deleted === true;
+  if (
+    result.status !== 404 &&
+    !(result.status === 200 && (result.body as { deleted?: unknown } | null)?.deleted === true)
+  )
+    return false;
+  // A late DELETE response must not clear a newer failed cleanup.
+  await db.productEmailBounce.updateMany({
+    where: { addressHash: hash, removalAttempt },
+    data: { pendingRemovalEmail: null },
+  });
+  return true;
 }
 
 /** Resend sends all broadcasts on the account to the same endpoint. */
@@ -296,11 +313,30 @@ export async function runNewsletterAudience(
   };
   if (!settings.segmentId) return { ...run, notRun: "no_segment" };
   if (!config.apiKey) return { ...run, notRun: "no_api_key" };
+  const fetchImpl = pacedFetch(options.fetchImpl ?? fetch, options.minIntervalMs ?? 600);
+  const started = Date.now();
+  // A different worker may have stamped newsletterAddedAt before our late add finished.
+  // Retry independently of signup windows, current addresses and enrollment eligibility.
+  if (apply && (options.env ?? process.env).TRACEROOT_CLOUD_ENV === "production") {
+    const pending = await db.productEmailBounce.findMany({
+      where: { pendingRemovalEmail: { not: null } },
+      select: { pendingRemovalEmail: true },
+      orderBy: [{ removalAttempt: "asc" }, { recordedAt: "asc" }],
+      take: Math.min(options.limit ?? 25, 25),
+    });
+    for (const { pendingRemovalEmail } of pending) {
+      if (options.budgetMs !== undefined && Date.now() - started > options.budgetMs) break;
+      if (
+        pendingRemovalEmail &&
+        !(await removeBouncedMember(db, pendingRemovalEmail, options.env, fetchImpl))
+      )
+        run.failed += 1;
+    }
+  }
   // The newsletter shares the product email's opt-out topic; without it no
   // one's preference can be read.
   if (!config.productTopicId) return { ...run, notRun: "no_topic" };
   if (!settings.startAt) return { ...run, notRun: "no_start" };
-  const fetchImpl = pacedFetch(options.fetchImpl ?? fetch, options.minIntervalMs ?? 600);
 
   const signedUp =
     mode.kind === "scheduled"
@@ -348,7 +384,6 @@ export async function runNewsletterAudience(
     ...(options.limit ? { take: options.limit } : {}),
   });
   const total = options.limit ? await db.user.count({ where: candidates }) : people.length;
-  const started = Date.now();
 
   const exclude = (reason: Exclusion) => {
     run.excluded[reason] = (run.excluded[reason] ?? 0) + 1;
@@ -356,17 +391,10 @@ export async function runNewsletterAudience(
   // Recheck after provider I/O. If an add raced with the webhook's DELETE, undo it
   // and retain the work for another tick if the provider is unavailable.
   const blocked = async (person: { id: string; email: string }, afterAdd = false) => {
-    const bounce = await hardBounce(db, person.email);
-    if (!bounce) return false;
+    if (!(await hasHardBounce(db, person.email))) return false;
     exclude("hard_bounce");
-    if (apply && (afterAdd || bounce.removalPending)) {
-      if (!bounce.removalPending) await markRemovalPending(db, person.email, true);
-      if (await removeBouncedMember(person.email, options.env, fetchImpl)) {
-        await markRemovalPending(db, person.email, false);
-      } else {
-        await failed(person.id);
-      }
-    }
+    if (apply && afterAdd && !(await removeBouncedMember(db, person.email, options.env, fetchImpl)))
+      run.failed += 1;
     return true;
   };
 

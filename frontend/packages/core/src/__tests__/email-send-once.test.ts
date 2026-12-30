@@ -69,7 +69,7 @@ describe("sendOnce", () => {
     });
     expect(lookup).toHaveBeenCalledWith({
       where: { addressHash: createHash("sha256").update(email.to).digest("hex") },
-      select: { removalPending: true },
+      select: { addressHash: true },
     });
     expect(deleteMany).toHaveBeenCalledOnce();
     expect(fetchImpl).not.toHaveBeenCalled();
@@ -81,7 +81,14 @@ describe("sendOnce", () => {
     expect(await sendOnce(db, key, build, options)).toEqual({ status: "sent", id: "email-1" });
     expect(create.mock.lastCall).toMatchObject([{ data: key }]);
     expect(fetchImpl.mock.lastCall?.[1]).toMatchObject({ headers: { "Idempotency-Key": "k1" } });
-    expect(updateMany.mock.lastCall).toMatchObject([{ data: { providerId: "email-1" } }]);
+    expect(updateMany.mock.lastCall).toMatchObject([
+      {
+        data: {
+          providerId: "email-1",
+          recipientHash: createHash("sha256").update(email.to).digest("hex"),
+        },
+      },
+    ]);
     expect(deleteMany).not.toHaveBeenCalled();
   });
 
