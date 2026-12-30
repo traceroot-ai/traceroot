@@ -3,6 +3,7 @@ import {
   type AlertDeliveryTargets,
   type AlertSeverity,
 } from "@traceroot/core";
+import { emailRecipientsAllowed } from "@traceroot/core/smtp";
 import type { AlertRule } from "./rule.js";
 
 export const SLACK_CONFIGURATION_FAILURES: ReadonlySet<string> = new Set([
@@ -27,7 +28,13 @@ export function redeliveryTargets(
     lastDelivery.severity !== severity
   )
     return;
-  const targets = rule.targets ?? { slack: "" };
+  // A stored SMTP failure can predate the recipient policy. Retrying a blocked
+  // address would move alertedAt on every tick and delay the next Slack reminder.
+  let targets = rule.targets ?? { slack: "" };
+  if (targets.email && !emailRecipientsAllowed([targets.email])) {
+    if (targets.slack === undefined) return;
+    targets = { slack: targets.slack };
+  }
   const slackRepaired = slackUpdatedAt !== null && slackUpdatedAt > at;
   const smtpAvailable = Boolean(process.env.TRACEROOT_SMTP_URL?.trim());
   if (status === "DELIVERED") {
@@ -45,6 +52,7 @@ export function redeliveryTargets(
       targets.slack !== undefined &&
       (SLACK_CONFIGURATION_FAILURES.has(error) ||
         error === "smtp-not-configured" ||
+        error === "email-policy-blocked" ||
         error === "permanent-email-error")
     )
       return targets;

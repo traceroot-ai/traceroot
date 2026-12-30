@@ -19,9 +19,12 @@ interface SmtpEmail {
 export async function prepareSmtpEmail(
   params: SmtpEmail,
   timeoutMs?: number,
-): Promise<() => Promise<boolean>> {
+): Promise<() => Promise<boolean | "email-policy-blocked">> {
   const delivery = createTransport(params.to, timeoutMs);
-  if (!delivery) return async () => false;
+  if (!delivery) {
+    const reason = emailRecipientsAllowed(params.to) ? false : "email-policy-blocked";
+    return async () => reason;
+  }
   const { transport, to } = delivery;
   const { subject, text } = params;
   const prepared = await prepareEmailHeader(params, undefined, timeoutMs);
@@ -34,7 +37,7 @@ export async function prepareSmtpEmail(
 /** Returns false without SMTP or when the recipient list is empty or blocked. */
 export async function sendEmail(params: SmtpEmail, timeoutMs?: number): Promise<boolean> {
   const dispatch = await prepareSmtpEmail(params, timeoutMs);
-  return dispatch();
+  return (await dispatch()) === true;
 }
 
 export function createTransport(recipients: readonly string[], timeoutMs?: number) {
