@@ -188,3 +188,66 @@ it.skipIf(!url)(
   },
   20000,
 );
+
+it.skipIf(!url)(
+  "matches a legacy provider ID after an address edit and keeps the original block across rotation",
+  async () => {
+    const id = randomUUID();
+    const providerId = randomUUID();
+    const email = id + "+old@example.test";
+    const corrected = id + "+new@example.test";
+    vi.stubEnv("DATABASE_URL", url);
+    vi.stubEnv("TRACEROOT_CLOUD_ENV", "production");
+    vi.stubEnv("TRACEROOT_MAIL_ENV", "production");
+    vi.stubEnv("TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET", "legacy-test");
+    vi.stubEnv("RESEND_WEBHOOK_SECRET", secret);
+    vi.stubEnv("RESEND_NEWSLETTER_SEGMENT_ID", "news");
+    vi.stubEnv("RESEND_API_KEY", "re_local_only");
+    const provider = vi.fn(async () => Response.json({ deleted: true }));
+    vi.stubGlobal("fetch", provider);
+    const { prisma } = await import("@traceroot/core");
+    onTestFinished(async () => {
+      try {
+        await prisma.user.deleteMany({ where: { id } });
+        await prisma.productEmailBounce.deleteMany({ where: { providerId } });
+        await prisma.$disconnect();
+      } finally {
+        vi.unstubAllGlobals();
+        vi.unstubAllEnvs();
+      }
+    });
+    const { POST } = await import("@/app/api/email/resend/route");
+    const { hasHardBounce } = await import("@traceroot/core/email");
+    await prisma.user.create({ data: { id, email, name: "Legacy" } });
+    await prisma.emailSend.create({
+      data: {
+        userId: id,
+        kind: "product",
+        campaign: "welcome",
+        providerId,
+        sentAt: new Date(),
+        recipientHash: null,
+      },
+    });
+    await prisma.user.update({ where: { id }, data: { email: corrected } });
+    const post = () =>
+      POST(
+        signedRequest({
+          type: "email.bounced",
+          data: { email_id: providerId, to: [email], bounce: { type: "Permanent" } },
+        }),
+      );
+    expect((await post()).status).toBe(204);
+    expect(await hasHardBounce(prisma, email)).toBe(true);
+    vi.stubEnv("TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET", "new-test,legacy-test");
+    expect((await post()).status).toBe(204);
+    expect(await hasHardBounce(prisma, email)).toBe(true);
+    expect(await hasHardBounce(prisma, corrected)).toBe(false);
+    expect(await prisma.productEmailBounce.count({ where: { providerId } })).toBe(1);
+    expect(provider).toHaveBeenCalledTimes(2);
+    expect(provider).toHaveBeenCalledWith(
+      "https://api.resend.com/contacts/" + encodeURIComponent(email) + "/segments/news",
+      expect.objectContaining({ method: "DELETE" }),
+    );
+  },
+);

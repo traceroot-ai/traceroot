@@ -1,19 +1,26 @@
-import { createHash, randomUUID } from "node:crypto";
+import { addressHashes } from "@traceroot/core/email";
+import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "./route";
 import { signedRequest, secret } from "./signed-request.fixture";
 
 const db = vi.hoisted(() => ({
   emailSend: { findMany: vi.fn() },
-  productEmailBounce: { createMany: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
+  productEmailBounce: {
+    findUnique: vi.fn(),
+    createMany: vi.fn(),
+    update: vi.fn(),
+    updateMany: vi.fn(),
+  },
 }));
 vi.mock("@traceroot/core", () => ({ prisma: db }));
 
 const provider = vi.fn<typeof fetch>();
 const address = "sam+1@example.test";
+const keyring = { ...process.env, TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET: "product-key" };
 const send = {
   sentAt: new Date(),
-  recipientHash: createHash("sha256").update(address).digest("hex"),
+  recipientHash: addressHashes(address, keyring)[0],
 };
 const permanent = {
   type: "email.bounced",
@@ -24,6 +31,7 @@ const post = (change: Record<string, unknown> = {}) =>
 const saved = db.productEmailBounce.createMany;
 
 beforeEach(() => {
+  vi.stubEnv("TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET", keyring.TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET);
   vi.stubEnv("TRACEROOT_CLOUD_ENV", "production");
   vi.stubEnv("TRACEROOT_MAIL_ENV", undefined);
   vi.stubEnv("RESEND_WEBHOOK_SECRET", secret);
@@ -140,6 +148,43 @@ describe("Resend delivery events", () => {
       );
       expect(init?.method).toBe("DELETE");
     }
+  });
+
+  it("uses the signed recipient only for one completed legacy send without a snapshot", async () => {
+    const legacy = { sentAt: send.sentAt, recipientHash: null };
+    db.emailSend.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([legacy, legacy])
+      .mockResolvedValueOnce([legacy]);
+    expect((await post()).status).toBe(204);
+    expect((await post()).status).toBe(204);
+    expect(saved).not.toHaveBeenCalled();
+    expect((await post()).status).toBe(204);
+    expect(saved).toHaveBeenCalledExactlyOnceWith({
+      data: [{ addressHash: send.recipientHash, providerId: permanent.data.email_id }],
+      skipDuplicates: true,
+    });
+  });
+
+  it("matches a snapshot and retries the original removal during key rotation", async () => {
+    vi.stubEnv("TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET", "new-key,product-key");
+    expect(addressHashes(address)[0]).not.toBe(send.recipientHash);
+    db.productEmailBounce.findUnique.mockResolvedValue({ addressHash: send.recipientHash });
+    expect((await post()).status).toBe(204);
+    expect(saved).toHaveBeenCalledWith({
+      data: [{ addressHash: send.recipientHash, providerId: permanent.data.email_id }],
+      skipDuplicates: true,
+    });
+    expect(db.productEmailBounce.update).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { addressHash: send.recipientHash } }),
+    );
+  });
+
+  it("does not acknowledge a permanent bounce without the product signing key", async () => {
+    vi.stubEnv("TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET", "");
+    expect((await post()).status).toBe(503);
+    expect(saved).not.toHaveBeenCalled();
+    expect(provider).not.toHaveBeenCalled();
   });
 
   it("requests replay on local failure without touching the provider", async () => {

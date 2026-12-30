@@ -877,7 +877,7 @@ describe.skipIf(!DATABASE_URL)("product-email choices against a real database", 
       NEWSLETTER_SEGMENT_ENABLED: "true",
       RESEND_NEWSLETTER_SEGMENT_ID: "seg_local",
       NEWSLETTER_START_AT: "2020-01-01T00:00:00Z",
-      TRACEROOT_CLOUD_ENV: "staging",
+      TRACEROOT_CLOUD_ENV: "production",
     };
     const old = new Date(Date.now() - 20 * 24 * 60 * 60 * 1000); // due for the newsletter
     const inSegment = (email: string) => provider.segments.get(email)?.has("seg_local") ?? false;
@@ -954,7 +954,7 @@ describe.skipIf(!DATABASE_URL)("product-email choices against a real database", 
       NEWSLETTER_SEGMENT_ENABLED: "true",
       RESEND_NEWSLETTER_SEGMENT_ID: "seg_local",
       NEWSLETTER_START_AT: "2020-01-01T00:00:00Z",
-      TRACEROOT_CLOUD_ENV: "staging",
+      TRACEROOT_CLOUD_ENV: "production",
     });
     try {
       for (let i = 0; i < 2; i += 1) await tick();
@@ -1054,7 +1054,7 @@ describe.skipIf(!DATABASE_URL)("product-email choices against a real database", 
         NEWSLETTER_SEGMENT_ENABLED: "true",
         RESEND_NEWSLETTER_SEGMENT_ID: "seg_local",
         NEWSLETTER_START_AT: "2020-01-01T00:00:00Z",
-        TRACEROOT_CLOUD_ENV: "staging",
+        TRACEROOT_CLOUD_ENV: "production",
       };
       const p = await person(new Date(Date.now() - 20 * 24 * 60 * 60 * 1000));
       await post(p.email, "opt_in");

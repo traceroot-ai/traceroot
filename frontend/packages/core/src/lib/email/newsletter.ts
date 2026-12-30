@@ -17,9 +17,9 @@
 // writes nothing and calls only the provider's read endpoints. Logs carry
 // counts and user ids, never addresses.
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { addressHash, bouncedUserIds, hasHardBounce } from "./hard-bounce.ts";
+import { bounceRecordKey, bouncedUserIds, hasHardBounce } from "./hard-bounce.ts";
 import { ensureContact, resendConfig } from "./resend.ts";
-import { normalizeEmail } from "./unsubscribe.ts";
+import { normalizeEmail, unsubscribeSecrets } from "./unsubscribe.ts";
 
 const RESEND_API_URL = "https://api.resend.com";
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -133,7 +133,7 @@ export async function removeBouncedMember(
   const { segmentId } = audienceSettings(env);
   if (!segmentId || env.TRACEROOT_CLOUD_ENV !== "production") return true;
   // Keep the exact address until Resend confirms removal, even after a user changes email.
-  const hash = addressHash(email);
+  const hash = await bounceRecordKey(db, email, env);
   const { removalAttempt } = await db.productEmailBounce.update({
     where: { addressHash: hash },
     data: { pendingRemovalEmail: normalizeEmail(email), removalAttempt: { increment: 1 } },
@@ -272,7 +272,13 @@ export interface AudienceRun {
   /** Left for a later run by the batch limit or the time budget. */
   remaining: number;
   /** Set when nothing could run, and why. */
-  notRun?: "no_segment" | "no_api_key" | "no_topic" | "no_start";
+  notRun?:
+    | "no_segment"
+    | "no_api_key"
+    | "no_topic"
+    | "no_start"
+    | "not_production"
+    | "no_signing_secret";
 }
 
 export type AudienceClient = Pick<
@@ -313,11 +319,18 @@ export async function runNewsletterAudience(
   };
   if (!settings.segmentId) return { ...run, notRun: "no_segment" };
   if (!config.apiKey) return { ...run, notRun: "no_api_key" };
+  // Validate the entire run before touching even the pending removal queue.
+  if (!config.productTopicId) return { ...run, notRun: "no_topic" };
+  if (!settings.startAt) return { ...run, notRun: "no_start" };
+  const env = options.env ?? process.env;
+  if (apply && (env.TRACEROOT_CLOUD_ENV !== "production" || env.TRACEROOT_MAIL_ENV === "staging"))
+    return { ...run, notRun: "not_production" };
+  if (!unsubscribeSecrets(env).length) return { ...run, notRun: "no_signing_secret" };
   const fetchImpl = pacedFetch(options.fetchImpl ?? fetch, options.minIntervalMs ?? 600);
   const started = Date.now();
   // A different worker may have stamped newsletterAddedAt before our late add finished.
   // Retry independently of signup windows, current addresses and enrollment eligibility.
-  if (apply && (options.env ?? process.env).TRACEROOT_CLOUD_ENV === "production") {
+  if (apply) {
     const pending = await db.productEmailBounce.findMany({
       where: { pendingRemovalEmail: { not: null } },
       select: { pendingRemovalEmail: true },
@@ -333,10 +346,6 @@ export async function runNewsletterAudience(
         run.failed += 1;
     }
   }
-  // The newsletter shares the product email's opt-out topic; without it no
-  // one's preference can be read.
-  if (!config.productTopicId) return { ...run, notRun: "no_topic" };
-  if (!settings.startAt) return { ...run, notRun: "no_start" };
 
   const signedUp =
     mode.kind === "scheduled"
@@ -349,7 +358,7 @@ export async function runNewsletterAudience(
     createdAt: signedUp,
     OR: [{ onboarding: { is: null } }, { onboarding: { is: { newsletterAddedAt: null } } }],
   };
-  const left = exclusionFilters(settings, await bouncedUserIds(db));
+  const left = exclusionFilters(settings, await bouncedUserIds(db, pending, env));
   const order: LocalExclusion[] = [
     "listed_test_account",
     "team_account",
@@ -391,7 +400,7 @@ export async function runNewsletterAudience(
   // Recheck after provider I/O. If an add raced with the webhook's DELETE, undo it
   // and retain the work for another tick if the provider is unavailable.
   const blocked = async (person: { id: string; email: string }, afterAdd = false) => {
-    if (!(await hasHardBounce(db, person.email))) return false;
+    if (!(await hasHardBounce(db, person.email, env))) return false;
     exclude("hard_bounce");
     if (apply && afterAdd && !(await removeBouncedMember(db, person.email, options.env, fetchImpl)))
       run.failed += 1;

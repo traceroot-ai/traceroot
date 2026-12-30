@@ -4,7 +4,7 @@ import { prisma } from "@traceroot/core";
 import { readBodyLimited } from "@/lib/read-json-limited";
 import {
   isNewsletterBroadcast,
-  addressHash,
+  addressHashes,
   recordHardBounce,
   removeBouncedMember,
 } from "@traceroot/core/email";
@@ -42,7 +42,10 @@ async function belongsHere(data: z.infer<typeof bounce>, environment: string): P
   });
   if (!sends.length) return false;
   if (!sends[0].sentAt) throw new Error("Delivery still in flight");
-  return !sends[1]?.sentAt && sends[0].recipientHash === addressHash(email);
+  if (sends[1]?.sentAt) return false;
+  // Pre-migration sends have no snapshot. The signed, single-recipient event
+  // and unique local provider ID identify the original address even after an edit.
+  return sends[0].recipientHash === null || addressHashes(email).includes(sends[0].recipientHash);
 }
 
 export async function POST(request: Request) {

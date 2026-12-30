@@ -1,8 +1,9 @@
 // The newsletter audience against an in-memory stand-in for the two tables it
 // reads and a fake provider that records every call, so nothing leaves the test.
+import { addressHashes } from "../lib/email/hard-bounce.ts";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   localExclusion,
   NEWSLETTER_DELAY_MS,
@@ -13,6 +14,8 @@ import {
 const DAY = 24 * 60 * 60 * 1000;
 const START = new Date("2026-12-01T00:00:00Z");
 const ENV = {
+  TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET: "newsletter-test-key",
+  TRACEROOT_CLOUD_ENV: "production",
   RESEND_API_KEY: "re_test",
   RESEND_PRODUCT_TOPIC_ID: "topic_product",
   RESEND_NEWSLETTER_SEGMENT_ID: "seg_news",
@@ -101,8 +104,7 @@ const row = (userId: string) => {
 let dbNow: () => Date = () => new Date();
 const db = {
   productEmailBounce: { findUnique: async () => null, findMany: async () => [] },
-  $queryRaw: async (query: TemplateStringsArray) =>
-    query[0].includes("product_email_bounces") ? [] : [{ now: dbNow() }],
+  $queryRaw: async () => [{ now: dbNow() }],
   user: {
     findMany: async ({
       where: w,
@@ -284,7 +286,13 @@ describe("permanent delivery failures", () => {
     person("healthy", new Date(+START - DAY));
     const store = {
       ...db,
-      $queryRaw: async () => [{ id: "blocked" }],
+      productEmailBounce: {
+        ...db.productEmailBounce,
+        findMany: async (args: { select: { addressHash?: boolean } }) =>
+          args.select.addressHash
+            ? [{ addressHash: addressHashes("BLOCKED@acme.test", ENV)[0] }]
+            : [],
+      },
     } as unknown as AudienceClient;
     for (const apply of [false, true]) {
       const result = await runNewsletterAudience(store, {
@@ -309,11 +317,15 @@ describe("permanent delivery failures", () => {
       let bounced = false;
       let removalPending = false;
       let attempts = 0;
+      const pending = vi.fn(async (_args: unknown) =>
+        removalPending ? [{ pendingRemovalEmail: "late@acme.test" }] : [],
+      );
       const store = {
         ...db,
         productEmailBounce: {
           findUnique: async () => (bounced ? { addressHash: "blocked" } : null),
-          findMany: async () => (removalPending ? [{ pendingRemovalEmail: "late@acme.test" }] : []),
+          findMany: (args: { select: { addressHash?: boolean } }) =>
+            args.select.addressHash ? [] : pending(args),
           update: async () => {
             removalPending = true;
             return { removalAttempt: attempts + 1 };
@@ -344,6 +356,7 @@ describe("permanent delivery failures", () => {
       const tick = (apply: boolean) =>
         runNewsletterAudience(store, {
           mode: { kind: "scheduled", now: new Date(+START + NEWSLETTER_DELAY_MS) },
+          limit: 3,
           apply,
           env: { ...ENV, TRACEROOT_CLOUD_ENV: "production" },
           fetchImpl: race,
@@ -353,9 +366,22 @@ describe("permanent delivery failures", () => {
       expect(await tick(true)).toMatchObject({ added: 0, failed: 1, excluded: { hard_bounce: 1 } });
       expect(removalPending).toBe(true);
       expect(segment.size).toBe(1);
-      expect(await tick(false)).toMatchObject({ added: 0 });
+      const excluded = stamped ? {} : { hard_bounce: 1 };
+      expect(await tick(false)).toMatchObject({ added: 0, excluded });
       expect(attempts).toBe(1);
-      expect(await tick(true)).toMatchObject({ failed: 0, added: 0 });
+      expect(pending).toHaveBeenCalledTimes(1);
+      expect(await tick(true)).toMatchObject({ failed: 0, added: 0, excluded });
+      expect(pending).toHaveBeenCalledTimes(2);
+      for (const args of pending.mock.calls) {
+        expect(args).toEqual([
+          {
+            where: { pendingRemovalEmail: { not: null } },
+            select: { pendingRemovalEmail: true },
+            orderBy: [{ removalAttempt: "asc" }, { recordedAt: "asc" }],
+            take: 3,
+          },
+        ]);
+      }
       expect(removalPending).toBe(false);
       expect(attempts).toBe(2);
       expect(segment.size).toBe(0);
@@ -539,6 +565,62 @@ describe("a batch never fills up with people it will not add", () => {
 });
 
 describe("does nothing without its settings", () => {
+  it.each([
+    {
+      label: "unset environment",
+      values: { TRACEROOT_CLOUD_ENV: undefined },
+      reason: "not_production",
+    },
+    {
+      label: "unknown environment",
+      values: { TRACEROOT_CLOUD_ENV: "dev" },
+      reason: "not_production",
+    },
+    {
+      label: "staging cloud",
+      values: { TRACEROOT_CLOUD_ENV: "staging" },
+      reason: "not_production",
+    },
+    { label: "staging mail", values: { TRACEROOT_MAIL_ENV: "staging" }, reason: "not_production" },
+    {
+      label: "missing signing secret",
+      values: { TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET: " , " },
+      reason: "no_signing_secret",
+    },
+    { label: "missing signup cutoff", values: { NEWSLETTER_START_AT: "" }, reason: "no_start" },
+    {
+      label: "invalid signup cutoff",
+      values: { NEWSLETTER_START_AT: "invalid" },
+      reason: "no_start",
+    },
+    { label: "missing product topic", values: { RESEND_PRODUCT_TOPIC_ID: "" }, reason: "no_topic" },
+  ])("keeps pending removals and all contacts untouched on $label", async ({ values, reason }) => {
+    person("old1", new Date(+START - DAY));
+    const pending = vi.fn(async () => [{ pendingRemovalEmail: "late@acme.test" }]);
+    const store = {
+      ...db,
+      productEmailBounce: {
+        ...db.productEmailBounce,
+        findMany: pending,
+        update: vi.fn(async () => ({ removalAttempt: 1 })),
+        updateMany: vi.fn(),
+      },
+    } as unknown as AudienceClient;
+    const fetchImpl = vi.fn(async () => Response.json({ deleted: true }));
+    const result = await runNewsletterAudience(store, {
+      mode: { kind: "import" },
+      apply: true,
+      env: { ...ENV, ...values },
+      fetchImpl,
+      minIntervalMs: 0,
+      log: () => {},
+    });
+    expect(result.notRun).toBe(reason);
+    expect(pending).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(users[0].onboarding).toBeNull();
+  });
+
   it.each([
     ["RESEND_NEWSLETTER_SEGMENT_ID", "no_segment"],
     ["RESEND_API_KEY", "no_api_key"],

@@ -10,8 +10,10 @@
 // tried again on the next run. Prints counts only, never addresses.
 //
 // Run from frontend/packages/core with the web service's settings:
+//   TRACEROOT_CLOUD_ENV=production (required to apply),
 //   DATABASE_URL, RESEND_API_KEY, RESEND_PRODUCT_TOPIC_ID,
 //   RESEND_NEWSLETTER_SEGMENT_ID, NEWSLETTER_START_AT,
+//   TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET (same keyring as the web service),
 //   TEAM_EMAIL_DOMAINS (default traceroot.ai), SKIP_EMAILS
 //
 //   node --experimental-strip-types scripts/newsletter-import.ts           # dry run

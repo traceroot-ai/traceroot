@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHmac, hkdfSync } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { sendOnce } from "../lib/email/send-once.ts";
@@ -10,13 +10,21 @@ const db = {
   emailSend: { create, findUnique, updateMany, deleteMany },
 } as unknown as EmailSendClient;
 const key = { userId: "u1", campaign: "welcome", kind: "product" as const };
+const signingSecret = "product-test-key";
 const env = {
+  TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET: signingSecret,
   RESEND_API_KEY: "re_test_key_000",
   RESEND_PRODUCT_TOPIC_ID: "topic-123",
   TRACEROOT_UPDATES_EMAIL_FROM: "a@x.io",
   TRACEROOT_UPDATES_EMAIL_REPLY_TO: "a@x.io",
 } as NodeJS.ProcessEnv;
 const email = { to: "a@x.io", subject: "Hi", text: "hi", kind: "product" as const };
+const expectedIdentifier = createHmac(
+  "sha256",
+  Buffer.from(hkdfSync("sha256", signingSecret, "", "traceroot-email-bounce", 32)),
+)
+  .update(email.to)
+  .digest("hex");
 const build = () => ({ ...email, idempotencyKey: "k1" });
 const broken = () => {
   throw new Error("no template");
@@ -68,7 +76,7 @@ describe("sendOnce", () => {
       reason: "hard-bounce",
     });
     expect(lookup).toHaveBeenCalledWith({
-      where: { addressHash: createHash("sha256").update(email.to).digest("hex") },
+      where: { addressHash: expectedIdentifier },
       select: { addressHash: true },
     });
     expect(deleteMany).toHaveBeenCalledOnce();
@@ -85,7 +93,7 @@ describe("sendOnce", () => {
       {
         data: {
           providerId: "email-1",
-          recipientHash: createHash("sha256").update(email.to).digest("hex"),
+          recipientHash: expectedIdentifier,
         },
       },
     ]);
