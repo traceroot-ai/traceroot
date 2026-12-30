@@ -17,9 +17,14 @@
 // writes nothing and calls only the provider's read endpoints. Logs carry
 // counts and user ids, never addresses.
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { bounceRecordKey, bouncedUserIds, hasHardBounce } from "./hard-bounce.ts";
+import {
+  bounceRecordKey,
+  bouncedUserIds,
+  hasHardBounce,
+  isBounceCheckConfigured,
+} from "./hard-bounce.ts";
 import { ensureContact, resendConfig } from "./resend.ts";
-import { normalizeEmail, unsubscribeSecrets } from "./unsubscribe.ts";
+import { normalizeEmail } from "./unsubscribe.ts";
 
 const RESEND_API_URL = "https://api.resend.com";
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -325,7 +330,7 @@ export async function runNewsletterAudience(
   const env = options.env ?? process.env;
   if (apply && (env.TRACEROOT_CLOUD_ENV !== "production" || env.TRACEROOT_MAIL_ENV === "staging"))
     return { ...run, notRun: "not_production" };
-  if (!unsubscribeSecrets(env).length) return { ...run, notRun: "no_signing_secret" };
+  if (!isBounceCheckConfigured(env)) return { ...run, notRun: "no_signing_secret" };
   const fetchImpl = pacedFetch(options.fetchImpl ?? fetch, options.minIntervalMs ?? 600);
   const started = Date.now();
   // A different worker may have stamped newsletterAddedAt before our late add finished.
@@ -358,13 +363,12 @@ export async function runNewsletterAudience(
     createdAt: signedUp,
     OR: [{ onboarding: { is: null } }, { onboarding: { is: { newsletterAddedAt: null } } }],
   };
-  const left = exclusionFilters(settings, await bouncedUserIds(db, pending, env));
+  const left = exclusionFilters(settings);
   const order: LocalExclusion[] = [
     "listed_test_account",
     "team_account",
     "agent_account",
     "unsubscribed",
-    "hard_bounce",
   ];
   const candidates: Prisma.UserWhereInput = {
     AND: [pending, { NOT: order.map((reason) => left[reason]) }],
@@ -376,7 +380,7 @@ export async function runNewsletterAudience(
     if (count) run.excluded[reason] = count;
     run.considered += count;
   }
-  const people = await db.user.findMany({
+  const pageQuery = {
     where: candidates,
     select: {
       id: true,
@@ -389,14 +393,37 @@ export async function runNewsletterAudience(
     orderBy: [
       { onboarding: { newsletterTriedAt: { sort: "asc", nulls: "first" } } },
       { createdAt: "asc" },
+      { id: "asc" },
     ],
-    ...(options.limit ? { take: options.limit } : {}),
-  });
-  const total = options.limit ? await db.user.count({ where: candidates }) : people.length;
+  } satisfies Prisma.UserFindManyArgs;
+  const readPage = (skip: number, take: number) => db.user.findMany({ ...pageQuery, skip, take });
+  const total = await db.user.count({ where: candidates });
 
   const exclude = (reason: Exclusion) => {
     run.excluded[reason] = (run.excluded[reason] ?? 0) + 1;
   };
+  // Fill the batch before mutating the rows we page through. A blocked
+  // recipient never takes a slot from an eligible person on the next page.
+  const people: Awaited<ReturnType<typeof readPage>> = [];
+  const pageSize = options.limit ? Math.min(500, Math.max(25, options.limit)) : 500;
+  let processed = 0;
+  for (let skip = 0; skip < total; skip += pageSize) {
+    if (options.budgetMs !== undefined && Date.now() - started > options.budgetMs) break;
+    const page = await readPage(skip, pageSize);
+    if (!page.length) break;
+    const bounced = await bouncedUserIds(db, page, env);
+    for (const person of page) {
+      if (bounced.has(person.id)) {
+        processed++;
+        run.considered++;
+        exclude("hard_bounce");
+      } else if (!options.limit || people.length < options.limit) {
+        people.push(person);
+      }
+    }
+    if (page.length < pageSize || (options.limit && people.length >= options.limit)) break;
+  }
+
   // Recheck after provider I/O. If an add raced with the webhook's DELETE, undo it
   // and retain the work for another tick if the provider is unavailable.
   const blocked = async (person: { id: string; email: string }, afterAdd = false) => {
@@ -414,7 +441,6 @@ export async function runNewsletterAudience(
     if (apply) await stampTried(db, userId);
   };
 
-  let processed = 0;
   for (const person of people) {
     // A time budget, so a backlog cannot hold up the caller; the rest wait for the next run.
     if (options.budgetMs !== undefined && Date.now() - started > options.budgetMs) break;
@@ -483,17 +509,16 @@ export async function runNewsletterAudience(
     await stampAdded(db, person.id);
     run.added += 1;
   }
-  run.remaining = total - processed;
+  run.remaining = Math.max(0, total - processed);
   log(`[newsletter] ${apply ? "applied" : "dry run"} (${mode.kind}): ${JSON.stringify(run)}`);
   return run;
 }
 
 /** The query filters for each kind of left-out person, matching `localExclusion`. */
-type LocalExclusion = Exclude<Exclusion, "provider_unsubscribed">;
+type LocalExclusion = Exclude<Exclusion, "provider_unsubscribed" | "hard_bounce">;
 
 function exclusionFilters(
   settings: AudienceSettings,
-  bounced: string[],
 ): Record<LocalExclusion, Prisma.UserWhereInput> {
   const insensitive = "insensitive" as const;
   return {
@@ -511,7 +536,6 @@ function exclusionFilters(
       ],
     },
     unsubscribed: { onboarding: { is: { unsubscribedAt: { not: null } } } },
-    hard_bounce: { id: { in: bounced } },
   };
 }
 

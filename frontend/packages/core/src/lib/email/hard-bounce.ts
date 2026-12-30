@@ -1,8 +1,12 @@
 import { createHmac, hkdfSync } from "node:crypto";
-import type { Prisma, PrismaClient } from "@prisma/client";
+import type { PrismaClient } from "@prisma/client";
 import { normalizeEmail, unsubscribeSecrets } from "./unsubscribe.ts";
 
 type BounceClient = Pick<PrismaClient, "productEmailBounce">;
+
+export function isBounceCheckConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
+  return unsubscribeSecrets(env).length > 0;
+}
 
 // Derive distinct keys from the product mail keyring. A stored identifier must
 // never be usable as an unsubscribe signature. Keep +tags intact.
@@ -44,33 +48,26 @@ export async function bounceRecordKey(db: BounceClient, email: string, env?: Nod
   return (await storedHash(db, previous)) ?? current;
 }
 
-// Keep blocked users out of the limited batch. Compare only pending addresses
-// in the application so the signing keys never enter SQL or query logs.
+// Probe the address_hash primary key for this candidate page only. No signing
+// key goes to Postgres and no unrelated recipients are loaded.
 export async function bouncedUserIds(
-  db: Pick<PrismaClient, "productEmailBounce" | "user">,
-  pending: Prisma.UserWhereInput,
+  db: BounceClient,
+  page: { id: string; email: string }[],
   env: NodeJS.ProcessEnv,
 ) {
-  const rows = await db.productEmailBounce.findMany({ select: { addressHash: true } });
-  const blocked = new Set(rows.map((row) => row.addressHash));
-  const ids: string[] = [];
-  if (!blocked.size) return ids;
   const keys = bounceKeys(env);
-  const pageSize = 500;
-  let after: string | undefined;
-  for (;;) {
-    const page: { id: string; email: string }[] = await db.user.findMany({
-      where: after ? { AND: [pending, { id: { gt: after } }] } : pending,
-      select: { id: true, email: true },
-      orderBy: { id: "asc" },
-      take: pageSize,
-    });
-    for (const { id, email } of page) {
-      if (keys.some((key) => blocked.has(identifier(email, key)))) ids.push(id);
-    }
-    if (page.length < pageSize) return ids;
-    after = page[page.length - 1].id;
-  }
+  const candidates = page.map(({ id, email }) => ({
+    id,
+    hashes: keys.map((key) => identifier(email, key)),
+  }));
+  const matches = await db.productEmailBounce.findMany({
+    where: { addressHash: { in: candidates.flatMap(({ hashes }) => hashes) } },
+    select: { addressHash: true },
+  });
+  const blocked = new Set(matches.map(({ addressHash }) => addressHash));
+  return new Set(
+    candidates.filter(({ hashes }) => hashes.some((hash) => blocked.has(hash))).map(({ id }) => id),
+  );
 }
 
 export async function recordHardBounce(db: BounceClient, email: string, providerId: string) {

@@ -11,6 +11,8 @@ Delivery failures and subscription preferences are separate. The handler never c
 3. Test staging with approved internal aliases. Check that a signed permanent event blocks only the intended alias, a replay creates no duplicate, a temporary failure leaves the control eligible and the subscription history is unchanged. Staging does not remove contacts from production's segment.
 4. Before enabling production, verify `RESEND_NEWSLETTER_SEGMENT_ID`, `RESEND_PRODUCT_TOPIC_ID` and the API key's access to read broadcasts and remove segment members. Set `TRACEROOT_CLOUD_ENV=production` and an ISO signup cutoff in `NEWSLETTER_START_AT` for both scheduled enrollment and `newsletter-import.ts --apply`. Scheduled enrollment also needs `NEWSLETTER_SEGMENT_ENABLED=true`. Missing settings or a staging mail override stop an applied run before any segment changes or removal retries. Use a separate release for production.
 
+A follow-up dry run without the product signing key still counts due emails. Its report sets `hardBounceCheckSkipped: true` because the counts may include blocked addresses. Live product mail requires the key.
+
 ## Diagnose a delivery
 
 The send ledger records the recipient hash alongside the provider ID. A later account edit cannot redirect a bounce. For older sends without a snapshot, exactly one completed local product send must match the provider ID. The signed event supplies the original recipient even if the account has changed. Treat these identifiers as personal data.

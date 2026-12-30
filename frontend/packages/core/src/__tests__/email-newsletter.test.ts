@@ -108,13 +108,15 @@ const db = {
   user: {
     findMany: async ({
       where: w,
+      skip = 0,
       take,
       orderBy,
     }: {
       where: Where;
+      skip?: number;
       take?: number;
       orderBy?: Order;
-    }) => ordered(pending(w), orderBy).slice(0, take ?? Infinity),
+    }) => ordered(pending(w), orderBy).slice(skip, skip + (take ?? Infinity)),
     count: async ({ where: w }: { where: Where }) => pending(w).length,
   },
   userOnboarding: {
@@ -307,6 +309,45 @@ describe("permanent delivery failures", () => {
       expect(result).toMatchObject({ added: 1, excluded: { hard_bounce: 1 }, remaining: 0 });
       expect(users[0].onboarding).toEqual(preferences);
       expect([...segment]).toEqual(apply ? ["healthy@acme.test"] : []);
+    }
+  });
+
+  it("checks only indexed keys from the pages needed to fill a limited batch", async () => {
+    for (let i = 0; i < 200; i++) person("member" + i, new Date(+START - DAY + i));
+    const blocked = new Set(users.slice(0, 26).map(({ email }) => addressHashes(email, ENV)[0]));
+    const query = vi.fn(async ({ where }: { where: { addressHash: { in: string[] } } }) =>
+      where.addressHash.in
+        .filter((key) => blocked.has(key))
+        .map((addressHash) => ({ addressHash })),
+    );
+    const store = {
+      ...db,
+      productEmailBounce: { ...db.productEmailBounce, findMany: query },
+    } as unknown as AudienceClient;
+    const result = await runNewsletterAudience(store, {
+      mode: { kind: "import" },
+      apply: false,
+      limit: 1,
+      env: ENV,
+      fetchImpl: providerFetch,
+      minIntervalMs: 0,
+      log: () => {},
+    });
+    expect(result).toMatchObject({ added: 1, excluded: { hard_bounce: 26 }, remaining: 173 });
+    expect(query).toHaveBeenCalledTimes(2);
+    for (const [index, args] of query.mock.calls.entries()) {
+      expect(args).toEqual([
+        {
+          where: {
+            addressHash: {
+              in: users
+                .slice(index * 25, index * 25 + 25)
+                .map(({ email }) => addressHashes(email, ENV)[0]),
+            },
+          },
+          select: { addressHash: true },
+        },
+      ]);
     }
   });
 

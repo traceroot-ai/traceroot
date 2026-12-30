@@ -183,6 +183,7 @@ const mail = vi.hoisted(() => ({
 }));
 vi.mock("@traceroot/core/email", () => ({
   hasHardBounce: async () => false,
+  isBounceCheckConfigured: () => true,
   isProductMailConfigured: () => mail.configured,
   PRODUCT_FOOTER_SLOT: "<!--traceroot:postal-address-->",
   resendConfig: () => ({ replyTo: "team@example.test" }),

@@ -154,12 +154,25 @@ it.skipIf(!url)(
       status: "skipped",
       reason: "hard-bounce",
     });
-    expect(
-      await runFollowUps({
+    const preview = () =>
+      runFollowUps({
         now: day(3),
-        environment: { ...env, LIFECYCLE_EMAILS_DRY_RUN: "true" },
-      }),
-    ).toMatchObject({ sent: 0, due: { setup_help: 1 }, notDue: { hard_bounce: 1 } });
+        environment: {
+          LIFECYCLE_START_AT: env.LIFECYCLE_START_AT,
+          LIFECYCLE_EMAILS_DRY_RUN: "true",
+        },
+      });
+    vi.stubEnv("TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET", undefined);
+    expect(await preview()).toMatchObject({
+      sent: 0,
+      due: { setup_help: 2 },
+      hardBounceCheckSkipped: true,
+    });
+    expect(await runFollowUps({ now: day(3) })).toMatchObject({ considered: 0, sent: 0 });
+    vi.stubEnv("TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET", env.TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET);
+    const checked = await preview();
+    expect(checked).toMatchObject({ sent: 0, due: { setup_help: 1 }, notDue: { hard_bounce: 1 } });
+    expect(checked.hardBounceCheckSkipped).toBeUndefined();
     expect(calls).toHaveLength(0);
     expect(await runFollowUps({ now: day(3) })).toMatchObject({
       sent: 1,
@@ -250,4 +263,5 @@ it.skipIf(!url)(
       expect.objectContaining({ method: "DELETE" }),
     );
   },
+  20000,
 );
