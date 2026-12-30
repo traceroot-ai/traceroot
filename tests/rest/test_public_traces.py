@@ -8,6 +8,9 @@ from unittest.mock import MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
+    ExportTraceServiceResponse,
+)
 
 from rest.main import app
 from rest.routers.public.traces import AuthResult, authenticate_api_key
@@ -46,12 +49,29 @@ class TestIngestTraces:
             headers={"Content-Type": "application/x-protobuf"},
         )
         assert response.status_code == 200
-        data = response.json()
-        assert data["status"] == "ok"
-        assert "file_key" in data
+        # OTLP/HTTP: a protobuf request gets a protobuf reply (#4586). An
+        # empty ExportTraceServiceResponse body is a full success; the
+        # staged key rides in a header instead of a JSON body.
+        assert response.headers["content-type"] == "application/x-protobuf"
+        assert response.content == b""
+        assert response.headers["x-traceroot-file-key"].startswith("events/ingest/test-project/")
         mock_s3.ensure_bucket_exists.assert_called_once()
         mock_s3.upload_bytes.assert_called_once()
         mock_task.delay.assert_called_once()
+
+    def test_success_body_decodes_as_export_trace_service_response(self, client):
+        """Strict OTLP exporters decode the 200 body; JSON broke them (#4586)."""
+        test_client, _mock_s3, _mock_task = client
+        response = test_client.post(
+            "/api/v1/public/traces",
+            content=b"fake-protobuf-bytes",
+            headers={"Content-Type": "application/x-protobuf"},
+        )
+        assert response.status_code == 200
+        decoded = ExportTraceServiceResponse()
+        decoded.ParseFromString(response.content)
+        # No partial_success: the whole batch was accepted for processing.
+        assert not decoded.HasField("partial_success")
 
     def test_gzip_compressed(self, client):
         test_client, mock_s3, _mock_task = client
@@ -157,7 +177,7 @@ class TestIngestTraces:
         assert response.status_code == 200
         s3_key = mock_s3.upload_bytes.call_args[0][0]
         assert s3_key.startswith("events/ingest/proj-42/")
-        assert response.json()["file_key"] == s3_key
+        assert response.headers["x-traceroot-file-key"] == s3_key
         assert mock_task.delay.call_args.kwargs["s3_key"] == s3_key
 
     def test_celery_task_receives_correct_args(self, client):

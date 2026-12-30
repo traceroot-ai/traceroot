@@ -71,12 +71,14 @@ class TestEnqueueFailure:
 
         assert response.status_code == 200
         assert "Retry-After" not in response.headers
-        body = response.json()
-        assert body["status"] == "ok"
-        assert body["file_key"] == s3.upload_bytes.call_args[0][0]
+        # Protobuf reply, not JSON (#4586); the key is in the header.
+        assert response.headers["content-type"] == "application/x-protobuf"
+        assert response.content == b""
+        file_key = response.headers["x-traceroot-file-key"]
+        assert file_key == s3.upload_bytes.call_args[0][0]
         task.delay.assert_called_once()
         kwargs = task.delay.call_args.kwargs
-        assert kwargs["s3_key"] == body["file_key"]
+        assert kwargs["s3_key"] == file_key
         assert kwargs["project_id"] == "test-project"
 
 
@@ -96,3 +98,14 @@ def test_public_schema_documents_retry_after_on_the_ingest_503_only():
     assert "could not be stored or queued" in retry_after["description"]
     # The authentication 503 every other route shares sends no Retry-After.
     assert "headers" not in paths["/api/v1/public/traces"]["get"]["responses"]["503"]
+
+
+def test_public_schema_documents_the_protobuf_ingest_response():
+    post = build_public_schema(app)["paths"]["/api/v1/public/traces"]["post"]
+    ok = post["responses"]["200"]
+    assert ok["content"]["application/x-protobuf"]["schema"] == {
+        "type": "string",
+        "format": "binary",
+    }
+    assert "application/json" not in ok["content"]
+    assert ok["headers"]["X-TraceRoot-File-Key"]["schema"] == {"type": "string"}

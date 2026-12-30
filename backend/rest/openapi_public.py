@@ -83,6 +83,24 @@ def _apply_public_contract(schema: dict[str, Any]) -> None:
             },
         }
         ingest_responses = ingest["responses"]
+        # A protobuf request gets a protobuf reply (OTLP/HTTP spec): an empty
+        # ExportTraceServiceResponse is a full success. The staged object's
+        # key, formerly in a JSON body, rides in a header instead (#4586).
+        ingest_responses["200"] = {
+            "description": (
+                "Batch stored and queued. The body is an empty OTLP "
+                "ExportTraceServiceResponse protobuf (full success)."
+            ),
+            "content": {
+                "application/x-protobuf": {"schema": {"type": "string", "format": "binary"}}
+            },
+            "headers": {
+                "X-TraceRoot-File-Key": {
+                    "description": "Key of the staged batch object in object storage.",
+                    "schema": {"type": "string"},
+                }
+            },
+        }
         ingest_responses.setdefault("400", _error_response("Invalid request body"))
         ingest_responses.setdefault("402", _error_response("Free plan limit exceeded"))
         ingest_responses.setdefault("413", _error_response("Request body too large"))

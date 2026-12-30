@@ -97,8 +97,9 @@ def test_export_response_model_present_and_referenced():
 
 def test_components_are_pruned_to_public_only():
     components = _schema()["components"]["schemas"]
-    # ingestion's response model is public (referenced by the public ingest route)
-    assert "IngestResponse" in components
+    # ingestion answers with a protobuf body, so it has no JSON response
+    # model to leak into the public schema (#4586)
+    assert "IngestResponse" not in components
     # internal-only models must not leak into the public schema
     assert "HealthResponse" not in components
 
