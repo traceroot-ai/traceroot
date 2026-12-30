@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PrismaClient } from "@prisma/client";
 import { oauthProvider } from "@better-auth/oauth-provider";
 import { betterAuth, type BetterAuthPlugin } from "better-auth";
@@ -14,16 +14,28 @@ import { jwt } from "better-auth/plugins";
 // resource insert-only, and a dynamic registration keeps its scopes). The migration
 // 20261222000100_mcp_write_scope is what lets those assistants get write access.
 //
-// The migration widens every matching row in the database, not only this suite's,
-// so it runs only when TEST_DATABASE_URL points at a throwaway, migrated
-// database, as in CI.
+// The migration widens every matching row in the database it runs on, so the
+// suite runs it in a schema of its own: a copy of the database's tables, made
+// before the tests and dropped after them. It needs TEST_DATABASE_URL to point
+// at a migrated database, as in CI, and checks that rows outside its schema are
+// left as they were.
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
-const state = vi.hoisted(() => ({ db: null as unknown as PrismaClient }));
+const outsideSchema =
+  new URL(databaseUrl ?? "postgresql://unused/unused").searchParams.get("schema") ?? "public";
+const state = vi.hoisted(() => ({
+  // Clients for the suite's own schema and for the database's, and the name of
+  // the suite's.
+  db: null as unknown as PrismaClient,
+  outside: null as unknown as PrismaClient,
+  schema: `mcp_write_migration_${crypto.randomUUID().replaceAll("-", "")}`,
+}));
 
 vi.mock("@traceroot/core", async (load) => {
   const actual = await load<typeof import("@traceroot/core")>();
   const url = new URL(process.env.TEST_DATABASE_URL ?? "postgresql://unused/unused");
+  state.outside = new actual.PrismaClient({ datasourceUrl: url.toString() });
+  url.searchParams.set("schema", state.schema);
   state.db = new actual.PrismaClient({ datasourceUrl: url.toString() });
   return { ...actual, prisma: state.db };
 });
@@ -143,7 +155,35 @@ describe.skipIf(!databaseUrl)("mcp:write on a database seeded before it existed"
     await state.db.jwks.deleteMany({ where: { id: { notIn: jwksBefore } } });
   });
 
-  afterAll(() => state.db.$disconnect());
+  // Rows the suite must leave alone: an assistant and a resource with read
+  // access only, in the database's own schema.
+  const outsideClient = `outside-${randomUUID()}`;
+  const outsideResource = `https://outside-${randomUUID()}.example.com/mcp`;
+
+  beforeAll(async () => {
+    const tables = await state.outside.$queryRaw<{ name: string }[]>`
+      SELECT tablename AS name FROM pg_tables WHERE schemaname = ${outsideSchema}`;
+    expect(tables.length).toBeGreaterThan(0);
+    await state.outside.$executeRawUnsafe(`CREATE SCHEMA "${state.schema}"`);
+    for (const { name } of tables) {
+      await state.outside.$executeRawUnsafe(
+        `CREATE TABLE "${state.schema}"."${name}" (LIKE "${outsideSchema}"."${name}" INCLUDING ALL)`,
+      );
+    }
+    await state.outside.oauthClient.create({
+      data: { id: outsideClient, clientId: outsideClient, scopes: OLD_SCOPES },
+    });
+    await state.outside.oauthResource.create({
+      data: { identifier: outsideResource, name: "Outside", allowedScopes: OLD_SCOPES },
+    });
+  });
+
+  afterAll(async () => {
+    await state.outside.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${state.schema}" CASCADE`);
+    await state.outside.oauthClient.deleteMany({ where: { clientId: outsideClient } });
+    await state.outside.oauthResource.deleteMany({ where: { identifier: outsideResource } });
+    await Promise.all([state.db.$disconnect(), state.outside.$disconnect()]);
+  });
 
   async function signUp(auth: Auth): Promise<string> {
     const email = `mcp-write-${randomUUID()}@example.com`;
@@ -264,6 +304,23 @@ describe.skipIf(!databaseUrl)("mcp:write on a database seeded before it existed"
         })
       )?.scopes,
     ).toEqual(["openid", "profile"]);
+  });
+
+  it("leaves rows outside its own schema as they were", async () => {
+    await migrate();
+
+    expect(
+      await state.outside.oauthClient.findUnique({
+        where: { clientId: outsideClient },
+        select: { scopes: true },
+      }),
+    ).toEqual({ scopes: OLD_SCOPES });
+    expect(
+      await state.outside.oauthResource.findUnique({
+        where: { identifier: outsideResource },
+        select: { allowedScopes: true },
+      }),
+    ).toEqual({ allowedScopes: OLD_SCOPES });
   });
 
   it("before it, refuses an earlier assistant's request for mcp:write", async () => {
