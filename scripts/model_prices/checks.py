@@ -57,6 +57,8 @@ PRICING_PAGES = {
     "deepseek": "https://api-docs.deepseek.com/quick_start/pricing.md",
     "zai": "https://docs.z.ai/guides/overview/pricing",
     "moonshot": "https://platform.kimi.ai/docs/pricing/chat",
+    # Its tables render client-side: each model's rates and API IDs are in the page source.
+    "mistral": "https://docs.mistral.ai/inference/pricing",
 }
 
 # Regex syntax Python accepts that JavaScript's RegExp rejects or reads differently, so
@@ -263,12 +265,14 @@ def find_shadowed(rows: list[dict], catalogs: dict[str, dict], today: datetime) 
     matchPattern, compared with that row's rates. An older row's pattern can also match
     a newer version at a different price, which a by-name comparison never sees. So can
     the dash spelling of a dotted version, such as gpt-5-5 for gpt-5.5, which gateways
-    send: a date group on the gpt-5 row's pattern also matches it."""
+    send: a date group on the gpt-5 row's pattern also matches it. Only rows of the
+    model's own provider are compared: Mistral also serves Z.ai's and DeepSeek's models,
+    at times under their bare IDs, and its price is no reason to change their rows."""
     flags = []
     dotted = _dotted_models(catalogs, today)
     for (provider, model), found in _live_text_models(catalogs, today).items():
         row = lookup(rows, model)
-        if row is not None and row["modelName"] != model:
+        if row is not None and row["modelName"] != model and row["provider"] == provider:
             flags += _flag_rates(row, provider, model, found, priced_as=row["modelName"])
         if (provider, model) not in dotted:
             continue
@@ -276,7 +280,7 @@ def find_shadowed(rows: list[dict], catalogs: dict[str, dict], today: datetime) 
         # row, so each model is reported once.
         for dashed in (_family(model), f"{provider}/{_family(model)}"):
             other = lookup(rows, dashed)
-            if other is not None and other is not row:
+            if other is not None and other is not row and other["provider"] == provider:
                 flags += _flag_rates(other, provider, dashed, found, priced_as=other["modelName"])
                 break
     return flags
@@ -614,11 +618,11 @@ def build_report(
     min_compared: int = MIN_COMPARED,
     reviewed: list[dict] | None = None,
 ) -> dict:
-    """Compare every row by exact model ID, then every catalog model a row prices through
-    its matchPattern. A rate is flagged only when every catalog that lists the model and
-    has that rate disagrees with ours; a flag that copies a reviewed entry's model, field
-    and rates moves to reviewed, with that entry's reason and PR. Then check the IDs each
-    row should match, and the price file itself."""
+    """Compare every row by exact model ID, then every catalog model a row of its provider
+    prices through its matchPattern. A rate is flagged only when every catalog that lists
+    the model and has that rate disagrees with ours; a flag that copies a reviewed entry's
+    model, field and rates moves to reviewed, with that entry's reason and PR. Then check
+    the IDs each row should match, and the price file itself."""
     catalogs = {"litellm": litellm, "modelsdev": modelsdev}
     hosted = hosted or {}
     today = datetime.fromisoformat(date)

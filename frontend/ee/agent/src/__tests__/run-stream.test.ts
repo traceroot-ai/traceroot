@@ -10,6 +10,7 @@ import {
 } from "../pending-decisions.js";
 import {
   claimRun,
+  NO_REASON_ERROR,
   releaseRun,
   runAgentStream,
   waitForRunToSettle,
@@ -486,6 +487,26 @@ describe("runAgentStream — what the run resolves with", () => {
     );
     expect(result.error).toBe("overloaded");
     expect(result.usage?.cost).toBe(0.5);
+  });
+
+  it("explains a reply the provider ended without a reason, live and on reload", async () => {
+    mockedRunAgent.mockImplementation(async (_agent, _msg, handler: AgentEventHandler) => {
+      handler.onEvent(priced({ stopReason: "error", errorMessage: "An unknown error occurred" }));
+      handler.onDone();
+    });
+    const stream = fakeStream();
+    const run = options("rs-result-no-reason", new PendingDecisions());
+    const result = await runAgentStream(stream, run);
+    const frame = JSON.parse(stream.events.find((e) => e.event === "message_end")!.data);
+    expect(frame.message.errorMessage).toBe(NO_REASON_ERROR);
+    expect(result.error).toBe(NO_REASON_ERROR);
+    expect(run.sessionManager.appendMessage).toHaveBeenCalledWith(
+      "assistant",
+      "",
+      ATTRIBUTION,
+      expect.objectContaining({ runError: NO_REASON_ERROR }),
+      expect.anything(),
+    );
   });
 
   it("resolves with the run's own error, sanitised as the SSE frame carries it", async () => {

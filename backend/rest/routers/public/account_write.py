@@ -36,6 +36,7 @@ from rest.rate_limit import (
 )
 from rest.routers.public.deps import AccountStampedAuth, AuthResult
 from rest.routers.public.gateway import path_segment
+from rest.routers.public.request_body import CappedBodyRoute
 from rest.schemas.eval import ErrorResponse
 from rest.schemas.public_write import (
     CreateProjectRequest,
@@ -56,7 +57,7 @@ from shared.config import settings
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/public", tags=["Account"])
+router = APIRouter(prefix="/public", tags=["Account"], route_class=CappedBodyRoute)
 
 # Generic per-status fallbacks for a passthrough status whose upstream body
 # carries no usable ``error`` string — the raw body is never surfaced.
