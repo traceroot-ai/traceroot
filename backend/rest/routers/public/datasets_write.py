@@ -37,6 +37,8 @@ from rest.routers.public.account_write import (
     _write_service_error,
 )
 from rest.routers.public.deps import AccountStampedAuth
+from rest.routers.public.eval import _MAX_FORWARD_BODY_BYTES
+from rest.routers.public.request_body import CappedBodyRoute
 from rest.schemas.eval import ErrorResponse
 from rest.schemas.public_write import (
     CreateTestCaseFromTraceRequest,
@@ -46,7 +48,19 @@ from rest.schemas.public_write import (
 from rest.url_utils import build_dataset_url
 from shared.config import settings
 
-router = APIRouter(prefix="/public", tags=["Offline Eval"])
+
+class _SaveBodyRoute(CappedBodyRoute):
+    """Reads the save's body under the eval routes' cap.
+
+    ``expected`` is the same 1,000,000-character text the eval routes forward. The
+    1 MiB default would refuse it well short of that: sent as UTF-8, or beside
+    metadata at its own cap.
+    """
+
+    max_body_bytes = _MAX_FORWARD_BODY_BYTES
+
+
+router = APIRouter(prefix="/public", tags=["Offline Eval"], route_class=_SaveBodyRoute)
 
 
 @router.post(

@@ -151,6 +151,36 @@ def test_metadata_past_the_services_cap_is_refused_with_its_message(metadata):
         CreateTestCaseFromTraceRequest.model_validate({**BODY, "metadata": metadata})
 
 
+# A JSON body may escape half of a surrogate pair on its own ("\ud800"), and the
+# parser hands it over as a lone surrogate, which no Unicode encoding can write.
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"t": "\ud800"},
+        {"t": "\udc00"},
+        {"\udbff": "t"},
+        {"t": ["ok", {"deep": "x\udfffy"}]},
+    ],
+    ids=["lone-high", "lone-low", "in-a-key", "nested"],
+)
+def test_metadata_that_is_not_valid_unicode_is_refused_with_a_plain_message(metadata):
+    with pytest.raises(ValidationError) as excinfo:
+        CreateTestCaseFromTraceRequest.model_validate({**BODY, "metadata": metadata})
+
+    message = str(excinfo.value)
+    assert "metadata must be valid Unicode text" in message
+    # Not Python's codec text ("'utf-16-le' codec can't encode … surrogates not allowed").
+    assert "codec" not in message
+    assert "surrogates not allowed" not in message
+
+
+def test_metadata_with_a_whole_surrogate_pair_is_accepted():
+    # The parser joins an escaped pair ("\ud83d\ude00") into this one character.
+    req = CreateTestCaseFromTraceRequest.model_validate({**BODY, "metadata": {"t": "😀"}})
+
+    assert req.metadata == {"t": "😀"}
+
+
 def test_the_answer_vocabularies_mirror_the_core_contract():
     """The answer's review and capture reason are the eval contract's own enums."""
     root = Path(__file__).resolve().parents[2]
