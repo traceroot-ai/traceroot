@@ -33,10 +33,13 @@ const grantAccessSchema = z.object({
 // token is reused; the access tokens are JWTs it cannot revoke, so this is what
 // stops them. A revoked grant is a 401, a lost membership a 403.
 //
-// `consentScopes` lists the scopes every live consent row grants. Nothing makes
-// a consent row unique per user, client and project, and connecting again
-// rewrites a row in place while keeping its createdAt, so the backend allows
-// writes only when no live row has dropped them. Never log ids.
+// `consentScopes` lists the scopes every consent row for the connection grants,
+// including rows newer than the token. Nothing makes a consent row unique per
+// user, client and project, and connecting again rewrites a row in place while
+// keeping its createdAt, so the backend allows writes only when no row has
+// dropped them: a newer row that turned changes off narrows an older token too.
+// Only the rows older than the token decide whether it is still live. Never log
+// ids.
 export async function POST(request: NextRequest) {
   if (!verifyInternalSecret(request)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -53,21 +56,24 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: result.error.issues[0].message }, { status: 400 });
   }
   const { userId, projectId, clientId, issuedAt } = result.data;
+  const connection = { userId, clientId, referenceId: projectId };
   // Rows created no later than the token. `iat` is whole seconds, rounded down;
   // rows are stored to the millisecond.
-  const grant = {
-    userId,
-    clientId,
-    referenceId: projectId,
-    createdAt: { lte: new Date((issuedAt + 1) * 1000) },
-  };
+  const issuedBy = new Date((issuedAt + 1) * 1000);
 
-  const [consents, client, refreshFamilyRow, user] = await Promise.all([
-    prisma.oauthConsent.findMany({ where: grant, select: { scopes: true } }),
+  const [allConsents, client, refreshFamilyRow, user] = await Promise.all([
+    prisma.oauthConsent.findMany({
+      where: connection,
+      select: { scopes: true, createdAt: true },
+    }),
     prisma.oauthClient.findUnique({ where: { clientId }, select: { disabled: true } }),
-    prisma.oauthRefreshToken.findFirst({ where: grant, select: { id: true } }),
+    prisma.oauthRefreshToken.findFirst({
+      where: { ...connection, createdAt: { lte: issuedBy } },
+      select: { id: true },
+    }),
     prisma.user.findUnique({ where: { id: userId }, select: { banned: true, banExpires: true } }),
   ]);
+  const consents = allConsents.filter((consent) => consent.createdAt <= issuedBy);
   const refreshFamilyGone =
     consents.some((consent) => consent.scopes.includes(OFFLINE_ACCESS_SCOPE)) && !refreshFamilyRow;
   // A ban ends the user's sessions; it ends their assistants' access too.
@@ -80,5 +86,5 @@ export async function POST(request: NextRequest) {
   if (!access) {
     return NextResponse.json({ hasAccess: false }, { status: 403 });
   }
-  return NextResponse.json({ ...access, consentScopes: sharedConsentScopes(consents) });
+  return NextResponse.json({ ...access, consentScopes: sharedConsentScopes(allConsents) });
 }
