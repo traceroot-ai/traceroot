@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -e
-root=$PWD
+scripts=$(cd "$(dirname "$0")" && pwd -P)
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
 cd "$temp"
 git init -q
 git -c user.name=Test -c user.email=test@example.invalid commit -q --allow-empty -m fixture
-tags() { bash "$root/scripts/image-tags.sh" "$1" 123456789; }
+tags() { bash "$scripts/image-tags.sh" "$1" 123456789; }
 git tag v1.2.4
 git tag v1.4.0
 git tag v2.0.0
