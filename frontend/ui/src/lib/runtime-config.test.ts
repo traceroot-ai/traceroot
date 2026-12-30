@@ -19,10 +19,12 @@ describe("readRuntimeConfig", () => {
 
   it("falls back to the defaults for anything unset", () => {
     vi.stubEnv("NEXT_PUBLIC_APP_URL", "");
+    vi.stubEnv("NEXT_PUBLIC_API_URL", "");
+    vi.stubEnv("NEXT_PUBLIC_POSTHOG_HOST", "");
     expect(readRuntimeConfig()).toMatchObject({
       appUrl: "http://localhost:3000",
       apiUrl: "/api/v1",
-      posthogHost: "https://us.i.posthog.com",
+      posthogHost: undefined,
     });
   });
 });

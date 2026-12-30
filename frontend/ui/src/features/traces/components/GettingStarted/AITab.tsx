@@ -56,8 +56,8 @@ import { useSetupCommandCopied, type SetupCommandSurface } from "./use-setup-com
  *
  * What is drawn instead names the variable and the value it holds, since the
  * person looking at an empty traces page on a self-hosted install is usually
- * the person who can correct it, and the value is already public — it is
- * inlined into this bundle. The manual tab is mentioned as a route that still
+ * the person who can correct it. The value is already in the page's public
+ * configuration. The manual tab is mentioned as a route that still
  * works, but not as one independent of this value: its steps need the same API
  * address, as `TRACEROOT_HOST_URL`, and say so when they cannot show it.
  * Nothing here offers to fix the configuration, because nothing here can.
@@ -127,9 +127,9 @@ export function AITab({ projectId, surface, copy, actions }: AITabProps) {
             <code className="font-mono">{setup.variable}</code> is set to{" "}
             <code className="font-mono">{setup.value}</code>, which isn&apos;t a usable origin, so
             the command would sign you in and send traces to traceroot Cloud instead. Correct that
-            value and rebuild the web app. Meanwhile, the manual tab works once you set{" "}
-            <code className="font-mono">TRACEROOT_HOST_URL</code> to this deployment&apos;s API
-            address.
+            value, restart the web service with the new setting, and reload this page. Meanwhile,
+            the manual tab works once you set <code className="font-mono">TRACEROOT_HOST_URL</code>{" "}
+            to this deployment&apos;s API address.
           </p>
         </div>
       )}

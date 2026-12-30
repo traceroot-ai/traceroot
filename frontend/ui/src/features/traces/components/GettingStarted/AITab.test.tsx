@@ -214,17 +214,12 @@ describe("AITab", () => {
   });
 
   it("names the variable and its value, which is what the reader can act on", async () => {
-    // The person on an empty traces page of a self-hosted install is usually
-    // the person who sets this, and the value is already public — it is inlined
-    // into this bundle — so showing it discloses nothing new and saves a hunt.
     const { container } = await renderTabWith("http://:8000");
     const text = container.textContent ?? "";
 
     expect(text).toContain("NEXT_PUBLIC_API_URL");
     expect(text).toContain("http://:8000");
-    // The value is inlined at build time, so a corrected one shows nothing
-    // here until the web app is rebuilt, as onboarding's fallback says too.
-    expect(text).toContain("Correct that value and rebuild the web app");
+    expect(text).toContain("restart the web service with the new setting");
     // Says where a working route is, and promises no repair of its own. The
     // manual steps need the API address too, so they are not offered as
     // independent of it.

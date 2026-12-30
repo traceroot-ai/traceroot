@@ -351,17 +351,14 @@ describe("campaign attribution at the proxy entry", () => {
     expect(res.headers.get("set-cookie")).toBeNull();
   });
 
-  it("does not write attribution when the PostHog key is missing", () => {
-    vi.stubEnv("NEXT_PUBLIC_POSTHOG_KEY", "");
-    const res = proxy(request(`/auth/sign-in?${new URLSearchParams(utm)}`));
-    expect(res.headers.get("set-cookie")).toBeNull();
-  });
-
-  it("uses the default PostHog host when only the key is set", () => {
-    vi.stubEnv("NEXT_PUBLIC_POSTHOG_HOST", "");
-    const res = proxy(request(`/auth/sign-in?${new URLSearchParams(utm)}`));
-    expect(res.cookies.get(ATTRIBUTION_COOKIE)?.value).toBeTruthy();
-  });
+  it.each(["NEXT_PUBLIC_POSTHOG_KEY", "NEXT_PUBLIC_POSTHOG_HOST"])(
+    "does not write attribution when %s is missing",
+    (name) => {
+      vi.stubEnv(name, "");
+      const res = proxy(request(`/auth/sign-in?${new URLSearchParams(utm)}`));
+      expect(res.headers.get("set-cookie")).toBeNull();
+    },
+  );
 
   it("allows local HTTP cookies without the Secure attribute", () => {
     const res = proxy(request("/auth/sign-in?utm_source=github"));

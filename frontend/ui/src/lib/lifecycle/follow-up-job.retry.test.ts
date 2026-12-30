@@ -47,8 +47,8 @@ vi.mock("@traceroot/core", async (importOriginal) => ({
 }));
 vi.mock("@/lib/server/cloud", () => ({ isCloud: () => true }));
 vi.mock("@/env", () => ({ env: { NEXT_PUBLIC_APP_URL: "https://app.example" } }));
-vi.mock("@/env.client", () => ({
-  clientEnv: { NEXT_PUBLIC_FOUNDERS_CAL_URL: "https://cal.example" },
+vi.mock("@/lib/runtime-config", () => ({
+  runtimeConfig: () => ({ foundersCalUrl: "https://cal.example" }),
 }));
 vi.mock("@/lib/demo-workspace", () => ({
   demoWorkspaceId: () => null,

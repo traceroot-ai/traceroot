@@ -55,8 +55,7 @@ RUN cd packages/slack && pnpm build
 # analytics, OAuth URLs) is read at runtime, so nothing is baked in here.
 # better-auth validates BETTER_AUTH_SECRET at startup; pass a placeholder at
 # build time so Next.js page-data collection succeeds. Real value injected at runtime.
-ARG BETTER_AUTH_SECRET=build-time-placeholder-replaced-at-runtime
-ENV BETTER_AUTH_SECRET=${BETTER_AUTH_SECRET}
+ENV BETTER_AUTH_SECRET=build-time-placeholder-replaced-at-runtime
 ARG APP_VERSION=
 ENV APP_VERSION=${APP_VERSION}
 # Build-time dummy for server env vars validated by Zod at page collection time.

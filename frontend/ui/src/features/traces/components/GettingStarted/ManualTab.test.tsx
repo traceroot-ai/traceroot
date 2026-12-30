@@ -300,9 +300,7 @@ describe("the environment step", () => {
     // Pointed at the API's origin, never at the value just named as unusable.
     expect(text).toContain("Set TRACEROOT_HOST_URL to the API's origin yourself");
     expect(text).not.toContain("to that address");
-    // The variable is inlined at build time, so correcting it alone changes
-    // nothing on this page.
-    expect(text).toContain("NEXT_PUBLIC_API_URL is corrected and the web app rebuilt");
+    expect(text).toContain("correct NEXT_PUBLIC_API_URL, restart the web service");
   });
 
   it("points coding-agent plugins at this deployment", async () => {

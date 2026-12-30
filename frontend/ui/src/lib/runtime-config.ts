@@ -5,14 +5,14 @@ import { z } from "zod";
  * environment on each request and handed to the browser by the root layout, so
  * the web image no longer bakes an environment into the build.
  *
- * The variables keep their historical `NEXT_PUBLIC_*` names so existing
- * deployments need no change. Nothing here is a secret.
+ * Supply the existing `NEXT_PUBLIC_*` variables to the running web service.
+ * Only values safe to expose to the browser belong here.
  */
 const runtimeConfigSchema = z.object({
   appUrl: z.string().default("http://localhost:3000"),
   apiUrl: z.string().default("/api/v1"),
   posthogKey: z.string().optional(),
-  posthogHost: z.string().default("https://us.i.posthog.com"),
+  posthogHost: z.string().optional(),
   docsUrl: z.string().default("https://traceroot.ai/docs"),
   githubRepoUrl: z.string().default("https://github.com/traceroot-ai/traceroot"),
   githubIssuesUrl: z.string().default("https://github.com/traceroot-ai/traceroot/issues"),
