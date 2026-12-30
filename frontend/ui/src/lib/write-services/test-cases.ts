@@ -383,7 +383,12 @@ async function readTrace(
   return { startTime, spans: body.spans };
 }
 
-/** The span's input text (output is never read), or null when the store has no such span. */
+/**
+ * The span's input text (output is never read), or null when the store has no such span.
+ * Customer traffic only, like the trace read the span was picked from: unscoped, a
+ * newer row an internal (detector or agent) trace stored under the same span ID
+ * would supply the input instead.
+ */
 async function readSpanInput(
   target: { projectId: string; traceId: string; actorUserId: string },
   spanId: string,
@@ -391,7 +396,8 @@ async function readSpanInput(
 ): Promise<{ input: string | null } | null> {
   const body = await readBackend(
     `/api/v1/projects/${encodeURIComponent(target.projectId)}/traces/` +
-      `${encodeURIComponent(target.traceId)}/spans/${encodeURIComponent(spanId)}/io`,
+      `${encodeURIComponent(target.traceId)}/spans/${encodeURIComponent(spanId)}/io` +
+      "?customer_only=true",
     target.actorUserId,
     signal,
   );
