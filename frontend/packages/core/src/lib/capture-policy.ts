@@ -338,25 +338,22 @@ export function validateCustomPrefixRules(
   return validated;
 }
 
-function compileCustomPrefixPatterns(
-  rules: readonly CustomPrefixRule[],
+function compileCustomPrefixPattern(
+  { prefix, minLength }: CustomPrefixRule,
   protectedRanges: Array<[number, number]>,
-): Array<[RegExp, Replacer]> {
-  const validated = validateCustomPrefixRules(rules);
-  return validated.map(({ prefix, minLength }) => {
-    const bodyMin = Math.max(minLength - prefix.length, 1);
-    const allowSlash = prefix.includes("-") || prefix.includes("_");
-    const re = new RegExp(
-      `(${escapeRegExp(prefix)})[A-Za-z0-9._~+=-]{${bodyMin},}(?![A-Za-z0-9_-])`,
-      "g",
-    );
-    const replace: Replacer = (match, head: string, offset: number, source: string) => {
-      if (!customLeftBoundaryOk(source, offset, allowSlash)) return match;
-      if (insideRanges(protectedRanges, offset)) return match;
-      return `${head}${REDACTED}`;
-    };
-    return [re, replace];
-  });
+): [RegExp, Replacer] {
+  const bodyMin = Math.max(minLength - prefix.length, 1);
+  const allowSlash = prefix.includes("-") || prefix.includes("_");
+  const re = new RegExp(
+    `(${escapeRegExp(prefix)})[A-Za-z0-9._~+=-]{${bodyMin},}(?![A-Za-z0-9_-])`,
+    "g",
+  );
+  const replace: Replacer = (match, head: string, offset: number, source: string) => {
+    if (!customLeftBoundaryOk(source, offset, allowSlash)) return match;
+    if (insideRanges(protectedRanges, offset)) return match;
+    return `${head}${REDACTED}`;
+  };
+  return [re, replace];
 }
 
 export interface RedactOptions {
@@ -375,16 +372,28 @@ export function redactSecrets(
 ): string {
   const validatedCustom = customPrefixes?.length ? validateCustomPrefixRules(customPrefixes) : [];
   let out = text;
-  const protectedRanges = validatedCustom.length ? base64Regions(out) : [];
-  const patterns = validatedCustom.length
-    ? [...PATTERNS, ...compileCustomPrefixPatterns(validatedCustom, protectedRanges)]
-    : PATTERNS;
-  for (const [re, replace] of patterns) {
+  for (const [re, replace] of PATTERNS) {
     out = out.replace(re, (match, ...args) => {
       const replaced = replace(match, ...args);
       if (tally && replaced !== match) tally.redactions++;
       return replaced;
     });
+  }
+  if (validatedCustom.length) {
+    let protectedRanges = base64Regions(out);
+    for (const rule of validatedCustom) {
+      let changed = false;
+      const [re, replace] = compileCustomPrefixPattern(rule, protectedRanges);
+      out = out.replace(re, (match, ...args) => {
+        const replaced = replace(match, ...args);
+        if (replaced !== match) {
+          changed = true;
+          if (tally) tally.redactions++;
+        }
+        return replaced;
+      });
+      if (changed) protectedRanges = base64Regions(out);
+    }
   }
   return out;
 }

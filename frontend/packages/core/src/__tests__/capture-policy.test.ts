@@ -897,6 +897,17 @@ describe("custom literal prefix redaction", () => {
   it("skips matches inside base64 runs and data URI bodies", () => {
     const b64Payload = "A".repeat(1024) + "acme_1234567890abcdef" + "A".repeat(100);
     expect(redactSecrets(b64Payload, undefined, rules)).toBe(b64Payload);
+
+    const dataUri = "data:text/plain;base64,ACME1234567890abcdef";
+    expect(redactSecrets(dataUri, undefined, [{ prefix: "ACME", minLength: 16 }])).toBe(dataUri);
+  });
+
+  it("recomputes base64 ranges after built-in replacements shift offsets", () => {
+    const builtIn = "ghp_" + "a".repeat(36);
+    const b64 = "A".repeat(1024);
+    const custom = "acme_SUPERSECRETVALUE99";
+    const out = redactSecrets(`${builtIn} ${b64} ${custom}`, undefined, rules);
+    expect(out).toBe(`ghp_[REDACTED] ${b64} acme_[REDACTED]`);
   });
 
   it("fails closed on invalid or over-limit rule sets", () => {
