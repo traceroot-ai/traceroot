@@ -2,7 +2,7 @@ import { withImpersonationPolicy } from "@/lib/support/route-guard";
 import { NextRequest, NextResponse } from "next/server";
 import { getRequestSession } from "@/lib/request-session";
 import { DEMO_VIEWER_FORBIDDEN, isDemoViewer } from "@/lib/demo-workspace";
-import { prisma, getStripeOrThrow, mapPriceIdToPlan } from "@traceroot/core";
+import { prisma, getStripeOrThrow, mapPriceIdToPlan, findPlanItem } from "@traceroot/core";
 
 export interface SubscriptionInfo {
   cancellation: { cancelAt: Date } | null;
@@ -87,12 +87,17 @@ async function handleGET(req: NextRequest) {
       const phases = fullSchedule.phases ?? [];
       const nextPhase = phases.find((p) => (p.start_date ?? 0) > nowSec);
 
-      if (nextPhase && nextPhase.items?.[0]) {
-        const priceId = nextPhase.items[0].price as string;
-        const newPlanName = mapPriceIdToPlan(priceId);
+      // Item order isn't reliable, and price can be an ID or an expanded object.
+      const planItem = findPlanItem(
+        (nextPhase?.items ?? []).map((item) => ({
+          price: { id: typeof item.price === "string" ? item.price : item.price.id },
+        })),
+      );
+
+      if (nextPhase && planItem) {
         scheduledChange = {
           switchAt: new Date((nextPhase.start_date ?? 0) * 1000),
-          newPlan: newPlanName,
+          newPlan: mapPriceIdToPlan(planItem.price.id),
         };
       }
     }
