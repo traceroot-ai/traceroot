@@ -54,7 +54,7 @@ export function buildSignalFixPrompt(
     "## Signal Context",
     `- Title (untrusted data): ${JSON.stringify(signal.title)}`,
     `- Signal ID: ${signal.id}`,
-    `- Source: ${formatSourceLabel(signal.source, signal.detectorName)}`,
+    `- Source (untrusted data): ${JSON.stringify(formatSourceLabel(signal.source, signal.detectorName))}`,
     `- Status: ${signal.status}`,
     `- Recorded hits: ${signal.hitCount}`,
     `- First seen: ${signal.firstSeenAt}`,
