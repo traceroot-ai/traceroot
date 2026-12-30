@@ -4,6 +4,8 @@ import { prisma, PlanType } from "@traceroot/core";
 import { verifyInternalSecret } from "@/lib/auth-helpers";
 import { parseScope } from "@/lib/public-auth";
 
+const LAST_USE_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
+
 const validateKeySchema = z.object({
   keyHash: z.string().min(1, "Key hash is required"),
   // Scopes beyond ingest/admin that the caller enforces; required to admit `read` keys.
@@ -76,10 +78,17 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  await prisma.accessKey.update({
-    where: { id: accessKey.id },
-    data: { lastUseTime: new Date() },
-  });
+  // Every ingest request lands here, so a busy key must not write its row each time.
+  const now = new Date();
+  if (
+    !accessKey.lastUseTime ||
+    now.getTime() - accessKey.lastUseTime.getTime() >= LAST_USE_REFRESH_INTERVAL_MS
+  ) {
+    await prisma.accessKey.update({
+      where: { id: accessKey.id },
+      data: { lastUseTime: now },
+    });
+  }
 
   const billingPlan = accessKey.project.workspace.billingPlan || PlanType.FREE;
 
