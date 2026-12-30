@@ -155,7 +155,7 @@ describe("GET /api/slack/oauth/callback", () => {
       );
     });
 
-    it("redirects cleanly (not 500) when oauth.v2.access fetch throws or times out", async () => {
+    it("redirects cleanly (not 500) when oauth.v2.access fetch throws", async () => {
       startedFrom(CONNECT);
       fetchMock.mockRejectedValue(new Error("network error"));
       const to = await callback("code=c&state=s");
@@ -169,11 +169,43 @@ describe("GET /api/slack/oauth/callback", () => {
       expect(storeInstallation).not.toHaveBeenCalled();
     });
 
+    it("redirects cleanly (not 500) when oauth.v2.access times out", async () => {
+      vi.useFakeTimers();
+      try {
+        const timeoutSpy = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+          const controller = new AbortController();
+          setTimeout(() => controller.abort(new DOMException("TimeoutError", "TimeoutError")), ms);
+          return controller.signal;
+        });
+        startedFrom(CONNECT);
+        fetchMock.mockImplementation(
+          (_url: string, init?: { signal?: AbortSignal }) =>
+            new Promise((_resolve, reject) => {
+              init?.signal?.addEventListener("abort", () => {
+                reject(init.signal?.reason ?? new Error("aborted"));
+              });
+            }),
+        );
+        const pending = callback("code=c&state=s");
+        await vi.advanceTimersByTimeAsync(15_000);
+        const to = await pending;
+        expect(timeoutSpy).toHaveBeenCalledWith(15_000);
+        expect(`${to.pathname}${to.search}`).toBe(
+          "/onboarding/connect?projectId=proj_1&slack=error&reason=exchange_failed",
+        );
+        expect(storeInstallation).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("redirects cleanly (not 500) when oauth.v2.access returns non-JSON", async () => {
       startedFrom(CONNECT);
       fetchMock.mockResolvedValue({
         ok: true,
-        json: async () => ({ ok: true, access_token: "xoxb-tok", token_type: "bot", bot_user_id: "U1", team: { id: "T1", name: "Acme" } }),
+        json: async () => {
+          throw new SyntaxError("Unexpected token < in JSON");
+        },
       });
       const to = await callback("code=c&state=s");
       expect(`${to.pathname}${to.search}`).toBe(
@@ -187,9 +219,13 @@ describe("GET /api/slack/oauth/callback", () => {
       fetchMock.mockResolvedValue({
         ok: false,
         status: 502,
-        json: async () => {
-          throw new SyntaxError("Bad Gateway HTML");
-        },
+        json: async () => ({
+          ok: true,
+          access_token: "xoxb-tok",
+          token_type: "bot",
+          bot_user_id: "U1",
+          team: { id: "T1", name: "Acme" },
+        }),
       });
       const to = await callback("code=c&state=s");
       expect(`${to.pathname}${to.search}`).toBe(
