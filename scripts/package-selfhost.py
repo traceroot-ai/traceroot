@@ -1,5 +1,7 @@
 """Produce the standalone Compose file and a matching guarded installer."""
 
+import argparse
+import re
 import tarfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -7,10 +9,10 @@ from tempfile import TemporaryDirectory
 import yaml
 
 COMPOSE = "docker-compose.selfhost.yml"
-IMAGE = "ghcr.io/traceroot-ai/traceroot-{}:${{TRACEROOT_VERSION:-latest}}"
+IMAGE = "ghcr.io/traceroot-ai/traceroot-{}:${{TRACEROOT_VERSION:-{}}}"
 
 
-def compose() -> str:
+def compose(version: str) -> str:
     """Derive deployment settings from source Compose without resolving secrets."""
     model = yaml.safe_load(Path("docker-compose.prod.yml").read_text())
     services = model["services"]
@@ -19,7 +21,7 @@ def compose() -> str:
         if "build" in service:
             del service["build"]
             image = "migrate-postgres" if name in {"migrate", "rotate-encryption-key"} else name
-            service["image"] = IMAGE.format(image)
+            service["image"] = IMAGE.format(image, version)
         env = service.get("environment", {})
         if "ENABLE_BILLING" in env:
             env["ENABLE_BILLING"] = "${ENABLE_BILLING:-false}"
@@ -56,7 +58,14 @@ def compose() -> str:
 
 def package() -> None:
     """Bundle the same key management recipes used in the source installation."""
-    Path(COMPOSE).write_text(compose())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--version", default="latest", help="Release image tag without the leading v"
+    )
+    version = parser.parse_args().version
+    if not re.fullmatch(r"latest|[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[0-9]+)?", version):
+        parser.error("expected X.Y.Z or X.Y.Z-rc.N")
+    Path(COMPOSE).write_text(compose(version))
     make = Path("Makefile").read_text()
     definitions = make[make.index("REQUIRED_SECRETS :=") : make.index("# Only vX.Y.Z")]
     recipes = make[make.index("env-secrets:\n") : make.index("## Self-hosting on")]
