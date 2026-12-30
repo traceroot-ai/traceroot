@@ -24,6 +24,7 @@ import {
 } from "../hooks";
 import { SignalSourceSummary, hitNoun } from "./signal-source";
 import { RunRca } from "./run-rca";
+import { CopyFixPrompt } from "./copy-fix-prompt";
 import { SignalStatusControl } from "./signal-status-control";
 
 /**
@@ -396,6 +397,7 @@ function SignalBlocks({
                 content={rca.result}
                 className="text-[13px] leading-6 [&_code]:text-[12px] [&_h1]:text-[15px] [&_h2]:text-[14px] [&_h3]:text-[13px] [&_ol]:mb-3 [&_p]:mb-3 [&_ul]:mb-3"
               />
+              <CopyFixPrompt detail={detail} projectId={projectId} />
             </div>
           ) : (
             <RunRca
