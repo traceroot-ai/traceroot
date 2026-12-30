@@ -978,10 +978,16 @@ def _within_service_metadata_cap(value: dict[str, Any]) -> dict[str, Any]:
         dict[str, Any]: ``value`` unchanged when it is within the cap.
 
     Raises:
-        ValueError: When it measures over ``EVAL_METADATA_MAX``.
+        ValueError: When it measures over ``EVAL_METADATA_MAX``, or when it holds a
+            lone surrogate. JSON lets a body escape one (``"\\ud800"``), but no
+            Unicode encoding can write it, and the case's ``jsonb`` column refuses it.
     """
     encoded = json.dumps(value, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
-    if len(encoded.encode("utf-16-le")) // 2 > EVAL_METADATA_MAX:
+    try:
+        units = len(encoded.encode("utf-16-le")) // 2
+    except UnicodeEncodeError:
+        raise ValueError("metadata must be valid Unicode text") from None
+    if units > EVAL_METADATA_MAX:
         raise ValueError(f"metadata must serialize to at most {EVAL_METADATA_MAX} characters")
     return value
 

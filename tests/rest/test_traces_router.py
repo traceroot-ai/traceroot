@@ -6,7 +6,8 @@ Uses FastAPI TestClient with mocked dependencies — no ClickHouse needed.
 import asyncio
 import copy
 from datetime import UTC, datetime, timedelta
-from unittest.mock import MagicMock
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -653,7 +654,7 @@ class TestRetentionGate:
         assert response.status_code == 403
         mock_trace_reader.get_span_io.assert_not_called()
         mock_trace_reader.get_trace_earliest_span_time.assert_called_once_with(
-            "test-project", "old-trace"
+            "test-project", "old-trace", customer_only=False
         )
 
     def test_get_span_io_200_when_root_missing_and_earliest_span_in_window(
@@ -679,6 +680,130 @@ class TestRetentionGate:
         )
         assert response.status_code == 200
         mock_trace_reader.get_trace_earliest_span_time.assert_not_called()
+
+
+class TestSpanIoCustomerOnly:
+    """``customer_only`` scopes the span I/O route's three reads to customer traffic.
+
+    The trace viewer reads detector and agent traces through this route too, so the
+    default stays unscoped. The save-a-trace-as-a-test-case write asks for the scope,
+    since it picked the span from a customer-only trace read.
+    """
+
+    URL = "/api/v1/projects/test-project/traces/abc123/spans/span-1/io"
+
+    @staticmethod
+    def _rootless(reader):
+        # No root yet, so the route also takes the earliest-span fallback: all three reads run.
+        reader.get_trace_start_time.return_value = None
+        reader.get_trace_earliest_span_time.return_value = _now_naive() - timedelta(days=1)
+        reader.get_span_io.return_value = SPAN_IO
+
+    def test_scopes_all_three_reads(self, free_plan_client, mock_trace_reader):
+        self._rootless(mock_trace_reader)
+
+        response = free_plan_client.get(self.URL, params={"customer_only": "true"})
+
+        assert response.status_code == 200
+        mock_trace_reader.get_trace_start_time.assert_called_once_with(
+            "test-project", "abc123", customer_only=True
+        )
+        mock_trace_reader.get_trace_earliest_span_time.assert_called_once_with(
+            "test-project", "abc123", customer_only=True
+        )
+        mock_trace_reader.get_span_io.assert_called_once_with(
+            project_id="test-project", trace_id="abc123", span_id="span-1", customer_only=True
+        )
+
+    @pytest.mark.parametrize("params", [{}, {"customer_only": "false"}], ids=["omitted", "false"])
+    def test_reads_every_source_by_default(self, free_plan_client, mock_trace_reader, params):
+        self._rootless(mock_trace_reader)
+
+        response = free_plan_client.get(self.URL, params=params)
+
+        assert response.status_code == 200
+        mock_trace_reader.get_trace_start_time.assert_called_once_with(
+            "test-project", "abc123", customer_only=False
+        )
+        mock_trace_reader.get_trace_earliest_span_time.assert_called_once_with(
+            "test-project", "abc123", customer_only=False
+        )
+        mock_trace_reader.get_span_io.assert_called_once_with(
+            project_id="test-project", trace_id="abc123", span_id="span-1", customer_only=False
+        )
+
+    def test_a_value_that_is_not_a_boolean_is_refused(self, client, mock_trace_reader):
+        response = client.get(self.URL, params={"customer_only": "user"})
+
+        assert response.status_code == 422
+        mock_trace_reader.get_span_io.assert_not_called()
+
+
+class _OneSpanTwoSources:
+    """A spans table holding one span twice: written by customer traffic, then a newer
+    row with the same span ID under an internal source (a detector or agent trace).
+
+    Answers the span I/O route's reads as ClickHouse would, keeping only customer rows
+    when the query carries the reader's customer-traffic clause (``source = 'user'``).
+    ``scoped`` records, per query, whether it carried that clause.
+    """
+
+    # Oldest first: each read's ORDER BY ch_update_time DESC picks the last match.
+    ROWS = (
+        {"source": "user", "input": "the customer's input"},
+        {"source": "detector", "input": "an internal span's input"},
+    )
+
+    def __init__(self):
+        self.scoped: list[bool] = []
+
+    def query(self, query: str, parameters: dict):
+        customer_only = "source = 'user'" in query
+        self.scoped.append(customer_only)
+        rows = [r for r in self.ROWS if r["source"] == "user"] if customer_only else self.ROWS
+        if "isNull(parent_span_id)" in query:
+            return SimpleNamespace(result_rows=[(None,)])  # no root yet
+        if "SELECT span_id, trace_id, input, output, metadata" in query:
+            latest = rows[-1]
+            return SimpleNamespace(
+                result_rows=[(parameters["span_id"], "abc123", latest["input"], None, None)]
+            )
+        if "minOrNull(span_start_time)" in query:
+            return SimpleNamespace(result_rows=[(_now_naive() - timedelta(days=1),)])
+        raise AssertionError(f"unexpected query: {query}")
+
+
+class TestSpanIoCustomerOnlyThroughTheReader:
+    """Regression for the saved input: the real reader over a fake spans table, so the
+    scope is proved where it is applied, in the reader's SQL."""
+
+    URL = TestSpanIoCustomerOnly.URL
+
+    @pytest.fixture()
+    def table(self, free_plan_client, monkeypatch):
+        import rest.routers.traces as traces_mod
+        from rest.services.trace_reader import TraceReaderService
+
+        table = _OneSpanTwoSources()
+        with patch("rest.services.trace_reader.get_clickhouse_client", return_value=table):
+            service = TraceReaderService()
+        monkeypatch.setattr(traces_mod, "get_trace_reader_service", lambda: service)
+        return table
+
+    def test_a_newer_internal_row_cannot_supply_the_input(self, free_plan_client, table):
+        response = free_plan_client.get(self.URL, params={"customer_only": "true"})
+
+        assert response.status_code == 200
+        assert response.json()["input"] == "the customer's input"
+        # Root lookup, earliest-span fallback, span I/O: each carried the clause.
+        assert table.scoped == [True, True, True]
+
+    def test_the_default_still_reads_the_newest_row_from_any_source(self, free_plan_client, table):
+        response = free_plan_client.get(self.URL)
+
+        assert response.status_code == 200
+        assert response.json()["input"] == "an internal span's input"
+        assert table.scoped == [False, False, False]
 
 
 class TestRetentionGateEnterprise:

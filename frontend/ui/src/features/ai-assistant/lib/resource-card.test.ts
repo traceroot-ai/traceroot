@@ -2953,8 +2953,7 @@ describe("test case cards", () => {
       created: true,
       outcome: "saved",
       title: "Support",
-      // The review state in the dataset page's own words.
-      meta: ["Test case", "v3", "Needs review"],
+      meta: ["Test case", "v3"],
       href: "/projects/p1/datasets/ds_row1",
       body: {
         kind: "receipt",
@@ -2963,9 +2962,29 @@ describe("test case cards", () => {
           { label: "trace", value: "t1" },
           { label: "span", value: "s1" },
           { label: "expected", value: "not set" },
+          // The review state in the dataset page's own words.
+          { label: "review", value: "Needs review" },
         ],
       },
     });
+  });
+
+  it("keeps the review state on its own body row, never in the one-line meta that truncates", () => {
+    // The footer meta is cut at the side panel's narrow widths, and the review
+    // state came last in it; a body row wraps instead.
+    const reviewRow = (review: string) => {
+      const model = resourceCardModel(
+        saveStep({
+          testCase: { datasetName: "Support", versionNumber: 3, review, expectedSet: false },
+        }),
+      );
+      expect(model?.meta).toEqual(["Test case", "v3"]);
+      return (model?.body as { rows: ReceiptRow[] }).rows.find((row) => row.label === "review");
+    };
+    expect(reviewRow("needs_review")).toEqual({ label: "review", value: "Needs review" });
+    expect(reviewRow("ready")).toEqual({ label: "review", value: "Ready" });
+    // A state the page has no label for yet still reads as words.
+    expect(reviewRow("in_triage")).toEqual({ label: "review", value: "in triage" });
   });
 
   it("says already saved when the span was saved before, with the version that holds it", () => {
@@ -2979,12 +2998,16 @@ describe("test case cards", () => {
       created: false,
       outcome: "already_saved",
       title: "Support",
-      meta: ["Test case", "v5", "Ready"],
+      meta: ["Test case", "v5"],
       href: "/projects/p1/datasets/ds_row1",
     });
     expect((model?.body as { rows: unknown[] }).rows).toContainEqual({
       label: "expected",
       value: "set",
+    });
+    expect((model?.body as { rows: unknown[] }).rows).toContainEqual({
+      label: "review",
+      value: "Ready",
     });
   });
 

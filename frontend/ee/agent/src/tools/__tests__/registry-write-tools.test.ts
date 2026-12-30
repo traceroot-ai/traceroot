@@ -1002,6 +1002,30 @@ describe("create_test_case_from_trace", () => {
     }
   });
 
+  it("trusts only a boolean created: a missing or string one is never reported as a save", async () => {
+    const run = async (payload: Record<string, unknown>) => {
+      const { client } = stubClient(payload);
+      return saveTool(client).execute("id", { label: "x", dataset_id: "ds_row1", trace_id: "t1" });
+    };
+    const missing: Record<string, unknown> = saved();
+    delete missing.created;
+    // Either answer may describe a case that was already there, so neither
+    // gets a "Saved" receipt: the model reads the payload as it came.
+    for (const payload of [missing, saved({ created: "false" })]) {
+      const result = await run(payload);
+      expect(result.content[0]!.text).toBe(JSON.stringify(payload, null, 2));
+      expect(result.content[0]!.text).not.toMatch(/^Saved/);
+      expect(result.details).toBeUndefined();
+    }
+
+    const repeat = await run(saved({ created: false }));
+    expect(repeat.content[0]!.text).toMatch(/^Already saved as test case tc_9 /);
+    expect(repeat.details).toMatchObject({ resourceType: "test_case", created: false });
+    const fresh = await run(saved({ created: true }));
+    expect(fresh.content[0]!.text).toMatch(/^Saved test case tc_9 /);
+    expect(fresh.details).toMatchObject({ resourceType: "test_case", created: true });
+  });
+
   it("requires the dataset and the trace under pi's validation, and refuses an empty trace id", () => {
     const tool = saveTool();
     const call = (args: Record<string, unknown>) => ({
