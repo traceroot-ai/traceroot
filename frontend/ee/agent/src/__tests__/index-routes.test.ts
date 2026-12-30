@@ -679,11 +679,16 @@ describe("POST routes — malformed and non-object JSON body validation", () => 
     });
   }
 
-  it("POST /api/v1/cache/invalidate-provider returns 400 when workspaceId or providerName is not a string", async () => {
+  it.each([
+    ["workspaceId number", { workspaceId: 123, providerName: "openai" }],
+    ["providerName number", { workspaceId: "w1", providerName: 123 }],
+    ["workspaceId empty", { workspaceId: "", providerName: "openai" }],
+    ["providerName empty", { workspaceId: "w1", providerName: "" }],
+  ])("POST /api/v1/cache/invalidate-provider returns 400 for %s", async (_label, body) => {
     const res = await app.request("/api/v1/cache/invalidate-provider", {
       method: "POST",
       headers: { ...AUTH, "content-type": "application/json" },
-      body: JSON.stringify({ workspaceId: 123, providerName: "openai" }),
+      body: JSON.stringify(body),
     });
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: "workspaceId and providerName required" });
