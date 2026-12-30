@@ -120,6 +120,21 @@ describe("a personal-email sign-up", () => {
     expect(saved()[1]).toEqual({ company: "acme.dev" });
   });
 
+  it("clears the local company draft after skipping and going back", async () => {
+    renderStep({ companyAsked: true });
+    await screen.findByText("Step 1 of 4");
+    click("Skip");
+    await screen.findByText("Step 2 of 4");
+    fireEvent.change(screen.getByPlaceholderText("acme.com"), {
+      target: { value: "acme.dev" },
+    });
+    click("Skip");
+    await screen.findByText("Step 3 of 4");
+    expect(saved()[1]).toEqual({ company: null });
+    click("Back");
+    expect((await screen.findByPlaceholderText<HTMLInputElement>("acme.com")).value).toBe("");
+  });
+
   it("keeps the typed answers out of analytics capture", async () => {
     renderStep({ companyAsked: true });
     await screen.findByText("Step 1 of 4");

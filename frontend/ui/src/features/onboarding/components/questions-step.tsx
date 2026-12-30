@@ -199,7 +199,9 @@ function Questions({
     const acknowledged = await saves.current;
     if (changed.current) return;
     if (skipped && question === "role") setDraft({ ...draft, role: null, roleOther: "" });
+    if (skipped && question === "company") setDraft({ ...draft, company: "" });
     if (skipped && question === "uses") setDraft({ ...draft, uses: [], usesOther: "" });
+    if (skipped && question === "source") setDraft({ ...draft, source: null, sourceOther: "" });
     if (!last) {
       // If this optional save failed, a refresh can still return to this answer.
       setStep({ index: index + 1, persist: acknowledged });
