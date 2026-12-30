@@ -1,4 +1,3 @@
-import { limitsEnabled } from "./captcha";
 // Verification sends have a shared budget independent of Better Auth's
 // per-route limits. The database that owns sessions stays unchanged.
 import { createHmac, randomUUID } from "node:crypto";
@@ -6,6 +5,9 @@ import { getIP } from "@better-auth/core/utils/ip";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import Redis from "ioredis";
 import { z } from "zod";
+import { limitsEnabled } from "./captcha";
+import { signupEmailError } from "./email-policy";
+import { screenMailbox } from "./mailbox-risk";
 
 export const verificationPaths = ["/sign-up/email", "/send-verification-email"];
 
@@ -49,12 +51,14 @@ return redis.call('ZCARD', KEYS[1])
 
 type Config = {
   SIGNUP_GUARD_REDIS_URL?: string;
+  SIGNUP_ZEROBOUNCE_API_KEY?: string;
   TRACEROOT_CLOUD_ENV?: string;
   BETTER_AUTH_SECRET: string;
 };
 
 export function verificationLimiter(config: Config, existing?: Redis) {
   if (!limitsEnabled(config)) return null;
+  const apiKey = config.SIGNUP_ZEROBOUNCE_API_KEY?.trim();
   const prefix = "traceroot:" + config.TRACEROOT_CLOUD_ENV + ":verification:";
   const digest = (value: string) =>
     createHmac("sha256", config.BETTER_AUTH_SECRET)
@@ -82,18 +86,26 @@ export function verificationLimiter(config: Config, existing?: Redis) {
     const ip = ctx.request ? getIP(ctx.request, ctx.context.options) : null;
     const recipient = digest("email:" + email);
     let originCount: number;
-    let surge: boolean;
+    let screening: Awaited<ReturnType<typeof screenMailbox>> | undefined;
     try {
       const db = client();
       originCount = ip
         ? Number(await db.eval(originWindow, 1, prefix + "ip:" + digest("ip:" + ip), recipient))
         : 0;
-      surge = Number(await db.eval(siteWindow, 1, prefix + "site", recipient)) > 30;
+      const surge =
+        originCount >= 0 && Number(await db.eval(siteWindow, 1, prefix + "site", recipient)) > 30;
       if (surge && (await db.set(prefix + "warn", "1", "EX", 600, "NX"))) {
         console.warn("[signup] verification request surge", {
           windowSeconds: 600,
           distinctRecipients: 31,
         });
+      }
+      if (apiKey && originCount >= 0 && !signupEmailError(email)) {
+        // Only a signal to check, never grounds to deny an address on its own.
+        // A site-wide spike alone must neither disclose ordinary addresses
+        // to the provider nor block them when the paid budget is exhausted.
+        const highRisk = !ip || originCount > 5 || /\d{10,}@gmail\.com$/.test(email);
+        screening = await screenMailbox(db, prefix, recipient, email, apiKey, highRisk);
       }
     } catch {
       console.error("[signup] verification limits unavailable");
@@ -101,6 +113,14 @@ export function verificationLimiter(config: Config, existing?: Redis) {
         message: "Email verification is temporarily unavailable. Please try again shortly.",
       });
     }
+    if (screening === "missing")
+      throw new APIError("BAD_REQUEST", {
+        message: "We couldn’t verify this address. Check the spelling or try a different email.",
+      });
+    if (screening === "busy")
+      throw new APIError("TOO_MANY_REQUESTS", {
+        message: "Too many verification requests. Please try again later.",
+      });
     if (originCount < 0)
       throw new APIError("TOO_MANY_REQUESTS", {
         message: "Too many email requests from this network. Please try again later.",
