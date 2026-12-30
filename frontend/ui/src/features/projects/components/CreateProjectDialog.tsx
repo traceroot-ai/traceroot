@@ -34,10 +34,6 @@ export function CreateProjectDialog({
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const isControlled = controlledOpen !== undefined;
   const open = isControlled ? controlledOpen : uncontrolledOpen;
-  const setOpen = (next: boolean) => {
-    if (!isControlled) setUncontrolledOpen(next);
-    onOpenChange?.(next);
-  };
   const [name, setName] = useState("");
   const queryClient = useQueryClient();
   const router = useRouter();
@@ -49,10 +45,18 @@ export function CreateProjectDialog({
       queryClient.invalidateQueries({ queryKey: ["workspaces"] });
       queryClient.invalidateQueries({ queryKey: ["projects", workspaceId] });
       setOpen(false);
-      setName("");
       router.push(`/projects/${project.id}/traces`);
     },
   });
+
+  const setOpen = (next: boolean) => {
+    if (!next) {
+      setName("");
+      createMutation.reset();
+    }
+    if (!isControlled) setUncontrolledOpen(next);
+    onOpenChange?.(next);
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
