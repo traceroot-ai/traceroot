@@ -827,7 +827,9 @@ describe("keys that need no name next to them", () => {
   );
 
   it("redacts a generated signal webhook signing secret", () => {
-    expect(redactSecrets(generateWebhookSecret())).toBe("trwhsec_[REDACTED]");
+    const secret = generateWebhookSecret();
+    expect(secret).toMatch(/^trwhsec_[0-9a-f]{64}$/);
+    expect(redactSecrets(secret)).toBe("trwhsec_[REDACTED]");
   });
 });
 

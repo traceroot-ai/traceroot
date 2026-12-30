@@ -39,6 +39,24 @@ def redact(text: str) -> str:
     return redact_text(text)[0]
 
 
+_REPO = Path(__file__).resolve().parents[2]
+
+
+def test_generated_webhook_secret_shape_is_masked_at_ingest():
+    """The ingest redactor must keep matching whatever ``generateWebhookSecret`` writes."""
+    source = (_REPO / "frontend/packages/core/src/lib/signal-webhook/sign.ts").read_text()
+    assert 'return `trwhsec_${randomBytes(32).toString("hex")}`;' in source
+    secret = "trwhsec_" + "a1" * 32
+    assert redact(secret) == f"trwhsec_{REDACTED}"
+
+
+def test_generated_api_key_shape_is_masked_at_ingest():
+    """The ingest redactor must keep matching whatever ``generateApiKey`` writes."""
+    source = (_REPO / "frontend/ui/src/lib/api-keys.ts").read_text()
+    assert "return `tr-${uuid}`;" in source
+    assert redact("tr-d0a3ee92-659e-4f63-ae11-8ca6f57657e3") == f"tr-{REDACTED}"
+
+
 _CORPUS = json.loads(
     (Path(__file__).resolve().parents[1] / "fixtures" / "credential_cases.json").read_text()
 )["cases"]
