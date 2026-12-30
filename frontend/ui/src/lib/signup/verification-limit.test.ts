@@ -103,7 +103,9 @@ describe.skipIf(!socket)("verification budgets across replicas", () => {
     ).toBe(true);
   });
   it("covers registration, login and explicit resend through the real handler", async () => {
-    const { post, delivered, database } = fixture(connect());
+    const db = connect();
+    const previous = new Set(await db.keys("traceroot:staging:verification:to:*"));
+    const { post, delivered, database } = fixture(db);
     const email = "new@example.test";
     expect((await post("sign-up/email", email)).status).toBe(200);
     expect(delivered).toEqual([email]);
@@ -111,6 +113,17 @@ describe.skipIf(!socket)("verification budgets across replicas", () => {
     expect((await post("send-verification-email", email)).status).toBe(200);
     expect(delivered).toEqual([email]);
     expect(database.session).toHaveLength(0);
+    // Advance just this inbox past its cooldown. A login still must not
+    // consume the next send. A deliberate resend must use it.
+    const [key] = (await db.keys("traceroot:staging:verification:to:*")).filter(
+      (k) => !previous.has(k),
+    );
+    const [entry] = await db.zrange(key, 0, 0);
+    await db.zadd(key, Number((await db.time())[0]) - 61, entry);
+    expect((await post("sign-in/email", email)).status).toBe(403);
+    expect(delivered).toEqual([email]);
+    expect((await post("send-verification-email", email)).status).toBe(200);
+    expect(delivered).toEqual([email, email]);
   });
   it("shares a bounded fallback across replicas when Better Auth cannot resolve an IP", async () => {
     const replicas = [fixture(connect(), true), fixture(connect(), true)];
