@@ -557,11 +557,33 @@ def _bounds_by_table(tree: exp.Expression) -> dict[int, _Bounds]:
         ]
         qualified = len(public) > 1
 
+        qualify_arg = select.args.get("qualify") if isinstance(select, exp.Expression) else None
+
         for name, source in public:
             column = _TIME_COLUMN[source.name.lower()]
             aliases = {name.lower(), source.name.lower()}
             if source.alias:
                 aliases.add(source.alias.lower())
+            # A time filter in QUALIFY is a filter the view cannot be told
+            # about: bounds are read from WHERE only, so the view would
+            # resolve each row over a wider window than the caller asked for
+            # and QUALIFY would then drop whichever version won — the dedup
+            # hazard _extract_time_bounds refuses unhoistable WHERE predicates
+            # for. Refuse it the same way, and say where the filter belongs.
+            # Mentions inside a window definition (ORDER BY / PARTITION BY)
+            # are not filters and stay allowed.
+            if qualify_arg is not None and any(
+                _is_time_column(node, column, aliases, qualified)
+                and node.find_ancestor(exp.Window) is None
+                for node in qualify_arg.walk()
+            ):
+                raise SqlValidationError(
+                    "Query filters on a time column in a form that cannot be scoped. "
+                    f"A filter on `{column}` has to be in the WHERE clause, comparing it "
+                    "directly against a constant, using `>=`, `>`, `<`, `<=`, `=` or "
+                    f"`BETWEEN`, as in `{column} >= X AND {column} < Y`; a QUALIFY "
+                    "filter cannot be scoped."
+                )
             start, end = _extract_time_bounds(where, column, aliases, qualified)
             trace_column = _TRACE_ID_COLUMN.get(source.name.lower())
             trace_ids: list[exp.Literal] = []

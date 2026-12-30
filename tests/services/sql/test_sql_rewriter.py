@@ -1761,3 +1761,41 @@ class TestTraceIds:
         rendered, _ = scope_and_render(sql, PID)
         assert _trace_ids(rendered) == {"spans": [written]}
         assert _where(rendered).this.expression.this == written
+
+
+class TestQualifyTimeFilter:
+    """A time filter in QUALIFY cannot be hoisted into the view bounds, so it
+    is refused like an unhoistable WHERE predicate instead of silently
+    resolving rows over a wider window than the caller asked for."""
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "SELECT name FROM spans QUALIFY span_start_time >= '2026-09-01'"
+            " AND span_start_time < '2026-09-02'",
+            "SELECT name FROM spans QUALIFY row_number() OVER"
+            " (ORDER BY span_start_time) = 1 AND span_start_time >= '2026-09-01'",
+            "SELECT name FROM traces QUALIFY trace_start_time >= '2026-09-01'",
+            "SELECT s.name FROM spans AS s QUALIFY s.span_start_time >= '2026-09-01'",
+        ],
+        ids=["spans window", "beside window function", "traces", "qualified"],
+    )
+    def test_qualify_time_filter_refused(self, sql: str) -> None:
+        with pytest.raises(SqlValidationError, match="QUALIFY filter cannot be scoped"):
+            scope_and_render(sql, PID)
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            # Ordering a window by the time column is not a filter.
+            "SELECT name FROM spans QUALIFY row_number() OVER"
+            " (PARTITION BY trace_id ORDER BY span_start_time) = 1",
+            # The same window in WHERE still scopes, QUALIFY included.
+            "SELECT name FROM spans WHERE span_start_time >= '2026-09-01'"
+            " QUALIFY row_number() OVER (ORDER BY span_start_time) = 1",
+        ],
+        ids=["window order by", "where filter with qualify"],
+    )
+    def test_qualify_without_time_filter_allowed(self, sql: str) -> None:
+        rendered, _ = scope_and_render(sql, PID)
+        assert "QUALIFY" in rendered
