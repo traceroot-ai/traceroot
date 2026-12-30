@@ -145,13 +145,16 @@ export function DetectorPanel({
 
   const updateMutation = useUpdateDetector(projectId, detectorId);
   const { reset: resetUpdate } = updateMutation;
-  const prevDetectorIdRef = useRef(detectorId);
+  const prevTargetRef = useRef({ projectId, detectorId });
   useEffect(() => {
-    if (prevDetectorIdRef.current !== detectorId) {
-      prevDetectorIdRef.current = detectorId;
+    if (
+      prevTargetRef.current.projectId !== projectId ||
+      prevTargetRef.current.detectorId !== detectorId
+    ) {
+      prevTargetRef.current = { projectId, detectorId };
       resetUpdate();
     }
-  }, [detectorId, resetUpdate]);
+  }, [projectId, detectorId, resetUpdate]);
 
   // Block Save while a filter row is incomplete (missing value or metadata
   // key) — the write path rejects such payloads, and the fetch layer would

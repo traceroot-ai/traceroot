@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   mutate: vi.fn(),
   reset: vi.fn(),
   isError: false,
-  error: null as Error | null,
+  error: null as unknown,
   selectorProps: null as Record<string, unknown> | null,
   editedConditions: [] as Array<Record<string, unknown>>,
 }));
@@ -284,15 +284,37 @@ describe("DetectorPanel — save error display", () => {
     expect(screen.getByRole("alert").textContent).toBe("Detector name already exists");
   });
 
-  it("resets the mutation error when switching detectors", () => {
+  it("falls back to a generic message for non-Error rejections", () => {
+    mocks.detector = baseDetector;
+    mocks.isError = true;
+    mocks.error = "unexpected string rejection";
+    renderPanel();
+
+    expect(screen.getByRole("alert").textContent).toBe("Failed to save detector");
+  });
+
+  it("resets the mutation error and clears the alert when switching detectors or projects", () => {
     mocks.detector = baseDetector;
     mocks.isError = true;
     mocks.error = new Error("Save failed");
+    mocks.reset.mockImplementation(() => {
+      mocks.isError = false;
+      mocks.error = null;
+    });
     const onClose = vi.fn();
     const view = render(<DetectorPanel detectorId="det-1" projectId="proj-1" onClose={onClose} />);
-    mocks.reset.mockClear();
+    expect(screen.getByRole("alert").textContent).toBe("Save failed");
 
     view.rerender(<DetectorPanel detectorId="det-2" projectId="proj-1" onClose={onClose} />);
     expect(mocks.reset).toHaveBeenCalledTimes(1);
+    view.rerender(<DetectorPanel detectorId="det-2" projectId="proj-1" onClose={onClose} />);
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    mocks.isError = true;
+    mocks.error = new Error("Project save failed");
+    view.rerender(<DetectorPanel detectorId="det-2" projectId="proj-2" onClose={onClose} />);
+    expect(mocks.reset).toHaveBeenCalledTimes(2);
+    view.rerender(<DetectorPanel detectorId="det-2" projectId="proj-2" onClose={onClose} />);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
