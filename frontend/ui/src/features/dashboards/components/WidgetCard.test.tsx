@@ -141,7 +141,7 @@ describe("WidgetCard body dispatch", () => {
     const newSpec = {
       view: "spans",
       filters: [],
-      metric: { measure: "total_cost", agg: "sum" },
+      metric: { measure: "cost", agg: "sum" },
       breakdown: null,
       display: { type: "number" },
     };
