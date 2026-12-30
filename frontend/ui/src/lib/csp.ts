@@ -8,6 +8,8 @@
 // code. style-src carries no nonce, because a nonce makes browsers ignore
 // 'unsafe-inline'.
 
+import { TURNSTILE_ORIGIN } from "./signup/captcha";
+
 export const CSP_REPORT_PATH = "/api/csp-report";
 // The name report-to reports under; REPORTING_ENDPOINTS points it at
 // CSP_REPORT_PATH.
@@ -15,6 +17,7 @@ export const CSP_REPORT_ENDPOINT = "csp-endpoint";
 
 export interface CspOptions {
   nonce: string;
+  turnstile?: boolean;
   // Development adds 'unsafe-eval' (React rebuilds call stacks with eval) and
   // the HMR websocket.
   isDev?: boolean;
@@ -38,6 +41,7 @@ export interface CspOptions {
 export function buildContentSecurityPolicy({
   nonce,
   isDev = false,
+  turnstile = false,
   posthogKey,
   posthogHost,
   apiUrl,
@@ -74,6 +78,7 @@ export function buildContentSecurityPolicy({
     ["object-src", "'none'"],
     ["base-uri", "'self'"],
     ["form-action", "'self'"],
+    ...(turnstile ? [["frame-src", "'self'", TURNSTILE_ORIGIN]] : []),
     ["frame-ancestors", "'none'"],
     ["report-uri", CSP_REPORT_PATH],
     ...(https ? [["report-to", CSP_REPORT_ENDPOINT]] : []),

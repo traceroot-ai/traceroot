@@ -464,3 +464,42 @@ it.each(["google", "github"] as const)(
     );
   },
 );
+
+it("waits for Turnstile, retries a failed load and never reuses a submitted token", async () => {
+  Object.assign(env, {
+    TRACEROOT_CLOUD_ENV: "staging",
+    SIGNUP_GUARD_REDIS_URL: "redis://localhost",
+    TURNSTILE_SITE_KEY: "site",
+    TURNSTILE_SECRET_KEY: "secret",
+  });
+  const widget = vi.fn().mockReturnValue("one");
+  window.turnstile = { render: widget, remove: vi.fn() };
+  try {
+    mocks.signUpEmail.mockResolvedValue({ error: { message: "Please retry" } });
+    await renderPage();
+    fillForm();
+    const submit = screen.getByRole("button", { name: "Sign up" }) as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    await waitFor(() => expect(widget).toHaveBeenCalled());
+    const opts = widget.mock.calls[0][1];
+    expect(opts).toMatchObject({ action: "verify_email", sitekey: "site" });
+    opts["error-callback"]();
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(widget).toHaveBeenCalledTimes(2));
+    widget.mock.calls[1][1].callback("one-use");
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    fireEvent.click(submit);
+    await waitFor(() =>
+      expect(mocks.signUpEmail).toHaveBeenCalledWith(
+        expect.objectContaining({ fetchOptions: { headers: { "x-captcha-response": "one-use" } } }),
+      ),
+    );
+    await waitFor(() => expect(widget).toHaveBeenCalledTimes(3));
+    expect(submit.disabled).toBe(true);
+  } finally {
+    delete window.turnstile;
+    delete env.SIGNUP_GUARD_REDIS_URL;
+    delete env.TURNSTILE_SITE_KEY;
+    delete env.TURNSTILE_SECRET_KEY;
+  }
+});

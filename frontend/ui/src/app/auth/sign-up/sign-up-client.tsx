@@ -1,6 +1,8 @@
 "use client";
 
 import { Suspense, useState } from "react";
+import { useVerificationChallenge } from "../turnstile";
+import { VerificationResend } from "../verification-resend";
 import { authClient } from "@/lib/auth-client";
 import { useHydrated } from "@/app/auth/use-hydrated";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -41,6 +43,8 @@ const cloudSignUpSchema = signUpSchema.superRefine(({ email }, ctx) => {
 type SignUpForm = z.infer<typeof signUpSchema>;
 
 type SignUpClientProps = {
+  turnstileSiteKey?: string;
+  explicitResend?: boolean;
   socialProviders: SocialProvider[];
   emailDomainPolicyEnabled: boolean;
   // Set when this sign-up is part of connecting an assistant (lib/oauth/client-display).
@@ -79,6 +83,8 @@ function postSignUpDestination(callbackUrl: string): string {
 }
 
 function SignUpContent({
+  turnstileSiteKey,
+  explicitResend = false,
   socialProviders,
   emailDomainPolicyEnabled,
   connection = null,
@@ -96,6 +102,7 @@ function SignUpContent({
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [pendingEmail, setPendingEmail] = useState<string | null>(null);
+  const challenge = useVerificationChallenge(turnstileSiteKey);
   const hydrated = useHydrated();
 
   const {
@@ -108,11 +115,13 @@ function SignUpContent({
   });
 
   async function onSubmit(data: SignUpForm) {
+    if (isLoading || !challenge.ready) return;
     setIsLoading(true);
     setError(null);
 
     try {
       const { data: result, error } = await authClient.signUp.email({
+        ...challenge.options,
         name: data.name,
         email: data.email,
         password: data.password,
@@ -129,6 +138,7 @@ function SignUpContent({
     } catch {
       setError("An unexpected error occurred");
     } finally {
+      challenge.reset();
       setIsLoading(false);
     }
   }
@@ -143,8 +153,18 @@ function SignUpContent({
           subtitle="If you receive a verification email, open the link to finish signing up."
         />
         <p className="mt-2 text-sm font-medium [overflow-wrap:anywhere]">{pendingEmail}</p>
+        {explicitResend && (
+          <VerificationResend
+            turnstileSiteKey={turnstileSiteKey}
+            email={pendingEmail}
+            callbackURL={destination}
+            initialWait={60}
+          />
+        )}
         <p className="mt-5 text-[13px] text-muted-foreground">
-          Already have an account or need a new link?{" "}
+          {explicitResend
+            ? "Already have an account?"
+            : "Already have an account or need a new link?"}{" "}
           <Link
             href={`/auth/sign-in?callbackUrl=${encodeURIComponent(destination)}`}
             className="font-medium text-brand hover:underline"
@@ -221,11 +241,12 @@ function SignUpContent({
             </AuthField>
           </div>
 
+          {challenge.widget}
           <Button
             type="submit"
             size="sm"
             className="mt-6 h-10 w-full text-[14px] font-[600] text-primary-ink"
-            disabled={isLoading || !hydrated}
+            disabled={isLoading || !hydrated || !challenge.ready}
           >
             {isLoading ? "Creating account..." : "Sign up"}
           </Button>

@@ -5,6 +5,7 @@ import {
   encodeAttributionCookie,
   getUtmParams,
 } from "@/lib/marketing-attribution";
+import { turnstileKeys } from "@/lib/signup/captcha";
 import { buildContentSecurityPolicy, cspHeaderName, REPORTING_ENDPOINTS } from "@/lib/csp";
 import { safeCallbackUrl } from "@/lib/safe-callback-url";
 
@@ -27,6 +28,12 @@ function nextWithCsp(req: NextRequest): NextResponse {
     posthogHost: process.env.NEXT_PUBLIC_POSTHOG_HOST,
     apiUrl: process.env.NEXT_PUBLIC_API_URL,
     appUrl: process.env.NEXT_PUBLIC_APP_URL,
+    turnstile: !!turnstileKeys({
+      TRACEROOT_CLOUD_ENV: process.env.TRACEROOT_CLOUD_ENV,
+      SIGNUP_GUARD_REDIS_URL: process.env.SIGNUP_GUARD_REDIS_URL,
+      TURNSTILE_SITE_KEY: process.env.TURNSTILE_SITE_KEY,
+      TURNSTILE_SECRET_KEY: process.env.TURNSTILE_SECRET_KEY,
+    }),
     mediaOrigins: process.env.CSP_MEDIA_ORIGINS,
     https,
   });

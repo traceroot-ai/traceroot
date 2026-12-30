@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   refresh: vi.fn(),
   signInEmail: vi.fn(),
+  resend: vi.fn(),
   signInSocial: vi.fn(),
 }));
 
@@ -18,6 +19,7 @@ vi.mock("next/navigation", () => ({
 
 vi.mock("@/lib/auth-client", () => ({
   authClient: {
+    sendVerificationEmail: mocks.resend,
     signIn: {
       email: (...args: unknown[]) => mocks.signInEmail(...args),
       social: (...args: unknown[]) => mocks.signInSocial(...args),
@@ -411,4 +413,30 @@ it("passes the canonical redemption callback when resending email verification o
   expect(mocks.signInEmail).toHaveBeenCalledWith(
     expect.objectContaining({ callbackURL: "/redeem" }),
   );
+});
+
+it("waits for an explicit resend and preserves the destination during cooldown", async () => {
+  setParams({ callbackUrl: NESTED_CALLBACK });
+  mocks.signInEmail.mockResolvedValue({ error: { code: "EMAIL_NOT_VERIFIED", status: 403 } });
+  mocks.resend.mockResolvedValue({ error: null });
+  render(<SignInClient socialProviders={[]} explicitResend />);
+  fillAndSubmit();
+  const button = await screen.findByRole("button", { name: "Resend verification email" });
+  expect(mocks.resend).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  await screen.findByText("Resend in 60s");
+  expect(mocks.resend).toHaveBeenCalledExactlyOnceWith({
+    email: "kai@example.com",
+    callbackURL: NESTED_CALLBACK,
+  });
+  expect(button.hasAttribute("disabled")).toBe(true);
+  // A backgrounded tab may skip timer callbacks while the user checks email.
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000);
+  try {
+    fireEvent(document, new Event("visibilitychange"));
+    expect(button.hasAttribute("disabled")).toBe(false);
+    expect(mocks.resend).toHaveBeenCalledTimes(1);
+  } finally {
+    clock.mockRestore();
+  }
 });

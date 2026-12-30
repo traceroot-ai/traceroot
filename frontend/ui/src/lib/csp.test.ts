@@ -24,6 +24,12 @@ function directives(policy: string): Map<string, string[]> {
   );
 }
 
+it("permits challenge frames only while Turnstile is configured", () => {
+  expect(buildContentSecurityPolicy({ nonce: NONCE })).not.toContain("challenges.cloudflare.com");
+  expect(
+    directives(buildContentSecurityPolicy({ nonce: NONCE, turnstile: true })).get("frame-src"),
+  ).toEqual(["'self'", "https://challenges.cloudflare.com"]);
+});
 describe("buildContentSecurityPolicy", () => {
   it("trusts scripts by nonce and what they load, with no eval in production", () => {
     const policy = buildContentSecurityPolicy({ nonce: NONCE });

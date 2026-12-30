@@ -1,3 +1,4 @@
+import { limitsEnabled, turnstileKeys } from "@/lib/signup/captcha";
 import { env } from "@/env";
 import { isSmtpConfigured } from "@/lib/email/send-password-reset-email";
 import { configuredSocialProviders } from "@/lib/social-providers";
@@ -16,6 +17,8 @@ export default async function SignInPage({
 
   return (
     <SignInClient
+      explicitResend={limitsEnabled(env)}
+      turnstileSiteKey={turnstileKeys(env)?.siteKey}
       socialProviders={configuredSocialProviders(env)}
       passwordResetEnabled={isSmtpConfigured()}
       connection={connection}
