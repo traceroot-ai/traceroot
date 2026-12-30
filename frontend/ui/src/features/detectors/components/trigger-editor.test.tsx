@@ -158,6 +158,12 @@ describe("TriggerEditor — the filter cap the write path enforces", () => {
     expect(add.disabled).toBe(true);
   });
 
+  it("disables Add condition at the cap in non-card mode", () => {
+    render(<TriggerEditor conditions={atCap()} projectId="proj-1" onChange={vi.fn()} />);
+    const add = screen.getByRole("button", { name: "Add condition" }) as HTMLButtonElement;
+    expect(add.disabled).toBe(true);
+  });
+
   it("offers Add condition below the cap", () => {
     render(
       <TriggerEditor
