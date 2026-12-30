@@ -118,8 +118,9 @@ describe("WidgetCard body dispatch", () => {
   afterEach(cleanup);
 
   it("renders a query widget's data via useWidgetData", () => {
+    const spec = makeWidget().spec as Record<string, unknown>;
     useWidgetData.mockReturnValue({
-      data: { columns: ["value"], rows: [[42]], meta: {} },
+      data: { spec, result: { columns: ["value"], rows: [[42]], meta: {} } },
       isPending: false,
       error: null,
     });
@@ -127,6 +128,33 @@ describe("WidgetCard body dispatch", () => {
     renderCard(makeWidget());
 
     expect(screen.getByText("42")).toBeTruthy();
+  });
+
+  it("renders stale placeholder data using the spec that produced it, not the new widget spec", () => {
+    const oldSpec = {
+      view: "spans",
+      filters: [],
+      metric: { measure: "count", agg: "count" },
+      breakdown: null,
+      display: { type: "number" },
+    };
+    const newSpec = {
+      view: "spans",
+      filters: [],
+      metric: { measure: "total_cost", agg: "sum" },
+      breakdown: null,
+      display: { type: "number" },
+    };
+    useWidgetData.mockReturnValue({
+      data: { spec: oldSpec, result: { columns: ["value"], rows: [[1200]], meta: {} } },
+      isPending: false,
+      error: null,
+    });
+
+    renderCard(makeWidget({ spec: newSpec }));
+
+    expect(screen.getByText("1,200")).toBeTruthy();
+    expect(screen.queryByText("$1,200")).toBeNull();
   });
 
   it("shows a loading state while the query is in flight", () => {
@@ -167,8 +195,9 @@ describe("WidgetBody", () => {
   afterEach(cleanup);
 
   it("renders the query body for a query widget, passing the caller's query options through", () => {
+    const spec = makeWidget().spec as Record<string, unknown>;
     useWidgetData.mockReturnValue({
-      data: { columns: ["value"], rows: [[42]], meta: {} },
+      data: { spec, result: { columns: ["value"], rows: [[42]], meta: {} } },
       isPending: false,
       error: null,
     });

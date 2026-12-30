@@ -106,7 +106,7 @@ describe("useWidgetData", () => {
     const queryResult = { columns: ["count"], rows: [[1]], meta: {} };
     vi.mocked(api.runWidgetQuery).mockResolvedValue(queryResult);
     const { result } = renderHook(() => useWidgetData("p1", "w1", SPEC, RANGE), { wrapper });
-    await waitFor(() => expect(result.current.data).toEqual(queryResult));
+    await waitFor(() => expect(result.current.data).toEqual({ spec: SPEC, result: queryResult }));
     expect(api.runWidgetQuery).toHaveBeenCalledWith("p1", SPEC, RANGE, {
       id: "u1",
       email: "u@example.com",
