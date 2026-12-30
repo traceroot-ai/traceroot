@@ -13,7 +13,7 @@ const config = {
   SIGNUP_GUARD_REDIS_URL: "redis://localhost",
 };
 const baseURL = "https://cloud.example.test";
-function fixture(db: Redis, screening = false) {
+function fixture(db: Redis, { screening = false, disableIpTracking = false } = {}) {
   const settings = {
     ...config,
     BETTER_AUTH_URL: baseURL,
@@ -32,6 +32,7 @@ function fixture(db: Redis, screening = false) {
     secret: config.BETTER_AUTH_SECRET,
     baseURL,
     database: memoryAdapter(database),
+    advanced: { ipAddress: { disableIpTracking } },
     emailAndPassword: { enabled: true, requireEmailVerification: true },
     emailVerification: {
       sendOnSignIn: false,
@@ -147,6 +148,27 @@ describe.skipIf(!socket)("verification budgets across replicas", () => {
     expect((await post("send-verification-email", email)).status).toBe(200);
     expect(delivered).toEqual([email, email]);
   });
+  it("shares a bounded fallback across replicas when Better Auth cannot resolve an IP", async () => {
+    const replicas = [
+      fixture(connect(), { disableIpTracking: true }),
+      fixture(connect(), { disableIpTracking: true }),
+    ];
+    for (let i = 0; i < 10; i++) {
+      const res = await replicas[i % 2].post(
+        "send-verification-email",
+        "member" + i + "@example.test",
+      );
+      expect(res.status).toBe(200);
+    }
+    const blocked = await replicas[0].post("sign-up/email", "fallback@example.test");
+    expect(blocked.status).toBe(429);
+    expect(replicas[0].database.user).toHaveLength(0);
+    expect(replicas[0].delivered).toEqual([]);
+    const known = fixture(connect());
+    expect(
+      (await known.post("send-verification-email", "fallback@example.test", "192.0.2.173")).status,
+    ).toBe(200);
+  }, 15000);
   it("limits distinct addresses across endpoints and permits another network", async () => {
     const { post } = fixture(connect());
     const ip = "192.0.2.66";
@@ -182,7 +204,7 @@ describe.skipIf(!socket)("verification budgets across replicas", () => {
   }
   it("orders human verification, network limits and optional checks before account creation", async () => {
     const db = connect();
-    const { post, database, delivered } = fixture(db, true);
+    const { post, database, delivered } = fixture(db, { screening: true });
     const check = providers();
     const ip = "192.0.2.112";
     const address = "person@guard-fixture.org";
@@ -214,7 +236,7 @@ describe.skipIf(!socket)("verification budgets across replicas", () => {
     onTestFinished(() => {
       warn.mockRestore();
     });
-    const guards = [fixture(one, true), fixture(two, true)];
+    const guards = [fixture(one, { screening: true }), fixture(two, { screening: true })];
     const ip = "192.0.2.190";
     const key = "traceroot:staging:verification:";
     const now = Number((await one.time())[0]);
