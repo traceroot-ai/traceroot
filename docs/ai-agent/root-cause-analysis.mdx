@@ -25,9 +25,9 @@ On a [loop](https://traceroot.ai/blog/agentic-observability-loops-background-age
 
 1. **Examine the trace**: reviews error spans, the call hierarchy, inputs and outputs, and timing.
 2. **Check repository access**: if the trace carries a git repository and commit, the agent confirms that the traceroot GitHub App can access that repository. Without access, it says so and continues with the trace data only.
-3. **Clone the code that ran**: clones your repository at the commit recorded on the trace into its sandbox.
+3. **Check out the code that ran**: a private worker clones the repository at the commit recorded on the trace and sends the code and Git metadata to the conversation sandbox.
 4. **Read the source behind the failing span**: opens the exact file and line captured in the span's [git context](/tracing/git-context).
-5. **Check recent changes**: looks at commits that touched the file, pull requests merged around the time of the failure, and open pull requests and issues that mention it. It checks whether the bug is already fixed on the default branch, or in an open pull request that hasn't merged yet.
+5. **Check recent changes**: reviews commits that touched the file and pull requests merged around the time of the failure. It checks the default branch and open pull requests for an existing fix.
 6. **Write the analysis**: correlates the trace with the code and the change history and explains what went wrong.
 
 ## What the analysis contains
@@ -54,9 +54,9 @@ Root cause analysis runs 30 analyses on Free, 100 per billing period on Starter 
 
 ## Sandbox isolation
 
-The agent runs in a sandbox, a separate container with your trace data and a clone of your repository. The sandbox has outbound network access, which git and the GitHub CLI need. The agent gets a GitHub token for your installation, but no credentials for your production databases, APIs, or infrastructure.
+The conversation sandbox has outbound network access. The GitHub installation token stays outside it. The agent reads commits and pull requests through [read-only tools on the host](/ai-agent/github-integration#how-the-agent-uses-access).
 
-When it clones a repository, the GitHub token reaches git through the environment, so it is never written to the clone URL, the command line, or the repository's `.git/config`. Credential helpers and repository hooks are turned off for the clone, so a hook in the repository can't run.
+The agent can edit the sandbox copy and [show you a proposed diff](/ai-agent/pr-creation). It cannot push a branch or open a pull request. Apply the diff in your own checkout, run your tests and open the pull request yourself.
 
 ## Take the analysis to your coding agent
 
