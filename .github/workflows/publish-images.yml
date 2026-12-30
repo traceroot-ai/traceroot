@@ -46,7 +46,7 @@ jobs:
           bash scripts/image-tags.sh "$TAG" "$revision"
           echo "created=$(git show -s --format=%cI HEAD)" >> "$GITHUB_OUTPUT"
           bash scripts/check-web-image.sh sentinel:test
-          /usr/bin/python3 scripts/package-selfhost.py
+          /usr/bin/python3 scripts/package-selfhost.py --version "${TAG#v}"
           docker compose -f docker-compose.selfhost.yml --profile '*' config --no-interpolate --quiet
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -135,6 +135,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ env.REVISION }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
