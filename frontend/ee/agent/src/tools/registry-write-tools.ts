@@ -537,8 +537,11 @@ function buildTestCaseSuccess(
   if (payload === null || testCase === null || dataset === null) return verbatim(result);
   const { testCaseId, review, expectedSet } = testCase;
   const { id: datasetId, name: datasetName } = dataset;
-  const { versionNumber } = payload;
+  const { versionNumber, created } = payload;
+  // `created` is checked like the rest: a missing or non-boolean one could
+  // describe a case that was already there, so it never reads as a save.
   if (
+    typeof created !== "boolean" ||
     typeof testCaseId !== "string" ||
     typeof review !== "string" ||
     typeof expectedSet !== "boolean" ||
@@ -548,7 +551,6 @@ function buildTestCaseSuccess(
   ) {
     return verbatim(result);
   }
-  const created = payload.created !== false;
   const details: ResourceCreatedDetails = {
     kind: "resource_created",
     resourceType: "test_case",

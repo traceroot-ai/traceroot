@@ -841,12 +841,14 @@ function testCaseSourceRows(args: Record<string, unknown> | null): ReceiptRow[] 
 
 /**
  * The receipt for a saved test case. A case has no name, so the card is
- * titled by its dataset and says which version holds it and its review
- * state; the footer says Saved, or Already saved when the same span was
- * saved before and nothing was written; the link opens the dataset. The
- * body lists the case and its source — the expected row from the receipt's
- * own flag, since an already-saved case keeps the expected it was saved
- * with, whatever this call sent.
+ * titled by its dataset and says which version holds it; the footer says
+ * Saved, or Already saved when the same span was saved before and nothing
+ * was written; the link opens the dataset. The body lists the case and its
+ * source — the expected row from the receipt's own flag, since an
+ * already-saved case keeps the expected it was saved with, whatever this
+ * call sent — and its review state. The review state is a body row, not
+ * meta: the footer meta is one line that truncates at the panel's narrow
+ * widths, and a body row wraps.
  */
 function testCaseReceiptModel(
   step: ToolCallStep,
@@ -857,8 +859,6 @@ function testCaseReceiptModel(
   const meta: string[] = [RESOURCE_TYPE_LABELS.test_case];
   const versionNumber = facts?.versionNumber ?? null;
   if (versionNumber !== null) meta.push(`v${versionNumber}`);
-  const review = facts?.review ?? null;
-  if (review !== null) meta.push(reviewLabel(review));
   const rows: ReceiptRow[] = [];
   const caseId = str(details.resourceId);
   if (caseId !== null) rows.push({ label: "case", value: caseId });
@@ -867,6 +867,8 @@ function testCaseReceiptModel(
   if (expectedSet !== null) {
     rows.push({ label: "expected", value: expectedSet ? "set" : "not set" });
   }
+  const review = facts?.review ?? null;
+  if (review !== null) rows.push({ label: "review", value: reviewLabel(review) });
   return {
     resourceType: "test_case",
     resourceId: details.resourceId,
