@@ -11,8 +11,8 @@ import {
   createRun,
   hasActiveRun,
   lockLoopAttempt,
-  loopAgentResultSchema,
   nextRunAt,
+  parseLoopAgentResult,
   scheduleFromColumns,
 } from "@traceroot/core/loops";
 import { finishLoopRun, type FinishGuard } from "./finish.js";
@@ -240,7 +240,7 @@ export async function reconcileDurableRuns(now: Date): Promise<void> {
     const running = { ...run, fromStatus: "running" as const };
     try {
       if (attempt.result !== null) {
-        const parsed = loopAgentResultSchema.safeParse(attempt.result);
+        const parsed = parseLoopAgentResult(attempt.result, run.trigger);
         await settleLoopResult(
           running,
           parsed.success
