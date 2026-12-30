@@ -2,6 +2,7 @@
 
 import logging
 from datetime import UTC, datetime
+from threading import Lock
 from typing import Any
 
 import clickhouse_connect
@@ -350,15 +351,20 @@ class ClickHouseClient:
 
 # Singleton instances
 _client: ClickHouseClient | None = None
+_client_lock = Lock()
 _ro_client: ClickHouseClient | None = None
 
 
 def get_clickhouse_client() -> ClickHouseClient:
     """Get or create the singleton ClickHouse client (full-privilege user)."""
     global _client
-    if _client is None:
-        _client = ClickHouseClient.from_settings()
-    return _client
+    if _client is not None:
+        return _client
+    # Concurrent worker threads can reach the first read while the driver connects.
+    with _client_lock:
+        if _client is None:
+            _client = ClickHouseClient.from_settings()
+        return _client
 
 
 def _readonly_configured() -> bool:
