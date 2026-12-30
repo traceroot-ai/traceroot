@@ -35,6 +35,7 @@ const signInSchema = z.object({
 type SignInForm = z.infer<typeof signInSchema>;
 
 type SignInContentProps = {
+  turnstileSiteKey?: string;
   explicitResend?: boolean;
   socialProviders: SocialProvider[];
   /** Only when SMTP is set up, since the reset link goes out by email. */
@@ -44,6 +45,7 @@ type SignInContentProps = {
 };
 
 function SignInContent({
+  turnstileSiteKey,
   explicitResend = false,
   socialProviders,
   passwordResetEnabled = false,
@@ -127,7 +129,11 @@ function SignInContent({
             <p role="status">
               Verify {unverified} before signing in. Check your inbox for the link.
             </p>
-            <VerificationResend email={unverified} callbackURL={callbackUrl} />
+            <VerificationResend
+              turnstileSiteKey={turnstileSiteKey}
+              email={unverified}
+              callbackURL={callbackUrl}
+            />
           </div>
         )}
 
