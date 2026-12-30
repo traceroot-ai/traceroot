@@ -222,6 +222,7 @@ describe("support policy", () => {
           if (
             /^(auth|internal|public|cli|support)\//.test(relative) ||
             relative === "billing/webhook/route.ts" ||
+            relative === "email/resend/route.ts" || // Svix signature on the raw request, no session
             relative === "email/unsubscribe/route.ts" || // token-authenticated, reached from email links
             relative === "health/route.ts" ||
             // Browsers post policy violation reports without the session.

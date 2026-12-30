@@ -8,5 +8,4 @@ CREATE TABLE "product_email_bounces" (
     "recorded_at" TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE INDEX "idx_email_send_provider_id" ON "email_sends" ("provider_id");
 COMMIT;

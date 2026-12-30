@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { sendOnce } from "../lib/email/send-once.ts";
@@ -57,13 +58,18 @@ describe("sendOnce", () => {
   });
 
   it("releases the claim when the built product email goes to a bounced address", async () => {
+    const lookup = vi.fn(async () => ({ removalPending: false }));
     const blocked = {
       ...db,
-      productEmailBounce: { findUnique: async () => ({ removalPending: false }) },
+      productEmailBounce: { findUnique: lookup },
     } as unknown as EmailSendClient;
     expect(await sendOnce(blocked, key, build, options)).toEqual({
       status: "skipped",
       reason: "hard-bounce",
+    });
+    expect(lookup).toHaveBeenCalledWith({
+      where: { addressHash: createHash("sha256").update(email.to).digest("hex") },
+      select: { removalPending: true },
     });
     expect(deleteMany).toHaveBeenCalledOnce();
     expect(fetchImpl).not.toHaveBeenCalled();
