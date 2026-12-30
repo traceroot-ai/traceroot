@@ -158,6 +158,20 @@ jobs:
         run: |
           set -euo pipefail
 
+          # The verification tests adjust Redis time windows. Give this job
+          # a disposable socket, never a connection to a shared Redis.
+          redis_dir=$(mktemp -d)
+          redis_id=$(docker run --detach --rm --network none --user "$(id -u):$(id -g)" \
+            -v "$redis_dir:/data" docker.io/redis:7-alpine \
+            redis-server --port 0 --unixsocket /data/redis.sock --unixsocketperm 700 --save "" --appendonly no)
+          trap 'docker stop "$redis_id" >/dev/null' EXIT
+          export TEST_SIGNUP_REDIS_SOCKET="$redis_dir/redis.sock"
+          for _ in {1..50}; do
+            if [ -S "$TEST_SIGNUP_REDIS_SOCKET" ]; then break; fi
+            sleep 0.1
+          done
+          test -S "$TEST_SIGNUP_REDIS_SOCKET"
+
           # Run test:coverage in each package
           cd frontend
 
