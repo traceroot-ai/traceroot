@@ -1,3 +1,4 @@
+import { limitsEnabled } from "@/lib/signup/verification-limit";
 import { env } from "@/env";
 import { isCloud } from "@/lib/server/cloud";
 import { configuredSocialProviders } from "@/lib/social-providers";
@@ -16,6 +17,7 @@ export default async function SignUpPage({
 
   return (
     <SignUpClient
+      explicitResend={limitsEnabled(env)}
       socialProviders={configuredSocialProviders(env)}
       emailDomainPolicyEnabled={isCloud()}
       connection={connection}

@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useState } from "react";
+import { VerificationResend } from "../verification-resend";
 import { authClient } from "@/lib/auth-client";
 import { useHydrated } from "@/app/auth/use-hydrated";
 import { safeCallbackUrl } from "@/lib/safe-callback-url";
@@ -34,6 +35,7 @@ const signInSchema = z.object({
 type SignInForm = z.infer<typeof signInSchema>;
 
 type SignInContentProps = {
+  explicitResend?: boolean;
   socialProviders: SocialProvider[];
   /** Only when SMTP is set up, since the reset link goes out by email. */
   passwordResetEnabled?: boolean;
@@ -42,6 +44,7 @@ type SignInContentProps = {
 };
 
 function SignInContent({
+  explicitResend = false,
   socialProviders,
   passwordResetEnabled = false,
   connection = null,
@@ -57,6 +60,7 @@ function SignInContent({
     callbackUrl && callbackUrl !== "/"
       ? `/auth/sign-up?callbackUrl=${encodeURIComponent(callbackUrl)}`
       : "/auth/sign-up";
+  const [unverified, setUnverified] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const hydrated = useHydrated();
@@ -71,6 +75,7 @@ function SignInContent({
   });
 
   async function onSubmit(data: SignInForm) {
+    setUnverified(null);
     setIsLoading(true);
     setError(null);
 
@@ -83,7 +88,9 @@ function SignInContent({
         callbackURL: callbackUrl,
       });
       if (error?.code === "EMAIL_NOT_VERIFIED") {
-        setError("Please verify your email first. Check your inbox for a new verification link.");
+        if (explicitResend) setUnverified(data.email);
+        else
+          setError("Please verify your email first. Check your inbox for a new verification link.");
       } else if (error) {
         setError(error.message || "Invalid credentials");
       } else {
@@ -115,6 +122,14 @@ function SignInContent({
       <AuthProviderOptions social={social} />
       <div className="space-y-5">
         <AuthError message={error} />
+        {unverified && (
+          <div className="text-sm [overflow-wrap:anywhere]">
+            <p role="status">
+              Verify {unverified} before signing in. Check your inbox for the link.
+            </p>
+            <VerificationResend email={unverified} callbackURL={callbackUrl} />
+          </div>
+        )}
 
         <form method="post" onSubmit={handleSubmit(onSubmit)}>
           <div className="space-y-4">

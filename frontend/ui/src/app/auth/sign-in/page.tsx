@@ -1,3 +1,4 @@
+import { limitsEnabled } from "@/lib/signup/verification-limit";
 import { env } from "@/env";
 import { isSmtpConfigured } from "@/lib/email/send-password-reset-email";
 import { configuredSocialProviders } from "@/lib/social-providers";
@@ -16,6 +17,7 @@ export default async function SignInPage({
 
   return (
     <SignInClient
+      explicitResend={limitsEnabled(env)}
       socialProviders={configuredSocialProviders(env)}
       passwordResetEnabled={isSmtpConfigured()}
       connection={connection}

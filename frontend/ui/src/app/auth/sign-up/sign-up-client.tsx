@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useState } from "react";
+import { VerificationResend } from "../verification-resend";
 import { authClient } from "@/lib/auth-client";
 import { useHydrated } from "@/app/auth/use-hydrated";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -41,6 +42,7 @@ const cloudSignUpSchema = signUpSchema.superRefine(({ email }, ctx) => {
 type SignUpForm = z.infer<typeof signUpSchema>;
 
 type SignUpClientProps = {
+  explicitResend?: boolean;
   socialProviders: SocialProvider[];
   emailDomainPolicyEnabled: boolean;
   // Set when this sign-up is part of connecting an assistant (lib/oauth/client-display).
@@ -79,6 +81,7 @@ function postSignUpDestination(callbackUrl: string): string {
 }
 
 function SignUpContent({
+  explicitResend = false,
   socialProviders,
   emailDomainPolicyEnabled,
   connection = null,
@@ -143,8 +146,13 @@ function SignUpContent({
           subtitle="If you receive a verification email, open the link to finish signing up."
         />
         <p className="mt-2 text-sm font-medium [overflow-wrap:anywhere]">{pendingEmail}</p>
+        {explicitResend && (
+          <VerificationResend email={pendingEmail} callbackURL={destination} initialWait={60} />
+        )}
         <p className="mt-5 text-[13px] text-muted-foreground">
-          Already have an account or need a new link?{" "}
+          {explicitResend
+            ? "Already have an account?"
+            : "Already have an account or need a new link?"}{" "}
           <Link
             href={`/auth/sign-in?callbackUrl=${encodeURIComponent(destination)}`}
             className="font-medium text-brand hover:underline"
