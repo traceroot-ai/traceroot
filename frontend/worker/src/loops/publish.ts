@@ -75,8 +75,8 @@ export async function publishLoopFindings(runId: string): Promise<boolean> {
 /**
  * The tick's step: republish at most `batch` runs pending longer than `graceMs`,
  * oldest first, then give up on those that failed and have been pending longer
- * than `giveUpMs` after their finish. Pending means the worker crashed, a write failed, or the
- * backend was slow.
+ * than `giveUpMs` after their finish. Pending means the worker crashed, a write
+ * failed, or the backend was slow.
  */
 export async function republishPendingFindings(
   now: Date,
