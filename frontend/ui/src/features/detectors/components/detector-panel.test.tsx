@@ -7,13 +7,22 @@ import type { Detector } from "../hooks/use-detectors";
 const mocks = vi.hoisted(() => ({
   detector: undefined as Detector | undefined,
   mutate: vi.fn(),
+  reset: vi.fn(),
+  isError: false,
+  error: null as Error | null,
   selectorProps: null as Record<string, unknown> | null,
   editedConditions: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("../hooks/use-detectors", () => ({
   useDetector: () => ({ data: mocks.detector }),
-  useUpdateDetector: () => ({ mutate: mocks.mutate, isPending: false }),
+  useUpdateDetector: () => ({
+    mutate: mocks.mutate,
+    reset: mocks.reset,
+    isPending: false,
+    isError: mocks.isError,
+    error: mocks.error,
+  }),
 }));
 vi.mock("@/features/projects/hooks", () => ({
   useProject: () => ({ data: undefined }),
@@ -256,5 +265,34 @@ describe("DetectorPanel — the conditions it sends", () => {
     expect(mocks.mutate.mock.calls[0][0]).toEqual({
       triggerConditions: [{ field: "duration_ms", op: ">", value: 4500 }],
     });
+  });
+});
+
+describe("DetectorPanel — save error display", () => {
+  afterEach(() => {
+    mocks.isError = false;
+    mocks.error = null;
+    mocks.reset.mockClear();
+  });
+
+  it("renders the mutation error inline when saving fails", () => {
+    mocks.detector = baseDetector;
+    mocks.isError = true;
+    mocks.error = new Error("Detector name already exists");
+    renderPanel();
+
+    expect(screen.getByRole("alert").textContent).toBe("Detector name already exists");
+  });
+
+  it("resets the mutation error when switching detectors", () => {
+    mocks.detector = baseDetector;
+    mocks.isError = true;
+    mocks.error = new Error("Save failed");
+    const onClose = vi.fn();
+    const view = render(<DetectorPanel detectorId="det-1" projectId="proj-1" onClose={onClose} />);
+    mocks.reset.mockClear();
+
+    view.rerender(<DetectorPanel detectorId="det-2" projectId="proj-1" onClose={onClose} />);
+    expect(mocks.reset).toHaveBeenCalledTimes(1);
   });
 });
