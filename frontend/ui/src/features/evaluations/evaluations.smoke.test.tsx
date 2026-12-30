@@ -395,6 +395,9 @@ describe("real Datasets + Evaluations views render server data", () => {
     await waitFor(() => expect(runListFetches).toBeGreaterThan(fetchesBeforeDelete));
     await waitFor(() => expect(screen.queryByText("git:4a91c02")).toBeNull());
     expect(await screen.findByRole("button", { name: /Actions \(1 selected\)/ })).toBeDefined();
+    expect((screen.getByLabelText("Select run git:0000000 #26") as HTMLInputElement).checked).toBe(
+      true,
+    );
   });
 
   it("Evaluations Runs opens the next page at the top of the list, not at the old scroll offset", async () => {
