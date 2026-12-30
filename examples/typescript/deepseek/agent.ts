@@ -3,7 +3,7 @@
  *
  * DeepSeek's API is OpenAI-wire-compatible, so we use the official `openai`
  * SDK with `baseURL` pointed at DeepSeek and a DeepSeek model name
- * (e.g. "deepseek-chat" for V3, "deepseek-reasoner" for R1).
+ * (e.g. "deepseek-flash").
  * traceroot's existing OpenAI instrumentation captures the calls
  * automatically — no extra wiring.
  *
@@ -226,10 +226,9 @@ Available tools: weather, web search, stock prices, calculator, current time.`;
 
 class ReActAgent {
   private conversationHistory: OpenAI.Chat.ChatCompletionMessageParam[] = [];
-  // "deepseek-chat" = V3 (general-purpose, supports tool use).
-  // "deepseek-reasoner" = R1 (reasoning model — thinking-token format isn't
-  // wired into this ReAct loop; use it for non-tool-calling chats).
-  private readonly model = 'deepseek-chat';
+  // deepseek-flash supports tool use; thinking mode is on by default,
+  // so reasoning_content must be passed back on tool-calling turns.
+  private readonly model = 'deepseek-flash';
 
   constructor() {
     this.conversationHistory.push({ role: 'system', content: SYSTEM_PROMPT });
@@ -268,7 +267,7 @@ class ReActAgent {
           }
         } else {
           const response = msg.content ?? '';
-          this.conversationHistory.push({ role: 'assistant', content: response });
+          this.conversationHistory.push(msg);
           return response;
         }
       }
