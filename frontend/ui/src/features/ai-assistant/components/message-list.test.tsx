@@ -1062,4 +1062,37 @@ describe("normalizeStreamingMarkdown", () => {
       }),
     ).toBe("```inline```\nDone.\n\n## Next");
   });
+
+  it("handles CR-only endings, blockquote/list fences, and single-# after word chars", () => {
+    const crOnly = "```py\rfoo# bar\r```\rDone.## Next";
+    expect(
+      normalizeStreamingMarkdown(crOnly, {
+        normalizeHeadings: true,
+        closeUnbalancedFences: false,
+      }),
+    ).toBe("```py\rfoo# bar\r```\rDone.\n\n## Next");
+
+    const quoted = "> ```py\n> foo# bar\n> ```\n> Done.## Next";
+    expect(
+      normalizeStreamingMarkdown(quoted, {
+        normalizeHeadings: true,
+        closeUnbalancedFences: false,
+      }),
+    ).toBe("> ```py\n> foo# bar\n> ```\n> Done.\n\n## Next");
+
+    const listed = "- ```py\n- foo# bar\n- ```\nDone.## Next";
+    expect(
+      normalizeStreamingMarkdown(listed, {
+        normalizeHeadings: true,
+        closeUnbalancedFences: false,
+      }),
+    ).toBe("- ```py\n- foo# bar\n- ```\nDone.\n\n## Next");
+
+    expect(
+      normalizeStreamingMarkdown("Learn C# language and F# code. Done.# Next", {
+        normalizeHeadings: true,
+        closeUnbalancedFences: false,
+      }),
+    ).toBe("Learn C# language and F# code. Done.\n\n# Next");
+  });
 });

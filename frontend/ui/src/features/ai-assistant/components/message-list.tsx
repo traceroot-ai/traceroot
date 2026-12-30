@@ -49,33 +49,41 @@ export function normalizeStreamingMarkdown(
 
   if (normalizeHeadings) {
     // Ensure headings that immediately follow non-whitespace text (no blank line)
-    // still parse, without touching fenced code blocks or inline prose like "issue # 1".
+    // still parse, without touching fenced code blocks (including inside
+    // blockquotes/list containers) or inline prose like "issue # 1" / "C# language".
+    const containerPrefix = /^(?: {0,3}(?:> ?|[-+*] +|\d+[.)] +))*/;
     let fence: { char: string; len: number } | null = null;
-    text = text
-      .split("\n")
-      .map((line) => {
-        const fenceMatch = /^ {0,3}(`{3,}|~{3,})/.exec(line);
-        if (fenceMatch) {
-          const marker = fenceMatch[1];
-          const rest = line.slice(fenceMatch[0].length);
-          if (!fence) {
-            // Per CommonMark §4.5, a backtick fence's info string cannot contain backticks.
-            if (marker[0] !== "`" || !rest.includes("`")) {
-              fence = { char: marker[0], len: marker.length };
-            }
-          } else if (
-            marker[0] === fence.char &&
-            marker.length >= fence.len &&
-            /^[ \t]*\r?$/.test(rest)
-          ) {
-            fence = null;
+    const parts = text.split(/(\r\n|\r|\n)/);
+    for (let i = 0; i < parts.length; i += 2) {
+      const line = parts[i];
+      const prefix = containerPrefix.exec(line)?.[0] ?? "";
+      const body = line.slice(prefix.length);
+      const fenceMatch = /^ {0,3}(`{3,}|~{3,})/.exec(body);
+      if (fenceMatch) {
+        const marker = fenceMatch[1];
+        const rest = body.slice(fenceMatch[0].length);
+        if (!fence) {
+          // Per CommonMark §4.5, a backtick fence's info string cannot contain backticks.
+          if (marker[0] !== "`" || !rest.includes("`")) {
+            fence = { char: marker[0], len: marker.length };
           }
-          return line;
+        } else if (
+          marker[0] === fence.char &&
+          marker.length >= fence.len &&
+          /^[ \t]*$/.test(rest)
+        ) {
+          fence = null;
         }
-        if (fence) return line;
-        return line.replace(/([^\s#])(#{1,6} )/g, "$1\n\n$2");
-      })
-      .join("\n");
+        continue;
+      }
+      if (fence) continue;
+      parts[i] = line.replace(
+        /([^\s#])(#{2,6} )|([^\s#\w])(# )/g,
+        (_m, multiPrev?: string, multiHash?: string, singlePrev?: string, singleHash?: string) =>
+          `${multiPrev ?? singlePrev}\n\n${multiHash ?? singleHash}`,
+      );
+    }
+    text = parts.join("");
   }
 
   if (closeUnbalancedFences) {
