@@ -88,9 +88,10 @@ export function verificationLimiter(config: Config, existing?: Redis) {
     let surge: boolean;
     try {
       const db = client();
-      originCount = ip
-        ? Number(await db.eval(originWindow, 1, prefix + "ip:" + digest("ip:" + ip), recipient))
-        : 0;
+      // An unresolved origin still gets a shared limit. Never substitute
+      // untrusted forwarding headers for the framework's resolved address.
+      const originKey = prefix + "ip:" + digest("ip:" + (ip ?? "unresolved"));
+      originCount = Number(await db.eval(originWindow, 1, originKey, recipient));
       surge = Number(await db.eval(siteWindow, 1, prefix + "site", recipient)) > 30;
       if (surge && (await db.set(prefix + "warn", "1", "EX", 600, "NX"))) {
         console.warn("[signup] verification request surge", {
