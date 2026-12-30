@@ -39,29 +39,44 @@ describe("env", () => {
   });
 });
 
-describe("cloud signup protection configuration", () => {
-  const cloud = {
+describe("cloud verification settings", () => {
+  const configured = {
     TRACEROOT_CLOUD_ENV: "staging",
     SIGNUP_GUARD_REDIS_URL: "redis://localhost",
-    TURNSTILE_SITE_KEY: "fixture-site",
-    TURNSTILE_SECRET_KEY: "fixture-secret",
-    SIGNUP_ZEROBOUNCE_API_KEY: "fixture-provider",
+    TURNSTILE_SITE_KEY: "test-site",
+    TURNSTILE_SECRET_KEY: "test-secret",
   };
 
   it.each(["TURNSTILE_SITE_KEY", "TURNSTILE_SECRET_KEY", "SIGNUP_GUARD_REDIS_URL"])(
-    "refuses to run paid screening without %s",
-    async (missing) => {
-      await expect(loadEnv({ ...cloud, [missing]: " " })).rejects.toThrow(/Cloud verification/);
+    "rejects a partially configured challenge missing %s",
+    async (key) => {
+      await expect(loadEnv({ ...configured, [key]: " " })).rejects.toThrow(
+        /requires both Turnstile keys/,
+      );
     },
   );
 
-  it("supports deploying the shared limits before adding providers", async () => {
-    const { env } = await loadEnv({
-      ...cloud,
-      TURNSTILE_SITE_KEY: "",
-      TURNSTILE_SECRET_KEY: "",
-      SIGNUP_ZEROBOUNCE_API_KEY: "",
-    });
-    expect(env.SIGNUP_GUARD_REDIS_URL).toBe(cloud.SIGNUP_GUARD_REDIS_URL);
+  it("requires a working challenge before screening addresses", async () => {
+    const screening = { ...configured, SIGNUP_ZEROBOUNCE_API_KEY: "fixture-provider" };
+    await expect(loadEnv(screening)).resolves.toBeDefined();
+    await expect(
+      loadEnv({
+        ...screening,
+        TURNSTILE_SITE_KEY: "",
+        TURNSTILE_SECRET_KEY: "",
+      }),
+    ).rejects.toThrow(/Cloud verification/);
+  });
+
+  it("accepts both a complete challenge and the limits-only rollout", async () => {
+    await expect(loadEnv(configured)).resolves.toBeDefined();
+    await expect(
+      loadEnv({
+        ...configured,
+        TURNSTILE_SITE_KEY: undefined,
+        TURNSTILE_SECRET_KEY: undefined,
+        SIGNUP_ZEROBOUNCE_API_KEY: "",
+      }),
+    ).resolves.toBeDefined();
   });
 });
