@@ -291,9 +291,11 @@ def compile_widget_query(
                 raise WidgetSpecError("filters", f"Value for '{flt.field}' must be finite")
         conditions.append(_OP_SQL[flt.op].format(expr=f.expr, p=pname, t=ch_type))
         params[pname] = param_value
-    where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
 
     base = f"({_base_relation(view, keyed_exprs)})"
+    if conditions:
+        # Filter here: beside the breakdown, WHERE would read its alias, not the column.
+        base = f"(SELECT * FROM {base} WHERE {' AND '.join(conditions)})"
 
     # A number tile renders exactly one value, so a breakdown would silently
     # drop every group but the first — reject it like histogram does.
@@ -319,7 +321,7 @@ def compile_widget_query(
         sql = (
             f"SELECT tupleElement(b, 1) AS lo, tupleElement(b, 2) AS hi, tupleElement(b, 3) AS height "
             f"FROM (SELECT arrayJoin(histogram({HISTOGRAM_BINS})(toFloat64({measure.expr}))) AS b "
-            f"FROM {base} {where})"
+            f"FROM {base})"
         )
         return sql, params
 
@@ -392,9 +394,8 @@ def compile_widget_query(
         # WITH FILL's synthesized rows carry NULL instead of the '' the
         # frontend pivot recognizes as a gap row. Runtime values are never
         # NULL — NULLs fail the IN test and fold into 'other'.
-        top_n_conditions = " AND ".join([*conditions, f"{bd.expr} IS NOT NULL"])
         select_cols.append(
-            f"ifNull(if({bd.expr} IN (SELECT {bd.expr} FROM {base} WHERE {top_n_conditions} "
+            f"ifNull(if({bd.expr} IN (SELECT {bd.expr} FROM {base} WHERE {bd.expr} IS NOT NULL "
             f"GROUP BY {bd.expr} ORDER BY {metric_sql} DESC, {bd.expr} ASC LIMIT {MAX_GROUPS}), "
             f"toString({bd.expr}), 'other'), '') AS {spec.breakdown}"
         )
@@ -438,7 +439,7 @@ def compile_widget_query(
         row_limit = min(row_limit, max_rows)
     limit = f"LIMIT {row_limit}"
 
-    sql = f"SELECT {', '.join(select_cols)} FROM {base} {where} {group_by} {order_by} {limit}"
+    sql = f"SELECT {', '.join(select_cols)} FROM {base} {group_by} {order_by} {limit}"
     return sql, params
 
 

@@ -16,7 +16,7 @@ import pytest
 from rest.schemas.dashboards import WidgetSpec
 from rest.services.widget_query import MAX_GROUPS, compile_widget_query
 
-from .conftest import DATABASE, T0, _insert, _span
+from .conftest import DATABASE, T0, _insert, _span, _trace
 
 pytestmark = pytest.mark.integration
 
@@ -93,6 +93,56 @@ def test_null_breakdown_group_takes_no_top_n_slot(gateway, display):
         totals[model] += value
     # Unary plus drops the zero-valued gap rows of the line display.
     assert +totals == {"other": 3} | dict.fromkeys(models, 1)
+
+
+SAME_FIELD_MODELS = [f"model-{i:02}" for i in range(MAX_GROUPS + 10)]
+SAME_FIELD_FOLDED = dict.fromkeys(SAME_FIELD_MODELS[:MAX_GROUPS], 2) | {"other": 20}
+
+
+@pytest.fixture(scope="module")
+def seeded_same_field(gateway):
+    """Two rows per value, ten values past the top-N cutoff, and a dominant NULL group."""
+    names = SAME_FIELD_MODELS * 2 + [None] * 500
+    spans = [_span("proj_same", f"s{i}", f"t{i}", T0, model=n) for i, n in enumerate(names)]
+    traces = [_trace("proj_same", f"t{i}", T0) | {"user_id": n} for i, n in enumerate(names)]
+    _insert(gateway.admin, "spans", spans)
+    _insert(gateway.admin, "traces", traces)
+
+
+@pytest.mark.usefixtures("seeded_same_field")
+@pytest.mark.parametrize("display", ["bar", "line"])
+@pytest.mark.parametrize(("view", "field"), [("spans", "model_name"), ("traces", "user_id")])
+@pytest.mark.parametrize(
+    ("op", "value", "expected"),
+    [
+        ("contains", "the", {}),
+        ("contains", "model-", SAME_FIELD_FOLDED),
+        ("in", SAME_FIELD_MODELS, SAME_FIELD_FOLDED),
+        ("in", ["model-00", "other"], {"model-00": 2}),
+        ("=", "model-00", {"model-00": 2}),
+        ("=", "other", {}),
+    ],
+)
+def test_filter_on_the_breakdown_field_matches_stored_values(
+    gateway, view, field, display, op, value, expected
+):
+    """The filter tests the stored value, never the 'other' label folded rows are given."""
+    spec = WidgetSpec.model_validate(
+        {
+            "view": view,
+            "filters": [{"field": field, "op": op, "value": value}],
+            "metric": {"measure": "count", "agg": "count"},
+            "breakdown": field,
+            "display": {"type": display},
+        }
+    )
+    sql, params = compile_widget_query(
+        spec, "proj_same", T0 - timedelta(days=1), T0 + timedelta(days=1)
+    )
+    totals = Counter()
+    for *_, key, count in gateway.admin.query(sql, parameters=params).result_rows:
+        totals[key] += count
+    assert +totals == expected
 
 
 @pytest.fixture(scope="module")
