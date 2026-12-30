@@ -50,35 +50,40 @@ describe("sendVerificationEmail", () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
-  it("uses the password reset sender without product reply-to, topic or unsubscribe headers", async () => {
-    const fetchImpl = vi.fn(async () => Response.json({ id: "email-1" }));
-    await sendVerificationEmail(
-      { user, url },
-      {
-        env: asEnv({
-          ...env,
-          TRACEROOT_SMTP_MAIL_FROM: " noreply@example.org ",
-          TRACEROOT_CLOUD_ENV: "staging",
-          TRACEROOT_UPDATES_EMAIL_REPLY_TO: "product@example.org",
-        }),
-        fetchImpl,
-      },
-    );
-    expect(fetchImpl).toHaveBeenCalledOnce();
-    const body = JSON.parse(
-      (fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].body as string,
-    );
-    expect(body).toMatchObject({
-      from: "traceroot <noreply@example.org>",
-      to: [user.email],
-      subject: VERIFICATION_SUBJECT,
-    });
-    expect(body.reply_to).toBeUndefined();
-    expect(body.tags).toContainEqual({ name: "traceroot_env", value: "staging" });
-    expect(body.topic_id).toBeUndefined();
-    expect(body.headers).toBeUndefined();
-    expect(body.text).toContain(url);
-  });
+  it.each(["staging", "production"])(
+    "tags %s verification requests without adding product email headers",
+    async (deployment) => {
+      const recipient = { ...user, email: "qa+signup@traceroot.ai" };
+      const fetchImpl = vi.fn(async () => Response.json({ id: "email-1" }));
+      await sendVerificationEmail(
+        { user: recipient, url },
+        {
+          env: asEnv({
+            ...env,
+            TRACEROOT_SMTP_MAIL_FROM: " noreply@example.org ",
+            TRACEROOT_CLOUD_ENV: deployment,
+            TRACEROOT_STAGING_EMAIL_ALLOWLIST: recipient.email,
+            TRACEROOT_UPDATES_EMAIL_REPLY_TO: "product@example.org",
+          }),
+          fetchImpl,
+        },
+      );
+      expect(fetchImpl).toHaveBeenCalledOnce();
+      const body = JSON.parse(
+        (fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].body as string,
+      );
+      expect(body).toMatchObject({
+        from: "traceroot <noreply@example.org>",
+        to: [recipient.email],
+        subject: VERIFICATION_SUBJECT,
+      });
+      expect(body.reply_to).toBeUndefined();
+      expect(body.tags).toContainEqual({ name: "traceroot_env", value: deployment });
+      expect(body.topic_id).toBeUndefined();
+      expect(body.headers).toBeUndefined();
+      expect(body.text).toContain(url);
+    },
+  );
 
   it("never rejects when the provider fails", async () => {
     const fetchImpl = vi.fn(async () => new Response("boom", { status: 500 }));
