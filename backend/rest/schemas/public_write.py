@@ -33,6 +33,7 @@ from typing import Annotated, Any, Literal
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, WithJsonSchema, model_validator
 from pydantic.experimental.missing_sentinel import MISSING
 from pydantic.json_schema import SkipJsonSchema
+from pydantic_core import PydanticCustomError
 
 from rest.schemas.dashboards import WidgetSpec
 from rest.schemas.eval import (
@@ -119,9 +120,13 @@ def _require_finite_json(value: Any) -> Any:
         Any: ``value`` unchanged when it is strictly JSON-encodable.
 
     Raises:
-        ValueError: When the payload contains NaN or Infinity.
+        PydanticCustomError: When the payload contains NaN or Infinity, with the
+            plain message (no "Value error, " prefix).
     """
-    _strict_json(value)
+    try:
+        _strict_json(value)
+    except ValueError as e:
+        raise PydanticCustomError("value_error", str(e)) from None
     return value
 
 
@@ -960,7 +965,7 @@ CaseReview = Literal["needs_review", "ready"]
 CaseCaptureReason = Literal["manual", "error", "failed_tool", "negative_feedback"]
 
 
-def _within_service_metadata_cap(value: dict[str, Any]) -> dict[str, Any]:
+def _within_service_metadata_cap(value: dict[str, Any] | None) -> dict[str, Any] | None:
     """Bound case metadata as the write service does, with the service's message.
 
     The service measures ``JSON.stringify(value).length``: compact, non-ASCII
@@ -972,31 +977,41 @@ def _within_service_metadata_cap(value: dict[str, Any]) -> dict[str, Any]:
     here can still get the service's own 400.
 
     Args:
-        value (dict[str, Any]): The finite metadata object.
+        value (dict[str, Any] | None): The finite metadata object, or None when the
+            caller sent none.
 
     Returns:
-        dict[str, Any]: ``value`` unchanged when it is within the cap.
+        dict[str, Any] | None: ``value`` unchanged when it is None or within the cap.
 
     Raises:
-        ValueError: When it measures over ``EVAL_METADATA_MAX``, or when it holds a
-            lone surrogate. JSON lets a body escape one (``"\\ud800"``), but no
+        PydanticCustomError: When it measures over ``EVAL_METADATA_MAX``, or when it
+            holds a lone surrogate. JSON lets a body escape one (``"\\ud800"``), but no
             Unicode encoding can write it, and the case's ``jsonb`` column refuses it.
+            The message is plain (no "Value error, " prefix).
     """
+    if value is None:
+        return None
     encoded = json.dumps(value, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
     try:
         units = len(encoded.encode("utf-16-le")) // 2
     except UnicodeEncodeError:
-        raise ValueError("metadata must be valid Unicode text") from None
+        raise PydanticCustomError("value_error", "metadata must be valid Unicode text") from None
     if units > EVAL_METADATA_MAX:
-        raise ValueError(f"metadata must serialize to at most {EVAL_METADATA_MAX} characters")
+        raise PydanticCustomError(
+            "value_error", f"metadata must serialize to at most {EVAL_METADATA_MAX} characters"
+        )
     return value
 
 
 # Free-form like the other JSON payload fields, but bounded by the eval
 # contract's EVAL_METADATA_MAX, the write service's own cap on case metadata,
-# rather than MAX_JSON_PAYLOAD_BYTES.
+# rather than MAX_JSON_PAYLOAD_BYTES. The validators wrap the whole union, not
+# its dict member: inside the union a refusal's location named the member's
+# validator chain, and the None member added a second error, so the 422 read
+# "metadata.function-after[…]: … (and 1 more error(s))". Here it is one error
+# at ``metadata``, and None passes through.
 CaseMetadata = Annotated[
-    dict[str, Any],
+    dict[str, Any] | SkipJsonSchema[None],
     AfterValidator(_require_finite_json),
     AfterValidator(_within_service_metadata_cap),
 ]
@@ -1027,9 +1042,7 @@ class CreateTestCaseFromTraceRequest(BaseModel):
             "output is never the expected answer."
         ),
     )
-    metadata: CaseMetadata | SkipJsonSchema[None] = Field(
-        None, description="Free-form key/value pairs stored on the case"
-    )
+    metadata: CaseMetadata = Field(None, description="Free-form key/value pairs stored on the case")
 
 
 class SavedTestCase(BaseModel):

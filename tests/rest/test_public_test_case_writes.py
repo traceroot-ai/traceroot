@@ -122,7 +122,9 @@ def test_a_session_token_saves_and_every_field_crosses_camelcased():
 
 
 @respx.mock
-@pytest.mark.parametrize("extra", [{}, {"span_id": None, "expected": None, "metadata": None}])
+@pytest.mark.parametrize(
+    "extra", [{}, {"metadata": None}, {"span_id": None, "expected": None, "metadata": None}]
+)
 def test_absent_or_null_optionals_stay_out_of_the_internal_body(extra):
     """No span means the root span and no expected means none: the service decides both."""
     _mock_account_auth()
@@ -407,9 +409,10 @@ def test_metadata_at_the_services_cap_is_forwarded_and_one_over_is_a_422():
     resp = _client().post(PATH, json={**BODY, "metadata": over}, headers=USER_HEADER)
 
     assert resp.status_code == 422
-    detail = resp.json()["detail"]
-    assert detail.startswith("metadata")
-    assert f"metadata must serialize to at most {EVAL_METADATA_MAX} characters" in detail
+    # The whole sentence: no validator names, no "Value error, ", no "(and 1 more error(s))".
+    assert resp.json() == {
+        "detail": f"metadata: metadata must serialize to at most {EVAL_METADATA_MAX} characters"
+    }
     assert write.call_count == 1
 
 
@@ -431,10 +434,8 @@ def test_metadata_with_a_lone_surrogate_is_a_422_with_a_plain_message(escape):
     )
 
     assert resp.status_code == 422
-    detail = resp.json()["detail"]
-    assert detail.startswith("metadata")
-    assert "metadata must be valid Unicode text" in detail
-    assert "codec" not in detail
+    # The whole sentence, so neither the codec's text nor pydantic's internals can ride along.
+    assert resp.json() == {"detail": "metadata: metadata must be valid Unicode text"}
     assert write.call_count == 0
 
 
@@ -509,4 +510,5 @@ def test_non_finite_metadata_is_a_422_not_a_503():
     )
 
     assert resp.status_code == 422
+    assert resp.json() == {"detail": "metadata: must not contain NaN or Infinity"}
     assert write.call_count == 0
