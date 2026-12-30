@@ -1,5 +1,5 @@
 // Claim → build → send → stamp, written once. Never throws: every outcome is a status.
-import { hasHardBounce } from "./hard-bounce.ts";
+import { addressHash, hasHardBounce } from "./hard-bounce.ts";
 import {
   sendEmail,
   type EmailKind,
@@ -48,6 +48,7 @@ export async function sendOnce(
   };
 
   let result;
+  let recipientHash: string | undefined;
   try {
     const email = await build();
     if (!email) {
@@ -59,6 +60,7 @@ export async function sendOnce(
       await release();
       return { status: "skipped", reason: "hard-bounce" };
     }
+    if (email.kind === "product") recipientHash = addressHash(email.to);
     result = await sendEmail(email, options);
   } catch (error) {
     await release();
@@ -73,7 +75,9 @@ export async function sendOnce(
   }
 
   // The provider accepted it, so the claim is never released from here: a retry would double-send.
-  const stamped = await stampEmailSend(db, claim.id, result.id).catch(() => false);
+  const stamped = await stampEmailSend(db, claim.id, result.id, new Date(), recipientHash).catch(
+    () => false,
+  );
   if (!stamped) {
     console.error(`[email] sent (${result.id}) but not recorded for ${tag}`);
   } else {

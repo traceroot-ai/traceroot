@@ -1,17 +1,20 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "./route";
 import { signedRequest, secret } from "./signed-request.fixture";
 
 const db = vi.hoisted(() => ({
   emailSend: { findMany: vi.fn() },
-  productEmailBounce: { createMany: vi.fn(), update: vi.fn() },
+  productEmailBounce: { createMany: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
 }));
 vi.mock("@traceroot/core", () => ({ prisma: db }));
 
 const provider = vi.fn<typeof fetch>();
 const address = "sam+1@example.test";
-const send = { sentAt: new Date(), user: { email: address } };
+const send = {
+  sentAt: new Date(),
+  recipientHash: createHash("sha256").update(address).digest("hex"),
+};
 const permanent = {
   type: "email.bounced",
   data: { email_id: randomUUID(), to: [address.toUpperCase()], bounce: { type: "Permanent" } },
@@ -30,6 +33,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", provider);
   db.emailSend.findMany.mockResolvedValue([send]);
   saved.mockResolvedValue({ count: 1 });
+  db.productEmailBounce.update.mockResolvedValue({ removalAttempt: 1 });
   provider.mockImplementation(async () => Response.json({ deleted: true }));
 });
 
@@ -91,7 +95,7 @@ describe("Resend delivery events", () => {
           { sentAt: null, user: { email: { equals: address, mode: "insensitive" } } },
         ],
       },
-      select: { sentAt: true, user: { select: { email: true } } },
+      select: { sentAt: true, recipientHash: true },
       orderBy: { sentAt: { sort: "desc", nulls: "last" } },
       take: 2,
     });
@@ -109,13 +113,16 @@ describe("Resend delivery events", () => {
     const where = { addressHash: saved.mock.calls[0][0].data[0].addressHash };
     expect(db.productEmailBounce.update).toHaveBeenLastCalledWith({
       where,
-      data: { removalPending: true },
+      data: { pendingRemovalEmail: address, removalAttempt: { increment: 1 } },
+      select: { removalAttempt: true },
     });
+    expect(db.productEmailBounce.updateMany).not.toHaveBeenCalled();
     saved.mockResolvedValue({ count: 0 });
+    db.productEmailBounce.update.mockResolvedValueOnce({ removalAttempt: 2 });
     expect((await post()).status).toBe(204);
-    expect(db.productEmailBounce.update).toHaveBeenLastCalledWith({
-      where,
-      data: { removalPending: false },
+    expect(db.productEmailBounce.updateMany).toHaveBeenLastCalledWith({
+      where: { ...where, removalAttempt: 2 },
+      data: { pendingRemovalEmail: null },
     });
     expect(saved).toHaveBeenCalledWith({
       data: [

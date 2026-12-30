@@ -46,10 +46,11 @@ export async function stampEmailSend(
   id: string,
   providerId: string | null,
   now: Date = new Date(),
+  recipientHash?: string,
 ): Promise<boolean> {
   const stamped = await db.emailSend.updateMany({
     where: { id, sentAt: null },
-    data: { sentAt: now, providerId },
+    data: { sentAt: now, providerId, recipientHash },
   });
   return stamped.count === 1;
 }
