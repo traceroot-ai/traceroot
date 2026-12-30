@@ -1236,7 +1236,7 @@ describe("formatters", () => {
     expect(text).toContain("Trigger conditions: (none — runs on every sampled trace)");
   });
 
-  it("formatDetectorDetail truncates a long prompt to 1000 chars", () => {
+  it("formatDetectorDetail marks a truncated long prompt instead of cutting silently", () => {
     const text = formatDetectorDetail({
       detector_id: "det-3",
       name: "n",
@@ -1245,6 +1245,7 @@ describe("formatters", () => {
     });
     expect(text).toContain("p".repeat(1000));
     expect(text).not.toContain("p".repeat(1001));
+    expect(text).toContain("[truncated: showing 1000 of 1200 characters");
   });
 
   it("formatFindingList renders rows with truncated summaries and the empty state", () => {
