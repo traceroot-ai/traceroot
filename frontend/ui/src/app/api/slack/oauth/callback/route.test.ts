@@ -196,6 +196,7 @@ describe("GET /api/slack/oauth/callback", () => {
         expect(storeInstallation).not.toHaveBeenCalled();
       } finally {
         vi.useRealTimers();
+        vi.restoreAllMocks();
       }
     });
 
