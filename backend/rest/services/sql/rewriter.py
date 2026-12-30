@@ -964,6 +964,10 @@ def scope_and_render(
     tree = validate(sql)
     # Step 2 — copy so we do not mutate the validator's returned tree.
     tree = tree.copy()
+    # sqlglot renders DIV as a cast to Int32, which silently caps larger results.
+    # Replaced before step 4b, which copies the caller's time bounds.
+    for node in list(tree.find_all(exp.IntDiv)):
+        node.replace(exp.Anonymous(this="intDiv", expressions=[node.this, node.expression]))
 
     # Step 3 — collect CTE aliases.
     #
