@@ -35,7 +35,11 @@ Policy summary
 8.  ``SETTINGS`` clause is blocked at any nesting level.
 9.  ``FORMAT`` clause is blocked (``SELECT ... FORMAT JSON``).
     ``INTO OUTFILE`` raises a ``ParseError`` at step 2 and is already rejected.
-10. Function gate — ALLOWLIST-PRIMARY: every function node's lowercased name
+10. Clauses sqlglot parses but the ClickHouse renderer silently drops, or
+    that turn a SELECT into a write, are blocked at any nesting level:
+    ``PIVOT`` / ``UNPIVOT``, locking reads (``FOR UPDATE`` / ``FOR SHARE``),
+    and ``SELECT ... INTO`` (which renders as ``CREATE TABLE ... AS``).
+11. Function gate — ALLOWLIST-PRIMARY: every function node's lowercased name
     must be in ``ALLOWED_FUNCTIONS``.  The blocklist (``BLOCKED_FUNCTIONS`` and
     ``BLOCKED_PREFIXES``) wins even if a name also appears in the allowlist.
 
@@ -53,9 +57,17 @@ Sqlglot findings / surprises
 * ``FINAL`` is represented as ``exp.Final`` wrapping the ``Table``; it is NOT
   stored as ``table.args["final"]``.
 * ``SAMPLE`` / ``TABLESAMPLE`` both parse to ``exp.TableSample``.
+* ``PIVOT`` / ``UNPIVOT`` leave no node in the AST at all: the clause is
+  dropped during parsing and the query renders without it, so it can only be
+  detected in the token stream. ``FOR UPDATE`` / ``FOR SHARE`` survive as
+  ``args["locks"]`` but are likewise dropped by the ClickHouse renderer.
+  ``SELECT ... INTO t`` keeps an ``args["into"]`` and renders as
+  ``CREATE TABLE t AS ...``.
 """
 
 from __future__ import annotations
+
+from itertools import pairwise
 
 import sqlglot
 import sqlglot.expressions as exp
@@ -422,6 +434,23 @@ def validate(sql: str) -> exp.Query:
             "Only SELECT statements are allowed; write operations and DDL are not permitted"
         )
 
+    # 10a. PIVOT / UNPIVOT leave no AST node: sqlglot drops the clause while
+    #      parsing, so the rewritten query would run unpivoted and return
+    #      plausible-looking wrong rows. The token stream is the only place
+    #      the clause still exists. A PIVOT/UNPIVOT token opening a
+    #      parenthesised clause is the clause; the same token as a column
+    #      name or alias (``SELECT pivot FROM spans``) is not followed by
+    #      ``(`` and stays allowed, and a string literal is a STRING token.
+    try:
+        tokens = sqlglot.tokenize(sql, read="clickhouse")
+    except Exception:
+        tokens = []
+    for current, following in pairwise(tokens):
+        if current.token_type in (TokenType.PIVOT, TokenType.UNPIVOT) and (
+            following.token_type is TokenType.L_PAREN
+        ):
+            raise SqlValidationError("PIVOT clause is not allowed")
+
     # 5. Placeholders must be VALUE parameters. Besides `{name:String}`, ClickHouse
     #    supports `{name:Identifier}`, which the SERVER substitutes as a table or
     #    column name — after this validator has run, so every check below inspects
@@ -487,6 +516,14 @@ def validate(sql: str) -> exp.Query:
                 raise SqlValidationError("SETTINGS clause is not allowed")
             if node.args.get("format"):
                 raise SqlValidationError("FORMAT clause is not allowed")
+            # 10b. SELECT ... INTO renders as CREATE TABLE ... AS, a write
+            #      hiding inside a SELECT; locking reads (FOR UPDATE /
+            #      FOR SHARE) are dropped by the ClickHouse renderer, so the
+            #      query would run as a plain SELECT the caller did not write.
+            if node.args.get("into"):
+                raise SqlValidationError("INTO clause is not allowed")
+            if node.args.get("locks"):
+                raise SqlValidationError("FOR UPDATE / FOR SHARE clause is not allowed")
 
         # 5a. FINAL modifier — sqlglot represents this as exp.Final wrapping
         #     the Table node; it is NOT stored in table.args["final"].

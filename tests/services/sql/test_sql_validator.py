@@ -978,3 +978,76 @@ def test_sample_clause_rejected(sql: str) -> None:
     with pytest.raises(SqlValidationError) as exc_info:
         validate(sql)
     assert str(exc_info.value) == "SAMPLE clause is not allowed"
+
+
+# ---------------------------------------------------------------------------
+# Clauses sqlglot drops or turns into writes are rejected at any nesting
+# level: PIVOT / UNPIVOT (dropped while parsing), FOR UPDATE / FOR SHARE
+# (dropped by the ClickHouse renderer), SELECT ... INTO (renders as
+# CREATE TABLE ... AS).
+# ---------------------------------------------------------------------------
+UNSUPPORTED_CLAUSE_CASES = [
+    pytest.param(
+        "SELECT * FROM spans PIVOT (count() FOR status IN ('ok', 'error'))",
+        "PIVOT clause is not allowed",
+        id="pivot",
+    ),
+    pytest.param(
+        "SELECT * FROM spans UNPIVOT (value FOR key IN (a, b))",
+        "PIVOT clause is not allowed",
+        id="unpivot",
+    ),
+    pytest.param(
+        "WITH c AS (SELECT * FROM spans PIVOT (count() FOR status IN ('ok'))) SELECT * FROM c",
+        "PIVOT clause is not allowed",
+        id="pivot-inside-cte",
+    ),
+    pytest.param(
+        "SELECT name FROM spans FOR UPDATE",
+        "FOR UPDATE / FOR SHARE clause is not allowed",
+        id="for-update",
+    ),
+    pytest.param(
+        "SELECT name FROM spans FOR SHARE",
+        "FOR UPDATE / FOR SHARE clause is not allowed",
+        id="for-share",
+    ),
+    pytest.param(
+        "SELECT * FROM (SELECT name FROM spans FOR UPDATE) s",
+        "FOR UPDATE / FOR SHARE clause is not allowed",
+        id="for-update-in-subquery",
+    ),
+    pytest.param(
+        "SELECT name INTO spans FROM spans",
+        "INTO clause is not allowed",
+        id="into-public-table",
+    ),
+    pytest.param(
+        "SELECT name INTO TEMPORARY TABLE t FROM spans",
+        "INTO clause is not allowed",
+        id="into-temporary-table",
+    ),
+]
+
+
+@pytest.mark.parametrize(("sql", "message"), UNSUPPORTED_CLAUSE_CASES)
+def test_unsupported_clause_rejected(sql: str, message: str) -> None:
+    with pytest.raises(SqlValidationError) as exc_info:
+        validate(sql)
+    assert str(exc_info.value) == message
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # PIVOT/UNPIVOT as a column name or alias is not the clause.
+        "SELECT pivot FROM spans",
+        "SELECT name AS pivot FROM spans",
+        "SELECT name AS unpivot FROM spans",
+        # The words inside a string literal are not clauses either.
+        "SELECT name FROM spans WHERE status = 'PIVOT (x)'",
+        "SELECT name FROM spans WHERE status = 'FOR UPDATE'",
+    ],
+)
+def test_unsupported_clause_names_still_allowed(sql: str) -> None:
+    assert isinstance(validate(sql), exp.Query)
