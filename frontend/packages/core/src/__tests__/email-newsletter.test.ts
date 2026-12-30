@@ -100,7 +100,9 @@ const row = (userId: string) => {
 /** The database clock (SELECT clock_timestamp()); tests may set it apart from the process's. */
 let dbNow: () => Date = () => new Date();
 const db = {
-  $queryRaw: async () => [{ now: dbNow() }],
+  productEmailBounce: { findUnique: async () => null },
+  $queryRaw: async (query: TemplateStringsArray) =>
+    query[0].includes("product_email_bounces") ? [] : [{ now: dbNow() }],
   user: {
     findMany: async ({
       where: w,
@@ -265,6 +267,77 @@ describe("who is left out", () => {
     ],
   ])("%s", (_who, who, reason) => {
     expect(localExclusion(who, settings)).toBe(reason);
+  });
+});
+
+describe("permanent delivery failures", () => {
+  it("excludes bounced addresses before the import limit and preserves preferences", async () => {
+    person("blocked", new Date(+START - 3 * DAY));
+    person("healthy", new Date(+START - DAY));
+    const store = {
+      ...db,
+      $queryRaw: async () => [{ id: "blocked" }],
+    } as unknown as AudienceClient;
+    for (const apply of [false, true]) {
+      const result = await runNewsletterAudience(store, {
+        mode: { kind: "import" },
+        apply,
+        limit: 1,
+        env: ENV,
+        fetchImpl: providerFetch,
+        minIntervalMs: 0,
+        log: () => {},
+      });
+      expect(result).toMatchObject({ added: 1, excluded: { hard_bounce: 1 }, remaining: 0 });
+      expect(users[0].onboarding).toBeNull();
+      expect([...segment]).toEqual(apply ? ["healthy@acme.test"] : []);
+    }
+  });
+
+  it("retries a failed removal if an in-flight add finishes after the webhook", async () => {
+    person("late", START);
+    let bounced = false;
+    let removalPending = false;
+    let attempts = 0;
+    const store = {
+      ...db,
+      productEmailBounce: {
+        findUnique: async () => (bounced ? { removalPending } : null),
+        update: async ({ data }: { data: { removalPending: boolean } }) => {
+          removalPending = data.removalPending;
+        },
+      },
+    } as unknown as AudienceClient;
+    const race: typeof fetch = async (input, init) => {
+      if (init?.method === "DELETE") {
+        attempts++;
+        if (attempts === 1) return new Response(null, { status: 503 });
+        segment.delete("late@acme.test");
+        return Response.json({ deleted: true });
+      }
+      if (init?.method === "POST") bounced = true;
+      return providerFetch(input, init);
+    };
+    const tick = (apply: boolean) =>
+      runNewsletterAudience(store, {
+        mode: { kind: "scheduled", now: new Date(+START + NEWSLETTER_DELAY_MS) },
+        apply,
+        env: { ...ENV, TRACEROOT_CLOUD_ENV: "production" },
+        fetchImpl: race,
+        minIntervalMs: 0,
+        log: () => {},
+      });
+    expect(await tick(true)).toMatchObject({ added: 0, failed: 1, excluded: { hard_bounce: 1 } });
+    expect(removalPending).toBe(true);
+    expect(segment.size).toBe(1);
+    expect(await tick(false)).toMatchObject({ added: 0, excluded: { hard_bounce: 1 } });
+    expect(attempts).toBe(1);
+    expect(await tick(true)).toMatchObject({ failed: 0, added: 0, excluded: { hard_bounce: 1 } });
+    expect(removalPending).toBe(false);
+    expect(attempts).toBe(2);
+    expect(segment.size).toBe(0);
+    expect(users[0].onboarding?.newsletterAddedAt).toBeNull();
+    expect(users[0].onboarding?.unsubscribedAt).toBeNull();
   });
 });
 

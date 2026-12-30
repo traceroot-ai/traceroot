@@ -27,6 +27,8 @@ describe("middleware matcher exemptions", () => {
     expect(matchesProxy("/api/internal/validate-api-key")).toBe(false);
     expect(matchesProxy("/api/billing/webhook")).toBe(false);
     expect(matchesProxy("/api/email/unsubscribe")).toBe(false);
+    expect(matchesProxy("/api/email/resend")).toBe(false);
+    expect(matchesProxy("/api/email/resend/settings")).toBe(true);
     expect(matchesProxy("/api/health")).toBe(false);
     expect(matchesProxy("/api/csp-report")).toBe(false);
   });

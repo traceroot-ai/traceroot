@@ -1,4 +1,5 @@
 // Claim → build → send → stamp, written once. Never throws: every outcome is a status.
+import { hasHardBounce } from "./hard-bounce.ts";
 import {
   sendEmail,
   type EmailKind,
@@ -17,7 +18,7 @@ export type SendOnceResult =
   | { status: "sent"; id: string }
   | { status: "already-sent" }
   | { status: "in-flight" }
-  | { status: "skipped"; reason: SendSkipReason | "no-longer-due" }
+  | { status: "skipped"; reason: SendSkipReason | "no-longer-due" | "hard-bounce" }
   | { status: "failed"; error: string };
 
 export async function sendOnce(
@@ -52,6 +53,11 @@ export async function sendOnce(
     if (!email) {
       await release();
       return { status: "skipped", reason: "no-longer-due" };
+    }
+    // A bounce may have arrived since the scheduler selected this address.
+    if (email.kind === "product" && (await hasHardBounce(db, email.to))) {
+      await release();
+      return { status: "skipped", reason: "hard-bounce" };
     }
     result = await sendEmail(email, options);
   } catch (error) {

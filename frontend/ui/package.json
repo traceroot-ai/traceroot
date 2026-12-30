@@ -51,6 +51,7 @@
     "react-resizable-panels": "^4.11.0",
     "recharts": "^3.8.1",
     "remark-gfm": "^4.0.1",
+    "svix": "2.12.0",
     "tailwind-merge": "^2.5.4",
     "zod": "^4.3.6"
   },

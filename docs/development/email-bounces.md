@@ -1,0 +1,25 @@
+# Permanent bounces in product mail
+
+A verified [Resend bounce](https://resend.com/docs/webhooks/emails/bounced) with type `Permanent` stops the welcome, onboarding follow-ups and newsletter enrollment for the exact recipient. The production handler also removes that address from the configured newsletter segment. Other broadcasts and mail already handed to the provider are outside this control.
+
+Delivery failures and subscription preferences are separate. The handler never changes a contact's global subscription, a Topic, the user's unsubscribe choice or a manual pause. Verification and password reset requests keep their normal delivery path. A corrected email address is evaluated independently. The block uses a hash of the trimmed, lowercased address, preserving plus tags.
+
+## Enable one cloud environment at a time
+
+1. Apply the Prisma migrations before updating the web service and the newsletter import job. The new table starts empty. It does not import past bounces.
+2. Register `POST /api/email/resend` on the environment's own HTTPS host for `email.bounced` events. Store that endpoint's [signing secret](https://resend.com/docs/webhooks/verify-webhooks-requests) as `RESEND_WEBHOOK_SECRET` on the web service. Keep staging and production secrets separate. The endpoint is disabled without the secret or a recognized `TRACEROOT_CLOUD_ENV`.
+3. Test staging with approved internal aliases. Check that a signed permanent event blocks only the intended alias, a replay creates no duplicate, a temporary failure leaves the control eligible and the subscription history is unchanged. Staging does not remove contacts from production's segment.
+4. Before enabling production, verify `RESEND_NEWSLETTER_SEGMENT_ID`, `RESEND_PRODUCT_TOPIC_ID` and the API key's access to read broadcasts and remove segment members. Use a separate release for production.
+
+## Diagnose a delivery
+
+Product mail must match a local send ID and recipient. Verification emails carry the deployment tag. Broadcasts must match the configured production segment and, when present, the product Topic. A valid but unrelated event gets a 204. Missing or invalid signatures and ambiguous recipients get a 400. A 503 asks Resend to [retry](https://resend.com/docs/webhooks/retries-and-replays) after an in-flight send, a database failure or a provider error. Check failed deliveries in Resend and replay after recovery. The local block is committed before segment removal.
+
+Run the end-to-end fixture with a disposable migrated Postgres database from `frontend/ui`.
+
+```sh
+TEST_DATABASE_URL="$TEST_DB" pnpm exec vitest run src/lib/lifecycle/email-bounce.db.test.ts
+EMAIL_PREFERENCE_TEST_DATABASE_URL="$TEST_DB" pnpm exec vitest run src/lib/lifecycle/email-preference.db.test.ts
+```
+
+Both fixtures use synthetic users and simulated provider responses.

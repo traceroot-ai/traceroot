@@ -70,6 +70,7 @@ vi.mock("@traceroot/core", async (importOriginal) => {
             )
             .map((r) => ({ userId: r.userId })),
       },
+      productEmailBounce: { findUnique: async () => null },
       // The unique (user, campaign) index, as the claim relies on it.
       emailSend: {
         create: async ({ data }: { data: { userId: string; campaign: string } }) => {

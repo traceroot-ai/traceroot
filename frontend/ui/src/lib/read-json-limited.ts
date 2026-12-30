@@ -7,11 +7,12 @@ export type LimitedJson =
   | { ok: true; value: unknown }
   | { ok: false; status: 400 | 413; error: string };
 
-export async function readJsonLimited(request: Request, maxBytes: number): Promise<LimitedJson> {
+// Signature verification must see the original bytes, before JSON parsing.
+export async function readBodyLimited(request: Request, maxBytes: number) {
   const tooLarge = { ok: false, status: 413, error: "Request body too large" } as const;
   const declared = Number(request.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > maxBytes) return tooLarge;
-  if (!request.body) return { ok: false, status: 400, error: "Invalid JSON" };
+  if (!request.body) return { ok: false, status: 400, error: "Invalid JSON" } as const;
 
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -32,8 +33,14 @@ export async function readJsonLimited(request: Request, maxBytes: number): Promi
     bytes.set(chunk, offset);
     offset += chunk.byteLength;
   }
+  return { ok: true, bytes } as const;
+}
+
+export async function readJsonLimited(request: Request, maxBytes: number): Promise<LimitedJson> {
+  const result = await readBodyLimited(request, maxBytes);
+  if (!result.ok) return result;
   try {
-    return { ok: true, value: JSON.parse(new TextDecoder().decode(bytes)) };
+    return { ok: true, value: JSON.parse(new TextDecoder().decode(result.bytes)) };
   } catch {
     return { ok: false, status: 400, error: "Invalid JSON" };
   }

@@ -4,7 +4,7 @@
 // between claim and stamp leaves the row in-flight until it is deleted by hand.
 import { Prisma, type PrismaClient } from "@prisma/client";
 
-export type EmailSendClient = Pick<PrismaClient, "emailSend">;
+export type EmailSendClient = Pick<PrismaClient, "emailSend" | "productEmailBounce">;
 
 export type ClaimResult =
   | { status: "claimed"; id: string }

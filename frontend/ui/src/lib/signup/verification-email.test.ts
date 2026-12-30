@@ -58,6 +58,7 @@ describe("sendVerificationEmail", () => {
         env: asEnv({
           ...env,
           TRACEROOT_SMTP_MAIL_FROM: " noreply@example.org ",
+          TRACEROOT_CLOUD_ENV: "staging",
           TRACEROOT_UPDATES_EMAIL_REPLY_TO: "product@example.org",
         }),
         fetchImpl,
@@ -73,6 +74,7 @@ describe("sendVerificationEmail", () => {
       subject: VERIFICATION_SUBJECT,
     });
     expect(body.reply_to).toBeUndefined();
+    expect(body.tags).toContainEqual({ name: "traceroot_env", value: "staging" });
     expect(body.topic_id).toBeUndefined();
     expect(body.headers).toBeUndefined();
     expect(body.text).toContain(url);

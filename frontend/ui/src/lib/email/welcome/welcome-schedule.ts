@@ -14,7 +14,12 @@
  * welcome at sign-up instead (lib/signup/on-user-created.ts) and never here.
  */
 import { prisma } from "@traceroot/core";
-import { ensureContact, isProductMailConfigured, type SendOnceResult } from "@traceroot/core/email";
+import {
+  ensureContact,
+  hasHardBounce,
+  isProductMailConfigured,
+  type SendOnceResult,
+} from "@traceroot/core/email";
 import { isCloud } from "@/lib/server/cloud";
 import type { WelcomeVariant } from "./founder-copy";
 import { sendWelcomeEmail } from "./send-welcome-email";
@@ -75,6 +80,7 @@ export async function sendScheduledWelcome(
   });
   const row = user?.onboarding;
   if (!user || !row?.welcomeDueAt) return { status: "not_scheduled" };
+  if (await hasHardBounce(prisma, user.email)) return { status: "skipped", reason: "hard-bounce" };
   // Resend delivers topic mail to non-contacts, and the opt-out needs a record.
   const contact = await ensureContact(
     { email: user.email, name: user.name },

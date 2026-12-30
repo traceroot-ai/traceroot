@@ -19,6 +19,7 @@ import { firstLoopTarget } from "./first-loop";
 import { isLoopsEnabled } from "@/lib/loops-enabled";
 import { prisma } from "@traceroot/core";
 import {
+  hasHardBounce,
   isProductMailConfigured,
   resendConfig,
   sendOnce,
@@ -77,7 +78,7 @@ export interface FollowUpRun {
   /** Failed first Loop eligibility checks, including rechecks under a claim. */
   lookupFailed: number;
   /** Why an email was not due. */
-  notDue: Partial<Record<NotDueReason, number>>;
+  notDue: Partial<Record<NotDueReason | "hard_bounce", number>>;
   /** Of the due emails, how sending went (not in a dry run). */
   sent: number;
   failed: number;
@@ -325,6 +326,10 @@ export async function runFollowUps(
     const decision = decideFollowUp(facts);
     if (!decision.send) {
       run.notDue[decision.reason] = (run.notDue[decision.reason] ?? 0) + 1;
+      continue;
+    }
+    if (await hasHardBounce(prisma, person.email)) {
+      run.notDue.hard_bounce = (run.notDue.hard_bounce ?? 0) + 1;
       continue;
     }
     const lookupFailed = (error: unknown) => {

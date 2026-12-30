@@ -17,6 +17,7 @@
 // writes nothing and calls only the provider's read endpoints. Logs carry
 // counts and user ids, never addresses.
 import type { Prisma, PrismaClient } from "@prisma/client";
+import { bouncedUserIds, hardBounce, markRemovalPending } from "./hard-bounce.ts";
 import { ensureContact, resendConfig } from "./resend.ts";
 import { normalizeEmail } from "./unsubscribe.ts";
 
@@ -62,6 +63,7 @@ export type Exclusion =
   | "listed_test_account"
   | "agent_account"
   | "unsubscribed"
+  | "hard_bounce"
   | "provider_unsubscribed";
 
 /** Why someone is left out by what we hold ourselves, or null. */
@@ -94,7 +96,7 @@ export function pacedFetch(fetchImpl: Fetch, minIntervalMs: number): Fetch {
 }
 
 async function call(
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "DELETE",
   path: string,
   apiKey: string,
   fetchImpl: Fetch,
@@ -116,6 +118,44 @@ const isSuccess = (result: { status: number | null; body: unknown }, segmentId: 
   result.status >= 200 &&
   result.status < 300 &&
   (result.body as { id?: string } | null)?.id === segmentId;
+
+function segmentPath(email: string, segment: string) {
+  return `/contacts/${encodeURIComponent(normalizeEmail(email))}/segments/${encodeURIComponent(segment)}`;
+}
+
+/** Only the configured newsletter segment is ours to change. Never delete the contact. */
+export async function removeBouncedMember(
+  email: string,
+  env: NodeJS.ProcessEnv = process.env,
+  fetchImpl: Fetch = fetch,
+): Promise<boolean> {
+  const { segmentId } = audienceSettings(env);
+  if (!segmentId || env.TRACEROOT_CLOUD_ENV !== "production") return true;
+  const { apiKey } = resendConfig(env);
+  if (!apiKey) return false;
+  const result = await call("DELETE", segmentPath(email, segmentId), apiKey, fetchImpl);
+  if (result.status === 404) return true; // Already absent, including a webhook replay.
+  return result.status === 200 && (result.body as { deleted?: unknown } | null)?.deleted === true;
+}
+
+/** Resend sends all broadcasts on the account to the same endpoint. */
+export async function isNewsletterBroadcast(
+  id: string,
+  env: NodeJS.ProcessEnv = process.env,
+  fetchImpl: Fetch = fetch,
+): Promise<boolean> {
+  const { segmentId } = audienceSettings(env);
+  if (env.TRACEROOT_CLOUD_ENV !== "production" || !segmentId) return false;
+  const { apiKey, productTopicId } = resendConfig(env);
+  if (!apiKey) throw new Error("Missing Resend credentials");
+  const result = await call("GET", `/broadcasts/${encodeURIComponent(id)}`, apiKey, fetchImpl);
+  if (result.status === 404) return false;
+  const body = result.body as { id?: unknown; segment_id?: unknown; topic_id?: unknown } | null;
+  if (result.status !== 200 || body?.id !== id) throw new Error("Cannot verify broadcast");
+  return (
+    body.segment_id === segmentId && (body.topic_id == null || body.topic_id === productTopicId)
+  );
+}
 
 /** Most pages read for one contact's segments; a contact is in very few. */
 const MAX_SEGMENT_PAGES = 20;
@@ -218,7 +258,10 @@ export interface AudienceRun {
   notRun?: "no_segment" | "no_api_key" | "no_topic" | "no_start";
 }
 
-export type AudienceClient = Pick<PrismaClient, "user" | "userOnboarding" | "$queryRaw">;
+export type AudienceClient = Pick<
+  PrismaClient,
+  "user" | "userOnboarding" | "productEmailBounce" | "$queryRaw"
+>;
 
 export async function runNewsletterAudience(
   db: AudienceClient,
@@ -270,12 +313,13 @@ export async function runNewsletterAudience(
     createdAt: signedUp,
     OR: [{ onboarding: { is: null } }, { onboarding: { is: { newsletterAddedAt: null } } }],
   };
-  const left = exclusionFilters(settings);
+  const left = exclusionFilters(settings, await bouncedUserIds(db));
   const order: LocalExclusion[] = [
     "listed_test_account",
     "team_account",
     "agent_account",
     "unsubscribed",
+    "hard_bounce",
   ];
   const candidates: Prisma.UserWhereInput = {
     AND: [pending, { NOT: order.map((reason) => left[reason]) }],
@@ -309,8 +353,22 @@ export async function runNewsletterAudience(
   const exclude = (reason: Exclusion) => {
     run.excluded[reason] = (run.excluded[reason] ?? 0) + 1;
   };
-  const segmentPath = (email: string) =>
-    `/contacts/${encodeURIComponent(normalizeEmail(email))}/segments/${encodeURIComponent(settings.segmentId!)}`;
+  // Recheck after provider I/O. If an add raced with the webhook's DELETE, undo it
+  // and retain the work for another tick if the provider is unavailable.
+  const blocked = async (person: { id: string; email: string }, afterAdd = false) => {
+    const bounce = await hardBounce(db, person.email);
+    if (!bounce) return false;
+    exclude("hard_bounce");
+    if (apply && (afterAdd || bounce.removalPending)) {
+      if (!bounce.removalPending) await markRemovalPending(db, person.email, true);
+      if (await removeBouncedMember(person.email, options.env, fetchImpl)) {
+        await markRemovalPending(db, person.email, false);
+      } else {
+        await failed(person.id);
+      }
+    }
+    return true;
+  };
 
   // Not added this time, to be tried again on a later run. Applied, the try is
   // recorded, which puts the person behind those not tried yet.
@@ -338,6 +396,7 @@ export async function runNewsletterAudience(
       exclude(local);
       continue;
     }
+    if (await blocked(person)) continue;
     const state = await providerState(person.email, {
       apiKey: config.apiKey,
       productTopicId: config.productTopicId,
@@ -357,6 +416,7 @@ export async function runNewsletterAudience(
       run.added += 1;
       continue;
     }
+    if (await blocked(person)) continue;
     if (state === "no_contact") {
       const contact = await ensureContact({ email: person.email }, { env: options.env, fetchImpl });
       if (!contact.ok) {
@@ -364,7 +424,12 @@ export async function runNewsletterAudience(
         continue;
       }
     }
-    const added = await call("POST", segmentPath(person.email), config.apiKey, fetchImpl);
+    const added = await call(
+      "POST",
+      segmentPath(person.email, settings.segmentId),
+      config.apiKey,
+      fetchImpl,
+    );
     // The provider documents the success answer only (the segment's id). A
     // lost answer, an error or anything else may still have added them, or
     // they may have been a member already, so their membership of this exact
@@ -372,6 +437,7 @@ export async function runNewsletterAudience(
     const confirmed =
       isSuccess(added, settings.segmentId) ||
       (await inSegment(person.email, settings.segmentId, config.apiKey, fetchImpl)) === true;
+    if (await blocked(person, true)) continue;
     if (!confirmed) {
       log(`[newsletter] user ${person.id}: not added (${added.status ?? "network error"})`);
       await failed(person.id);
@@ -390,6 +456,7 @@ type LocalExclusion = Exclude<Exclusion, "provider_unsubscribed">;
 
 function exclusionFilters(
   settings: AudienceSettings,
+  bounced: string[],
 ): Record<LocalExclusion, Prisma.UserWhereInput> {
   const insensitive = "insensitive" as const;
   return {
@@ -407,6 +474,7 @@ function exclusionFilters(
       ],
     },
     unsubscribed: { onboarding: { is: { unsubscribedAt: { not: null } } } },
+    hard_bounce: { id: { in: bounced } },
   };
 }
 

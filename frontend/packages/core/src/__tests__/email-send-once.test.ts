@@ -5,6 +5,7 @@ import type { EmailSendClient } from "../lib/email/send-record.ts";
 
 const [create, findUnique, updateMany, deleteMany] = [vi.fn(), vi.fn(), vi.fn(), vi.fn()];
 const db = {
+  productEmailBounce: { findUnique: async () => null },
   emailSend: { create, findUnique, updateMany, deleteMany },
 } as unknown as EmailSendClient;
 const key = { userId: "u1", campaign: "welcome", kind: "product" as const };
@@ -36,6 +37,39 @@ beforeEach(() => {
 });
 
 describe("sendOnce", () => {
+  it("keeps transactional sends independent of product bounces", async () => {
+    const lookup = vi.fn(async () => ({ removalPending: false }));
+    const blocked = {
+      ...db,
+      productEmailBounce: { findUnique: lookup },
+    } as unknown as EmailSendClient;
+    respond(200, { id: "verified" });
+    expect(
+      await sendOnce(
+        blocked,
+        { ...key, campaign: "verify-email", kind: "transactional" },
+        () => ({ ...email, kind: "transactional" }),
+        options,
+      ),
+    ).toEqual({ status: "sent", id: "verified" });
+    expect(lookup).not.toHaveBeenCalled();
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it("releases the claim when the built product email goes to a bounced address", async () => {
+    const blocked = {
+      ...db,
+      productEmailBounce: { findUnique: async () => ({ removalPending: false }) },
+    } as unknown as EmailSendClient;
+    expect(await sendOnce(blocked, key, build, options)).toEqual({
+      status: "skipped",
+      reason: "hard-bounce",
+    });
+    expect(deleteMany).toHaveBeenCalledOnce();
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+
   it("claims, sends with the idempotency key, then stamps the provider id", async () => {
     respond(200, { id: "email-1" });
     expect(await sendOnce(db, key, build, options)).toEqual({ status: "sent", id: "email-1" });

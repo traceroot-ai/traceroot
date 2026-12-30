@@ -246,7 +246,19 @@ model EmailSend {
   user       User      @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@unique([userId, campaign], map: "uq_email_send_user_campaign")
+  @@index([providerId], map: "idx_email_send_provider_id")
   @@map("email_sends")
+}
+
+// A delivery failure belongs to the original address, independently of consent.
+// Keep the first provider reference, without retaining a second list of addresses.
+model ProductEmailBounce {
+  addressHash    String   @id @map("address_hash") @db.VarChar(64)
+  providerId     String   @map("provider_id") @db.VarChar
+  removalPending Boolean  @default(false) @map("removal_pending")
+  recordedAt     DateTime @default(now()) @map("recorded_at") @db.Timestamp(6)
+
+  @@map("product_email_bounces")
 }
 
 // Model Providers - Per-workspace BYOK LLM API keys
