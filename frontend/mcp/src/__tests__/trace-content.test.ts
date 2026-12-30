@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { ApiClient } from "@traceroot-ai/tools";
+import { TOOLS } from "../server.js";
 import { dropFields, withholdTraceContent } from "../trace-content.js";
 
 const trace = { trace_id: "t1", input: "in", output: "out", metadata: { k: 1 }, spans: [] };
@@ -89,5 +91,52 @@ describe("dropFields", () => {
   it("leaves a result without a traces list alone", () => {
     expect(compactSession(null)).toBeNull();
     expect(compactSession({ detail: "x" })).toEqual({ detail: "x" });
+  });
+
+  it("drops input and output from list_sessions rows via the registered server tool", async () => {
+    const listSessions = TOOLS.find((t) => t.name === "list_sessions");
+    if (!listSessions) throw new Error("list_sessions tool not registered");
+
+    const sessions = {
+      data: [
+        {
+          session_id: "session-001",
+          trace_count: 2,
+          duration_ms: 3600000,
+          total_cost: 0.0133,
+          total_input_tokens: 1390,
+          total_output_tokens: 380,
+          user_ids: ["user-1"],
+          input: "a".repeat(5000),
+          output: "b".repeat(5000),
+        },
+      ],
+      meta: { limit: 50, page: 1, total: 1 },
+    };
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response(JSON.stringify(sessions), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    const client = new ApiClient({ baseUrl: "https://api.test", headers: {}, fetchImpl });
+    const result = await listSessions.execute({}, { client });
+
+    expect(result.isError).toBeUndefined();
+    expect(result.structuredContent).toEqual({
+      data: [
+        {
+          session_id: "session-001",
+          trace_count: 2,
+          duration_ms: 3600000,
+          total_cost: 0.0133,
+          total_input_tokens: 1390,
+          total_output_tokens: 380,
+          user_ids: ["user-1"],
+        },
+      ],
+      meta: { limit: 50, page: 1, total: 1 },
+    });
   });
 });
