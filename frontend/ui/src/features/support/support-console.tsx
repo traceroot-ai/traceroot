@@ -56,12 +56,19 @@ function impersonateBlocker(user: User) {
   return null;
 }
 
+const MAX_PAGE = 100_000;
+
+export function parseInitialPage(raw: string | null): number {
+  const n = Number(raw);
+  return Number.isSafeInteger(n) && n >= 1 && n <= MAX_PAGE ? n : 1;
+}
+
 export function SupportConsole({ role, actorId }: { role: "admin" | "support"; actorId: string }) {
   const search = useSearchParams();
   const { setHeaderContent } = useLayout();
   const [view, setView] = useState<View>("users");
   const [q, setQ] = useState(search.get("q") ?? search.get("userId") ?? "");
-  const [page, setPage] = useState(Math.max(1, Number(search.get("page")) || 1));
+  const [page, setPage] = useState(() => parseInitialPage(search.get("page")));
   const [users, setUsers] = useState<User[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
