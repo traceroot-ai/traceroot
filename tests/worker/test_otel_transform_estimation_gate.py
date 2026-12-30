@@ -848,6 +848,41 @@ def test_langchain_errored_call_gets_no_estimated_tokens(status_code, error):
     assert spans[0]["model_name"] == MODEL
 
 
+def _message_to_dict_generation(**fields) -> dict:
+    """A generation whose message is in `message_to_dict()` form, which the
+    OpenInference JSON encoder falls back to (langchain-core 1.x output)."""
+    data = {
+        "content": "",
+        "additional_kwargs": {},
+        "response_metadata": {"body": {"error": {"code": 503}}, "status_code": 503},
+        "type": "ai",
+        "name": None,
+        "id": "lc_run-1",
+        "tool_calls": [],
+        "invalid_tool_calls": [],
+        "usage_metadata": None,
+        **fields,
+    }
+    return {"text": "", "type": "ChatGeneration", "message": {"type": "ai", "data": data}}
+
+
+def test_langchain_errored_call_in_message_to_dict_form_gets_no_estimated_tokens():
+    spans = _transform(
+        [_langchain_llm_span(_langchain_result([[_message_to_dict_generation()]]))],
+        scope_name=LANGCHAIN_SCOPE,
+    )
+    assert spans[0]["status"] == "ERROR"
+    _assert_no_fabricated_tokens(spans[0])
+
+
+def test_langchain_partial_output_in_message_to_dict_form_still_gets_estimated_tokens():
+    generation = _message_to_dict_generation(content="The weather in Tok")
+    spans = _transform(
+        [_langchain_llm_span(_langchain_result([[generation]]))], scope_name=LANGCHAIN_SCOPE
+    )
+    _assert_estimated_tokens(spans[0])
+
+
 def test_langchain_call_with_no_http_response_gets_no_estimated_tokens():
     """A connection error or timeout: LangChain records an empty generations list."""
     spans = _transform([_langchain_llm_span(_langchain_result([[]]))], scope_name=LANGCHAIN_SCOPE)
@@ -996,6 +1031,46 @@ def test_langchain_ok_call_with_empty_result_still_gets_estimated_tokens():
             id="empty-unknown-field",
         ),
         pytest.param({"type": "LLMResult", "generations": [[{"text": 42}]]}, False, id="text-int"),
+        pytest.param({"type": "LLMResult", "generations": [[{"text": 0}]]}, False, id="text-zero"),
+        pytest.param(
+            {"type": "LLMResult", "generations": [[{"text": None}]]}, False, id="text-null"
+        ),
+        pytest.param({"type": "LLMResult", "generations": [[{}]]}, False, id="no-text-no-message"),
+        pytest.param(
+            {"type": "LLMResult", "generations": [[{"type": "ChatGeneration"}]]},
+            False,
+            id="only-type",
+        ),
+        pytest.param(
+            {"type": "LLMResult", "generations": [[{"text": "", "message": None}]]},
+            False,
+            id="message-null",
+        ),
+        pytest.param(
+            {
+                "type": "LLMResult",
+                "generations": [[{"text": "", "generation_info": {"finish_reason": "error"}}]],
+                "llm_output": {"model_name": "m"},
+                "run": [{"run_id": "r"}],
+            },
+            True,
+            id="known-metadata-fields",
+        ),
+        pytest.param(
+            {"type": "LLMResult", "generations": [[]], "partial": "The weather in Tok"},
+            False,
+            id="unknown-result-field",
+        ),
+        pytest.param(
+            {"type": "LLMResult", "generations": [[{"text": "", "chunk": "The weather"}]]},
+            False,
+            id="unknown-generation-field",
+        ),
+        pytest.param(
+            {"type": "LLMResult", "generations": [[{"text": "", "extra": None}]]},
+            True,
+            id="empty-unknown-generation-field",
+        ),
         pytest.param('{"type": "LLMResult", "generations": [[]', False, id="truncated-json"),
         pytest.param(
             '{"type": "LLMResult", "x": ' + "[" * 100_000 + "]" * 100_000 + "}",

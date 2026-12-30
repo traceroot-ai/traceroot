@@ -109,8 +109,9 @@ def _is_empty_langchain_result(output: Any) -> bool:
     generic check above reads them as a response. Matched on the LLMResult `type`
     tag so no other output is parsed. Anything not positively known to be empty —
     text, content, tool calls or tool-call chunks from a stream that died part-way,
-    a message LangChain could not serialize — still counts as produced, so an
-    unexpected shape keeps today's behaviour.
+    a message LangChain could not serialize, a non-empty field this check does not
+    know, a malformed generation — still counts as produced, so an unexpected shape
+    keeps today's behaviour.
     """
     if isinstance(output, str):
         if '"LLMResult"' not in output:
@@ -121,6 +122,8 @@ def _is_empty_langchain_result(output: Any) -> bool:
         except (TypeError, ValueError, RecursionError):
             return False
     if not isinstance(output, dict) or output.get("type") != "LLMResult":
+        return False
+    if _carries_content(output, _LANGCHAIN_RESULT_FIELDS):
         return False
     generations = output.get("generations")
     if not isinstance(generations, list):
@@ -134,20 +137,40 @@ def _is_empty_langchain_result(output: Any) -> bool:
     return True
 
 
-# Message fields that describe a message rather than carry generated output. On a
-# failed call `response_metadata` holds the error response's body and headers.
+# Fields of an LLMResult, a generation and a message that may be present on a call
+# that produced nothing. `llm_output` and `run` are metadata; `generation_info` holds
+# the finish reason; on a failed call `response_metadata` holds the error response's
+# body and headers. Any other non-empty field counts as output.
+_LANGCHAIN_RESULT_FIELDS = frozenset({"generations", "llm_output", "run", "type"})
+_LANGCHAIN_GENERATION_FIELDS = frozenset({"text", "message", "generation_info", "type"})
 _LANGCHAIN_MESSAGE_DESCRIPTOR_FIELDS = frozenset({"type", "id", "name", "response_metadata"})
 
 
+def _carries_content(fields: dict, ignored: frozenset[str]) -> bool:
+    """Whether any field outside `ignored` holds a non-blank value."""
+    for key, value in fields.items():
+        if key in ignored:
+            continue
+        if isinstance(value, str) and not value.strip():
+            continue
+        if value:
+            return True
+    return False
+
+
 def _langchain_generation_produced(generation: dict) -> bool:
+    if _carries_content(generation, _LANGCHAIN_GENERATION_FIELDS):
+        return True
     text = generation.get("text")
+    if "text" in generation and not isinstance(text, str):
+        return True
     if isinstance(text, str) and text.strip():
         return True
-    if not isinstance(text, str) and text:
-        return True
-    message = generation.get("message")
-    if message is None:
-        return False
+    if "message" not in generation:
+        # A plain Generation, whose only output is its text. One with neither text
+        # nor message is malformed, so assume output.
+        return "text" not in generation
+    message = generation["message"]
     if not isinstance(message, dict):
         return True
     if "lc" in message:
@@ -156,18 +179,14 @@ def _langchain_generation_produced(generation: dict) -> bool:
         if message.get("type") != "constructor":
             return True
         fields = message.get("kwargs")
+    elif message.keys() == {"type", "data"}:
+        # message_to_dict() output, which OpenInference's JSON encoder falls back to.
+        fields = message["data"]
     else:
         fields = message
     if not isinstance(fields, dict):
         return True
-    for key, value in fields.items():
-        if key in _LANGCHAIN_MESSAGE_DESCRIPTOR_FIELDS:
-            continue
-        if isinstance(value, str) and not value.strip():
-            continue
-        if value:
-            return True
-    return False
+    return _carries_content(fields, _LANGCHAIN_MESSAGE_DESCRIPTOR_FIELDS)
 
 
 def _skip_text_token_estimation(scope_name: str | None, span_name: str) -> bool:
