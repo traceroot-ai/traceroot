@@ -60,8 +60,8 @@ describe("buildDigestAlertBlocks", () => {
       windowEnd: new Date("2026-06-24T00:20:00.000Z"),
     });
     const footer = blocks.find((b: any) => b.type === "context") as any;
-    expect(footer.elements[0].text).toContain("Jun 23");
-    expect(footer.elements[0].text).toContain("Jun 24");
+    expect(footer.elements[0].text).toContain("Jun 23 23:50 – Jun 24 00:20 UTC");
+    expect(footer.elements[0].text).not.toContain("24:20");
   });
 
   it("uses a singular header for a single finding", () => {
