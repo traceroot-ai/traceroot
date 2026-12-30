@@ -254,3 +254,97 @@ it("derives per-status counts from the run's own results", async () => {
   expect(body.run.erroredCount).toBe(1);
   expect(body.run.notScoredCount).toBe(0);
 });
+
+it("groups repeated attempts by sourceTestCaseId when comparing against the baseline", async () => {
+  prismaMock.evaluationRun.findFirst
+    .mockResolvedValueOnce(
+      candidate({
+        results: [
+          {
+            id: "r_1",
+            testCaseId: "t0~c1",
+            sourceTestCaseId: "t0",
+            traceId: "tr_1",
+            input: "a",
+            expectedOutput: "billing",
+            candidateOutput: "billing",
+            status: "passed",
+            change: null,
+            baselineOutput: null,
+            taskError: null,
+            durationMs: 1000,
+            cost: null,
+            scores: [score("acc", 1)],
+          },
+          {
+            id: "r_2",
+            testCaseId: "t0~c2",
+            sourceTestCaseId: "t0",
+            traceId: "tr_2",
+            input: "a",
+            expectedOutput: "billing",
+            candidateOutput: "general",
+            status: "failed",
+            change: null,
+            baselineOutput: null,
+            taskError: null,
+            durationMs: 2000,
+            cost: null,
+            scores: [score("acc", 0)],
+          },
+        ],
+      }),
+    )
+    .mockResolvedValueOnce(
+      baseline({
+        results: [
+          {
+            id: "b_1",
+            testCaseId: "t0~b1",
+            sourceTestCaseId: "t0",
+            traceId: "btr_1",
+            input: "a",
+            expectedOutput: "billing",
+            candidateOutput: "billing",
+            status: "passed",
+            durationMs: 1000,
+            scores: [score("acc", 0.25)],
+          },
+          {
+            id: "b_2",
+            testCaseId: "t0~b2",
+            sourceTestCaseId: "t0",
+            traceId: "btr_2",
+            input: "a",
+            expectedOutput: "billing",
+            candidateOutput: "billing",
+            status: "passed",
+            durationMs: 1000,
+            scores: [score("acc", 0.75)],
+          },
+        ],
+      }),
+    );
+
+  const body = (await (await GET({} as never, params)).json()) as {
+    run: {
+      baselineComparable: boolean;
+      comparison: { scorers: Array<{ name: string; baselineMean: number; candidateMean: number; pairedCount: number }> };
+    };
+    results: Array<{ id: string; comparison: { pairing: string; baselineTraceId: string | null } | null }>;
+  };
+
+  // Both raw attempt rows are returned, paired against the grouped logical case.
+  expect(body.results).toHaveLength(2);
+  expect(body.results.map((r) => r.comparison?.pairing)).toEqual(["paired", "paired"]);
+  expect(body.results[0].comparison?.baselineTraceId).toBe("btr_1");
+  expect(body.run.baselineComparable).toBe(true);
+  expect(body.run.comparison.scorers).toEqual([
+    expect.objectContaining({
+      name: "acc",
+      baselineMean: 0.5,
+      candidateMean: 0.5,
+      pairedCount: 1,
+    }),
+  ]);
+});

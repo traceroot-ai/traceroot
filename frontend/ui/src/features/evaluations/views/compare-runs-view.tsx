@@ -161,8 +161,12 @@ export function CompareRunsView({
     if (tooFewWithResults) return noResultsText(emptyTags);
     const cut = cutNotes.length > 0;
     if (!crossDataset) {
-      return cut
-        ? "These runs have no loaded dataset rows in common."
+      if (cut) return "These runs have no loaded dataset rows in common.";
+      const sameVersion =
+        baseline !== undefined &&
+        ordered.every((b) => b.run.datasetVersionId === baseline.run.datasetVersionId);
+      return sameVersion
+        ? "These runs are on the same dataset version, but share no matching case IDs in common."
         : "These runs share no dataset rows — their dataset versions have no rows in common.";
     }
     const datasets = `These runs are on different datasets (${datasetNames.join(", ")})`;

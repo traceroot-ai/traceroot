@@ -102,6 +102,8 @@ export interface ComparisonScore {
 
 export interface ComparisonResult {
   testCaseId: string;
+  /** Optional logical dataset test-case id when a run stores multiple attempts per case. */
+  sourceTestCaseId?: string | null;
   status: string; // passed | failed | errored | not_scored
   candidateOutput: string | null;
   durationMs: number | null;

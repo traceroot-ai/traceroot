@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { Td } from "@/components/ui/table";
+import { attemptSummaryText } from "@/lib/eval/attempts";
 import type { ResultComparison, ScorerCellComparison } from "@/lib/eval/comparison";
 import { cn } from "@/lib/utils";
 import type { ResultRow } from "../types";
@@ -143,6 +144,7 @@ export function CaseLine({
   dot,
   tag,
   label,
+  attempts,
   first,
   last,
   input,
@@ -165,6 +167,8 @@ export function CaseLine({
   tag: string;
   /** The run's tag and version, for the Run cell's tooltip. */
   label: string;
+  /** Raw attempts when this line aggregates multiple attempts of one logical case. */
+  attempts?: readonly ResultRow[];
   first: boolean;
   last: boolean;
   /** On the first line: the Input cell spanning the group. */
@@ -238,6 +242,8 @@ export function CaseLine({
         tag={tag}
         label={label}
         isBaseline={isBaseline}
+        attemptCount={attempts && attempts.length > 1 ? attempts.length : undefined}
+        attemptSummary={attempts && attempts.length > 1 ? attemptSummaryText(attempts) : undefined}
         className={cn(RUN_COLUMN, PINNED_FILL, edge)}
       />
       {shows("output") && <Td className={cn("max-w-[320px] align-top", edge)}>{output()}</Td>}

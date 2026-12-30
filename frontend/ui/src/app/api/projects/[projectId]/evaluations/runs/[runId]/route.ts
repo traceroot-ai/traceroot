@@ -7,6 +7,7 @@ import {
   errorResponse,
   successResponse,
 } from "@/lib/auth-helpers";
+import { groupPairAttempts, logicalCaseId } from "@/lib/eval/attempts";
 import { compareRuns } from "@/lib/eval/comparison";
 import { toComparisonRun, toComparisonResults } from "@/lib/eval/comparison-db";
 import { countResultStatuses } from "@/lib/eval/result-status-counts";
@@ -63,21 +64,30 @@ async function handleGET(_req: NextRequest, { params }: RouteParams) {
   });
 
   // Derive the comparison from the two runs' raw results/scores — never the stored
-  // change/baselineOutput columns.
+  // change/baselineOutput columns. Repeated attempts sharing `sourceTestCaseId` are
+  // grouped and averaged per logical case so multi-attempt runs compare task-to-task.
+  const grouped = groupPairAttempts(
+    toComparisonResults(run.results),
+    baselineRun ? toComparisonResults(baselineRun.results) : [],
+  );
   const { comparison, results: resultComparisons } = compareRuns({
     candidate: toComparisonRun(run),
-    candidateResults: toComparisonResults(run.results),
+    candidateResults: grouped.candidateResults,
     baseline: baselineRun ? toComparisonRun(baselineRun) : null,
-    baselineResults: baselineRun ? toComparisonResults(baselineRun.results) : [],
+    baselineResults: grouped.baselineResults,
   });
   const cmpByCase = new Map(resultComparisons.map((c) => [c.testCaseId, c]));
-  // The baseline case's trace id, so the UI can fetch it to diff tokens/cost/latency.
-  const baselineTraceByCase = new Map(
-    (baselineRun?.results ?? []).map((r) => [r.testCaseId, r.traceId]),
-  );
+  // The baseline case's trace id (first attempt for repeated cases), so the UI can
+  // fetch it to diff tokens/cost/latency.
+  const baselineTraceByCase = new Map<string, string | null>();
+  for (const r of baselineRun?.results ?? []) {
+    const key = logicalCaseId(r);
+    if (!baselineTraceByCase.has(key)) baselineTraceByCase.set(key, r.traceId);
+  }
 
   const results = run.results.map((r) => {
-    const cmp = cmpByCase.get(r.testCaseId);
+    const caseId = logicalCaseId(r);
+    const cmp = cmpByCase.get(caseId);
     return {
       ...r,
       // Metric-first: no single per-case improved/regressed verdict.
@@ -92,7 +102,7 @@ async function handleGET(_req: NextRequest, { params }: RouteParams) {
               pairing: cmp.pairing,
               baselineDurationMs: cmp.baselineDurationMs,
               durationDeltaMs: cmp.durationDeltaMs,
-              baselineTraceId: baselineTraceByCase.get(r.testCaseId) ?? null,
+              baselineTraceId: baselineTraceByCase.get(caseId) ?? null,
               scorerCells: cmp.scorerCells,
               regressedCellCount: cmp.regressedCellCount,
               comparableCellCount: cmp.comparableCellCount,

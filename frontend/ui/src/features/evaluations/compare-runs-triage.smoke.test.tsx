@@ -882,6 +882,22 @@ describe("CompareRunsView — no matching inputs among the results loaded", () =
     ]);
   });
 
+  it("does not claim different dataset versions when both runs share the same version", () => {
+    const runs = ["a", "b"].map((id, i) => ({
+      run: fixtureRun(id, i + 1, id, `2026-11-0${i + 1}T00:00:00Z`, {
+        datasetId: "ds-harbor",
+        datasetName: "harbor",
+        datasetVersionId: "dv-same",
+      }),
+      results: [fixtureResult(id, `tc-1~${id}`, "Task 1", [fixtureScore(QUALITY, 1)])],
+    }));
+    expect(emptyLines(runs)).toEqual([
+      "These runs have no matching inputs",
+      "These runs are on the same dataset version, but share no matching case IDs in common.",
+      "Add a run that shares inputs with one of these, then remove the other from the Runs menu above.",
+    ]);
+  });
+
   it("names no run when none was cut, even one that reported fewer cases", () => {
     // #2 declared 12 cases and reported 1, far under the limit.
     expect(emptyLines([runOn("a", 1, "tickets", 1, 1), runOn("b", 2, "refunds", 12, 1)])).toEqual([

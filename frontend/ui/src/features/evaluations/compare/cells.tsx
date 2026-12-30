@@ -189,14 +189,22 @@ export function RunCell({
   tag,
   label,
   isBaseline,
+  attemptSummary,
+  attemptCount,
   className,
 }: {
   dot: string;
   tag: string;
   label: string;
   isBaseline: boolean;
+  /** Present when the line averages multiple attempts of the same logical case. */
+  attemptSummary?: string;
+  attemptCount?: number;
   className: string;
 }) {
+  const details = [label, attemptSummary, isBaseline ? "Baseline" : null]
+    .filter(Boolean)
+    .join(" · ");
   return (
     // `!pl-3`: on every line but a group's first, this is the row's first cell, which the
     // table's gutter rule would otherwise pad further than the first line's.
@@ -206,9 +214,14 @@ export function RunCell({
           <span className="inline-flex cursor-default items-center gap-1.5">
             <Dot color={dot} />
             <span>{tag}</span>
+            {attemptCount && attemptCount > 1 && (
+              <span className="text-[11px] tabular-nums text-muted-foreground">
+                ×{attemptCount}
+              </span>
+            )}
           </span>
         </TooltipTrigger>
-        <TooltipContent side="right">{isBaseline ? `${label} · Baseline` : label}</TooltipContent>
+        <TooltipContent side="right">{details}</TooltipContent>
       </Tooltip>
     </th>
   );

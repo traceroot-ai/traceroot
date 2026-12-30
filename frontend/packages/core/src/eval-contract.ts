@@ -595,6 +595,13 @@ export type ReadRunResponse = z.infer<typeof ReadRunResponseSchema>;
 export const UpsertResultRequestSchema = z
   .object({
     test_case_id: z.string().min(1).max(64),
+    /**
+     * Logical dataset test-case id this result is an attempt of, when a run records
+     * multiple attempts per case under distinct `test_case_id` keys (e.g.
+     * `<case_id>~<trial_hash>`). Omitting keeps the stored value on partial updates;
+     * explicit `null` clears it.
+     */
+    source_test_case_id: z.string().min(1).max(64).nullable().optional(),
     trace_id: z.string().min(1).max(64).nullable().optional(),
     input: z.string().max(EVAL_PAYLOAD_TEXT_MAX),
     expected_output: z.string().max(EVAL_PAYLOAD_TEXT_MAX).nullable().optional(),

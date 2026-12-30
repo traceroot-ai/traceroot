@@ -820,3 +820,127 @@ describe("scorerChanges", () => {
     expect(changesOf(mixedPair("higher_is_better"), QUALITY)).toBeUndefined();
   });
 });
+
+describe("buildCompareModel — repeated attempts via sourceTestCaseId", () => {
+  const boolScore = (name: string, value: boolean) => ({
+    ...fixtureScore(name, null),
+    boolValue: value,
+  });
+
+  it("aligns multi-attempt runs on the same dataset by sourceTestCaseId and averages scores", () => {
+    const a = fixtureRun("a", 1, "a", "2026-11-01T00:00:00Z");
+    const b = fixtureRun("b", 2, "b", "2026-11-02T00:00:00Z");
+    const model = buildCompareModel(
+      [
+        {
+          run: a,
+          results: [
+            fixtureResult("a", "tc-1~a1", "Task 1", [fixtureScore(QUALITY, 0.2)], {
+              sourceTestCaseId: "tc-1",
+              durationMs: 1000,
+              cost: 0.01,
+            }),
+            fixtureResult("a", "tc-1~a2", "Task 1", [fixtureScore(QUALITY, 0.6)], {
+              sourceTestCaseId: "tc-1",
+              durationMs: 2000,
+              cost: 0.03,
+            }),
+          ],
+        },
+        {
+          run: b,
+          results: [
+            fixtureResult("b", "tc-1~b1", "Task 1", [fixtureScore(QUALITY, 0.8)], {
+              sourceTestCaseId: "tc-1",
+              durationMs: 900,
+              cost: 0.02,
+            }),
+            fixtureResult("b", "tc-1~b2", "Task 1", [fixtureScore(QUALITY, 1.0)], {
+              sourceTestCaseId: "tc-1",
+              durationMs: 1100,
+              cost: 0.04,
+            }),
+          ],
+        },
+      ],
+      "a",
+    );
+
+    expect(model.alignment).toBe("case_id");
+    expect(model.cases).toHaveLength(1);
+    expect(model.cases[0].key).toBe("id:tc-1");
+    expect(model.sharedByAllCount).toBe(1);
+    expect(model.cases[0].attemptsByRun?.get("a")).toHaveLength(2);
+    expect(model.cases[0].attemptsByRun?.get("b")).toHaveLength(2);
+
+    const pair = comparePairs(model).get("b")!;
+    const cell = pair.byCase.get("id:tc-1")!.scorerCells[0];
+    expect(cell.baselineValue).toBeCloseTo(0.4);
+    expect(cell.candidateValue).toBeCloseTo(0.9);
+    expect(cell.delta).toBeCloseTo(0.5);
+    expect(cell.classification).toBe("improved");
+    expect(pair.comparison.duration.baselineMeanMs).toBe(1500);
+    expect(pair.comparison.duration.candidateMeanMs).toBe(1000);
+    expect(pair.cost.baselineMean).toBeCloseTo(0.02);
+    expect(pair.cost.candidateMean).toBeCloseTo(0.03);
+  });
+
+  it("compares single-attempt boolean runs against multi-attempt runs without type_mismatch", () => {
+    const a = fixtureRun("a", 1, "a", "2026-11-01T00:00:00Z");
+    const b = fixtureRun("b", 2, "b", "2026-11-02T00:00:00Z");
+    const model = buildCompareModel(
+      [
+        {
+          run: a,
+          results: [fixtureResult("a", "tc-1", "Task 1", [boolScore("pass", true)])],
+        },
+        {
+          run: b,
+          results: [
+            fixtureResult("b", "tc-1~1", "Task 1", [boolScore("pass", true)], {
+              sourceTestCaseId: "tc-1",
+            }),
+            fixtureResult("b", "tc-1~2", "Task 1", [boolScore("pass", false)], {
+              sourceTestCaseId: "tc-1",
+            }),
+          ],
+        },
+      ],
+      "a",
+    );
+
+    const cell = comparePairs(model).get("b")!.byCase.get("id:tc-1")!.scorerCells[0];
+    expect(cell.classification).toBe("regressed");
+    expect(cell.reason).toBeUndefined();
+    expect(cell.baselineValue).toBe(1);
+    expect(cell.candidateValue).toBeCloseTo(0.5);
+    expect(cell.delta).toBeCloseTo(-0.5);
+  });
+
+  it("groups cross-dataset attempts by sourceTestCaseId before matching by input", () => {
+    const a = fixtureRun("a", 1, "a", "2026-11-01T00:00:00Z");
+    const x = fixtureRun("x", 2, "x", "2026-11-02T00:00:00Z", otherDataset);
+    const model = buildCompareModel(
+      [
+        {
+          run: a,
+          results: [fixtureResult("a", "tc-1", "Task 1", scored(1))],
+        },
+        {
+          run: x,
+          results: [
+            fixtureResult("x", "tc-x~1", "Task 1", scored(0), { sourceTestCaseId: "tc-x" }),
+            fixtureResult("x", "tc-x~2", "Task 1", scored(1), { sourceTestCaseId: "tc-x" }),
+          ],
+        },
+      ],
+      "a",
+    );
+
+    expect(model.alignment).toBe("canonical_input");
+    expect(model.repeatedInputs.size).toBe(0);
+    expect(model.cases[0].attemptsByRun?.get("x")).toHaveLength(2);
+    const cell = comparePairs(model).get("x")!.byCase.get("id:tc-1")!.scorerCells[0];
+    expect(cell.candidateValue).toBeCloseTo(0.5);
+  });
+});

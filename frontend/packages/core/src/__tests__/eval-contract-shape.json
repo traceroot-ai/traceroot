@@ -1003,6 +1003,13 @@
           "required": true,
           "nullable": false
         },
+        "source_test_case_id": {
+          "type": "string",
+          "min_length": 1,
+          "max_length": 64,
+          "required": false,
+          "nullable": true
+        },
         "trace_id": {
           "type": "string",
           "min_length": 1,

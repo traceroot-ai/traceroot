@@ -8584,6 +8584,19 @@
             "title": "Scores",
             "type": "array"
           },
+          "source_test_case_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Test Case Id"
+          },
           "status": {
             "enum": [
               "passed",
