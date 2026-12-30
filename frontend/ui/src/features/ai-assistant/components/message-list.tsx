@@ -38,7 +38,7 @@ import { AlertListCard } from "./alert-list-card";
 // Lightweight markdown normalization for streamed, partial content.
 // Keeps rendering stable by auto-closing unbalanced fences.
 // ---------------------------------------------------------------------------
-function normalizeStreamingMarkdown(
+export function normalizeStreamingMarkdown(
   input: string,
   {
     normalizeHeadings,
@@ -48,8 +48,34 @@ function normalizeStreamingMarkdown(
   let text = input || "";
 
   if (normalizeHeadings) {
-    // Ensure headings that immediately follow text (no blank line) still parse.
-    text = text.replace(/(^|[^\n])(#{1,6} )/g, "$1\n\n$2");
+    // Ensure headings that immediately follow non-whitespace text (no blank line)
+    // still parse, without touching fenced code blocks or inline prose like "issue # 1".
+    let fence: { char: string; len: number } | null = null;
+    text = text
+      .split("\n")
+      .map((line) => {
+        const fenceMatch = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+        if (fenceMatch) {
+          const marker = fenceMatch[1];
+          const rest = line.slice(fenceMatch[0].length);
+          if (!fence) {
+            // Per CommonMark §4.5, a backtick fence's info string cannot contain backticks.
+            if (marker[0] !== "`" || !rest.includes("`")) {
+              fence = { char: marker[0], len: marker.length };
+            }
+          } else if (
+            marker[0] === fence.char &&
+            marker.length >= fence.len &&
+            /^[ \t]*\r?$/.test(rest)
+          ) {
+            fence = null;
+          }
+          return line;
+        }
+        if (fence) return line;
+        return line.replace(/([^\s#])(#{1,6} )/g, "$1\n\n$2");
+      })
+      .join("\n");
   }
 
   if (closeUnbalancedFences) {
