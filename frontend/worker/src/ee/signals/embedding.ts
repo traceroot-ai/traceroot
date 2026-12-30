@@ -7,7 +7,7 @@ export interface EmbeddingResult {
 
 /** Inputs per request; the API accepts more, this keeps one request small. */
 const MAX_BATCH = 100;
-/** Retries after the first attempt, for 429 and 5xx only. */
+/** Retries after the first attempt, for 429, 5xx, network errors, and timeouts. */
 const MAX_RETRIES = 2;
 
 /**
@@ -41,8 +41,9 @@ async function embedBatch(
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? EMBEDDING_TIMEOUT_MS);
     timer.unref?.();
-    let response: Response;
-    let text: string;
+    let response: Response | undefined;
+    let text = "";
+    let fetchErr: Error | null = null;
     try {
       response = await fetch(url, {
         method: "POST",
@@ -52,13 +53,18 @@ async function embedBatch(
       });
       text = await response.text();
     } catch (err) {
-      throw new Error(
+      fetchErr = new Error(
         controller.signal.aborted
           ? `embedding request timed out (model=${EMBEDDING_MODEL})`
           : `embedding request failed: ${err instanceof Error ? err.message : String(err)}`,
       );
     } finally {
       clearTimeout(timer);
+    }
+    if (fetchErr || !response) {
+      if (attempt >= MAX_RETRIES) throw fetchErr ?? new Error("embedding request failed");
+      await new Promise((r) => setTimeout(r, 1_000 * 2 ** attempt));
+      continue;
     }
     if (response.ok) return parseEmbeddings(text, input.length);
     const retryable = response.status === 429 || response.status >= 500;
