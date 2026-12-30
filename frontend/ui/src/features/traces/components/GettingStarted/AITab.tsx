@@ -127,9 +127,10 @@ export function AITab({ projectId, surface, copy, actions }: AITabProps) {
             <code className="font-mono">{setup.variable}</code> is set to{" "}
             <code className="font-mono">{setup.value}</code>, which isn&apos;t a usable origin, so
             the command would sign you in and send traces to traceroot Cloud instead. Correct that
-            value, restart the web service with the new setting, and reload this page. Meanwhile,
-            the manual tab works once you set <code className="font-mono">TRACEROOT_HOST_URL</code>{" "}
-            to this deployment&apos;s API address.
+            value and restart the web service with the new setting. In Docker Compose, recreate the
+            web container. Then reload this page. Meanwhile, the manual tab works once you set{" "}
+            <code className="font-mono">TRACEROOT_HOST_URL</code> to this deployment&apos;s API
+            address.
           </p>
         </div>
       )}

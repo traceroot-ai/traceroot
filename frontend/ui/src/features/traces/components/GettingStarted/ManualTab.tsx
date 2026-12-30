@@ -163,8 +163,8 @@ function UnresolvedHostWarning({ variable, value }: { variable: string; value: s
       <code className="font-mono">{value}</code>. Set{" "}
       <code className="font-mono">TRACEROOT_HOST_URL</code> to the API&apos;s origin yourself, or
       your traces go to traceroot Cloud. To show the address here, correct{" "}
-      <code className="font-mono">{variable}</code>, restart the web service with the new setting,
-      and reload this page.
+      <code className="font-mono">{variable}</code> and restart the web service with the new
+      setting. In Docker Compose, recreate the web container. Then reload this page.
     </p>
   );
 }

@@ -220,6 +220,7 @@ describe("AITab", () => {
     expect(text).toContain("NEXT_PUBLIC_API_URL");
     expect(text).toContain("http://:8000");
     expect(text).toContain("restart the web service with the new setting");
+    expect(text).toContain("In Docker Compose, recreate the web container");
     // Says where a working route is, and promises no repair of its own. The
     // manual steps need the API address too, so they are not offered as
     // independent of it.

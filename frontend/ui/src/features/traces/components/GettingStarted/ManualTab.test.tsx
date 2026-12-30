@@ -300,7 +300,8 @@ describe("the environment step", () => {
     // Pointed at the API's origin, never at the value just named as unusable.
     expect(text).toContain("Set TRACEROOT_HOST_URL to the API's origin yourself");
     expect(text).not.toContain("to that address");
-    expect(text).toContain("correct NEXT_PUBLIC_API_URL, restart the web service");
+    expect(text).toContain("correct NEXT_PUBLIC_API_URL and restart the web service");
+    expect(text).toContain("In Docker Compose, recreate the web container");
   });
 
   it("points coding-agent plugins at this deployment", async () => {
