@@ -10,6 +10,7 @@ describe("@traceroot/core entrypoint", () => {
     expect(typeof core.decryptKey).toBe("function");
     expect(typeof core.maskKey).toBe("function");
     expect(typeof core.resolveWorkspaceApiKey).toBe("function");
+    expect(typeof core.invalidateWorkspaceApiKeyCache).toBe("function");
     expect(typeof core.getStripeOrThrow).toBe("function");
     expect(typeof core.syncStandardPrices).toBe("function");
     expect(typeof core.getModelPricing).toBe("function");

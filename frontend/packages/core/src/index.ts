@@ -7,7 +7,7 @@ export * from "./ee/billing/index.ts";
 export { encryptKey, decryptKey, maskKey } from "./lib/encryption.ts";
 
 // BYOK key resolution
-export { resolveWorkspaceApiKey } from "./lib/workspace-api-key.ts";
+export { resolveWorkspaceApiKey, invalidateWorkspaceApiKeyCache } from "./lib/workspace-api-key.ts";
 
 // Transactional-email card template
 export {

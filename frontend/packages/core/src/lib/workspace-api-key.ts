@@ -14,6 +14,18 @@ function evictExpired(now: number): void {
   }
 }
 
+/** Evict cached BYOK API key(s) for a workspace (all providers if omitted). */
+export function invalidateWorkspaceApiKeyCache(workspaceId: string, provider?: string): void {
+  if (provider !== undefined) {
+    keyCache.delete(`${workspaceId}:${provider}`);
+    return;
+  }
+  const prefix = `${workspaceId}:`;
+  for (const key of keyCache.keys()) {
+    if (key.startsWith(prefix)) keyCache.delete(key);
+  }
+}
+
 /**
  * Resolve an API key for a workspace + provider.
  * Checks BYOK (modelProvider table) first, then falls back to env var.
@@ -47,8 +59,10 @@ export async function resolveWorkspaceApiKey(
       });
       if (row?.keyCipher) {
         const key = decryptKey(row.keyCipher);
-        keyCache.set(cacheKey, { key, expiresAt: now + CACHE_TTL_MS });
-        return key;
+        if (key.trim()) {
+          keyCache.set(cacheKey, { key, expiresAt: now + CACHE_TTL_MS });
+          return key;
+        }
       }
     } catch (err) {
       console.warn(`[resolveWorkspaceApiKey] DB lookup failed for ${provider}:`, err);
