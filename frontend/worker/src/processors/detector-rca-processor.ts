@@ -1,7 +1,7 @@
 import { formatAutomaticRcaRequest } from "@traceroot/core/automatic-rca";
 import { agentRequestHeaders } from "@traceroot/core/agent-service";
 import { DelayedError, Worker, type Job } from "bullmq";
-import { prisma, PlanType, ModelSource, type TraceStatus } from "@traceroot/core";
+import { prisma, PlanType, ModelSource, positiveIntEnv, type TraceStatus } from "@traceroot/core";
 import {
   allocateExecution,
   finishFindingIfLatest,
@@ -30,6 +30,59 @@ import { scheduleFindingDigest } from "../notifications/digest-schedule.js";
 
 const AGENT_SERVICE_URL = process.env.AGENT_SERVICE_URL || "http://localhost:8100";
 
+/** The session create is one row write: a hung agent service must not hold the job's slot. */
+export const RCA_SESSION_TIMEOUT_MS = 30_000;
+export const DEFAULT_RCA_RUN_TIMEOUT_MS = 20 * 60_000;
+// Longer than any single tool call the agent makes without emitting a frame, and
+// shorter than Node fetch's own 5-minute body timeout, so this error is the one reported.
+export const DEFAULT_RCA_IDLE_TIMEOUT_MS = 4 * 60_000;
+/** Node's setTimeout max delay; larger values clamp to 1ms (an instant abort). */
+export const MAX_RCA_TIMEOUT_MS = 2_147_483_647;
+
+function timeoutEnv(value: string | undefined, fallback: number): number {
+  const parsed = positiveIntEnv(value, fallback);
+  return parsed <= MAX_RCA_TIMEOUT_MS ? parsed : fallback;
+}
+
+/** Wall-clock limit for one RCA turn, read on every call so a test sees the current value. */
+export function rcaRunTimeoutMs(): number {
+  return timeoutEnv(process.env.RCA_RUN_TIMEOUT_MS, DEFAULT_RCA_RUN_TIMEOUT_MS);
+}
+
+/** How long the agent's stream may go without sending anything before the turn is aborted. */
+export function rcaIdleTimeoutMs(): number {
+  return timeoutEnv(process.env.RCA_IDLE_TIMEOUT_MS, DEFAULT_RCA_IDLE_TIMEOUT_MS);
+}
+
+function formatDuration(ms: number): string {
+  if (ms < 1000) return `${ms} ms`;
+  if (ms % 60_000 === 0) return `${ms / 60_000} min`;
+  return `${Math.ceil(ms / 1000)} s`;
+}
+
+function isAbort(error: unknown): boolean {
+  return error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+}
+
+/**
+ * reader.read() that settles as soon as `signal` aborts. A fetch body usually
+ * errors on abort by itself, but not every runtime or proxy guarantees it.
+ */
+function readUntilAborted(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  signal: AbortSignal,
+): Promise<ReadableStreamReadResult<Uint8Array>> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    reader
+      .read()
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
+
 export async function runRcaSession(params: {
   findingId: string;
   projectId: string;
@@ -47,9 +100,9 @@ export async function runRcaSession(params: {
   /** Signal RCAs ask for one section per hit. */
   sectioned?: boolean;
 }): Promise<{ result: string; sessionId: string; traceStatus: TraceStatus }> {
-  const sessionRes = await fetch(
-    `${AGENT_SERVICE_URL}/api/v1/projects/${params.projectId}/sessions`,
-    {
+  let sessionRes: Response;
+  try {
+    sessionRes = await fetch(`${AGENT_SERVICE_URL}/api/v1/projects/${params.projectId}/sessions`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -60,8 +113,14 @@ export async function runRcaSession(params: {
         title: `[RCA] ${params.findings.map((f) => f.detectorName).join(", ")} — ${params.traceId.slice(0, 8)}`,
         executionId: params.executionId,
       }),
-    },
-  );
+      signal: AbortSignal.timeout(RCA_SESSION_TIMEOUT_MS),
+    });
+  } catch (error) {
+    if (isAbort(error)) {
+      throw new Error("The agent service did not create the RCA session in time.");
+    }
+    throw error;
+  }
   if (!sessionRes.ok) {
     throw new Error(`Failed to create RCA session: HTTP ${sessionRes.status}`);
   }
@@ -143,109 +202,143 @@ export async function runRcaSession(params: {
     msgBody.source = resolved.source;
   }
 
-  const msgRes = await fetch(
-    `${AGENT_SERVICE_URL}/api/v1/projects/${params.projectId}/sessions/${session.id}/messages`,
-    {
-      method: "POST",
-      headers: msgHeaders,
-      body: JSON.stringify(msgBody),
-    },
+  // Without these limits a stalled provider stream, or a model that never stops
+  // calling tools, keeps the BullMQ job active (its lock keeps renewing) and the
+  // finding "running" for good. Aborting fails the attempt, so BullMQ retries it.
+  const runTimeoutMs = rcaRunTimeoutMs();
+  const idleTimeoutMs = rcaIdleTimeoutMs();
+  const turn = new AbortController();
+  const runTimer = setTimeout(
+    () => turn.abort(new Error(`RCA agent did not finish within ${formatDuration(runTimeoutMs)}`)),
+    runTimeoutMs,
   );
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  const resetIdleTimer = () => {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(
+      () => turn.abort(new Error(`RCA agent sent nothing for ${formatDuration(idleTimeoutMs)}`)),
+      idleTimeoutMs,
+    );
+  };
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  const streamRcaTurn = async () => {
+    resetIdleTimer();
+    const msgRes = await fetch(
+      `${AGENT_SERVICE_URL}/api/v1/projects/${params.projectId}/sessions/${session.id}/messages`,
+      {
+        method: "POST",
+        headers: msgHeaders,
+        body: JSON.stringify(msgBody),
+        signal: turn.signal,
+      },
+    );
 
-  if (!msgRes.ok) {
-    throw new Error(`Failed to send RCA message: HTTP ${msgRes.status}`);
-  }
+    if (!msgRes.ok) {
+      throw new Error(`Failed to send RCA message: HTTP ${msgRes.status}`);
+    }
 
-  // Consume SSE stream, accumulate assistant text. The agent service reports
-  // mid-stream failures on the SSE `event:` field (an `error` frame, or a
-  // `message_end` whose message.stopReason is "error") — both arrive over an
-  // HTTP 200 stream, so they must be read from the frames, not the response
-  // status. Track the current `event:` name to recognize an `error` frame,
-  // since its data payload (just `{ message }`) carries no `type` of its own.
-  let rcaResult = "";
-  let agentErrorMessage: string | undefined;
-  let currentEventName: string | undefined;
-  // Set by the agent's `trace` frame, which it writes after persisting the
-  // run. Unset once output arrived means the stream broke before that frame
-  // (persist failure, proxy truncation): the trace may or may not have
-  // exported, so it is recorded as `failed` — never as `disabled`.
-  let traceStatus: TraceStatus | undefined;
-  const reader = msgRes.body!.getReader();
-  const decoder = new TextDecoder();
-  let remainder = "";
+    // Consume SSE stream, accumulate assistant text. The agent service reports
+    // mid-stream failures on the SSE `event:` field (an `error` frame, or a
+    // `message_end` whose message.stopReason is "error") — both arrive over an
+    // HTTP 200 stream, so they must be read from the frames, not the response
+    // status. Track the current `event:` name to recognize an `error` frame,
+    // since its data payload (just `{ message }`) carries no `type` of its own.
+    let rcaResult = "";
+    let agentErrorMessage: string | undefined;
+    let currentEventName: string | undefined;
+    // Set by the agent's `trace` frame, which it writes after persisting the
+    // run. Unset once output arrived means the stream broke before that frame
+    // (persist failure, proxy truncation): the trace may or may not have
+    // exported, so it is recorded as `failed` — never as `disabled`.
+    let traceStatus: TraceStatus | undefined;
+    reader = msgRes.body!.getReader();
+    const decoder = new TextDecoder();
+    let remainder = "";
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
+    while (true) {
+      const { done, value } = await readUntilAborted(reader, turn.signal);
+      if (done) break;
+      resetIdleTimer();
 
-    const text = remainder + decoder.decode(value, { stream: true });
-    const lines = text.split("\n");
-    remainder = lines.pop() ?? ""; // last element: incomplete or empty
-    for (const line of lines) {
-      if (line.startsWith("event: ")) {
-        currentEventName = line.slice(7).trim();
-      } else if (line.startsWith("data: ")) {
-        const raw = line.slice(6);
-        if (currentEventName === "error") {
-          // Our own onError handler sends JSON (`{ message }`), but hono's
-          // generic streamSSE `run()` wrapper — triggered when the route
-          // callback throws outside that handler — sends the raw
-          // Error.message string instead. Fall back to the raw line whenever
-          // it isn't JSON with a `.message` field, so that error isn't lost.
-          try {
-            const parsed = JSON.parse(raw);
-            agentErrorMessage = parsed?.message || raw || "unknown agent error";
-          } catch {
-            agentErrorMessage = raw || "unknown agent error";
-          }
-        } else if (currentEventName === "trace") {
-          try {
-            const parsed = JSON.parse(raw);
-            if (
-              parsed?.status === "available" ||
-              parsed?.status === "failed" ||
-              parsed?.status === "disabled"
-            ) {
-              traceStatus = parsed.status;
+      const text = remainder + decoder.decode(value, { stream: true });
+      const lines = text.split("\n");
+      remainder = lines.pop() ?? ""; // last element: incomplete or empty
+      for (const line of lines) {
+        if (line.startsWith("event: ")) {
+          currentEventName = line.slice(7).trim();
+        } else if (line.startsWith("data: ")) {
+          const raw = line.slice(6);
+          if (currentEventName === "error") {
+            // Our own onError handler sends JSON (`{ message }`), but hono's
+            // generic streamSSE `run()` wrapper — triggered when the route
+            // callback throws outside that handler — sends the raw
+            // Error.message string instead. Fall back to the raw line whenever
+            // it isn't JSON with a `.message` field, so that error isn't lost.
+            try {
+              const parsed = JSON.parse(raw);
+              agentErrorMessage = parsed?.message || raw || "unknown agent error";
+            } catch {
+              agentErrorMessage = raw || "unknown agent error";
             }
-          } catch {
-            // malformed trace frame — treated as no frame at all
-          }
-        } else {
-          try {
-            const event = JSON.parse(raw);
-            if (
-              event.type === "message_update" &&
-              event.assistantMessageEvent?.type === "text_delta" &&
-              event.assistantMessageEvent.delta
-            ) {
-              rcaResult += event.assistantMessageEvent.delta;
-            } else if (event.type === "message_end" && event.message?.stopReason === "error") {
-              agentErrorMessage = event.message?.errorMessage || "unknown agent error";
+          } else if (currentEventName === "trace") {
+            try {
+              const parsed = JSON.parse(raw);
+              if (
+                parsed?.status === "available" ||
+                parsed?.status === "failed" ||
+                parsed?.status === "disabled"
+              ) {
+                traceStatus = parsed.status;
+              }
+            } catch {
+              // malformed trace frame — treated as no frame at all
             }
-          } catch {
-            // skip malformed SSE lines
+          } else {
+            try {
+              const event = JSON.parse(raw);
+              if (
+                event.type === "message_update" &&
+                event.assistantMessageEvent?.type === "text_delta" &&
+                event.assistantMessageEvent.delta
+              ) {
+                rcaResult += event.assistantMessageEvent.delta;
+              } else if (event.type === "message_end" && event.message?.stopReason === "error") {
+                agentErrorMessage = event.message?.errorMessage || "unknown agent error";
+              }
+            } catch {
+              // skip malformed SSE lines
+            }
           }
+        } else if (line === "") {
+          currentEventName = undefined;
         }
-      } else if (line === "") {
-        currentEventName = undefined;
       }
     }
-  }
 
-  if (agentErrorMessage) {
-    throw new Error(`RCA agent failed: ${agentErrorMessage}`);
-  }
-  // An empty-but-clean stream is indistinguishable from a swallowed failure,
-  // so it fails deliberately rather than being recorded as done. BullMQ
-  // retries this per the `attempts`/`backoff` set on the RCA job enqueue
-  // (detector-run-processor.ts), which is what actually catches transient
-  // causes like rate limits or provider 5xx.
-  if (!rcaResult.trim()) {
-    throw new Error("RCA agent produced no output");
-  }
+    if (agentErrorMessage) {
+      throw new Error(`RCA agent failed: ${agentErrorMessage}`);
+    }
+    // An empty-but-clean stream is indistinguishable from a swallowed failure,
+    // so it fails deliberately rather than being recorded as done. BullMQ
+    // retries this per the `attempts`/`backoff` set on the RCA job enqueue
+    // (detector-run-processor.ts), which is what actually catches transient
+    // causes like rate limits or provider 5xx.
+    if (!rcaResult.trim()) {
+      throw new Error("RCA agent produced no output");
+    }
 
-  return { result: rcaResult, sessionId: session.id, traceStatus: traceStatus ?? "failed" };
+    return { result: rcaResult, sessionId: session.id, traceStatus: traceStatus ?? "failed" };
+  };
+
+  try {
+    return await streamRcaTurn();
+  } catch (error) {
+    throw turn.signal.aborted ? turn.signal.reason : error;
+  } finally {
+    clearTimeout(runTimer);
+    clearTimeout(idleTimer);
+    if (turn.signal.aborted) reader?.cancel().catch(() => {});
+  }
 }
 
 export async function processRcaJob(job: Job<RcaJob>, token?: string) {
