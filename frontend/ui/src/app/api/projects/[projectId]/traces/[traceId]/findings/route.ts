@@ -29,11 +29,12 @@ async function handleGET(_req: NextRequest, { params }: RouteParams) {
   let res: Response;
   try {
     const qs = new URLSearchParams({ project_id: projectId });
+    const timeoutSignal = AbortSignal.timeout(BACKEND_TIMEOUT_MS);
     res = await fetch(
       `${BACKEND_URL}/api/v1/internal/traces/${encodeURIComponent(traceId)}/findings?${qs}`,
       {
         headers: { "X-Internal-Secret": INTERNAL_API_SECRET },
-        signal: AbortSignal.any([_req.signal, AbortSignal.timeout(BACKEND_TIMEOUT_MS)]),
+        signal: _req?.signal ? AbortSignal.any([_req.signal, timeoutSignal]) : timeoutSignal,
       },
     );
   } catch (err) {

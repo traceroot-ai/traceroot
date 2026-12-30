@@ -141,4 +141,21 @@ describe("GET /api/projects/[projectId]/traces/[traceId]/findings", () => {
     expect(res.status).toBe(502);
     expect(await res.json()).toEqual({ error: "Invalid backend response" });
   });
+
+  it("aborts the backend fetch when the incoming request signal aborts", async () => {
+    const controller = new AbortController();
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ findings: [] }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await GET({ signal: controller.signal } as never, makeParams());
+
+    expect(res.status).toBe(200);
+    const passedSignal = fetchMock.mock.calls[0][1].signal as AbortSignal;
+    expect(passedSignal.aborted).toBe(false);
+    controller.abort();
+    expect(passedSignal.aborted).toBe(true);
+  });
 });
