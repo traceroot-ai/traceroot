@@ -221,3 +221,29 @@ describe("BYOK run cost for a regional Bedrock profile row", () => {
     expect(model.cost.output).toBeCloseTo((fable.prices.output ?? 0) * 1e6, 9);
   });
 });
+
+describe("BYOK run cost for matchPattern aliases", () => {
+  it.each([
+    ["anthropic", "anthropic/claude-haiku-5-5", "claude-haiku-5-5"],
+    ["openai", "openai/gpt-5.6-sol", "gpt-5.6-sol"],
+    ["google", "google/gemini-3.1-pro-preview", "gemini-3.1-pro-preview"],
+    ["xai", "xai/grok-4.7", "grok-4.7"],
+    ["xai", "grok-4.3-latest", "grok-4.3"],
+  ])(
+    "zeroes streamed rates for %s/%s and records the long-context card",
+    async (adapter, alias, baseModel) => {
+      const model = resolvePiModel(alias, byok(adapter));
+      expect(model.cost).toEqual(ZEROS);
+
+      const lc = row(baseModel).longContext!;
+      const prompt = lc.thresholdTokens + 1;
+      const counts = { input: prompt, output: 1_000, cacheRead: 0, cacheWrite: 0 };
+      const { streamed, recorded } = await priceCall(model, counts);
+      expect(streamed).toBe(0);
+      expect(recorded).toBeCloseTo(
+        prompt * (lc.prices.input ?? 0) + counts.output * (lc.prices.output ?? 0),
+        12,
+      );
+    },
+  );
+});

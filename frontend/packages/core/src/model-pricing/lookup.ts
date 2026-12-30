@@ -238,6 +238,15 @@ function findRates(models: CachedModel[], modelId: string): ModelPricing | null 
 }
 
 /**
+ * Look up pricing for a model from the bundled price file synchronously.
+ * Uses the same exact-then-`matchPattern` and `regionalPremium` rules as
+ * `getModelPricing`, without touching the database.
+ */
+export function getPriceFileModelPricing(modelId: string): ModelPricing | null {
+  return findRates(fileModels, modelId);
+}
+
+/**
  * Look up pricing for a model by name.
  * Tries exact match on modelName first, then regex matchPattern fallback.
  * Returns prices in USD per token, or null if not found.
