@@ -24,3 +24,44 @@ it("forwards the signed browser cookie instead of an untrusted user header", asy
   });
   expect(await response.text()).toBe("data: {}\n\n");
 });
+
+it("returns 502 when the upstream fetch fails", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => {
+      throw new TypeError("fetch failed");
+    }),
+  );
+  const request = new NextRequest("http://localhost/api/projects/p/traces/t/live");
+  const response = await GET(request, {
+    params: Promise.resolve({ projectId: "p", traceId: "t" }),
+  });
+  expect(response.status).toBe(502);
+  expect(await response.json()).toEqual({ error: "Failed to connect to live stream" });
+});
+
+it.each([200, 204])("returns 502 when upstream responds %i with no body", async (status) => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(null, { status })),
+  );
+  const request = new NextRequest("http://localhost/api/projects/p/traces/t/live");
+  const response = await GET(request, {
+    params: Promise.resolve({ projectId: "p", traceId: "t" }),
+  });
+  expect(response.status).toBe(502);
+  expect(await response.json()).toEqual({ error: "Failed to connect to live stream" });
+});
+
+it("preserves upstream non-OK status codes", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response("missing", { status: 404 })),
+  );
+  const request = new NextRequest("http://localhost/api/projects/p/traces/t/live");
+  const response = await GET(request, {
+    params: Promise.resolve({ projectId: "p", traceId: "t" }),
+  });
+  expect(response.status).toBe(404);
+  expect(await response.json()).toEqual({ error: "Failed to connect to live stream" });
+});

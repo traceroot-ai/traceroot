@@ -22,19 +22,25 @@ async function handleGET(_request: NextRequest, { params }: RouteParams) {
     return Response.json({ error: "Invalid trace ID" }, { status: 400 });
   }
 
-  const backendRes = await fetch(
-    `${BACKEND_INTERNAL_URL}/api/v1/projects/${encodeURIComponent(projectId)}/traces/${encodeURIComponent(traceId)}/live`,
-    {
-      headers: { cookie: _request.headers.get("cookie") ?? "" },
-      signal: _request.signal,
-    },
-  );
+  let backendRes: Response;
+  try {
+    backendRes = await fetch(
+      `${BACKEND_INTERNAL_URL}/api/v1/projects/${encodeURIComponent(projectId)}/traces/${encodeURIComponent(traceId)}/live`,
+      {
+        headers: { cookie: _request.headers.get("cookie") ?? "" },
+        signal: _request.signal,
+      },
+    );
+  } catch {
+    return Response.json({ error: "Failed to connect to live stream" }, { status: 502 });
+  }
 
   if (!backendRes.ok || !backendRes.body) {
-    return new Response(JSON.stringify({ error: "Failed to connect to live stream" }), {
-      status: backendRes.status,
-      headers: { "Content-Type": "application/json" },
-    });
+    await backendRes.body?.cancel();
+    return Response.json(
+      { error: "Failed to connect to live stream" },
+      { status: backendRes.status >= 400 ? backendRes.status : 502 },
+    );
   }
 
   // Passthrough the SSE stream
