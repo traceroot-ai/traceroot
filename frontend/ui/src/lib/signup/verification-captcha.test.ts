@@ -48,6 +48,9 @@ it("requires a server-verified token with the right action and hostname on both 
     .mockResolvedValueOnce(Response.json({ ...good, action: "other" }))
     .mockResolvedValueOnce(Response.json({ success: false }))
     .mockResolvedValueOnce(Response.json(good))
+    .mockResolvedValueOnce(Response.json({ ...good, hostname: "wrong.test" }))
+    .mockResolvedValueOnce(Response.json({ ...good, action: "other" }))
+    .mockResolvedValueOnce(Response.json({ success: false }))
     .mockResolvedValueOnce(Response.json(good));
   vi.stubGlobal("fetch", provider);
   onTestFinished(() => {
@@ -64,10 +67,13 @@ it("requires a server-verified token with the right action and hostname on both 
   expect(send).toHaveBeenCalledTimes(1);
   expect((await post("sign-in/email")).status).toBe(403);
   expect(send).toHaveBeenCalledTimes(1);
+  for (const token of ["wrong-site", "wrong-action", "expired"])
+    expect((await post("send-verification-email", token)).status).toBe(403);
+  expect(send).toHaveBeenCalledTimes(1);
   expect((await post("send-verification-email", "resend")).status).toBe(200);
   expect(send).toHaveBeenCalledTimes(2);
-  expect(provider).toHaveBeenCalledTimes(5);
-  const [url, request] = provider.mock.calls[4];
+  expect(provider).toHaveBeenCalledTimes(8);
+  const [url, request] = provider.mock.calls[7];
   expect(String(url)).toBe("https://challenges.cloudflare.com/turnstile/v0/siteverify");
   expect(JSON.parse(request.body)).toMatchObject({ secret: "local", response: "resend" });
 });
