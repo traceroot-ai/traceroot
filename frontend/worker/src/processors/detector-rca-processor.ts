@@ -174,6 +174,58 @@ export async function runRcaSession(params: {
   const decoder = new TextDecoder();
   let remainder = "";
 
+  const processLine = (rawLine: string) => {
+    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+    if (line.startsWith("event: ")) {
+      currentEventName = line.slice(7).trim();
+    } else if (line.startsWith("data: ")) {
+      const raw = line.slice(6);
+      if (currentEventName === "error") {
+        // Our own onError handler sends JSON (`{ message }`), but hono's
+        // generic streamSSE `run()` wrapper — triggered when the route
+        // callback throws outside that handler — sends the raw
+        // Error.message string instead. Fall back to the raw line whenever
+        // it isn't JSON with a `.message` field, so that error isn't lost.
+        try {
+          const parsed = JSON.parse(raw);
+          agentErrorMessage = parsed?.message || raw || "unknown agent error";
+        } catch {
+          agentErrorMessage = raw || "unknown agent error";
+        }
+      } else if (currentEventName === "trace") {
+        try {
+          const parsed = JSON.parse(raw);
+          if (
+            parsed?.status === "available" ||
+            parsed?.status === "failed" ||
+            parsed?.status === "disabled"
+          ) {
+            traceStatus = parsed.status;
+          }
+        } catch {
+          // malformed trace frame — treated as no frame at all
+        }
+      } else {
+        try {
+          const event = JSON.parse(raw);
+          if (
+            event.type === "message_update" &&
+            event.assistantMessageEvent?.type === "text_delta" &&
+            event.assistantMessageEvent.delta
+          ) {
+            rcaResult += event.assistantMessageEvent.delta;
+          } else if (event.type === "message_end" && event.message?.stopReason === "error") {
+            agentErrorMessage = event.message?.errorMessage || "unknown agent error";
+          }
+        } catch {
+          // skip malformed SSE lines
+        }
+      }
+    } else if (line === "") {
+      currentEventName = undefined;
+    }
+  };
+
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -182,54 +234,16 @@ export async function runRcaSession(params: {
     const lines = text.split("\n");
     remainder = lines.pop() ?? ""; // last element: incomplete or empty
     for (const line of lines) {
-      if (line.startsWith("event: ")) {
-        currentEventName = line.slice(7).trim();
-      } else if (line.startsWith("data: ")) {
-        const raw = line.slice(6);
-        if (currentEventName === "error") {
-          // Our own onError handler sends JSON (`{ message }`), but hono's
-          // generic streamSSE `run()` wrapper — triggered when the route
-          // callback throws outside that handler — sends the raw
-          // Error.message string instead. Fall back to the raw line whenever
-          // it isn't JSON with a `.message` field, so that error isn't lost.
-          try {
-            const parsed = JSON.parse(raw);
-            agentErrorMessage = parsed?.message || raw || "unknown agent error";
-          } catch {
-            agentErrorMessage = raw || "unknown agent error";
-          }
-        } else if (currentEventName === "trace") {
-          try {
-            const parsed = JSON.parse(raw);
-            if (
-              parsed?.status === "available" ||
-              parsed?.status === "failed" ||
-              parsed?.status === "disabled"
-            ) {
-              traceStatus = parsed.status;
-            }
-          } catch {
-            // malformed trace frame — treated as no frame at all
-          }
-        } else {
-          try {
-            const event = JSON.parse(raw);
-            if (
-              event.type === "message_update" &&
-              event.assistantMessageEvent?.type === "text_delta" &&
-              event.assistantMessageEvent.delta
-            ) {
-              rcaResult += event.assistantMessageEvent.delta;
-            } else if (event.type === "message_end" && event.message?.stopReason === "error") {
-              agentErrorMessage = event.message?.errorMessage || "unknown agent error";
-            }
-          } catch {
-            // skip malformed SSE lines
-          }
-        }
-      } else if (line === "") {
-        currentEventName = undefined;
-      }
+      processLine(line);
+    }
+  }
+
+  // Flush any trailing multi-byte sequence and final line sent without a
+  // terminating newline (e.g. a stream cut right after the last `data:` line).
+  const tail = remainder + decoder.decode();
+  if (tail) {
+    for (const line of tail.split("\n")) {
+      processLine(line);
     }
   }
 

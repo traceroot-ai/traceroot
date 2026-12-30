@@ -682,6 +682,125 @@ describe("runRcaSession", () => {
       }),
     ).rejects.toThrow(/Unexpected token in provider response/);
   });
+
+  it("flushes a trailing trace frame delivered without a terminating newline", async () => {
+    const { prisma: p } = await import("@traceroot/core");
+    vi.spyOn(p.detectorRca, "upsert").mockResolvedValue({} as any);
+
+    const stream =
+      sseText([textDeltaFrame]) + `event: trace\ndata: {"status":"available","traceId":"t1"}`;
+
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ id: "s1" }) })
+      .mockResolvedValueOnce(chunkedSseBody([stream]));
+
+    const { runRcaSession } = await import("../detector-rca-processor.js");
+    const res = await runRcaSession({
+      findingId: "f1",
+      projectId: "p1",
+      workspaceId: "ws1",
+      traceId: "t1",
+      findings: [{ detectorName: "d1", summary: "s1", detectorId: "did1" }],
+      hasGitHub: false,
+      ...EXEC,
+    });
+
+    expect(res.result).toBe("Root cause: found it.");
+    expect(res.traceStatus).toBe("available");
+  });
+
+  it("flushes a trailing text_delta delivered without a terminating newline and ignores truncated trace JSON", async () => {
+    const { prisma: p } = await import("@traceroot/core");
+    vi.spyOn(p.detectorRca, "upsert").mockResolvedValue({} as any);
+
+    const finalDelta = `data: ${JSON.stringify(textDeltaFrame.data)}`;
+    const truncatedTrace = `event: trace\ndata: {"status":"avail`;
+
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ id: "s1" }) })
+      .mockResolvedValueOnce(chunkedSseBody([finalDelta]));
+
+    const { runRcaSession } = await import("../detector-rca-processor.js");
+    const deltaRes = await runRcaSession({
+      findingId: "f1",
+      projectId: "p1",
+      workspaceId: "ws1",
+      traceId: "t1",
+      findings: [{ detectorName: "d1", summary: "s1", detectorId: "did1" }],
+      hasGitHub: false,
+      ...EXEC,
+    });
+    expect(deltaRes.result).toBe("Root cause: found it.");
+
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ id: "s2" }) })
+      .mockResolvedValueOnce(chunkedSseBody([sseText([textDeltaFrame]) + truncatedTrace]));
+
+    const truncatedRes = await runRcaSession({
+      findingId: "f1",
+      projectId: "p1",
+      workspaceId: "ws1",
+      traceId: "t1",
+      findings: [{ detectorName: "d1", summary: "s1", detectorId: "did1" }],
+      hasGitHub: false,
+      ...EXEC,
+    });
+    expect(truncatedRes.result).toBe("Root cause: found it.");
+    expect(truncatedRes.traceStatus).toBe("failed");
+  });
+
+  it("flushes a truncated event: error frame at EOF and surfaces the raw payload", async () => {
+    const { prisma: p } = await import("@traceroot/core");
+    vi.spyOn(p.detectorRca, "upsert").mockResolvedValue({} as any);
+
+    const truncatedError = `event: error\ndata: {"message":"boom`;
+
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ id: "s1" }) })
+      .mockResolvedValueOnce(chunkedSseBody([truncatedError]));
+
+    const { runRcaSession } = await import("../detector-rca-processor.js");
+    await expect(
+      runRcaSession({
+        findingId: "f1",
+        projectId: "p1",
+        workspaceId: "ws1",
+        traceId: "t1",
+        findings: [{ detectorName: "d1", summary: "s1", detectorId: "did1" }],
+        hasGitHub: false,
+        ...EXEC,
+      }),
+    ).rejects.toThrow(/RCA agent failed: \{"message":"boom/);
+  });
+
+  it("strips trailing CR in CRLF streams so blank lines still reset the event name", async () => {
+    const { prisma: p } = await import("@traceroot/core");
+    vi.spyOn(p.detectorRca, "upsert").mockResolvedValue({} as any);
+
+    const crlfStream =
+      `event: error\r\n` +
+      `data: {"message":"Invalid API key for provider"}\r\n` +
+      `\r\n` +
+      `data: ${JSON.stringify(textDeltaFrame.data)}\r\n` +
+      `\r\n`;
+
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ id: "s1" }) })
+      .mockResolvedValueOnce(chunkedSseBody([crlfStream]));
+
+    const { runRcaSession } = await import("../detector-rca-processor.js");
+    await expect(
+      runRcaSession({
+        findingId: "f1",
+        projectId: "p1",
+        workspaceId: "ws1",
+        traceId: "t1",
+        findings: [{ detectorName: "d1", summary: "s1", detectorId: "did1" }],
+        hasGitHub: false,
+        ...EXEC,
+      }),
+    ).rejects.toThrow(/Invalid API key for provider/);
+  });
 });
 
 describe("processRcaJob", () => {
