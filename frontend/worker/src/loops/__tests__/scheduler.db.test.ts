@@ -531,15 +531,15 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
       vi.mocked(console.error).mockRestore();
     });
 
-    it("gives up on a run pending past the give-up age, keeping it succeeded", async () => {
+    it("gives up on a run that still fails past the give-up age, keeping it succeeded", async () => {
       const loop = await loopDueAt(null);
       const pastGiveUp = new Date(NOW.getTime() - LOOP_PUBLISH_GIVE_UP_MS - 60_000);
       const run = await acceptedRun(loop.id, pastGiveUp);
+      mocks.writeDetectorFinding.mockRejectedValue(new Error("Backend API error 503"));
       vi.spyOn(console, "error").mockImplementation(() => {});
 
       expect(await republishPendingFindings(NOW)).toMatchObject({ gave_up: 1 });
 
-      expect(mocks.writeDetectorFinding).not.toHaveBeenCalled();
       expect(await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } })).toMatchObject({
         status: "succeeded",
         error: LOOP_FINDINGS_FAILED,
@@ -585,8 +585,8 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
   describe("republishPendingFindings with a backlog", () => {
     const TICK_MS = 5 * 60_000; // DEFAULT_LOOP_TICK_CRON
 
-    /** Runs that all finished together, ticked every 5 minutes against a healthy backend. */
-    async function backlog(size: number, finishedAt: Date) {
+    /** Runs that all finished together, ticked every 5 minutes; the first `failingTicks` can't write. */
+    async function backlog(size: number, finishedAt: Date, failingTicks = 0) {
       const loop = await loopDueAt(null);
       const runs = [];
       for (let i = 0; i < size; i++) {
@@ -597,6 +597,11 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
       vi.spyOn(console, "error").mockImplementation(() => {});
       for (let tick = 1; tick <= 8; tick++) {
         const now = new Date(finishedAt.getTime() + tick * TICK_MS);
+        if (tick <= failingTicks) {
+          mocks.writeDetectorFinding.mockRejectedValue(new Error("Backend API error 503"));
+        } else {
+          mocks.writeDetectorFinding.mockResolvedValue(undefined);
+        }
         gaveUp += (await republishPendingFindings(now)).gave_up;
       }
       vi.mocked(console.error).mockRestore();
@@ -605,7 +610,7 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
       return { gaveUp, neverAttempted };
     }
 
-    // Both dated before every other run in this file, which keeps them out of these ticks.
+    // All dated before every other run in this file, which keeps them out of these ticks.
     it("publishes a backlog that fits in the ticks before the give-up age", async () => {
       expect(await backlog(10, new Date("1998-01-01T10:00:00Z"))).toEqual({
         gaveUp: 0,
@@ -617,6 +622,13 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
       const { neverAttempted } = await backlog(25, new Date("1999-01-01T10:00:00Z"));
 
       expect(neverAttempted).toBe(0);
+    });
+
+    it("publishes every run of a backlog once a 15 minute outage ends", async () => {
+      expect(await backlog(25, new Date("1997-01-01T10:00:00Z"), 3)).toEqual({
+        gaveUp: 0,
+        neverAttempted: 0,
+      });
     });
   });
 

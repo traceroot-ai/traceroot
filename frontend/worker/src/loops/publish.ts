@@ -9,8 +9,9 @@
  * rewrite the same rows.
  *
  * The Loop tick republishes runs still pending LOOP_PUBLISH_GRACE_MS after
- * they finished, and gives up after LOOP_PUBLISH_GIVE_UP_MS: the run stays
- * succeeded and its error says that some findings were not recorded.
+ * they finished. A run that still fails LOOP_PUBLISH_GIVE_UP_MS after its
+ * finish is given up: it stays succeeded and its error says that some findings
+ * were not recorded. A run waiting behind the batch is never given up untried.
  */
 import { prisma, type Prisma } from "@traceroot/core";
 import { loopFindingSchema, type LoopFinding } from "@traceroot/core/loops";
@@ -22,7 +23,7 @@ export const PENDING_FINDINGS_KEY = "pendingFindings";
 
 /** How long after its finish the tick leaves a run's publish to the worker that accepted it. */
 export const LOOP_PUBLISH_GRACE_MS = 2 * 60_000;
-/** How long after its finish the tick gives up on a run's findings: four retries at 5 minutes. */
+/** How long after its finish a failed republish gives up on a run's findings. */
 export const LOOP_PUBLISH_GIVE_UP_MS = 20 * 60_000;
 /** Runs one tick republishes at most, all at once. */
 export const LOOP_PUBLISH_BATCH = 5;
@@ -72,9 +73,9 @@ export async function publishLoopFindings(runId: string): Promise<boolean> {
 }
 
 /**
- * The tick's step: give up on runs pending longer than `giveUpMs` after their
- * finish, then republish at most `batch` runs pending longer than `graceMs`,
- * oldest first. Pending means the worker crashed, a write failed, or the
+ * The tick's step: republish at most `batch` runs pending longer than `graceMs`,
+ * oldest first, then give up on those that failed and have been pending longer
+ * than `giveUpMs` after their finish. Pending means the worker crashed, a write failed, or the
  * backend was slow.
  */
 export async function republishPendingFindings(
@@ -87,15 +88,6 @@ export async function republishPendingFindings(
 ): Promise<{ published: number; gave_up: number }> {
   // finished_at is `timestamp without time zone` holding UTC: bind it as text.
   const before = (ms: number) => new Date(now.getTime() - ms).toISOString();
-  const gaveUp = await prisma.$queryRaw<{ id: string }[]>`
-    UPDATE loop_runs
-    SET metadata = metadata - 'pendingFindings', error = ${LOOP_FINDINGS_FAILED}
-    WHERE status = 'succeeded'
-      AND metadata->'pendingFindings' IS NOT NULL
-      AND finished_at < ${before(giveUpMs)}::timestamp
-    RETURNING id`;
-  for (const { id } of gaveUp) console.error(`[Loops] run=${id} gave up publishing its findings`);
-
   const due = await prisma.$queryRaw<{ id: string }[]>`
     SELECT id FROM loop_runs
     WHERE status = 'succeeded'
@@ -109,5 +101,15 @@ export async function republishPendingFindings(
       return false;
     }),
   );
+  // Only runs tried just now. The pending check skips one another replica published.
+  const failed = due.filter((_, i) => !published[i]).map((run) => run.id);
+  const gaveUp = await prisma.$queryRaw<{ id: string }[]>`
+    UPDATE loop_runs
+    SET metadata = metadata - 'pendingFindings', error = ${LOOP_FINDINGS_FAILED}
+    WHERE id = ANY(${failed}::text[])
+      AND metadata->'pendingFindings' IS NOT NULL
+      AND finished_at < ${before(giveUpMs)}::timestamp
+    RETURNING id`;
+  for (const { id } of gaveUp) console.error(`[Loops] run=${id} gave up publishing its findings`);
   return { published: published.filter(Boolean).length, gave_up: gaveUp.length };
 }
