@@ -752,6 +752,269 @@ def test_ok_status_llm_span_still_gets_estimated_tokens():
 
 
 # ---------------------------------------------------------------------------
+# LangChain records an LLMResult even for a call that failed
+# ---------------------------------------------------------------------------
+# The OpenInference LangChain tracer writes `run.outputs` to `output.value` on the
+# error path too, so a rejected call never arrives with an empty output. Since
+# langchain-core 0.3 a failed chat call is recorded as one generation wrapping an
+# EMPTY AIMessage whose `response_metadata` holds the error response (body, headers,
+# status code); with no HTTP response at all (connection error, timeout) the
+# generations list is empty. Shapes below are the ones langchain-core 1.x and
+# openinference-instrumentation-langchain 0.1.x export.
+
+LANGCHAIN_SCOPE = "openinference.instrumentation.langchain"
+
+
+def _langchain_message(**fields) -> dict:
+    return {
+        "lc": 1,
+        "type": "constructor",
+        "id": ["langchain", "schema", "messages", "AIMessage"],
+        "kwargs": {
+            "content": "",
+            "type": "ai",
+            "id": "lc_run-1",
+            "tool_calls": [],
+            "invalid_tool_calls": [],
+            **fields,
+        },
+    }
+
+
+def _langchain_result(generations: list[list[dict]]) -> str:
+    return json.dumps(
+        {"generations": generations, "llm_output": None, "run": None, "type": "LLMResult"}
+    )
+
+
+def _langchain_generation(text: str = "", **message_fields) -> dict:
+    return {
+        "text": text,
+        "generation_info": None,
+        "type": "ChatGeneration",
+        "message": _langchain_message(**message_fields),
+    }
+
+
+def _langchain_error_result(status_code: int, error: dict) -> str:
+    """The empty AIMessage langchain-core records for an HTTP error response."""
+    metadata = {
+        "body": {"error": error},
+        "headers": {"content-type": "application/json"},
+        "status_code": status_code,
+    }
+    return _langchain_result([[_langchain_generation(response_metadata=metadata)]])
+
+
+def _langchain_llm_span(output: str, status_code: int = 2) -> dict:
+    return _span_with(
+        [
+            make_attr("openinference.span.kind", "LLM"),
+            make_attr("llm.model_name", MODEL),
+            make_attr("input.value", INPUT_TEXT),
+            make_attr("output.mime_type", "application/json"),
+            make_attr("output.value", output),
+        ],
+        name="ChatGroq",
+        status_code=status_code,
+    )
+
+
+@pytest.mark.parametrize(
+    ("status_code", "error"),
+    [
+        (
+            429,
+            {"message": "Rate limit reached on tokens per minute", "code": "rate_limit_exceeded"},
+        ),
+        (503, {"message": "The model is overloaded", "status": "UNAVAILABLE"}),
+        (500, {"message": "Internal server error", "type": "internal_server_error"}),
+        (400, {"message": "Invalid request", "type": "invalid_request_error"}),
+        (401, {"message": "Invalid API Key", "code": "invalid_api_key"}),
+    ],
+)
+def test_langchain_errored_call_gets_no_estimated_tokens(status_code, error):
+    """The observed bug: a failed LangChain call stored estimated tokens and a cost.
+
+    The error body is non-empty JSON, so the generic check read it as a response and
+    priced the prompt (plus the error envelope as "output") for a call that never ran.
+    """
+    spans = _transform(
+        [_langchain_llm_span(_langchain_error_result(status_code, error))],
+        scope_name=LANGCHAIN_SCOPE,
+    )
+    assert spans[0]["status"] == "ERROR"
+    _assert_no_fabricated_tokens(spans[0])
+    assert spans[0]["model_name"] == MODEL
+
+
+def test_langchain_call_with_no_http_response_gets_no_estimated_tokens():
+    """A connection error or timeout: LangChain records an empty generations list."""
+    spans = _transform([_langchain_llm_span(_langchain_result([[]]))], scope_name=LANGCHAIN_SCOPE)
+    assert spans[0]["status"] == "ERROR"
+    _assert_no_fabricated_tokens(spans[0])
+
+
+@pytest.mark.parametrize(
+    "generation",
+    [
+        pytest.param(_langchain_generation("The weather in Tok"), id="partial-text"),
+        pytest.param(
+            _langchain_generation(content="The weather in Tok"), id="partial-message-content"
+        ),
+        pytest.param(
+            _langchain_generation(content=[{"type": "text", "text": "The weather in Tok"}]),
+            id="content-blocks",
+        ),
+        pytest.param(
+            _langchain_generation(
+                tool_calls=[{"name": "get_weather", "args": {"city": "Tokyo"}, "id": "call_1"}]
+            ),
+            id="tool-call",
+        ),
+        pytest.param(
+            _langchain_generation(invalid_tool_calls=[{"name": "get_weather", "args": "{"}]),
+            id="invalid-tool-call",
+        ),
+        pytest.param(
+            _langchain_generation(additional_kwargs={"reasoning_content": "Checking Tokyo"}),
+            id="additional-kwargs",
+        ),
+    ],
+)
+def test_langchain_errored_call_that_produced_output_still_gets_estimated_tokens(generation):
+    """A LangChain stream that dies part-way records what it generated so far. Its
+    prompt was billed in full, so it keeps its estimate like any partial response."""
+    spans = _transform(
+        [_langchain_llm_span(_langchain_result([[generation]]))], scope_name=LANGCHAIN_SCOPE
+    )
+    assert spans[0]["status"] == "ERROR"
+    _assert_estimated_tokens(spans[0])
+
+
+def test_langchain_ok_call_with_empty_result_still_gets_estimated_tokens():
+    """Only errored spans are gated: an empty LLMResult on a healthy call keeps its
+    prompt estimate, as test_ok_llm_span_with_no_output_still_gets_estimated_tokens
+    requires for every other emitter."""
+    spans = _transform(
+        [_langchain_llm_span(_langchain_result([[]]), status_code=0)], scope_name=LANGCHAIN_SCOPE
+    )
+    assert spans[0].get("input_tokens")
+
+
+@pytest.mark.parametrize(
+    ("output", "is_empty"),
+    [
+        pytest.param({"type": "LLMResult", "generations": [[]]}, True, id="dict-output"),
+        pytest.param({"type": "LLMResult", "generations": []}, True, id="no-batches"),
+        pytest.param(
+            {"type": "LLMResult", "generations": [[{"text": ""}]]}, True, id="generation-no-message"
+        ),
+        pytest.param(
+            {"type": "LLMResult", "generations": [[{"text": "", "message": {"content": ""}}]]},
+            True,
+            id="plain-message-dict",
+        ),
+        pytest.param({"type": "LLMResult", "generations": [[{"text": "hi"}]]}, False, id="text"),
+        pytest.param(
+            {"type": "LLMResult", "generations": [[{"text": "", "message": {"content": "hi"}}]]},
+            False,
+            id="plain-message-content",
+        ),
+        pytest.param({"generations": [[]]}, False, id="no-type-tag"),
+        pytest.param({"type": "Other", "generations": [[]]}, False, id="other-type"),
+        pytest.param({"type": "LLMResult", "generations": None}, False, id="generations-not-list"),
+        pytest.param({"type": "LLMResult", "generations": [None]}, False, id="batch-not-list"),
+        pytest.param(
+            {"type": "LLMResult", "generations": [["x"]]}, False, id="generation-not-dict"
+        ),
+        pytest.param(
+            {"type": "LLMResult", "generations": [[{"text": "", "message": "hi"}]]},
+            False,
+            id="message-not-dict",
+        ),
+        pytest.param(
+            {
+                "type": "LLMResult",
+                "generations": [[{"text": "", "message": {"lc": 1, "type": "constructor"}}]],
+            },
+            False,
+            id="kwargs-missing",
+        ),
+        pytest.param(
+            {
+                "type": "LLMResult",
+                "generations": [
+                    [{"text": "", "message": {"lc": 1, "type": "constructor", "kwargs": "x"}}]
+                ],
+            },
+            False,
+            id="kwargs-not-dict",
+        ),
+        pytest.param(
+            {
+                "type": "LLMResult",
+                "generations": [
+                    [
+                        {
+                            "text": "",
+                            "message": {
+                                "lc": 1,
+                                "type": "not_implemented",
+                                "repr": "AIMessage(content='The weather in Tok')",
+                            },
+                        }
+                    ]
+                ],
+            },
+            False,
+            id="unserializable-message",
+        ),
+        pytest.param(
+            {
+                "type": "LLMResult",
+                "generations": [
+                    [
+                        {
+                            "text": "",
+                            "message": {"content": "", "tool_call_chunks": [{"name": "f"}]},
+                        }
+                    ]
+                ],
+            },
+            False,
+            id="tool-call-chunks",
+        ),
+        pytest.param(
+            {
+                "type": "LLMResult",
+                "generations": [
+                    [{"text": "", "message": {"content": "", "additional_kwargs": {}}}]
+                ],
+            },
+            True,
+            id="empty-unknown-field",
+        ),
+        pytest.param({"type": "LLMResult", "generations": [[{"text": 42}]]}, False, id="text-int"),
+        pytest.param('{"type": "LLMResult", "generations": [[]', False, id="truncated-json"),
+        pytest.param(
+            '{"type": "LLMResult", "x": ' + "[" * 100_000 + "]" * 100_000 + "}",
+            False,
+            id="too-deeply-nested",
+        ),
+        pytest.param('["LLMResult"]', False, id="json-not-object"),
+        pytest.param('{"generations": [[]]}', False, id="string-without-type-tag"),
+        pytest.param([], False, id="list-output"),
+    ],
+)
+def test_empty_langchain_result_detection(output, is_empty):
+    """Anything that is not an unmistakable empty LLMResult keeps the old behaviour."""
+    from worker.otel_transform import _is_empty_langchain_result
+
+    assert _is_empty_langchain_result(output) is is_empty
+
+
+# ---------------------------------------------------------------------------
 # Inline images are billed per pixel: their base64 must not be estimated as text
 # ---------------------------------------------------------------------------
 

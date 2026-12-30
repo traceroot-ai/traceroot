@@ -86,6 +86,8 @@ def _has_recorded_response(output: Any) -> bool:
     """
     if output is None:
         return False
+    if _is_empty_langchain_result(output):
+        return False
     if isinstance(output, str):
         return bool(output.strip())
     if isinstance(output, (list, dict)):
@@ -93,6 +95,79 @@ def _has_recorded_response(output: Any) -> bool:
     # Any other scalar the extractor can yield (int/float/bool) is a produced
     # value — 0 and False included.
     return True
+
+
+def _is_empty_langchain_result(output: Any) -> bool:
+    """Whether `output` is a LangChain LLMResult in which no generation produced anything.
+
+    The OpenInference LangChain tracer records `run.outputs` as the output even when
+    the call failed, so a failed call never arrives with an empty output. LangChain
+    gives it one of two shapes: `{"generations": [[]], ...}` when there was no HTTP
+    response (connection error, timeout), or a single generation wrapping an EMPTY
+    AIMessage that carries only the error response's body and headers in
+    `response_metadata` (429, 5xx, auth failure). Both are non-empty JSON, so the
+    generic check above reads them as a response. Matched on the LLMResult `type`
+    tag so no other output is parsed. Anything not positively known to be empty —
+    text, content, tool calls or tool-call chunks from a stream that died part-way,
+    a message LangChain could not serialize — still counts as produced, so an
+    unexpected shape keeps today's behaviour.
+    """
+    if isinstance(output, str):
+        if '"LLMResult"' not in output:
+            return False
+        try:
+            output = json.loads(output)
+        # RecursionError: deeply-nested JSON, as in parse_manual_usage.
+        except (TypeError, ValueError, RecursionError):
+            return False
+    if not isinstance(output, dict) or output.get("type") != "LLMResult":
+        return False
+    generations = output.get("generations")
+    if not isinstance(generations, list):
+        return False
+    for batch in generations:
+        if not isinstance(batch, list):
+            return False
+        for generation in batch:
+            if not isinstance(generation, dict) or _langchain_generation_produced(generation):
+                return False
+    return True
+
+
+# Message fields that describe a message rather than carry generated output. On a
+# failed call `response_metadata` holds the error response's body and headers.
+_LANGCHAIN_MESSAGE_DESCRIPTOR_FIELDS = frozenset({"type", "id", "name", "response_metadata"})
+
+
+def _langchain_generation_produced(generation: dict) -> bool:
+    text = generation.get("text")
+    if isinstance(text, str) and text.strip():
+        return True
+    if not isinstance(text, str) and text:
+        return True
+    message = generation.get("message")
+    if message is None:
+        return False
+    if not isinstance(message, dict):
+        return True
+    if "lc" in message:
+        # dumpd() output. Only a "constructor" entry carries the message's fields;
+        # "not_implemented" keeps the message in a repr string, so assume output.
+        if message.get("type") != "constructor":
+            return True
+        fields = message.get("kwargs")
+    else:
+        fields = message
+    if not isinstance(fields, dict):
+        return True
+    for key, value in fields.items():
+        if key in _LANGCHAIN_MESSAGE_DESCRIPTOR_FIELDS:
+            continue
+        if isinstance(value, str) and not value.strip():
+            continue
+        if value:
+            return True
+    return False
 
 
 def _skip_text_token_estimation(scope_name: str | None, span_name: str) -> bool:
@@ -1285,7 +1360,10 @@ def transform_otel_to_clickhouse(
                         # on the error path) — and there the prompt was billed in full
                         # and the partial output really was generated, so estimating is
                         # far closer to the truth than zero. Recorded output is what
-                        # separates them.
+                        # separates them. The LangChain tracer is the exception: it
+                        # records an LLMResult even for a rejected call, so an
+                        # LLMResult whose generations are all empty also counts as no
+                        # output (see _is_empty_langchain_result).
                         # Known limitation: a SELF-instrumented span that stores an
                         # error message as its output (`except: set_output(str(e))`)
                         # reads as a response and gets estimated. Distinguishing an
