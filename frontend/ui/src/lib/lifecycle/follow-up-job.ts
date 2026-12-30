@@ -26,7 +26,7 @@ import {
   type SendOnceResult,
 } from "@traceroot/core/email";
 import { env } from "@/env";
-import { clientEnv } from "@/env.client";
+import { runtimeConfig } from "@/lib/runtime-config";
 import { demoWorkspaceId, userMembershipWhere } from "@/lib/demo-workspace";
 import { isCloud } from "@/lib/server/cloud";
 import { displayFirstName } from "@/lib/email/welcome/render";
@@ -220,7 +220,7 @@ async function linksFor(
     integrationsUrl: ownWorkspace
       ? `${appUrl}/workspaces/${ownWorkspace.id}/settings/integrations`
       : `${appUrl}/workspaces`,
-    bookingUrl: clientEnv.NEXT_PUBLIC_FOUNDERS_CAL_URL,
+    bookingUrl: runtimeConfig().foundersCalUrl,
     ...(openSignals && {
       openSignals: {
         count: openSignals.count,

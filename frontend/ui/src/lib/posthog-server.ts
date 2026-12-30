@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { PostHog } from "posthog-node";
-import { clientEnv } from "@/env.client";
+import { runtimeConfig } from "@/lib/runtime-config";
 import { supportRequest } from "@/lib/support/request-context";
 
-const { NEXT_PUBLIC_POSTHOG_KEY: key, NEXT_PUBLIC_POSTHOG_HOST: host } = clientEnv;
+const { posthogKey: key, posthogHost: host } = runtimeConfig();
 
 const client = key && host ? new PostHog(key, { host, flushAt: 1, flushInterval: 0 }) : undefined;
 

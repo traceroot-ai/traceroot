@@ -13,11 +13,18 @@ vi.mock("@traceroot/core", async () => ({
   prisma: (await import("./trace-count-test-db")).testDb.prisma,
   Role: { VIEWER: "VIEWER", MEMBER: "MEMBER", ADMIN: "ADMIN" },
 }));
-const clientEnv = vi.hoisted(() => ({
-  NEXT_PUBLIC_POSTHOG_KEY: "phc_test",
-  NEXT_PUBLIC_POSTHOG_HOST: "",
+const runtimeConfig = vi.hoisted(() => ({
+  appUrl: "http://localhost:3000",
+  apiUrl: "/api/v1",
+  posthogKey: "phc_test",
+  posthogHost: "",
+  docsUrl: "https://traceroot.ai/docs",
+  githubRepoUrl: "https://github.com/traceroot-ai/traceroot",
+  githubIssuesUrl: "https://github.com/traceroot-ai/traceroot/issues",
+  discordInviteUrl: "https://discord.gg/TM2m3CtKuC",
+  foundersCalUrl: "https://cal.com/traceroot/30min",
 }));
-vi.mock("@/env.client", () => ({ clientEnv }));
+vi.mock("@/lib/runtime-config", () => ({ runtimeConfig: () => runtimeConfig }));
 
 /** What the endpoint received, in order, and whose deliveries it refuses. */
 const received: { distinctId: string; traceCount: number; status: number }[] = [];
@@ -41,7 +48,7 @@ beforeAll(async () => {
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  clientEnv.NEXT_PUBLIC_POSTHOG_HOST = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  runtimeConfig.posthogHost = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   ({ reportDailyTraceCounts } = await import("./trace-count"));
 });
 

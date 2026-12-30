@@ -29,8 +29,8 @@ function lineOf(result: SetupCommand): string {
  * Imports `setupCommand` against a stated environment.
  *
  * Both env vars are stubbed on every call, never left to the machine running
- * the suite: they are read through `@/env.client`, which parses them once at
- * module load, so the module has to be re-imported after the stub as well.
+ * the suite: `setupCommand` reads them through the runtime config when it is
+ * called.
  */
 async function setupCommandWith(env: { apiUrl?: string; appUrl?: string }) {
   // `/api/v1` is the API URL's own schema default, i.e. the same-origin case.
