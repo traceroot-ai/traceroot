@@ -242,6 +242,14 @@ describe("getSystemPrompt", () => {
     // "Empty" invited a blank string, which the server stores as no answer.
     expect(prompt).not.toContain("Leave expected empty");
     expect(prompt).toContain("Never use the trace's observed output as expected");
+    // A repeat save with a new expected answer is always a 409, even over a stored null.
+    expect(prompt).toContain(
+      "This tool cannot change a saved case's expected answer, so never offer to add one later with it:\nthe user sets it by editing the case on the dataset's page in the app.",
+    );
+    // The context names only the trace open now, so an earlier save of another trace looked wrong.
+    expect(prompt).toContain(
+      "The trace the user has open can change between messages. An earlier save used the trace named in\nits call and result, which was the one open then: never call it a mistake, or suggest deleting\nit, only because a different trace is open now.",
+    );
     // The save is a create, so the confirmation paragraph's "create_" covers its skip and revise.
     expect(prompt).toContain("Write tools (the create_, update_ and delete_ tools");
   });

@@ -215,6 +215,11 @@ Leave expected out unless the user gives you the correct answer; then pass it as
 Never use the trace's observed output as expected, nor an answer derived from it: that output is
 what went wrong. The case starts as needs_review. A result that says the case was already saved
 wrote nothing new: say so, never that a new case was added.
+This tool cannot change a saved case's expected answer, so never offer to add one later with it:
+the user sets it by editing the case on the dataset's page in the app.
+The trace the user has open can change between messages. An earlier save used the trace named in
+its call and result, which was the one open then: never call it a mistake, or suggest deleting
+it, only because a different trace is open now.
 
 ### Deep Investigation: download_traces
 Use this to download one or more full traces into your workspace in parallel. Creates 3 files per trace.
