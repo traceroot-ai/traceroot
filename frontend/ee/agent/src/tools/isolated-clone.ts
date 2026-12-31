@@ -152,8 +152,9 @@ async function queuedClone(
 
 /**
  * Authentication is confined to a fresh worker which is never session-registered.
- * Transfer the entire repository, including shallow state and commit identity,
- * without the worker's home, askpass helper or global configuration.
+ * Transfer the Git directory, including shallow state and commit identity,
+ * without the worker's home, askpass helper or global configuration. The session
+ * checks the files out of it: sending them too would carry the content twice.
  */
 async function isolatedClone(
   session: Executor,
@@ -203,7 +204,7 @@ async function isolatedClone(
       throw new Error("Repository exceeds 128 MiB");
     await run(
       worker,
-      'tar --format=posix --hard-dereference -czf "$ARCHIVE" -C "$ROOT" repository',
+      'tar --format=posix --hard-dereference -czf "$ARCHIVE" -C "$ROOT" repository/.git',
       env,
     );
     const sizeText = await run(worker, 'wc -c < "$ARCHIVE"', env);
@@ -251,7 +252,7 @@ async function isolatedClone(
     );
     await run(
       session,
-      'test ! -e "$DEST" && test ! -L "$DEST" && tar -xzf "$ARCHIVE" -C "$STAGING" && mv "$STAGING/repository" "$DEST"',
+      'test ! -e "$DEST" && test ! -L "$DEST" && tar -xzf "$ARCHIVE" -C "$STAGING" && git -c core.hooksPath=/dev/null -C "$STAGING/repository" reset -q --hard && mv "$STAGING/repository" "$DEST"',
       { DEST: destination, ARCHIVE: `${staging}/source.tgz`, STAGING: staging },
     );
   } catch (error) {

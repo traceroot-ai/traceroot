@@ -33,12 +33,12 @@ The App may have write permissions for other integration features. The agent req
 ## How the agent uses access
 
 1. **Checks access first.** The agent checks whether the App's installation can see the repository named on the trace. If it cannot, it asks you to add the repository and continues with the trace data available.
-2. **Clones the commit that ran.** Authenticated cloning runs in a private, disposable worker using the configured sandbox provider. A clone of a commit SHA fetches full history and checks out that commit; branch, tag, and default-branch clones are shallow (`--depth 1`). Only the validated repository archive, including `.git`, reaches the conversation sandbox. The token and worker's home and global configuration stay outside it.
+2. **Clones the commit that ran.** Authenticated cloning runs in a private, disposable worker using the configured sandbox provider. Clones are shallow (`--depth 1`), so they hold only the commit that is checked out. The exception is a shortened commit SHA, which has to fetch full history to be found, so set the full 40-character SHA. Only the validated `.git` directory reaches the conversation sandbox, which checks the files out of it. The token and worker's home and global configuration stay outside it.
 3. **Reads code and history.** The agent reads source in the conversation sandbox and uses the host's read-only `github_commits`, `github_pulls`, and `github_pull` tools for history. The conversation sandbox receives no GitHub credential.
 
 ## Clone isolation and limits
 
-Each clone creates one additional sandbox and adds startup and transfer time. Transfers are serialized per agent process to bound memory; other tools can continue running. A clone has a four-minute budget, a 32 MiB compressed archive limit, a 128 MiB expanded archive limit, a 100,000-entry limit, and repository paths capped at 1,024 UTF-8 bytes and 128 components. Oversized or incomplete transfers fail instead of falling back to a credentialed session clone. Existing destinations are preserved on failure. Worker deletion is attempted with a bounded wait; crashes or unconfirmed deletion still rely on provider expiry or reconciliation. Check actual provider latency and these limits before rollout.
+Each clone creates one additional sandbox and adds startup and transfer time. Transfers are serialized per agent process to bound memory; other tools can continue running. A clone has a four-minute budget, a 32 MiB limit on the compressed `.git` archive, and a 128 MiB limit on the repository with its files checked out. The archive is also limited to 100,000 entries, with paths capped at 1,024 UTF-8 bytes and 128 components. Oversized or incomplete transfers fail instead of falling back to a credentialed session clone. Existing destinations are preserved on failure. Worker deletion is attempted with a bounded wait; crashes or unconfirmed deletion still rely on provider expiry or reconciliation. Check actual provider latency and these limits before rollout.
 
 ## Private repositories
 
@@ -54,7 +54,7 @@ For source code correlation to work:
   Git context is captured automatically for every span when you use the `@observe` decorator. See [Git Context](/tracing/git-context).
 </Note>
 
-Automatic detection reads your local `.git` directory, which production containers usually don't ship. In production, set `TRACEROOT_GIT_REPO` (for example `your-org/your-repo`) and `TRACEROOT_GIT_REF` (the commit SHA you deployed) in the environment. The SDK parses `github.com` remotes automatically; for any other remote, set `TRACEROOT_GIT_REPO` yourself.
+Automatic detection reads your local `.git` directory, which production containers usually don't ship. In production, set `TRACEROOT_GIT_REPO` (for example `your-org/your-repo`) and `TRACEROOT_GIT_REF` (the full commit SHA you deployed) in the environment. The SDK parses `github.com` remotes automatically; for any other remote, set `TRACEROOT_GIT_REPO` yourself.
 
 ## Self-hosted deployments
 

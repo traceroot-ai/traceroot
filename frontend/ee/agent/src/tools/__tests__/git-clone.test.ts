@@ -677,9 +677,25 @@ describe("buildCloneCommand", () => {
     expect(command).toContain('-- "$GIT_URL" "$GIT_DEST"');
   });
 
-  it("clones then checks out for a commit SHA", () => {
+  it.each(["29b242d1b96aab9ac17e37350e6c7dc54033f61b", "29B242D1B96AAB9AC17E37350E6C7DC54033F61B"])(
+    "fetches only the commit for the full SHA %s",
+    (ref) => {
+      const { command, env } = buildCloneCommand({ url: "u", dest: "d", ref });
+      expect(command).not.toContain(" clone ");
+      expect(command).toContain('fetch --depth 1 --no-tags origin "$GIT_REF"');
+      expect(command).toContain("checkout --detach FETCH_HEAD");
+      expect(command).not.toContain(ref);
+      expect(env.GIT_REF).toBe(ref);
+      // Every git process runs without inherited credential helpers and hooks.
+      expect(command.match(/git -c credential\.helper= -c core\.hooksPath=/g)).toHaveLength(4);
+    },
+  );
+
+  it("clones full history then checks out for a short commit SHA", () => {
     const { command } = buildCloneCommand({ url: "u", dest: "d", ref: "a1b2c3d4e5f6" });
-    expect(command).toContain("checkout");
+    expect(command).toContain(" clone ");
+    expect(command).toContain('checkout "$GIT_REF"');
+    expect(command).not.toContain("--depth");
     expect(command).not.toContain("--branch");
   });
 

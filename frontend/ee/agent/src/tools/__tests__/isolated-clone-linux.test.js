@@ -9,6 +9,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, chmod, symlink, access } from 
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { cloneInWorker, closeCloneWorkers } from "../isolated-clone.js";
+import { buildCloneCommand } from "../../executors/git-clone-command.js";
 
 it.skipIf(process.platform !== "linux")(
   "preserves Git identity and isolation through real Linux transfer",
@@ -42,8 +43,24 @@ it.skipIf(process.platform !== "linux")(
       await git("-C", origin, "commit", "-am", "second");
       const second = (await git("-C", origin, "rev-parse", "HEAD")).stdout.trim();
       await git("-C", origin, "branch", "feature");
-      for (const ref of [undefined, "feature", first]) {
-        const id = String(ref ?? "default").slice(0, 10);
+      // A commit that no branch contains, as after a squash merge.
+      await git("-C", origin, "checkout", "-b", "merged", first);
+      await writeFile(join(origin, "a"), "three");
+      await git("-C", origin, "commit", "-am", "third");
+      const orphan = (await git("-C", origin, "rev-parse", "HEAD")).stdout.trim();
+      await git("-C", origin, "checkout", "main");
+      await git("-C", origin, "branch", "-D", "merged");
+      // GitHub serves any commit by its full SHA.
+      await git("-C", origin, "config", "uploadpack.allowAnySHA1InWant", "true");
+      const short = first.slice(0, 10);
+      const expected = new Map([
+        [first, first],
+        [short, first],
+        [orphan, orphan],
+      ]);
+      for (const ref of [undefined, "feature", first, short, orphan]) {
+        const id = ref ?? "default";
+        let archived = "";
         const wr = join(base, "worker-" + id),
           sr = join(base, "session-" + id);
         await mkdir(wr);
@@ -61,6 +78,8 @@ it.skipIf(process.platform !== "linux")(
                 env: { ...env, ...options.env },
                 maxBuffer: 2000000,
               });
+              if (isWorker && command.startsWith("tar "))
+                archived = (await run("tar", ["-tzf", options.env.ARCHIVE])).stdout;
               return { stdout: r.stdout, stderr: r.stderr, code: 0 };
             } catch (e) {
               return { stdout: e.stdout ?? "", stderr: e.stderr ?? "", code: e.code ?? 1 };
@@ -74,14 +93,8 @@ it.skipIf(process.platform !== "linux")(
           cloneRepo: async (url, dest, options) => {
             assert(isWorker);
             assert.equal(options.password, SECRET);
-            let args = ["clone", "--no-hardlinks"];
-            if (!options.ref || !/^[0-9a-f]{7,40}$/.test(options.ref)) {
-              args.push("--depth", "1");
-              if (options.ref) args.push("--branch", options.ref);
-            }
-            await git(...args, "--", "file://" + origin, dest);
-            if (options.ref && /^[0-9a-f]{7,40}$/.test(options.ref))
-              await git("-C", dest, "checkout", options.ref);
+            const clone = buildCloneCommand({ url: "file://" + origin, dest, ref: options.ref });
+            await run("/bin/sh", ["-c", clone.command], { env: { ...env, ...clone.env } });
             await git("-C", dest, "config", "remote.origin.url", url);
           },
           destroy: async () => {
@@ -99,8 +112,13 @@ it.skipIf(process.platform !== "linux")(
         assert(!JSON.stringify(calls).includes(SECRET));
         assert.equal(
           (await git("-C", dest, "rev-parse", "HEAD")).stdout.trim(),
-          ref === first ? first : second,
+          expected.get(ref) ?? second,
         );
+        // The files are checked out in the session, not sent a second time.
+        const names = archived.trim().split("\n");
+        assert(names.length > 1);
+        assert(names.every((name) => name.startsWith("repository/.git/")));
+        assert.equal(await readFile(join(dest, "run.sh"), "utf8"), "#!/bin/sh\ntrue\n");
         assert.equal((await git("-C", dest, "status", "--porcelain")).stdout, "");
         assert.equal(
           (await git("-C", dest, "config", "remote.origin.url")).stdout.trim(),
@@ -108,7 +126,7 @@ it.skipIf(process.platform !== "linux")(
         );
         assert.equal(
           (await git("-C", dest, "rev-parse", "--is-shallow-repository")).stdout.trim(),
-          ref === first ? "false" : "true",
+          ref === short ? "false" : "true",
         );
         assert.match((await git("-C", dest, "ls-files", "-s", "run.sh")).stdout, /^100755/);
         assert.match((await git("-C", dest, "ls-files", "-s", "link")).stdout, /^120000/);
@@ -118,7 +136,7 @@ it.skipIf(process.platform !== "linux")(
           JSON.stringify({
             ref: ref ?? "default",
             identity: true,
-            shallow: ref !== first,
+            shallow: ref !== short,
             clean: true,
             executable: true,
             symlink: true,
