@@ -1027,6 +1027,16 @@ UNSUPPORTED_CLAUSE_CASES = [
         "INTO clause is not allowed",
         id="into-temporary-table",
     ),
+    pytest.param(
+        "WITH c AS (SELECT name INTO t FROM spans) SELECT * FROM c",
+        "INTO clause is not allowed",
+        id="into-inside-cte",
+    ),
+    pytest.param(
+        "SELECT * FROM (SELECT name INTO t FROM spans) s",
+        "INTO clause is not allowed",
+        id="into-in-subquery",
+    ),
 ]
 
 
