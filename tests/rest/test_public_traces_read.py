@@ -87,16 +87,24 @@ def mock_reader():
 
 
 @pytest.fixture()
-def client(mock_reader):
-    """TestClient with mocked API-key auth and trace reader."""
+def mock_discovery():
+    return MagicMock()
+
+
+@pytest.fixture()
+def client(mock_reader, mock_discovery):
+    """TestClient with mocked API-key auth, trace reader, and discovery."""
     app.dependency_overrides[authenticate_public_caller] = lambda: make_auth()
 
     import rest.routers.public.traces_read as mod
 
-    original = mod.get_trace_reader_service
+    original_reader = mod.get_trace_reader_service
+    original_discovery = mod.get_trace_discovery_service
     mod.get_trace_reader_service = lambda: mock_reader
+    mod.get_trace_discovery_service = lambda: mock_discovery
     yield TestClient(app)
-    mod.get_trace_reader_service = original
+    mod.get_trace_reader_service = original_reader
+    mod.get_trace_discovery_service = original_discovery
 
 
 AUTH_HEADER = {"Authorization": "Bearer tr_sometoken"}
@@ -268,10 +276,27 @@ class TestPublicListTracesFilters:
         assert resp.status_code == 400
         mock_reader.list_traces.assert_not_called()
 
+    def test_clickhouse_list_runs_off_the_event_loop(self, client, mock_reader):
+        """A public list is the same synchronous scan the dashboard already takes off the loop."""
+        seen = {}
+
+        def read(**_kwargs):
+            try:
+                asyncio.get_running_loop()
+                seen["read"] = True
+            except RuntimeError:
+                seen["read"] = False
+            return {"data": [], "meta": {"page": 0, "limit": 50, "total": 0}}
+
+        mock_reader.list_traces.side_effect = read
+        resp = client.get("/api/v1/public/traces", headers=AUTH_HEADER)
+        assert resp.status_code == 200
+        assert seen["read"] is False
+
 
 class TestPublicListTraceFilterValues:
-    def test_returns_distinct_values_scoped_to_project(self, client, mock_reader):
-        mock_reader.get_distinct_span_values.return_value = [
+    def test_returns_distinct_values_scoped_to_project(self, client, mock_discovery):
+        mock_discovery.get_distinct_span_values.return_value = [
             {"value": "gpt-4o", "count": 3},
             {"value": "claude", "count": 1},
         ]
@@ -281,29 +306,77 @@ class TestPublicListTraceFilterValues:
             {"value": "gpt-4o", "count": 3},
             {"value": "claude", "count": 1},
         ]
-        assert mock_reader.get_distinct_span_values.call_args.kwargs["project_id"] == "proj-A"
+        assert mock_discovery.get_distinct_span_values.call_args.kwargs["project_id"] == "proj-A"
 
-    def test_non_enumerable_field_is_400(self, client, mock_reader):
+    def test_non_enumerable_field_is_400(self, client, mock_discovery):
         resp = client.get("/api/v1/public/traces/filter-values/duration_ms", headers=AUTH_HEADER)
         assert resp.status_code == 400
 
-    def test_unknown_field_is_400(self, client, mock_reader):
+    def test_unknown_field_is_400(self, client, mock_discovery):
         resp = client.get("/api/v1/public/traces/filter-values/nope", headers=AUTH_HEADER)
         assert resp.status_code == 400
 
-    def test_literal_segment_not_captured_as_trace_id(self, client, mock_reader):
+    def test_literal_segment_not_captured_as_trace_id(self, client, mock_reader, mock_discovery):
         # Guards the route-declaration order: /filter-values/{field} must win
         # over /{trace_id}. If ordering regresses, this 404s via get_trace.
-        mock_reader.get_distinct_span_values.return_value = []
+        mock_discovery.get_distinct_span_values.return_value = []
         resp = client.get("/api/v1/public/traces/filter-values/model_name", headers=AUTH_HEADER)
         assert resp.status_code == 200
         mock_reader.get_trace.assert_not_called()
 
-    def test_500_on_reader_failure(self, client, mock_reader):
-        mock_reader.get_distinct_span_values.side_effect = RuntimeError("boom")
+    def test_500_on_discovery_failure(self, client, mock_discovery):
+        mock_discovery.get_distinct_span_values.side_effect = RuntimeError("boom")
         resp = client.get("/api/v1/public/traces/filter-values/model_name", headers=AUTH_HEADER)
         assert resp.status_code == 500
         assert resp.json()["detail"] == "Failed to list filter values"
+
+    def test_clickhouse_read_runs_off_the_event_loop(self, client, mock_discovery):
+        seen = {}
+
+        def read(**_kwargs):
+            try:
+                asyncio.get_running_loop()
+                seen["read"] = True
+            except RuntimeError:
+                seen["read"] = False
+            return []
+
+        mock_discovery.get_distinct_span_values.side_effect = read
+        resp = client.get("/api/v1/public/traces/filter-values/model_name", headers=AUTH_HEADER)
+        assert resp.status_code == 200
+        assert seen["read"] is False
+
+    def test_distinct_query_sends_read_settings(self, monkeypatch):
+        # The app and widget dropdowns already cap this GROUP BY. An Enterprise
+        # window starting in 2020, or a Pro key with no window, must hit the same
+        # caps: without them the scan can run unbounded on the shared ClickHouse.
+        from db.clickhouse.query_settings import READ_QUERY_SETTINGS
+        from rest.services.trace_discovery import TraceDiscoveryService
+
+        mock_client = MagicMock()
+        mock_client.query.return_value.result_rows = [("gpt-4o", 3)]
+        monkeypatch.setattr(
+            "rest.services.trace_discovery.get_clickhouse_client", lambda: mock_client
+        )
+        discovery = TraceDiscoveryService()
+
+        import rest.routers.public.traces_read as mod
+
+        app.dependency_overrides[authenticate_public_caller] = lambda: make_auth()
+        original = mod.get_trace_discovery_service
+        mod.get_trace_discovery_service = lambda: discovery
+        try:
+            resp = TestClient(app).get(
+                "/api/v1/public/traces/filter-values/model_name?start_after=2020-01-01T00:00:00Z",
+                headers=AUTH_HEADER,
+            )
+        finally:
+            mod.get_trace_discovery_service = original
+            app.dependency_overrides.clear()
+
+        assert resp.status_code == 200
+        assert mock_client.query.called
+        assert mock_client.query.call_args.kwargs.get("settings") is READ_QUERY_SETTINGS
 
 
 class TestPublicGetTrace:
