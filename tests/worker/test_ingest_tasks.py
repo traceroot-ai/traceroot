@@ -618,8 +618,7 @@ class FakePool:
 
 class TestUpdateEvalResultCosts:
     """`_update_eval_result_costs` denormalizes derived cost onto `evaluation_results`.
-    The write is UNCONDITIONAL — a cost-less trace is written via `NULLIF(..., 0)` (kept
-    NULL, not 0) rather than skipped — and every examined row is stamped
+    A trace without a cost still writes NULL and every examined row is stamped
     `cost_derived_at` so the backfill can tell derived-to-NULL from not-yet-derived."""
 
     def _patch_connect(self, monkeypatch, cursor):
@@ -627,15 +626,14 @@ class TestUpdateEvalResultCosts:
         monkeypatch.setattr("worker.ingest_tasks._get_pg_pool", lambda: pool)
         return pool
 
-    def test_writes_every_eval_trace_and_nullifs_the_costless_one(self, monkeypatch):
-        """The write is UNCONDITIONAL — a zero total is still written, as NULLIF.
+    def test_writes_every_eval_trace_and_clears_the_costless_one(self, monkeypatch):
+        """The write is unconditional, even for a missing cost.
 
         Skipping the write when the recomputed total is 0 would freeze a transient
         over-report permanently: under ``BatchSpanProcessor`` a scorer's LLM child can
         land in an earlier batch than the SCORER span that excludes it, so the total is
         briefly too high and only a later batch corrects it downward. See the rationale
-        on ``_update_eval_result_costs``. ``NULLIF(%s, 0)`` is what keeps a genuinely
-        cost-less trace's ``cost`` NULL rather than a misleading 0.
+        on ``_update_eval_result_costs``.
         """
         from worker.ingest_tasks import _update_eval_result_costs
 
@@ -686,7 +684,7 @@ class TestUpdateEvalResultCosts:
         updates = [
             (sql, params) for sql, params in cursor.executed if sql.strip().startswith("UPDATE")
         ]
-        # Two per-trace cost writes (NULLIF) ...
+        # Two per-trace cost writes ...
         cost_updates = [(sql, params) for sql, params in updates if "NULLIF" in sql]
         assert len(cost_updates) == 2
         # params: cost, prompt, completion, total, llm_calls, llm_duration_ms,
@@ -710,11 +708,9 @@ class TestUpdateEvalResultCosts:
             "proj-1",
             "t-costed",
         )
-        # No model call at all: every task metric folds to 0 and NULLIF turns each into
-        # NULL. The counts are written as real zeros, and no scorer call was priced, so
-        # scorer_cost is NULL.
+        # No cost on either side. The priced-call counts are still real zeros.
         assert by_trace["t-zero"][1] == (
-            pytest.approx(0.0),
+            None,
             0,
             0,
             0,

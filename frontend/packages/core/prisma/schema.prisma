@@ -1410,11 +1410,12 @@ model EvaluationResult {
   change               String?   @db.VarChar // improved|regressed|unchanged
   taskError            String?   @map("task_error") @db.Text // application/task failure
   durationMs           Int?      @map("duration_ms")
+  // An explicitly reported zero is stored as 0, including for tool-only tasks.
   cost                 Float?
   // LLM metrics for the CANDIDATE TASK, derived from the trace's span tree by the same
   // walk that derives `cost` — scorer spans and their whole subtree excluded, because an
   // llm_judge's tokens are the judge's, not the system under test's. Nullable and
-  // NULLIF'd on write like `cost`: a task that made no LLM calls reads NULL, never a
+  // NULLIF'd on write: a task that made no LLM calls reads NULL, never a
   // misleading 0. The backfill re-derives them through `scorerMetricsDerivedAt`, below.
   promptTokens         Int?      @map("prompt_tokens")
   completionTokens     Int?      @map("completion_tokens")
@@ -1436,7 +1437,7 @@ model EvaluationResult {
   scorerLlmCalls       Int?      @map("scorer_llm_calls")
   scorerPricedLlmCalls Int?      @map("scorer_priced_llm_calls")
   // Set whenever cost derivation RUNS for this result, independent of the outcome — a
-  // zero-cost trace legitimately leaves `cost` NULL (via NULLIF), so this marker is what
+  // trace with no price legitimately leaves `cost` NULL, so this marker is what
   // lets the periodic backfill tell "already derived" from "not yet derived" and settle
   // instead of re-sweeping cost-less rows forever. The partial index the backfill
   // probes (`ix_eval_result_cost_backfill`, WHERE cost_derived_at IS NULL AND trace_id IS

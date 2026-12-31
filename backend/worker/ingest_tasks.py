@@ -101,6 +101,8 @@ class LlmMetrics:
     # The calls that ended up with a cost. A call without one adds nothing to ``cost``,
     # for want of a price and not because it was free.
     priced_llm_calls: int = 0
+    # A tool can explicitly report a free operation without any priced model calls.
+    has_reported_cost: bool = False
 
 
 @dataclass(frozen=True)
@@ -326,14 +328,19 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
             part.prompt_tokens += int(usage["input_tokens"] or 0)
             part.completion_tokens += int(usage["output_tokens"] or 0)
             part.total_tokens += int(usage["total_tokens"] or 0)
+            cost_source = sp
             cost = None if _price_is_estimated(sp) else _price(sp)
             if cost is None and wrapper is not None and not _price_is_estimated(wrapper):
+                cost_source = wrapper
                 cost = _price(wrapper)
             if cost is None and usage is sp:
+                cost_source = sp
                 cost = _price(sp)
             if cost is not None:
                 call_costs[sid] = cost
                 part.priced_llm_calls += 1
+                if cost_source["cost_reported"]:
+                    part.has_reported_cost = True
             part.llm_duration_ms += _own_ms(sp, within[sid])
 
         # What is already billed beneath each span in its part. ``wrapped_cost`` leaves out
@@ -345,17 +352,23 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
         for sid in children_first:
             sp = spans[sid]
             price = _price(sp)
-            billed = price or 0.0
+            billed = price if price is not None else 0.0
             unpriced = sid in wraps_unpriced
+            part = scorer if sid in in_scorer else task
             if sid in calls:
                 billed = call_costs.get(sid, 0.0)
                 unpriced = sid not in call_costs
             elif sp["kind"] in _MODEL_CALL_KINDS:
+                # A wrapper contributes its own price only for calls still unpriced.
+                if unpriced and sp["cost_reported"]:
+                    part.has_reported_cost = True
                 billed = max(0.0, billed - wrapped_cost[sid]) if unpriced else 0.0
                 unpriced = unpriced and price is None
-            elif sp["kind"] != SpanKind.TOOL:
-                billed = max(0.0, billed - cost_under[sid])
-            part = scorer if sid in in_scorer else task
+            else:
+                if sp["cost_reported"]:
+                    part.has_reported_cost = True
+                if sp["kind"] != SpanKind.TOOL:
+                    billed = max(0.0, billed - cost_under[sid])
             part.cost += billed
             parent = parents.get(sid)
             if parent is None:
@@ -572,8 +585,9 @@ def _update_eval_result_costs(project_id: str, trace_ids: set[str], ch_client) -
     for every result whose trace had spans; a result whose trace had none is only stamped,
     so NULL there with ``scorer_metrics_derived_at`` set means no spans were found, or a
     result from before these columns.
-    ``scorer_cost`` is NULL when no scorer call was priced and no other scorer span
-    reported a cost, else the real sum (0 allowed).
+    Both totals keep an explicitly reported zero, even for a tool with no model
+    calls. For unmarked zeros, keep the legacy task NULL and the scorer's zero
+    when a scorer call was priced.
 
     These columns have their own marker, ``scorer_metrics_derived_at``. The comment on the
     stamp below says how the three markers let the backfill find a row an older worker
@@ -585,8 +599,8 @@ def _update_eval_result_costs(project_id: str, trace_ids: set[str], ch_client) -
     routinely lands in an earlier batch than the SCORER span itself. In that window
     nothing seeds the exclusion set and the total is over-reported; the next batch brings
     the SCORER and the recomputed total drops. Skipping the write whenever the new total
-    is 0 would freeze that over-report permanently, so the write is unconditional and
-    ``NULLIF`` preserves the "a cost-less trace leaves ``cost`` NULL" intent instead.
+    is 0 would freeze that over-report permanently, so the write is unconditional
+    even when the corrected cost is NULL.
 
     LIMITATION — this is driven entirely off ingest, so it self-heals only for late
     SPANS, not for a late RESULT ROW. The two writers are independent: spans arrive
@@ -640,14 +654,9 @@ def _update_eval_result_costs(project_id: str, trace_ids: set[str], ch_client) -
                 for trace_id, m in _eval_metrics_by_trace(rows).items():
                     task, scorer = m.task, m.scorer
                     int4 = partial(_int4_or_none, project_id=project_id, trace_id=trace_id)
-                    # Written unconditionally — see the docstring. NULLIF keeps a genuinely
-                    # cost-less (or model-call-less) trace at NULL rather than a misleading
-                    # 0, while still letting an over-reported total be corrected
-                    # back down. Every metric here shares that property, so they are written
-                    # in one statement. The counts and scorer_cost take no NULLIF: their 0
-                    # is real, and scorer_cost is NULL only when nothing there had a cost.
+                    # Only the token, call and duration metrics turn every zero into NULL.
                     cur.execute(
-                        "UPDATE evaluation_results SET cost = NULLIF(%s, 0),"
+                        "UPDATE evaluation_results SET cost = %s,"
                         " prompt_tokens = NULLIF(%s, 0), completion_tokens = NULLIF(%s, 0),"
                         " total_tokens = NULLIF(%s, 0), llm_calls = NULLIF(%s, 0),"
                         " llm_duration_ms = NULLIF(%s, 0), priced_llm_calls = %s,"
@@ -655,14 +664,18 @@ def _update_eval_result_costs(project_id: str, trace_ids: set[str], ch_client) -
                         " scorer_priced_llm_calls = %s, update_time = now()"
                         " WHERE project_id = %s AND trace_id = %s",
                         (
-                            task.cost,
+                            task.cost if task.has_reported_cost or task.cost != 0 else None,
                             int4(task.prompt_tokens, "prompt_tokens"),
                             int4(task.completion_tokens, "completion_tokens"),
                             int4(task.total_tokens, "total_tokens"),
                             task.llm_calls,
                             int4(task.llm_duration_ms, "llm_duration_ms"),
                             task.priced_llm_calls,
-                            scorer.cost if scorer.priced_llm_calls or scorer.cost else None,
+                            scorer.cost
+                            if scorer.has_reported_cost
+                            or scorer.priced_llm_calls
+                            or scorer.cost != 0
+                            else None,
                             scorer.llm_calls,
                             scorer.priced_llm_calls,
                             project_id,
@@ -670,7 +683,7 @@ def _update_eval_result_costs(project_id: str, trace_ids: set[str], ch_client) -
                         ),
                     )
                 # Mark EVERY examined result row as derivation-attempted — a state distinct
-                # from `cost IS NULL`, so a zero-cost trace (NULLIF above) or one whose
+                # from `cost IS NULL`, so a trace with no cost or one whose
                 # spans never landed settles instead of being re-swept by the backfill
                 # forever. Ingest never filters on these columns, so the late-SPAN
                 # self-healing above is unaffected. ``backfill_eval_result_costs`` reads

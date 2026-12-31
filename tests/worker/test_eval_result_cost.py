@@ -775,11 +775,35 @@ def _ingested_result(*spans, prices=PRICES, prices_later=None):
     with catalog, patch("psycopg2.connect", return_value=conn):
         _update_eval_result_costs("proj-1", {TRACE_HEX}, ch)
     ((sql, params),) = [c[0] for c in cur.execute.call_args_list if "NULLIF" in c[0][0]]
+    assert "SET cost = %s," in sql and "scorer_cost = %s," in sql
     return dict(zip(re.findall(r"(\w+) = (?:NULLIF\()?%s", sql.split(" WHERE ")[0]), params))
 
 
 def _tokens(result):
     return tuple(result[k] for k in ("prompt_tokens", "completion_tokens", "total_tokens"))
+
+
+class TestReportedZeroPersistence:
+    @pytest.mark.parametrize("kind", ["LLM", "TOOL"])
+    @pytest.mark.parametrize("side", ["task", "scorer"])
+    def test_free_and_missing_costs_stay_distinct(self, kind, side):
+        def derive(cost):
+            return _ingested_result(
+                _span(3, 2, "SCORER"),
+                _span(4, 2 if side == "task" else 3, kind, prompt="", cost=cost),
+            )
+
+        free, missing = derive(0.0), derive(None)
+        assert (free["cost"], free["scorer_cost"]) == (
+            (0.0, None) if side == "task" else (None, 0.0)
+        )
+        assert (missing["cost"], missing["scorer_cost"]) == (None, None)
+        count = "priced_llm_calls" if side == "task" else "scorer_priced_llm_calls"
+        assert (free[count], missing[count]) == (int(kind == "LLM"), 0)
+
+    def test_a_call_can_borrow_a_reported_zero(self):
+        result = _ingested_result(_span(3, 2, cost=0.0), _span(4, 3, prompt=""))
+        assert (result["cost"], result["priced_llm_calls"]) == (0.0, 1)
 
 
 class TestAnEstimateGivesWayToReportedUsage:
@@ -803,7 +827,7 @@ class TestAnEstimateGivesWayToReportedUsage:
         )
         assert (result["scorer_llm_calls"], result["scorer_priced_llm_calls"]) == (1, 1)
         assert result["scorer_cost"] == pytest.approx(0.007054)
-        assert (result["llm_calls"], result["cost"]) == (0, 0)
+        assert (result["llm_calls"], result["cost"]) == (0, None)
 
     def test_an_estimated_price_never_sits_beside_reported_tokens(self):
         # The wrapper's model isn't in the catalog, so the call has no price. The price ingest
@@ -812,7 +836,7 @@ class TestAnEstimateGivesWayToReportedUsage:
             _span(3, 2, output=ANSWER, usage=(2054, 500), model="claude-unlisted"), _span(4, 3)
         )
         assert _tokens(result) == (2054, 500, 2554)
-        assert (result["llm_calls"], result["priced_llm_calls"], result["cost"]) == (1, 0, 0)
+        assert (result["llm_calls"], result["priced_llm_calls"], result["cost"]) == (1, 0, None)
 
     @pytest.mark.parametrize("model", ["claude-sonnet-4", "claude-unlisted"])
     def test_a_cost_the_call_reported_is_kept_beside_its_wrappers_tokens(self, model):
@@ -966,7 +990,7 @@ class TestAFastOrFlexEstimateGivesWayToo:
             prices=TIER_PRICES,
         )
         assert _tokens(result) == (8, 1, 9)
-        assert (result["cost"], result["priced_llm_calls"]) == (0, 0)
+        assert (result["cost"], result["priced_llm_calls"]) == (None, 0)
 
     @pytest.mark.parametrize(
         "cost", [0.0000175, 0.000035, 0.00000875], ids=["standard", "priority", "flex"]
@@ -1386,7 +1410,7 @@ class TestWriteIsUnconditional:
         conn.cursor.return_value.__enter__.return_value = cur
         with patch("psycopg2.connect", return_value=conn):
             _update_eval_result_costs("proj-1", {T}, ch)
-        # The per-trace COST write (NULLIF), not the separate `cost_derived_at` marking
+        # The per-trace cost write, not the separate `cost_derived_at` marking
         # UPDATE that stamps every examined row (asserted in test_ingest_tasks.py).
         return [c for c in cur.execute.call_args_list if "NULLIF" in c[0][0]]
 
@@ -1402,8 +1426,8 @@ class TestWriteIsUnconditional:
         )
         assert len(updates) == 1, "a recomputed 0.0 must still issue the UPDATE"
         sql, params = updates[0][0]
-        assert "NULLIF" in sql, "0 must land as NULL, not a misleading 0.00"
-        assert params[0] == pytest.approx(0.0)
+        assert "SET cost = %s," in sql
+        assert params[0] is None
 
     def test_a_positive_cost_is_written(self):
         updates = self._run(
@@ -1415,9 +1439,8 @@ class TestWriteIsUnconditional:
         assert len(updates) == 1
         assert updates[0][0][1][0] == pytest.approx(0.10)
 
-    def test_every_metric_rides_the_same_statement_and_the_same_nullif(self):
-        """One UPDATE, so all six settle together under one derivation stamp —
-        and each is NULLIF'd, so "no model call" reads NULL rather than a hard 0."""
+    def test_every_metric_rides_the_same_statement(self):
+        """One UPDATE so all six settle together under one derivation stamp."""
         updates = self._run(
             [
                 _row("root", None, "EVALUATION", None),
@@ -1426,8 +1449,8 @@ class TestWriteIsUnconditional:
         )
         assert len(updates) == 1, "the metrics must not fan out into extra statements"
         sql, params = updates[0][0]
+        assert "SET cost = %s," in sql
         for column in (
-            "cost",
             "prompt_tokens",
             "completion_tokens",
             "total_tokens",
@@ -1463,7 +1486,7 @@ class TestWriteIsUnconditional:
             ]
         )
         assert len(updates) == 1
-        assert updates[0][0][1][:6] == (pytest.approx(0.0), 0, 0, 0, 0, 0)
+        assert updates[0][0][1][:6] == (None, 0, 0, 0, 0, 0)
 
 
 class TestOutOfRangeMetricsCannotPoisonTheBatch:
@@ -1683,7 +1706,7 @@ class TestTheScorerColumnsAreWritten:
         scorer = _row("scorer", "root", "SCORER", None)
         second = self._writes(self._run([root, scorer, judge], [T]))[T]
         assert (second["llm_calls"], second["priced_llm_calls"]) == (0, 0)
-        assert second["cost"] == 0.0, "written, so NULLIF clears the task's cost"
+        assert second["cost"] is None
         assert second["scorer_cost"] == pytest.approx(0.001)
         assert (second["scorer_llm_calls"], second["scorer_priced_llm_calls"]) == (1, 1)
 
