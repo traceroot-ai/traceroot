@@ -23,14 +23,18 @@ const baseParams = {
   role: "MEMBER",
 };
 
+beforeEach(() => {
+  vi.stubEnv("TRACEROOT_CLOUD_ENV", "production");
+  vi.stubEnv("TRACEROOT_MAIL_ENV", "production");
+});
+afterEach(() => vi.unstubAllEnvs());
+
 describe("sendInviteEmail", () => {
   beforeEach(() => {
     vi.resetModules();
     sendMail.mockReset();
     sendMail.mockResolvedValue(undefined);
   });
-
-  afterEach(() => vi.unstubAllEnvs());
 
   it("only invites the exact test alias on staging", async () => {
     const allowed = "qa+test1@traceroot.ai";

@@ -22,6 +22,12 @@ import { isSmtpConfigured, sendPasswordResetEmail } from "../send-password-reset
 const RESET_URL =
   "https://app.example.com/api/auth/reset-password/tok?callbackURL=%2Fauth%2Freset-password";
 
+beforeEach(() => {
+  vi.stubEnv("TRACEROOT_CLOUD_ENV", "production");
+  vi.stubEnv("TRACEROOT_MAIL_ENV", "production");
+});
+afterEach(() => vi.unstubAllEnvs());
+
 describe("sendPasswordResetEmail", () => {
   beforeEach(() => {
     sendMail.mockReset();
@@ -29,8 +35,6 @@ describe("sendPasswordResetEmail", () => {
     env.TRACEROOT_SMTP_URL = "smtp://user:pass@localhost:587";
     env.TRACEROOT_SMTP_MAIL_FROM = "noreply@traceroot.ai";
   });
-
-  afterEach(() => vi.unstubAllEnvs());
 
   it("keeps SMTP configured but blocks unlisted reset links on staging", async () => {
     const allowed = "qa+test1@traceroot.ai";
