@@ -12,9 +12,9 @@ const entry = (overrides: Partial<RegistryEntry>): RegistryEntry => ({
 });
 
 describe("exposure map", () => {
-  it("exposes the 26 milestone-1 tools, each a live registry tool", () => {
-    expect(EXPOSED_TOOLS).toHaveLength(26);
-    expect(new Set(EXPOSED_TOOLS).size).toBe(26);
+  it("exposes the 28 milestone-1 tools, each a live registry tool", () => {
+    expect(EXPOSED_TOOLS).toHaveLength(28);
+    expect(new Set(EXPOSED_TOOLS).size).toBe(28);
     expect(exposedEntries().map((e) => e.name)).toEqual([...EXPOSED_TOOLS]);
   });
 

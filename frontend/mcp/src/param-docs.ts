@@ -8,6 +8,7 @@ export const PARAM_DESCRIPTIONS: Readonly<Record<string, string>> = {
   trace_id: "Id of the trace, as returned by list_traces.",
   session_id: "Id of the session, as returned by list_sessions.",
   finding_id: "Id of the finding, as returned by list_findings.",
+  signal_id: "Id of the signal, as returned by list_signals.",
   detector_id: "Id of the detector, as returned by list_detectors.",
   alert_id: "Id of the alert rule, as returned by list_alerts.",
   dashboard_id: "Id of the dashboard, as returned by list_dashboards.",
