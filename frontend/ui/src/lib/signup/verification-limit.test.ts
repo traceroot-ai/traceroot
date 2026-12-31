@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { createAuthMiddleware } from "better-auth/api";
 import { betterAuth } from "better-auth";
 import { memoryAdapter } from "better-auth/adapters/memory";
 import { describe, it, expect, vi, onTestFinished } from "vitest";
@@ -14,8 +15,8 @@ const config = {
 const baseURL = "https://cloud.example.test";
 function fixture(db: Redis, disableIpTracking = false) {
   const guard = verificationLimiter(config, db)!;
-  const links: string[] = [];
   const delivered: string[] = [];
+  const links: string[] = [];
   const database = { user: [], session: [], account: [], verification: [] };
   const auth = betterAuth({
     secret: config.BETTER_AUTH_SECRET,
@@ -96,7 +97,11 @@ describe.skipIf(!socket)("verification budgets across replicas", () => {
       secret: settings.BETTER_AUTH_SECRET,
       database: memoryAdapter({ user: [], session: [], account: [], verification: [] }),
       emailVerification: { sendVerificationEmail: async () => {} },
-      hooks: { before: verificationLimiter(settings, db)!.before },
+      hooks: {
+        before: createAuthMiddleware(async (ctx) => {
+          await verificationLimiter(settings, db)!.before(ctx);
+        }),
+      },
     });
     for (let i = 0; i <= 10; i++) {
       const response = await auth.handler(

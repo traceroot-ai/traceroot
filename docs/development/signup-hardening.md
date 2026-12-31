@@ -39,15 +39,15 @@ up front, require proof of inbox ownership, throttle per client, and add bot fri
 
 ### Cloud configuration
 
-1. Leave `SIGNUP_TRUST_INGRESS` unset unless web accepts requests only from
-   a trusted edge that overwrites client-supplied X-Forwarded-For. Without this
-   guarantee even single values use the shared unresolved budget, which can
-   throttle unrelated clients. Verify direct requests are blocked, configure
-   `AUTH_TRUSTED_PROXY_CIDRS` for any additional trusted hops and test with
-   two clients before setting `SIGNUP_TRUST_INGRESS=true`. Set
-   `SIGNUP_GUARD_REDIS_URL` on each web replica to the same environment-local Redis.
-   If Redis is unavailable, verification requests fail with HTTP 503 or the pending send
-   is skipped if it cannot reserve a slot. The guard does not gate ordinary sign-in.
+Leave `SIGNUP_TRUST_INGRESS` unset unless web accepts requests only from
+a trusted edge that overwrites client-supplied X-Forwarded-For. Without this
+guarantee even single values use the shared unresolved budget, which can
+throttle unrelated clients. Verify direct requests are blocked, configure
+`AUTH_TRUSTED_PROXY_CIDRS` for any additional trusted hops and test with
+two clients before setting `SIGNUP_TRUST_INGRESS=true`. Set
+`SIGNUP_GUARD_REDIS_URL` on each web replica to the same environment-local Redis.
+If Redis is unavailable, verification requests fail with HTTP 503 or the pending send
+is skipped if it cannot reserve a slot. The guard does not gate ordinary sign-in.
 
 ## Sequencing
 
