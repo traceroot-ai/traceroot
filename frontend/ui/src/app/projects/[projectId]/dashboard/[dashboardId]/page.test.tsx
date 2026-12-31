@@ -2,7 +2,13 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DashboardDetail, DashboardSummary, Widget } from "@/features/dashboards/types";
+import { quantizeRange } from "@/features/dashboards/hooks/use-widget-data";
+import type {
+  DashboardDetail,
+  DashboardSummary,
+  TimeRange,
+  Widget,
+} from "@/features/dashboards/types";
 import { ApiError } from "@/lib/api/client";
 import DashboardDetailPage from "./page";
 
@@ -18,10 +24,11 @@ class ResizeObserverStub {
 
 const push = vi.fn();
 const replace = vi.fn();
+let search = "";
 vi.mock("next/navigation", () => ({
   useParams: () => ({ projectId: "p1", dashboardId: "d1" }),
   useRouter: () => ({ push, replace }),
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(search),
   usePathname: () => "/projects/p1/dashboard/d1",
 }));
 vi.mock("next/link", () => ({
@@ -67,7 +74,7 @@ vi.mock("@/features/dashboards/hooks/use-dashboards", async (importOriginal) => 
 let lastGridProps: {
   widgets: Widget[];
   layout: unknown;
-  range: unknown;
+  range: TimeRange;
   readOnly?: boolean;
   onEdit: (w: Widget) => void;
   onDelete: (w: Widget) => void;
@@ -77,7 +84,7 @@ vi.mock("@/features/dashboards/components/DashboardGrid", () => ({
   DashboardGrid: (props: {
     widgets: Widget[];
     layout: unknown;
-    range: unknown;
+    range: TimeRange;
     readOnly?: boolean;
     onEdit: (w: Widget) => void;
     onDelete: (w: Widget) => void;
@@ -149,6 +156,7 @@ describe("DashboardDetailPage", () => {
     updateLayout.mutate.mockReset();
     removeWidget.mutate.mockReset();
     lastGridProps = null;
+    search = "";
     mockDetail({ ...DASH_A, layout: [], widgets: [] });
   });
 
@@ -275,6 +283,17 @@ describe("DashboardDetailPage", () => {
 
     expect(screen.getByText("Loading…")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "New widget" })).toBeNull();
+  });
+
+  it("queries the same exact window as the trace feed for a custom dashboard link", () => {
+    const start = "2026-06-01T00:00:55.100Z";
+    const end = "2026-06-01T00:01:05.200Z";
+    search = new URLSearchParams({ date_filter: "custom", start, end }).toString();
+    mockDetail({ ...DASH_A, layout: [], widgets: [WIDGET] });
+    renderPage();
+    const range = quantizeRange(lastGridProps!.range);
+    expect(range.start.toISOString()).toBe(start);
+    expect(range.end.toISOString()).toBe(end);
   });
 
   it("passes widgets, layout and range to the grid and wires edit/delete", () => {

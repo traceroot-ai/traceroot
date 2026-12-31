@@ -47,8 +47,9 @@ export default function DashboardDetailPage() {
         ? new Date(timestamps.startAfter)
         : new Date(Date.now() - 86_400_000),
       end: timestamps.endBefore ? new Date(timestamps.endBefore) : new Date(),
+      isCustom: dateFilter.isCustom,
     }),
-    [timestamps.startAfter, timestamps.endBefore],
+    [timestamps.startAfter, timestamps.endBefore, dateFilter.isCustom],
   );
 
   // ── grid width via ResizeObserver ────────────────────────────────────────────

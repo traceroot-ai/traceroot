@@ -267,4 +267,6 @@ export function generateWidgetTitle(
 export interface TimeRange {
   start: Date;
   end: Date;
+  /** Explicit picker bounds stay exact across the trace feed and query widgets. */
+  isCustom?: boolean;
 }
