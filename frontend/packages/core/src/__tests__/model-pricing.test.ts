@@ -259,6 +259,16 @@ describe("getModelPricing — Bedrock regional premium", () => {
     }
   });
 
+  it("prices an inference profile ARN with an empty region or account", async () => {
+    const { getModelPricing: lookup } = await loadWithCatalogue([row]);
+    const id = "us.anthropic.claude-sonnet-4-6";
+    const byId = await lookup(id);
+    expect(byId).not.toBeNull();
+    for (const scope of ["us-east-1:", ":123456789012", ":"]) {
+      expect(await lookup(`arn:aws:bedrock:${scope}:inference-profile/${id}`)).toEqual(byId);
+    }
+  });
+
   it("leaves an application inference profile ARN unpriced", async () => {
     const { getModelPricing: lookup } = await loadWithCatalogue([row]);
     const arn = "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/a1b2c3d4e5f6";

@@ -90,7 +90,7 @@ export function isRegionalProfileId(modelId: string): boolean {
 
 // A Bedrock inference profile ARN ends with the profile ID the catalogue knows.
 // Same pattern as _INFERENCE_PROFILE_ARN in the Python worker.
-const INFERENCE_PROFILE_ARN = /^arn:aws[a-z-]*:bedrock:[a-z0-9-]+:\d{12}:inference-profile\//i;
+const INFERENCE_PROFILE_ARN = /^arn:aws[a-z-]*:bedrock:[a-z0-9-]*:(?:\d{12})?:inference-profile\//i;
 
 /** The ID to look a model up by: an inference profile ARN's profile ID, else the model. */
 function catalogueId(model: string): string {

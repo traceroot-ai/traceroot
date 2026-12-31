@@ -2340,6 +2340,15 @@ class TestBedrockRegionalPremium:
         assert by_id is not None
         assert by_arn == by_id
 
+    @pytest.mark.parametrize("scope", ["us-east-1:", ":123456789012", ":"])
+    def test_inference_profile_arn_may_omit_region_or_account(self, real_cache, scope):
+        profile = "us.anthropic.claude-opus-5-5"
+        with patch("worker.tokens.pricing._load_cache", return_value=real_cache):
+            by_id = get_model_price(profile)
+            by_arn = get_model_price(f"arn:aws:bedrock:{scope}:inference-profile/{profile}")
+        assert by_id is not None
+        assert by_arn == by_id
+
     @pytest.mark.parametrize(
         "arn",
         [
