@@ -8,8 +8,8 @@ import logging
 import math
 import threading
 from collections.abc import Sequence
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import ExitStack, nullcontext
 from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
@@ -100,15 +100,60 @@ def evaluate_alerts(
         )
     if not alerts:
         return []
+    if _MAX_CONCURRENT_QUERIES <= 1 or len(alerts) == 1:
+        return [_evaluate_one(alert, project_id, start_time, end_time) for alert in alerts]
     # Concurrent, not serial: a serial loop cost up to chunk-size x the 10s
     # per-query cap against the caller's 30s abort, and failed hardest on the
     # highest-volume projects. The shared ClickHouse client is sessionless and
     # pooled (see ClickHouseClient.from_settings), so overlapping queries are
-    # its normal operating mode. ``map`` preserves request order.
-    with ThreadPoolExecutor(max_workers=min(_MAX_CONCURRENT_QUERIES, len(alerts))) as pool:
-        return list(
-            pool.map(lambda alert: _evaluate_one(alert, project_id, start_time, end_time), alerts)
+    # its normal operating mode. Separate pools keep bounded exact-quantile
+    # alerts from occupying general worker slots while preserving request order.
+    return _run_alerts_concurrently(alerts, project_id, start_time, end_time)
+
+
+def _run_alerts_concurrently(
+    alerts: Sequence[AlertEvaluationSpec],
+    project_id: str,
+    start_time: datetime,
+    end_time: datetime,
+) -> list[AlertEvaluationResult]:
+    exact_items: list[tuple[int, AlertEvaluationSpec]] = []
+    general_items: list[tuple[int, AlertEvaluationSpec]] = []
+    for idx, alert in enumerate(alerts):
+        target = exact_items if is_percentile_agg(alert.aggregation) else general_items
+        target.append((idx, alert))
+
+    max_exact = (
+        min(_MAX_CONCURRENT_EXACT_QUANTILES, _MAX_CONCURRENT_QUERIES - 1, len(exact_items))
+        if exact_items and general_items
+        else min(_MAX_CONCURRENT_EXACT_QUANTILES, _MAX_CONCURRENT_QUERIES, len(exact_items))
+    )
+    max_general = min(_MAX_CONCURRENT_QUERIES - max_exact, len(general_items))
+
+    futures: list[tuple[int, Future[AlertEvaluationResult]]] = []
+    with ExitStack() as stack:
+        exact_pool = (
+            stack.enter_context(ThreadPoolExecutor(max_workers=max_exact)) if exact_items else None
         )
+        general_pool = (
+            stack.enter_context(ThreadPoolExecutor(max_workers=max_general))
+            if general_items
+            else None
+        )
+        for idx, alert in exact_items:
+            assert exact_pool is not None
+            futures.append(
+                (idx, exact_pool.submit(_evaluate_one, alert, project_id, start_time, end_time))
+            )
+        for idx, alert in general_items:
+            assert general_pool is not None
+            futures.append(
+                (idx, general_pool.submit(_evaluate_one, alert, project_id, start_time, end_time))
+            )
+        results: list[AlertEvaluationResult | None] = [None] * len(alerts)
+        for idx, fut in futures:
+            results[idx] = fut.result()
+    return [r for r in results if r is not None]
 
 
 def _evaluate_one(

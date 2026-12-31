@@ -509,24 +509,32 @@ def test_percentile_alerts_bound_query_memory_and_concurrency(monkeypatch):
     lock = threading.Lock()
     in_flight = 0
     max_in_flight = 0
+    exact_seen = 0
     seen_settings = []
-    barrier = threading.Barrier(ae._MAX_CONCURRENT_EXACT_QUANTILES, timeout=5)
+    first_wave_barrier = threading.Barrier(ae._MAX_CONCURRENT_EXACT_QUANTILES, timeout=5)
+    general_ran_while_exact_held = threading.Event()
+    exact_gate = threading.Event()
 
     class _RecordingClickHouse:
         def query(self, sql, parameters=None, settings=None):
-            nonlocal in_flight, max_in_flight
+            nonlocal in_flight, max_in_flight, exact_seen
             is_exact = "quantileExact(" in sql
             with lock:
                 seen_settings.append((is_exact, settings))
-                if is_exact:
-                    in_flight += 1
-                    max_in_flight = max(max_in_flight, in_flight)
+                if not is_exact:
+                    general_ran_while_exact_held.set()
+                    return _folded_result((10.0, 100))
+                in_flight += 1
+                max_in_flight = max(max_in_flight, in_flight)
+                wave_index = exact_seen
+                exact_seen += 1
             try:
-                if is_exact:
-                    try:
-                        barrier.wait(timeout=0.05)
-                    except threading.BrokenBarrierError:
-                        pass
+                if wave_index < ae._MAX_CONCURRENT_EXACT_QUANTILES:
+                    first_wave_barrier.wait()
+                    assert general_ran_while_exact_held.wait(timeout=5)
+                    exact_gate.set()
+                else:
+                    assert exact_gate.wait(timeout=5)
                 return _folded_result((10.0, 100))
             finally:
                 if is_exact:
@@ -538,8 +546,10 @@ def test_percentile_alerts_bound_query_memory_and_concurrency(monkeypatch):
     alerts.append(make_alert(alert_id="avg-0", aggregation="avg"))
     results = evaluate(alerts)
 
+    assert [r.alert_id for r in results] == [a.alert_id for a in alerts]
     assert [r.error for r in results] == [None] * 7
-    assert max_in_flight <= ae._MAX_CONCURRENT_EXACT_QUANTILES
+    assert max_in_flight == ae._MAX_CONCURRENT_EXACT_QUANTILES
+    assert general_ran_while_exact_held.is_set()
     assert all(
         settings is wq.EXACT_QUANTILE_READ_QUERY_SETTINGS
         for is_exact, settings in seen_settings
