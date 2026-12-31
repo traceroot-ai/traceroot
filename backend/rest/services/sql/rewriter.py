@@ -509,6 +509,58 @@ def _extract_trace_ids(
     return min(candidates, key=len, default=[])
 
 
+def _direct_sources(select: exp.Select) -> list[exp.Expression]:
+    """Return table/subquery sources introduced directly by *select*'s FROM/JOINs."""
+    sources: list[exp.Expression] = []
+
+    def add(source: exp.Expression | None) -> None:
+        if source is None:
+            return
+        # Bracketed join: `FROM (spans s JOIN traces t ON ...)` wraps the left
+        # source and its joins inside a Subquery whose `.this` is not a query.
+        if isinstance(source, exp.Subquery) and not isinstance(
+            source.this, (exp.Select, exp.Union)
+        ):
+            add(source.this)
+            for join in source.args.get("joins") or []:
+                if isinstance(join, exp.Join):
+                    add(join.this)
+            return
+        sources.append(source)
+
+    from_clause = select.args.get("from")
+    if isinstance(from_clause, exp.From):
+        add(from_clause.this)
+        for extra in from_clause.expressions:
+            add(extra)
+    for join in select.args.get("joins") or []:
+        if isinstance(join, exp.Join):
+            add(join.this)
+    return sources
+
+
+def _scalar_with_aliases(node: exp.Expression) -> dict[str, exp.Expression]:
+    """Return scalar WITH aliases attached directly to *node*."""
+    return {
+        cte.alias.lower(): cte.this
+        for cte in node.ctes
+        if cte.args.get("scalar") and cte.alias and isinstance(cte.this, exp.Expression)
+    }
+
+
+def _enclosing_scalar_with_aliases(select: exp.Expression) -> dict[str, exp.Expression]:
+    """Return scalar WITH aliases visible on *select* and enclosing set operations."""
+    chain: list[exp.Expression] = [select]
+    parent = select.parent
+    while isinstance(parent, exp.Union):
+        chain.append(parent)
+        parent = parent.parent
+    result: dict[str, exp.Expression] = {}
+    for owner in reversed(chain):
+        result.update(_scalar_with_aliases(owner))
+    return result
+
+
 def _qualify_filters_on_time(
     qualify: exp.Expression, select: exp.Expression, column: str, aliases: set[str]
 ) -> bool:
@@ -521,40 +573,188 @@ def _qualify_filters_on_time(
     extraction rule, where guessing wrong would bound a view by the other
     table's predicate; here the only outcome is refusal.
 
-    SELECT aliases are resolved to their expressions, since ClickHouse
-    resolves a bare name to an alias first: ``span_start_time AS t``
-    filtered as ``t`` in QUALIFY is a time filter. Nested query scopes are
-    not entered — an inner WHERE bounds its own view. Inside a window
+    SELECT projection aliases and scalar WITH aliases from the current scope
+    are resolved to their expressions, since ClickHouse resolves a bare name
+    to an alias first: ``span_start_time AS t`` (in SELECT or WITH) filtered
+    as ``t`` in QUALIFY is a time filter. Correlated subqueries are walked so
+    an outer reference such as ``s.span_start_time`` cannot hide behind
+    ``EXISTS (...)`` or a scalar subquery, while columns owned or shadowed by
+    the subquery's own FROM/JOIN sources are skipped. Inside a window
     definition only PARTITION BY / ORDER BY mentions are exempt; a time
     column consumed by the window function itself, as in
     ``max(span_start_time) OVER ()``, still controls the predicate.
     """
-    select_aliases = {
-        node.alias.lower(): node.this
-        for node in select.expressions
-        if isinstance(node, exp.Alias) and node.alias
-    }
 
-    def scan(node: exp.Expression, exempt: bool, seen: frozenset[str]) -> bool:
-        if isinstance(node, (exp.Select, exp.Subquery, exp.Union)):
-            return False
+    def select_aliases_of(node: exp.Expression) -> dict[str, exp.Expression]:
+        return {
+            expr.alias.lower(): expr.this
+            for expr in node.expressions
+            if isinstance(expr, exp.Alias) and expr.alias and isinstance(expr.this, exp.Expression)
+        }
+
+    def scan_children(
+        node: exp.Expression,
+        active_aliases: frozenset[str],
+        allow_bare: bool,
+        select_aliases: dict[str, exp.Expression],
+        with_aliases: dict[str, exp.Expression],
+        seen_select: frozenset[str],
+        seen_with: frozenset[str],
+    ) -> bool:
+        for key, value in node.args.items():
+            if key == "with" and isinstance(value, exp.With):
+                # Scalar WITH aliases are resolved lazily on reference so an
+                # unused alias does not trigger a false positive; tabular CTEs
+                # are still scanned for correlated outer references.
+                for cte in value.expressions:
+                    if (
+                        isinstance(cte, exp.CTE)
+                        and not cte.args.get("scalar")
+                        and isinstance(cte.this, exp.Expression)
+                        and scan(
+                            cte.this,
+                            active_aliases,
+                            allow_bare,
+                            select_aliases,
+                            with_aliases,
+                            seen_select,
+                            seen_with,
+                        )
+                    ):
+                        return True
+                continue
+            children = value if isinstance(value, list) else [value]
+            for child in children:
+                if isinstance(child, exp.Expression) and scan(
+                    child,
+                    active_aliases,
+                    allow_bare,
+                    select_aliases,
+                    with_aliases,
+                    seen_select,
+                    seen_with,
+                ):
+                    return True
+        return False
+
+    def scan(
+        node: exp.Expression,
+        active_aliases: frozenset[str],
+        allow_bare: bool,
+        select_aliases: dict[str, exp.Expression],
+        with_aliases: dict[str, exp.Expression],
+        seen_select: frozenset[str],
+        seen_with: frozenset[str],
+    ) -> bool:
+        if isinstance(node, exp.Select):
+            inner_with = _scalar_with_aliases(node)
+            next_with = {**with_aliases, **inner_with} if inner_with else with_aliases
+            next_seen_with = seen_with - inner_with.keys() if inner_with else seen_with
+
+            sources = _direct_sources(node)
+            local_names = {src.alias_or_name.lower() for src in sources if src.alias_or_name}
+            next_aliases = active_aliases - local_names
+            next_allow_bare = allow_bare and (
+                not sources
+                or all(
+                    isinstance(src, exp.Table)
+                    and isinstance(src.this, exp.Identifier)
+                    and src.name.lower() in _TIME_COLUMN
+                    and _TIME_COLUMN[src.name.lower()] != column
+                    for src in sources
+                )
+            )
+            inner_select = select_aliases_of(node)
+            if sources:
+                next_select = inner_select
+                next_seen_select: frozenset[str] = frozenset()
+            else:
+                next_select = {**select_aliases, **inner_select} if inner_select else select_aliases
+                next_seen_select = (
+                    seen_select - inner_select.keys() if inner_select else seen_select
+                )
+
+            return scan_children(
+                node,
+                next_aliases,
+                next_allow_bare,
+                next_select,
+                next_with,
+                next_seen_select,
+                next_seen_with,
+            )
+
+        if isinstance(node, exp.Union):
+            inner_with = _scalar_with_aliases(node)
+            next_with = {**with_aliases, **inner_with} if inner_with else with_aliases
+            next_seen_with = seen_with - inner_with.keys() if inner_with else seen_with
+            return scan_children(
+                node,
+                active_aliases,
+                allow_bare,
+                select_aliases,
+                next_with,
+                seen_select,
+                next_seen_with,
+            )
+
         if isinstance(node, exp.Column):
             name = node.name.lower()
-            if not node.table and name in select_aliases and name not in seen:
-                return scan(select_aliases[name], exempt, seen | {name})
-            return not exempt and _is_time_column(node, column, aliases, qualified=False)
+            if not node.table:
+                if name in select_aliases and name not in seen_select:
+                    return scan(
+                        select_aliases[name],
+                        active_aliases,
+                        allow_bare,
+                        select_aliases,
+                        with_aliases,
+                        seen_select | {name},
+                        seen_with,
+                    )
+                if name in with_aliases and name not in seen_with:
+                    return scan(
+                        with_aliases[name],
+                        active_aliases,
+                        allow_bare,
+                        select_aliases,
+                        with_aliases,
+                        seen_select,
+                        seen_with | {name},
+                    )
+            return _is_time_column(node, column, set(active_aliases), qualified=not allow_bare)
+
         if isinstance(node, exp.Window):
             # PARTITION BY / ORDER BY mentions are exempt and not scanned;
             # the window function itself is not.
-            return node.this is not None and scan(node.this, exempt, seen)
-        return any(
-            scan(child, exempt, seen)
-            for value in node.args.values()
-            for child in (value if isinstance(value, list) else [value])
-            if isinstance(child, exp.Expression)
+            return node.this is not None and scan(
+                node.this,
+                active_aliases,
+                allow_bare,
+                select_aliases,
+                with_aliases,
+                seen_select,
+                seen_with,
+            )
+
+        return scan_children(
+            node,
+            active_aliases,
+            allow_bare,
+            select_aliases,
+            with_aliases,
+            seen_select,
+            seen_with,
         )
 
-    return scan(qualify, exempt=False, seen=frozenset())
+    return scan(
+        qualify,
+        active_aliases=frozenset(aliases),
+        allow_bare=True,
+        select_aliases=select_aliases_of(select),
+        with_aliases=_enclosing_scalar_with_aliases(select),
+        seen_select=frozenset(),
+        seen_with=frozenset(),
+    )
 
 
 def _bounds_by_table(tree: exp.Expression) -> dict[int, _Bounds]:

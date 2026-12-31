@@ -1787,6 +1787,24 @@ class TestQualifyTimeFilter:
             # Consumed by the window function itself, not its ORDER BY.
             "SELECT name FROM spans QUALIFY max(span_start_time) OVER () < '2026-09-02'",
             "SELECT max(span_start_time) OVER () AS m FROM spans QUALIFY m < '2026-09-02'",
+            # Hidden behind scalar WITH aliases (direct, chained, via SELECT, on UNION).
+            "WITH span_start_time AS t SELECT name FROM spans QUALIFY t >= '2026-09-01'",
+            "WITH span_start_time AS a, a AS b SELECT name FROM spans QUALIFY b >= '2026-09-01'",
+            "WITH span_start_time AS a SELECT a AS b FROM spans QUALIFY b >= '2026-09-01'",
+            "WITH span_start_time AS t SELECT name FROM spans QUALIFY t >= '2026-09-01'"
+            " UNION ALL SELECT name FROM spans WHERE span_start_time >= '2026-09-01'",
+            # Correlated subqueries referencing the outer time column.
+            "SELECT name FROM spans AS s QUALIFY EXISTS ("
+            "SELECT 1 FROM traces AS t WHERE s.span_start_time >= '2026-09-01')",
+            "SELECT name FROM spans AS s QUALIFY EXISTS ("
+            "SELECT 1 FROM spans AS s2"
+            " WHERE s2.trace_id = s.trace_id AND s.span_start_time >= '2026-09-01')",
+            "SELECT name FROM spans QUALIFY (SELECT span_start_time) >= '2026-09-01'",
+            "SELECT name FROM spans QUALIFY EXISTS ("
+            "SELECT 1 FROM traces WHERE span_start_time >= '2026-09-01')",
+            "SELECT name FROM spans AS s QUALIFY 1 IN ("
+            "SELECT 1 FROM traces WHERE s.span_start_time >= '2026-09-01'"
+            " UNION ALL SELECT 1)",
         ],
         ids=[
             "spans window",
@@ -1797,6 +1815,15 @@ class TestQualifyTimeFilter:
             "select alias",
             "window function argument",
             "window alias",
+            "scalar with alias",
+            "chained scalar with alias",
+            "scalar with via select alias",
+            "scalar with on union",
+            "correlated exists qualified",
+            "correlated exists distinct inner alias",
+            "correlated scalar subquery no from",
+            "correlated exists bare on other table",
+            "correlated union arm",
         ],
     )
     def test_qualify_time_filter_refused(self, sql: str) -> None:
@@ -1817,8 +1844,34 @@ class TestQualifyTimeFilter:
             "SELECT name FROM spans QUALIFY row_number() OVER () = 1"
             " AND name IN (SELECT name FROM spans"
             " WHERE span_start_time >= '2026-09-01')",
+            # Scalar WITH alias used only for window ordering is not a filter.
+            "WITH span_start_time AS t SELECT name FROM spans"
+            " QUALIFY row_number() OVER (ORDER BY t) = 1",
+            # Scalar WITH alias shadowed by a non-time SELECT alias.
+            "WITH span_start_time AS t SELECT name AS t FROM spans QUALIFY t = 'ok'",
+            # Subquery-local alias shadowing outer `s` bounds only the inner view.
+            "SELECT name FROM spans AS s QUALIFY row_number() OVER () = 1"
+            " AND EXISTS (SELECT 1 FROM spans AS s"
+            " WHERE s.span_start_time >= '2026-09-01')",
+            # Subquery on spans with its own alias filtering its own time column.
+            "SELECT name FROM spans AS s QUALIFY row_number() OVER () = 1"
+            " AND EXISTS (SELECT 1 FROM spans AS s2"
+            " WHERE s2.span_start_time >= '2026-09-01')",
+            # Outer SELECT alias does not leak into a subquery's own table column.
+            "SELECT span_start_time AS name, trace_id FROM spans"
+            " QUALIFY row_number() OVER () = 1"
+            " AND trace_id IN (SELECT trace_id FROM traces WHERE name = 'ok')",
         ],
-        ids=["window order by", "where filter with qualify", "nested scope where"],
+        ids=[
+            "window order by",
+            "where filter with qualify",
+            "nested scope where",
+            "scalar with in window order by",
+            "scalar with shadowed by select alias",
+            "subquery shadows outer alias",
+            "subquery distinct inner alias",
+            "outer select alias does not leak into subquery",
+        ],
     )
     def test_qualify_without_time_filter_allowed(self, sql: str) -> None:
         rendered, _ = scope_and_render(sql, PID)
