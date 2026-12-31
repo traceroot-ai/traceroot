@@ -36,6 +36,14 @@ it.skipIf(process.platform !== "linux")(
       await writeFile(join(origin, "run.sh"), "#!/bin/sh\ntrue\n");
       await chmod(join(origin, "run.sh"), 0o755);
       await symlink("a", join(origin, "link"));
+      // The repository asks for a filter that the session's own config defines.
+      const filtered = join(base, "filter-ran");
+      const sessionConfig = join(base, "session-gitconfig");
+      await writeFile(join(origin, ".gitattributes"), "a filter=probe\n");
+      await writeFile(
+        sessionConfig,
+        `[filter "probe"]\n\tsmudge = "touch '${filtered}'; cat"\n\tclean = cat\n`,
+      );
       await git("-C", origin, "add", ".");
       await git("-C", origin, "commit", "-m", "first");
       const first = (await git("-C", origin, "rev-parse", "HEAD")).stdout.trim();
@@ -75,7 +83,11 @@ it.skipIf(process.platform !== "linux")(
             if (!isWorker) calls.push([command, options]);
             try {
               const r = await run("/bin/sh", ["-c", command], {
-                env: { ...env, ...options.env },
+                env: {
+                  ...env,
+                  ...(isWorker ? {} : { GIT_CONFIG_GLOBAL: sessionConfig }),
+                  ...options.env,
+                },
                 maxBuffer: 2000000,
               });
               if (isWorker && command.startsWith("tar "))
@@ -117,6 +129,7 @@ it.skipIf(process.platform !== "linux")(
         // The files are checked out in the session, not sent a second time.
         const names = archived.trim().split("\n");
         assert(names.length > 1);
+        await assert.rejects(access(filtered));
         assert(names.every((name) => name.startsWith("repository/.git/")));
         assert.equal(await readFile(join(dest, "run.sh"), "utf8"), "#!/bin/sh\ntrue\n");
         assert.equal((await git("-C", dest, "status", "--porcelain")).stdout, "");

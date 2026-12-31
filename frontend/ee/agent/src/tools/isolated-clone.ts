@@ -250,9 +250,11 @@ async function isolatedClone(
         SHA: createHash("sha256").update(clean).digest("hex"),
       },
     );
+    // The repository's attributes can name a filter, and a filter is a command.
+    // Ignoring the session's own Git configuration leaves none for them to run.
     await run(
       session,
-      'test ! -e "$DEST" && test ! -L "$DEST" && tar -xzf "$ARCHIVE" -C "$STAGING" && git -c core.hooksPath=/dev/null -C "$STAGING/repository" reset -q --hard && mv "$STAGING/repository" "$DEST"',
+      'test ! -e "$DEST" && test ! -L "$DEST" && tar -xzf "$ARCHIVE" -C "$STAGING" && GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git -c core.hooksPath=/dev/null -C "$STAGING/repository" reset -q --hard && mv "$STAGING/repository" "$DEST"',
       { DEST: destination, ARCHIVE: `${staging}/source.tgz`, STAGING: staging },
     );
   } catch (error) {
