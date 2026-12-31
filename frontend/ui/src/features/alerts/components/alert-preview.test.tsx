@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, cleanup, screen } from "@testing-library/react";
+import { render, cleanup, fireEvent, screen } from "@testing-library/react";
 import { cloneElement, isValidElement } from "react";
 
 // jsdom reports 0x0 for the container recharts measures against, so
@@ -29,6 +29,16 @@ vi.mock("recharts", async (importOriginal) => {
 
 const mocks = vi.hoisted(() => ({
   useWidgetPreview: vi.fn(),
+}));
+
+const customStart = new Date("2026-06-01T00:00:55.100Z");
+const customEnd = new Date("2026-06-01T00:01:05.200Z");
+vi.mock("@/components/ui/date-time-picker", () => ({
+  DateRangePicker: ({ onApply }: { onApply: (start: Date, end: Date) => void }) => (
+    <button type="button" onClick={() => onApply(customStart, customEnd)}>
+      Apply range
+    </button>
+  ),
 }));
 
 vi.mock("@/features/dashboards/hooks/use-widget-data", () => ({
@@ -185,6 +195,21 @@ describe("AlertPreview", () => {
     const text = container.textContent ?? "";
     expect(text).toContain("Alert > 100 ms");
     expect(text).not.toContain("$");
+  });
+
+  it("keeps the selected custom bounds exact when switching from a preset", () => {
+    mocks.useWidgetPreview.mockReturnValue({ isPending: true, error: null, data: undefined });
+    renderPreview();
+    expect(mocks.useWidgetPreview.mock.calls.at(-1)?.[2].isCustom).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: /Last/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Custom" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply range" }));
+
+    expect(mocks.useWidgetPreview.mock.calls.at(-1)?.[2]).toEqual({
+      start: customStart,
+      end: customEnd,
+      isCustom: true,
+    });
   });
 
   it("shows the unavailable state for a combination the engine cannot run", () => {
