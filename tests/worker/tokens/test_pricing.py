@@ -2321,6 +2321,38 @@ class TestBedrockRegionalPremium:
         assert bare["input"] == sonnet46["prices"]["input"]
         assert old["input"] == sonnet4["prices"]["input"]
 
+    @pytest.mark.parametrize(
+        ("partition", "region", "profile"),
+        [
+            ("aws", "us-east-1", "us.anthropic.claude-opus-5-5"),
+            ("aws", "ap-south-1", "global.anthropic.claude-opus-5-5"),
+            ("aws", "eu-west-1", "eu.anthropic.claude-sonnet-4-5-20250929-v1:0"),
+            ("aws-us-gov", "us-gov-west-1", "us-gov.anthropic.claude-opus-4-8"),
+        ],
+    )
+    def test_inference_profile_arn_is_priced_as_its_profile_id(
+        self, real_cache, partition, region, profile
+    ):
+        arn = f"arn:{partition}:bedrock:{region}:123456789012:inference-profile/{profile}"
+        with patch("worker.tokens.pricing._load_cache", return_value=real_cache):
+            by_id = get_model_price(profile)
+            by_arn = get_model_price(arn)
+        assert by_id is not None
+        assert by_arn == by_id
+
+    @pytest.mark.parametrize(
+        "arn",
+        [
+            # Names no model, only a generated ID.
+            "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/a1b2c3d4e5f6",
+            "arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.example.unknown-model",
+            "arn:aws:s3:us-east-1:123456789012:inference-profile/us.anthropic.claude-opus-5-5",
+        ],
+    )
+    def test_arn_that_names_no_priced_profile_stays_unpriced(self, real_cache, arn):
+        with patch("worker.tokens.pricing._load_cache", return_value=real_cache):
+            assert get_model_price(arn) is None
+
     def test_us_sonnet_4_6_input_is_the_published_regional_rate(self, real_cache):
         # $3/MTok global input, plus the 10% regional premium: $3.30/MTok.
         with patch("worker.tokens.pricing._load_cache", lambda: real_cache):

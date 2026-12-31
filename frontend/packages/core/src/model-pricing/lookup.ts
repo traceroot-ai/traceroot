@@ -88,6 +88,15 @@ export function isRegionalProfileId(modelId: string): boolean {
   return REGIONAL_PROFILE.test(modelId);
 }
 
+// A Bedrock inference profile ARN ends with the profile ID the catalogue knows.
+// Same pattern as _INFERENCE_PROFILE_ARN in the Python worker.
+const INFERENCE_PROFILE_ARN = /^arn:aws[a-z-]*:bedrock:[a-z0-9-]+:\d{12}:inference-profile\//i;
+
+/** The ID to look a model up by: an inference profile ARN's profile ID, else the model. */
+function catalogueId(model: string): string {
+  return model.replace(INFERENCE_PROFILE_ARN, "");
+}
+
 // `matchPattern` values are authored for the Python worker, which accepts the PCRE
 // inline flag `(?i)`. JavaScript's RegExp does not — it throws "Invalid group" — and
 // every catalogue pattern carries that prefix. Case-insensitivity is already supplied
@@ -276,9 +285,10 @@ function cardForPrompt(pricing: ModelPricing, promptTokens: number): ModelPricin
 
 function findRates(
   models: CachedModel[],
-  modelId: string,
+  model: string,
   serviceTier?: ServiceTier | null,
 ): ModelPricing | null {
+  const modelId = catalogueId(model);
   // Exact match
   const exact = models.find((m) => m.modelName === modelId);
   if (exact) return ratesFor(modelId, exact, serviceTier);
@@ -398,7 +408,8 @@ export interface ReportedCall {
  * exact name, else the first row whose match pattern accepts it (a dated snapshot such
  * as gpt-5.4-2026-03-05, or a prefixed id such as openai/gpt-5.4).
  */
-export function priceFileRow(modelId: string): PriceFileRow | undefined {
+export function priceFileRow(model: string): PriceFileRow | undefined {
+  const modelId = catalogueId(model);
   const rows = standardModels as PriceFileRow[];
   const exact = rows.find((row) => row.modelName === modelId);
   if (exact) return exact;

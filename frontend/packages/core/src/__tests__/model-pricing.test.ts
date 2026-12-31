@@ -249,6 +249,22 @@ describe("getModelPricing — Bedrock regional premium", () => {
     expect(regional?.cacheWrite1h).toBeCloseTo(0.0000066, 12);
   });
 
+  it("prices an inference profile ARN as the profile ID it ends with", async () => {
+    const { getModelPricing: lookup } = await loadWithCatalogue([row]);
+    const arn = "arn:aws:bedrock:us-east-1:123456789012:inference-profile/";
+    for (const id of ["us.anthropic.claude-sonnet-4-6", "global.anthropic.claude-sonnet-4-6"]) {
+      const byId = await lookup(id);
+      expect(byId).not.toBeNull();
+      expect(await lookup(arn + id)).toEqual(byId);
+    }
+  });
+
+  it("leaves an application inference profile ARN unpriced", async () => {
+    const { getModelPricing: lookup } = await loadWithCatalogue([row]);
+    const arn = "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/a1b2c3d4e5f6";
+    expect(await lookup(arn)).toBeNull();
+  });
+
   it("treats a cleared premium of 0 as the base rate", async () => {
     const { getModelPricing: lookup } = await loadWithCatalogue([{ ...row, regionalPremium: 0 }]);
     const regional = await lookup("jp.anthropic.claude-sonnet-4-6");

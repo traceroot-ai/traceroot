@@ -30,6 +30,13 @@ _REGIONAL_PROFILE = re.compile(
     re.IGNORECASE,
 )
 
+# A Bedrock call can name its inference profile by ARN, which ends with the profile ID the
+# catalogue knows. An application-inference-profile ARN ends with a generated ID that
+# names no model, so it is not matched. The TypeScript lookup keeps the same pattern.
+_INFERENCE_PROFILE_ARN = re.compile(
+    r"^arn:aws[a-z-]*:bedrock:[a-z0-9-]+:\d{12}:inference-profile/", re.IGNORECASE
+)
+
 # OpenAI service tiers billed at their own rates. Responses report Fast mode as
 # "priority", or as "fast" on models released after gpt-5.6, and Flex as "flex". Any
 # other value, such as "default", "auto", "scale" or "ultrafast", is priced at Standard
@@ -160,6 +167,7 @@ def get_model_price(model: str) -> dict[str, float] | None:
     (values in USD per token), or None if not found. A row's service-tier rates ride
     along (``inputPriority``, ``cacheReadFlex``); the cost functions pick them.
     """
+    model = _INFERENCE_PROFILE_ARN.sub("", model)
     cache = _load_cache()
 
     # Exact match on model_name
