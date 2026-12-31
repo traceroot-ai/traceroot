@@ -5,6 +5,8 @@ the fetch hands the evaluator to answer against.
 from datetime import datetime, timedelta
 from decimal import Decimal
 
+import pytest
+
 import worker.detector_tasks as detector_tasks
 from worker.detector_tasks import (
     _claim_and_enqueue,
@@ -119,24 +121,27 @@ def test_metadata_not_equal_still_matches_valid_unset_key():
     )
 
 
-def test_malformed_metadata_key_evaluates_false_even_for_not_equal():
+@pytest.mark.parametrize("op", ["=", "!=", "contains"])
+@pytest.mark.parametrize(
+    "key_override",
+    [
+        {},
+        {"key": None},
+        {"key": ""},
+        {"key": 123},
+        {"key": ["tenant"]},
+    ],
+    ids=["missing", "none", "empty", "int", "list"],
+)
+def test_malformed_metadata_key_evaluates_false_for_all_operators(key_override, op):
     """A metadata condition missing a valid non-empty string key is malformed and
     must evaluate False for every operator. Falling back to an empty list would
     let ``!=`` match every trace in the project."""
     summary = {"metadata": {"tenant": ["acme"], "": ["blank"]}}
-    malformed = [
-        {"field": "metadata", "op": "!=", "value": "acme"},
-        {"field": "metadata", "key": None, "op": "!=", "value": "acme"},
-        {"field": "metadata", "key": "", "op": "!=", "value": "acme"},
-        {"field": "metadata", "key": 123, "op": "!=", "value": "acme"},
-        {"field": "metadata", "key": ["tenant"], "op": "!=", "value": "acme"},
-        {"field": "metadata", "key": "", "op": "=", "value": "blank"},
-        {"field": "metadata", "key": "", "op": "contains", "value": "bla"},
-    ]
-    for condition in malformed:
-        assert _passes_trigger(summary, [condition]) is False, (
-            f"condition {condition!r} did not evaluate False"
-        )
+    for value in ("acme", "blank"):
+        condition = {"field": "metadata", "op": op, "value": value, **key_override}
+        assert _eval_condition(summary, condition) is False
+        assert _passes_trigger(summary, [condition]) is False
 
 
 # --- Numeric fields ---
