@@ -20,7 +20,7 @@ import {
 
 // What the mcp:read scope lets an assistant read in the chosen project.
 const READABLE =
-  "Traces and sessions, findings, detectors, alerts, dashboards, datasets, evaluation runs and SQL";
+  "Traces and sessions, findings, detectors, alerts, dashboards, datasets, evaluations and their runs, and SQL";
 
 // The one thing an assistant can send out, through the MCP server's submit_feedback
 // tool, and what goes with it, including the public issue it can prefill.

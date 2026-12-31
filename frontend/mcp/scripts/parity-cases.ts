@@ -1,6 +1,6 @@
 /**
- * The parity mapping: for each of the 24 exposed tools, the MCP arguments, and
- * the baseline it is compared with. 20 tools are compared with a `traceroot-cli`
+ * The parity mapping: for each of the 26 exposed tools, the MCP arguments, and
+ * the baseline it is compared with. 22 tools are compared with a `traceroot-cli`
  * command (`traceroot ... --json`); 4 have no CLI command and are compared with
  * a plain HTTP request to the public API, written here without `dispatch()` so
  * the registry engine is never compared with itself.
@@ -216,6 +216,18 @@ export const CASES: ParityCase[] = [
     seed: "widgetId",
     args: (id, w) => ({ widget_id: id, ...window(w) }),
     baseline: { cli: (id, w) => ["widgets", "data", id, ...cliWindow(w)] },
+  },
+  {
+    label: "list_evaluations",
+    tool: "list_evaluations",
+    args: () => ({ limit: 5 }),
+    baseline: { cli: () => ["evals", "list", "--limit", "5"] },
+  },
+  {
+    label: "list_evaluation_runs",
+    tool: "list_evaluation_runs",
+    args: () => ({ limit: 5 }),
+    baseline: { cli: () => ["evals", "runs", "list", "--limit", "5"] },
   },
   {
     label: "get_evaluation_run",

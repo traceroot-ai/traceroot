@@ -11,7 +11,7 @@ team (see [Feedback](#feedback)).
 
 | File                      | Role                                                                                         |
 | ------------------------- | -------------------------------------------------------------------------------------------- |
-| `src/exposure.ts`         | Which registry tools are exposed (milestone 1: 24 reads), checked against the registry       |
+| `src/exposure.ts`         | Which registry tools are exposed (milestone 1: 26 reads), checked against the registry       |
 | `src/server.ts`           | Builds the tools once; one `McpServer` per request, bound to the caller's bearer             |
 | `src/tool.ts`             | A registry entry as an MCP tool: dispatch, per-tool shaping, redaction, fit to the budget    |
 | `src/validate.ts`         | The SDK's argument validator hook: ajv decides, the errors are rewritten for a model         |
@@ -126,8 +126,8 @@ says it was reached.
 
 ## Parity check
 
-`scripts/parity.ts` calls each of the 24 tools over MCP and compares the result
-with a baseline: the pinned `traceroot-cli` (`--json`) for 20 tools, and a plain
+`scripts/parity.ts` calls each of the 26 tools over MCP and compares the result
+with a baseline: the pinned `traceroot-cli` (`--json`) for 22 tools, and a plain
 HTTP request to the public API for the 4 the CLI has no command for
 (`list_sessions`, `get_session`, `get_dashboard_data`, `run_widget_query`). The
 mapping and the short allow-list of expected differences are in
@@ -144,8 +144,10 @@ pnpm parity --url http://localhost:8200/mcp --key tr-… --host http://localhost
   [--only get_trace] [--run-id <evaluation run id>]
 ```
 
-`get_evaluation_run` has no list tool, so a live run needs `--run-id`; a call
-with no seed data is reported as SKIP and the run exits non-zero.
+Each id a case needs comes from the first row of its list tool, and a widget id
+comes from the first widget `get_dashboard` returns; `get_evaluation_run` reads
+the newest run unless `--run-id` names another. A call with no seed data is
+reported as SKIP and the run exits non-zero.
 
 ## Signing in with OAuth
 

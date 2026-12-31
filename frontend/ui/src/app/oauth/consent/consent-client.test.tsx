@@ -110,6 +110,15 @@ describe("ConsentClient", () => {
     expect(screen.getByText("Access").nextElementSibling?.textContent).toContain("Read-only.");
   });
 
+  it("lists what the assistant can read, as the MCP server's tools offer it", async () => {
+    renderConsent({ client: CLAUDE });
+
+    await screen.findByTestId("consent-project");
+    expect(screen.getByText("Can read").nextElementSibling?.textContent).toBe(
+      "Traces and sessions, findings, detectors, alerts, dashboards, datasets, evaluations and their runs, and SQL",
+    );
+  });
+
   it("says the assistant can also send feedback when asked, and what a prefilled public issue leaves out", async () => {
     renderConsent({ client: CLAUDE });
 

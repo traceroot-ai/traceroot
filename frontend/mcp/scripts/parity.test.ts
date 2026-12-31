@@ -5,12 +5,12 @@ import { runParityMock } from "./parity-mock.js";
 import { runParity } from "./parity.js";
 
 describe("parity harness against fixtures", () => {
-  it("passes all 24 tools, 20 against the CLI and 4 against plain HTTP", async () => {
+  it("passes all 26 tools, 22 against the CLI and 4 against plain HTTP", async () => {
     const verdicts = await runParityMock();
     expect(verdicts.filter((v) => v.status !== "PASS")).toEqual([]);
     const tools = (baseline: string) =>
       new Set(verdicts.filter((v) => v.baseline === baseline).map((v) => v.tool));
-    expect(tools("cli").size).toBe(20);
+    expect(tools("cli").size).toBe(22);
     expect(tools("http").size).toBe(4);
   }, 60_000);
 

@@ -1,5 +1,5 @@
 /**
- * A stand-in for the public API that answers the 24 exposed routes from
+ * A stand-in for the public API that answers the 26 exposed routes from
  * fixtures/*.json. FIXTURES, NOT THE REAL BACKEND: it gives the parity harness
  * a fast loop and never counts as the live result. Any bearer but the key it
  * was started with is a 401.
@@ -18,6 +18,7 @@ const detectors = fixture("detectors");
 const alerts = fixture("alerts");
 const dashboards = fixture("dashboards");
 const datasets = fixture("datasets");
+const evaluations = fixture("evaluations");
 const sql = fixture("sql");
 let queries = 0;
 
@@ -40,6 +41,8 @@ export const FIXTURES: Record<(typeof EXPOSED_TOOLS)[number], () => unknown> = {
   run_widget_query: () => dashboards.query,
   get_widget: () => dashboards.widget,
   get_widget_data: () => dashboards.widgetData,
+  list_evaluations: () => evaluations.list,
+  list_evaluation_runs: () => evaluations.runs,
   get_evaluation_run: () => fixture("evaluation-run"),
   list_datasets: () => datasets.list,
   get_dataset: () => datasets.detail,

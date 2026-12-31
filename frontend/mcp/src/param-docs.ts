@@ -14,8 +14,7 @@ export const PARAM_DESCRIPTIONS: Readonly<Record<string, string>> = {
   widget_id: "Id of a widget, as listed in the widgets of get_dashboard.",
   dataset_id: "Id of the dataset, as returned by list_datasets.",
   version_id: "Id of the dataset version, as returned by list_dataset_versions.",
-  run_id:
-    "Id of the evaluation run, as shown on its page in TraceRoot or reported by the evaluation SDK. There is no tool that lists runs.",
+  run_id: "Id of the evaluation run, as returned by list_evaluation_runs.",
   start_time: "Start of the time window, an ISO 8601 timestamp such as 2026-11-10T00:00:00Z.",
   end_time: "End of the time window, an ISO 8601 timestamp such as 2026-11-10T23:59:59Z.",
   bucket_seconds: "Width of each time bucket in seconds, from 1 to 86400.",

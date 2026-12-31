@@ -172,7 +172,7 @@ exports[`every exposed tool > is a snapshot of the surface, so a change to it is
       "additionalProperties": false,
       "properties": {
         "run_id": {
-          "description": "Id of the evaluation run, as shown on its page in TraceRoot or reported by the evaluation SDK. There is no tool that lists runs.",
+          "description": "Id of the evaluation run, as returned by list_evaluation_runs.",
           "type": "string",
         },
       },
@@ -571,6 +571,92 @@ exports[`every exposed tool > is a snapshot of the surface, so a change to it is
     },
     "name": "list_detectors",
     "title": "List detectors",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "List evaluation runs",
+    },
+    "description": "List evaluation runs, newest first. Filter by evaluation_id to see one evaluation's runs, or by status to see only runs in that state. Each row is identity and outcome only: which run it is, what was evaluated, the dataset version it pinned, its status, and when it started and finished. A run's counts and per-scorer means come from get_evaluation_run. Use this to find a run id. Runs that started before the plan's retention window are still listed, but get_evaluation_run refuses to read them.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "Opaque cursor from a previous page",
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string",
+        },
+        "evaluation_id": {
+          "description": "Id of the evaluation whose runs to list, as returned by list_evaluations.",
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string",
+        },
+        "limit": {
+          "default": 50,
+          "description": "Runs per page",
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "status": {
+          "description": "Only runs in this status",
+          "enum": [
+            "running",
+            "completed",
+            "completed_with_errors",
+            "failed",
+            "incomplete",
+            "cancelled",
+          ],
+          "type": "string",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "name": "list_evaluation_runs",
+    "title": "List evaluation runs",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "List evaluations",
+    },
+    "description": "List the project's evaluations, newest first: each one's name, the key an SDK reports it under, the dataset it runs against, how many runs it has, and its latest run. Filter by a case-insensitive substring of the name. An evaluation that has never been run reports a null latest_run. Use this to find an evaluation before listing its runs.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "Opaque cursor from a previous page",
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string",
+        },
+        "limit": {
+          "default": 50,
+          "description": "Evaluations per page",
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "name": {
+          "description": "Case-insensitive substring of the name",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "name": "list_evaluations",
+    "title": "List evaluations",
   },
   {
     "annotations": {
