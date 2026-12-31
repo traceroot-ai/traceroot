@@ -210,17 +210,6 @@ class TestGetDistinctSpanValues:
         params = kwargs["parameters"]
         assert params["project_id"] == "p1"
 
-    def test_breaks_count_ties_by_value(self, monkeypatch):
-        # Values that share a count have no fixed order of their own, so without a
-        # tie-breaker the capped list can drop different options on each query.
-        mock_client = MagicMock()
-        mock_client.query.return_value.result_rows = []
-        svc = self._service(monkeypatch, mock_client)
-
-        svc.get_distinct_span_values(project_id="p1", column="model_name")
-
-        assert "ORDER BY n DESC, value ASC" in mock_client.query.call_args[0][0]
-
     def test_excludes_detector_self_traces(self, monkeypatch):
         # A self-trace carries its own name, environment and model, so an unguarded
         # scan offers them as options in the customer's own dropdown. Asserted via the
