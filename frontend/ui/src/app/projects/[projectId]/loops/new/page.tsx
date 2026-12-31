@@ -1,6 +1,6 @@
 "use client";
 
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { PageBackHeader } from "@/features/dashboards/components/PageBackHeader";
 import { ProjectBreadcrumb } from "@/features/projects/components";
 import { LoopForm } from "@/features/loops/components/loop-form";
@@ -9,6 +9,7 @@ import { useListReturnHref } from "@/lib/hooks/use-list-return";
 
 export default function NewLoopPage() {
   const params = useParams();
+  const onboarding = useSearchParams().get("from") === "next-steps";
   const router = useRouter();
   const projectId = params.projectId as string;
   const createMutation = useCreateLoop(projectId);
@@ -20,6 +21,11 @@ export default function NewLoopPage() {
       <div className="flex flex-1 flex-col overflow-hidden">
         <PageBackHeader backHref={listHref} backLabel="Loops" title="New loop" />
         <div className="flex-1 overflow-y-auto">
+          {onboarding && (
+            <p className="px-6 pt-4 text-muted-foreground">
+              Saving schedules future runs. On the next page, select Run now to start a manual run.
+            </p>
+          )}
           <LoopForm
             projectId={projectId}
             isPending={createMutation.isPending}
@@ -27,7 +33,10 @@ export default function NewLoopPage() {
             onErrorReset={createMutation.reset}
             onCancel={() => router.push(listHref)}
             onSubmit={(values) =>
-              createMutation.mutate(values, { onSuccess: () => router.push(listHref) })
+              createMutation.mutate(values, {
+                onSuccess: ({ loop }) =>
+                  router.push(onboarding ? `/projects/${projectId}/loops/${loop.id}` : listHref),
+              })
             }
           />
         </div>

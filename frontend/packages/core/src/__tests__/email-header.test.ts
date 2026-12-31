@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  EMAIL_HEADER_IMAGES,
+  STOCK_HEADER_START,
   EMAIL_HEADER_LINE1_MAX,
   EMAIL_HEADER_LINE2_MAX,
   emailHeaderLines as L,
@@ -157,6 +157,34 @@ describe("email header lines", () => {
       "teal",
     ],
     ["always (approved)", L.selfHostedWelcome(), "SELF-HOSTED", "CLI · DOCS · WEB APP", "teal"],
+    [
+      "first look, 4 items (new)",
+      L.firstLook("findings", 4),
+      "FIRST LOOK",
+      "4 WAYS TO IMPROVE YOUR AGENT",
+      "teal",
+    ],
+    [
+      "first look, 1 item (new)",
+      L.firstLook("findings", 1),
+      "FIRST LOOK",
+      "1 WAY TO IMPROVE YOUR AGENT",
+      "teal",
+    ],
+    [
+      "first look, healthy (new)",
+      L.firstLook("healthy", 0),
+      "FIRST LOOK",
+      "YOUR SETUP LOOKS GOOD",
+      "teal",
+    ],
+    [
+      "first look, neutral (new)",
+      L.firstLook("neutral", 0),
+      "FIRST LOOK",
+      "YOUR FIRST SCAN IS READY",
+      "teal",
+    ],
   ])("%s", (_case, header, line1, line2, tone) => {
     expect([header.line1, header.line2]).toEqual([line1, line2]);
     expect(header.tone ?? "teal").toBe(tone);
@@ -172,6 +200,7 @@ describe("email header lines", () => {
       L.invite("W".repeat(80), "VIEWER"),
       L.invite("W".repeat(80), "ADMIN"),
       L.invite("数据平台团队数据平台团队", "MEMBER"),
+      L.firstLook("findings", 999),
     ]) {
       expect(emailHeaderWidth(h.line1)).toBeLessThanOrEqual(EMAIL_HEADER_LINE1_MAX);
       expect(emailHeaderWidth(h.line2)).toBeLessThanOrEqual(EMAIL_HEADER_LINE2_MAX);
@@ -212,50 +241,31 @@ describe("renderEmailHeaderRow", () => {
     expect(html).not.toContain("<BETA>");
   });
 
-  it("draws TraceRoot's own logo as the ink header with the teal mark", () => {
+  it("leaves a wrapping text row for stock mail until dispatch", () => {
     for (const logo of [EMAIL_STOCK_LOGOS.wordmark, EMAIL_STOCK_LOGOS.mark]) {
       const html = renderEmailHeaderRow(L.reset(), logo);
-      expect(html).toContain(`src="${EMAIL_HEADER_IMAGES.wordmarkWhite}"`);
-      expect(html).toContain(`src="${EMAIL_HEADER_IMAGES.artTeal}"`);
-      expect(html).toContain('bgcolor="#0B1015"');
-      expect(html).not.toContain("#E5484D");
+      expect(html).toContain(STOCK_HEADER_START);
+      expect(html).toContain("RESET PASSWORD");
+      expect(html).not.toMatch(/<img|nowrap/);
     }
   });
 
-  it("is red only for a usage limit that has been hit", () => {
-    const hit = renderEmailHeaderRow(
-      L.usage("blocked", "events", "100%"),
-      EMAIL_STOCK_LOGOS.wordmark,
-    );
-    expect(hit).toContain(`src="${EMAIL_HEADER_IMAGES.artRed}"`);
-    expect(hit).toContain("color:#E5484D");
-    const warning = renderEmailHeaderRow(
-      L.usage("warning", "events", "80%"),
-      EMAIL_STOCK_LOGOS.wordmark,
-    );
-    expect(warning).toContain(`src="${EMAIL_HEADER_IMAGES.artTeal}"`);
-    expect(warning).not.toContain("#E5484D");
+  it("keeps a combined glyph intact when fitting a name", () => {
+    expect(fitEmailHeaderLine("A\u0301BC", 2)).toBe("…");
+    expect(fitEmailHeaderLine("A\u0301BC", 3)).toBe("A\u0301…");
   });
 
   it("keeps a deployment's own logo, on white, without the mark", () => {
     const html = renderEmailHeaderRow(L.reset(), { url: "https://cdn.acme.example/logo.png" });
     expect(html).toContain('src="https://cdn.acme.example/logo.png"');
     expect(html).toContain('bgcolor="#FFFFFF"');
-    expect(html).not.toContain(EMAIL_HEADER_IMAGES.wordmarkWhite);
-    expect(html).not.toContain(EMAIL_HEADER_IMAGES.artTeal);
+    expect(html).not.toMatch(/header:start|header:end/);
+    expect(html).not.toContain("nowrap");
   });
 
   it("reads the logo setting when none is passed", () => {
     vi.stubEnv("NEXT_PUBLIC_LOGO_URL", "https://cdn.acme.example/logo.png");
     expect(renderEmailHeaderRow(L.reset())).toContain('bgcolor="#FFFFFF"');
     vi.unstubAllEnvs();
-  });
-
-  it("points at the committed 4x images, pinned to their commit", () => {
-    for (const url of Object.values(EMAIL_HEADER_IMAGES)) {
-      expect(url).toMatch(
-        /^https:\/\/raw\.githubusercontent\.com\/traceroot-ai\/traceroot\/[0-9a-f]{40}\/frontend\/ui\/public\/images\/email_header_\w+\.png$/,
-      );
-    }
   });
 });

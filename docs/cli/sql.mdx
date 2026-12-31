@@ -1,6 +1,7 @@
 ---
-title: Read-only SQL
-description: Query your project's spans and traces from the CLI or public API
+title: Query AI Agent Traces with Read-Only SQL (CLI/API)
+sidebarTitle: Read-only SQL
+description: "Run read-only ClickHouse SQL over your project's traces and spans, including latency, token cost and error status, from the traceroot CLI or REST API."
 ---
 
 traceroot's SQL gateway runs analytical queries against your project's trace data. It is read-only and project-scoped: the project is resolved during authentication, and SQL text and parameters cannot override it.
@@ -109,6 +110,8 @@ A successful response contains column names and types, row values in the same or
 
 When more rows match than the gateway returns, `truncated` is `true`. A request's `max_rows` can lower the server cap, but cannot raise it.
 
+Set `start_after` to an ISO 8601 timestamp to leave out traces and spans that started before it, in every table the query reads. It can only narrow the window: your plan's retention window still applies.
+
 Fetch the same schema used by the validator and query rewriter with `GET /api/v1/public/sql/schema`:
 
 ```bash
@@ -144,7 +147,7 @@ The gateway rejects:
 - multiple statements, writes, DDL, and control statements;
 - tables other than `spans` and `traces`, including table functions;
 - database-qualified names and the internal view names;
-- `FINAL`, `SETTINGS`, and `FORMAT` clauses;
+- `FINAL`, `SAMPLE`, `SETTINGS`, and `FORMAT` clauses;
 - any reference or alias named `project_id`;
 - a CTE named `spans` or `traces`;
 - a `WHERE` that filters on `span_start_time` or `trace_start_time` in any other form than a direct comparison with a constant (`>=`, `>`, `<`, `<=`, `=`, or `BETWEEN`), joined to the rest of the clause by `AND`; and
@@ -184,4 +187,4 @@ traceroot Cloud also applies a per-project SQL request rate:
 | Pro | 120 |
 | Enterprise | 120 |
 
-SQL rate limiting is disabled on self-hosted deployments where billing is disabled.
+On self-hosted deployments, turning off billing disables the per-minute SQL request limit. The concurrent query limits still apply.

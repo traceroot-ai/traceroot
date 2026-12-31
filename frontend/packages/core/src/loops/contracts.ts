@@ -40,8 +40,65 @@ export const LOOP_RUN_STATUSES = [
 ] as const;
 export type LoopRunStatus = (typeof LOOP_RUN_STATUSES)[number];
 
-export const LOOP_RUN_TRIGGERS = ["schedule", "manual"] as const;
+export const LOOP_RUN_TRIGGERS = ["schedule", "manual", "first_look"] as const;
 export type LoopRunTrigger = (typeof LOOP_RUN_TRIGGERS)[number];
+
+/**
+ * Per trigger: whether a paused Loop still runs, whether a user's edit, pause or resume skips
+ * a run not yet started, whether the plan counts it, and its new finding key cap. A null cap
+ * means no limit: the run records every finding it confirms, past LOOP_LIMITS.findingsPerRun
+ * too (First look, a broad one-time review). A number caps new keys and the run's findings
+ * stay at most LOOP_LIMITS.findingsPerRun.
+ */
+export const LOOP_RUN_TRIGGER_POLICY: Record<
+  LoopRunTrigger,
+  {
+    label: string;
+    runsOnPaused: boolean;
+    skipsOnUserTouch: boolean;
+    metered: boolean;
+    maxNewFindingKeys: number | null;
+  }
+> = {
+  schedule: {
+    label: "Scheduled",
+    runsOnPaused: false,
+    skipsOnUserTouch: false,
+    metered: true,
+    maxNewFindingKeys: LOOP_LIMITS.newFindingKeysPerRun,
+  },
+  manual: {
+    label: "Manual",
+    runsOnPaused: false,
+    skipsOnUserTouch: false,
+    metered: true,
+    maxNewFindingKeys: LOOP_LIMITS.newFindingKeysPerRun,
+  },
+  first_look: {
+    label: "First look",
+    runsOnPaused: true,
+    skipsOnUserTouch: true,
+    metered: false,
+    maxNewFindingKeys: null,
+  },
+};
+
+/** Triggers whose runs no plan or daily cap counts. */
+export const UNMETERED_RUN_TRIGGERS: readonly LoopRunTrigger[] = LOOP_RUN_TRIGGERS.filter(
+  (t) => !LOOP_RUN_TRIGGER_POLICY[t].metered,
+);
+
+/** A stored value that isn't a known trigger reads as "schedule". */
+export function parseLoopRunTrigger(stored: string): LoopRunTrigger {
+  return (LOOP_RUN_TRIGGERS as readonly string[]).includes(stored)
+    ? (stored as LoopRunTrigger)
+    : "schedule";
+}
+
+/** The policy of a stored trigger. */
+export function loopRunPolicy(trigger: string) {
+  return LOOP_RUN_TRIGGER_POLICY[parseLoopRunTrigger(trigger)];
+}
 
 /** A run in one of these is still going: a Loop never has two. */
 export const ACTIVE_RUN_STATUSES: readonly LoopRunStatus[] = ["pending", "running"];
@@ -105,6 +162,7 @@ const loopFields = {
     .optional(),
   schedule: loopScheduleSchema,
   dryRun: z.boolean("dryRun must be a boolean").optional(),
+  enableRca: z.boolean("enableRca must be a boolean").optional(),
   lookbackHours: z
     .number(lookbackRule)
     .int(lookbackRule)
@@ -123,6 +181,9 @@ export const LOOP_INSTRUCTIONS_REQUIRED =
 
 /** Why a create or rename is refused: another Loop has the name. The form shows it under Name. */
 export const LOOP_NAME_TAKEN = "A loop with this name already exists";
+
+/** A write route's 409 when its re-read finds the Loop gone after the write. */
+export const LOOP_DELETED_MID_WRITE = "Loop was deleted while it was being written";
 
 /** Why "Run now" is refused; the button shows the same reason while it is disabled. */
 export const LOOP_RUN_IN_PROGRESS = "This loop already has a run in progress";
@@ -155,6 +216,12 @@ export type UpdateLoopInput = z.input<typeof updateLoopSchema>;
 export const loopStatusActionSchema = z.object({
   action: z.enum(["pause", "resume"], 'action must be "pause" or "resume"'),
 });
+
+// "paused_by_system" is the scheduler's verdict, not something a caller sets.
+const LOOP_STATUS_ACTIONS = { active: "resume", paused: "pause" } as const;
+export const loopStatusToActionSchema = z
+  .enum(["active", "paused"], 'status must be "active" or "paused"')
+  .transform((status) => LOOP_STATUS_ACTIONS[status]);
 
 // ---------------------------------------------------------------------------
 // Findings: agent service → worker → signals round
@@ -244,13 +311,33 @@ export const loopAgentResultSchema = z.object({
   error: z.string().nullable(),
   /** Null when the turn never started. */
   modelUsed: loopRunModelSchema.nullable(),
-  /** Empty when the run recorded none, and on a dry run. */
+  /**
+   * Empty when the run recorded none, and on a dry run. An uncapped run records at most its
+   * record-call budget (LOOP_LIMITS.toolCalls); the worker re-checks capped triggers against
+   * LOOP_LIMITS.findingsPerRun.
+   */
   findings: z
     .array(loopFindingSchema)
-    .max(LOOP_LIMITS.findingsPerRun)
+    .max(LOOP_LIMITS.toolCalls)
     .refine((findings) => unique(findings.map((f) => f.key)), "finding keys must be unique"),
 });
 export type LoopAgentResult = z.infer<typeof loopAgentResultSchema>;
+
+/**
+ * The agent's answer, read against the run's trigger. The schema admits an
+ * uncapped run's findings (up to its record-call budget), so a trigger with a
+ * new-key cap is held to LOOP_LIMITS.findingsPerRun here. Both ways a worker
+ * receives an answer (the direct call and a dispatched attempt) read it so.
+ */
+export function parseLoopAgentResult(body: unknown, trigger: string) {
+  const capped = loopRunPolicy(trigger).maxNewFindingKeys !== null;
+  return loopAgentResultSchema
+    .refine((result) => !capped || result.findings.length <= LOOP_LIMITS.findingsPerRun, {
+      message: `a capped run records at most ${LOOP_LIMITS.findingsPerRun} findings`,
+      path: ["findings"],
+    })
+    .safeParse(body);
+}
 
 // ---------------------------------------------------------------------------
 // Responses (dates as ISO strings)
@@ -287,6 +374,8 @@ export interface LoopDto {
   schedule: LoopSchedule;
   status: LoopStatus;
   dryRun: boolean;
+  /** Automatic RCA on its signals: the hidden detector's enableRca. */
+  enableRca: boolean;
   model: string | null;
   provider: string | null;
   source: "system" | "byok" | null;

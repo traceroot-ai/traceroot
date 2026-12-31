@@ -7,12 +7,14 @@ vi.mock("@/lib/support/route-guard", () => ({
   withImpersonationPolicy: (handler: unknown) => handler,
 }));
 
+const auditCreate = vi.fn();
 const modelProviderFindFirstMock = vi.fn();
 const modelProviderDuplicateMock = vi.fn();
 const modelProviderUpdateMock = vi.fn();
 
 vi.mock("@traceroot/core", () => ({
   prisma: {
+    auditLog: { create: (...args: unknown[]) => auditCreate(...args) },
     modelProvider: {
       findFirst: (args: { where?: { id?: unknown } }) => {
         // Distinguish finding the existing record vs checking for duplicate names
@@ -56,6 +58,7 @@ function makeParams() {
 }
 
 beforeEach(() => {
+  auditCreate.mockReset();
   modelProviderFindFirstMock.mockReset();
   modelProviderDuplicateMock.mockReset();
   modelProviderUpdateMock.mockReset();
@@ -85,6 +88,7 @@ describe("PATCH model-providers/[providerId]", () => {
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: "API key is required" });
     expect(modelProviderUpdateMock).not.toHaveBeenCalled();
+    expect(auditCreate).not.toHaveBeenCalled();
   });
 
   it("stores a replacement key without surrounding whitespace", async () => {
@@ -288,4 +292,100 @@ describe("PATCH model-providers/[providerId] - credential destination binding", 
     expect(await res.json()).toEqual({ error: "Model provider changed. Reload and try again." });
     expect(fetch).not.toHaveBeenCalled();
   });
+});
+
+describe("PATCH model-providers - local address protection", () => {
+  it.each([
+    "http://127.0.0.1:3000/#",
+    "https://[::1]/v1",
+    "https://localhost/v1",
+    "http://169.254.169.254/latest/meta-data",
+    "http://10.0.0.1/v1",
+    "http://192.168.1.1/v1",
+    "file:///etc/passwd",
+  ])("rejects a local target even with replacement credentials (%s)", async (baseUrl) => {
+    const res = await PATCH(makeRequest({ baseUrl, apiKey: "replacement" }), makeParams());
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "Provider URL must not target local or private addresses",
+    });
+    expect(modelProviderUpdateMock).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it.each([
+    "https://llm.customer.test/custom/v2/?mode=fast#fragment",
+    "http://8.8.8.8:8080/custom/v1?route=1#fragment",
+  ])("preserves the existing raw destination and credential update rules (%s)", async (baseUrl) => {
+    const res = await PATCH(makeRequest({ baseUrl, apiKey: "replacement" }), makeParams());
+    expect(res.status).toBe(200);
+    expect(modelProviderUpdateMock.mock.calls[0][0]).toMatchObject({
+      where: { id: "mp-1", workspaceId: "ws-1", baseUrl: null, keyCipher: "old-cipher" },
+      data: { baseUrl, keyCipher: "enc(replacement)" },
+    });
+  });
+
+  it("rejects a Base URL longer than 2048 characters without saving it", async () => {
+    const baseUrl = `https://h.example/${"a".repeat(2031)}`;
+    const res = await PATCH(makeRequest({ baseUrl, apiKey: "replacement" }), makeParams());
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "Base URL must be at most 2048 characters" });
+    expect(modelProviderUpdateMock).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+it("allows disabling a historical private provider without changing its destination", async () => {
+  const baseUrl = "http://10.0.0.1/v1";
+  modelProviderFindFirstMock.mockResolvedValue({
+    id: "mp-1",
+    workspaceId: "ws-1",
+    adapter: "openai",
+    provider: "Legacy",
+    baseUrl,
+    keyCipher: "old-cipher",
+    config: null,
+  });
+  const res = await PATCH(makeRequest({ baseUrl, enabled: false }), makeParams());
+  expect(res.status).toBe(200);
+  expect(modelProviderUpdateMock.mock.calls[0][0]).toMatchObject({
+    where: { id: "mp-1", workspaceId: "ws-1", baseUrl, keyCipher: "old-cipher" },
+    data: { baseUrl, enabled: false },
+  });
+  expect(modelProviderUpdateMock.mock.calls[0][0].data).not.toHaveProperty("keyCipher");
+});
+
+it.each([
+  ["https://proxy.test/path?key=hidden", "https://proxy.test"],
+  ["https://old.test:8443/other-path", "https://old.test:8443"],
+  [null, null],
+])("audits destination changes and resets to the default (%s)", async (baseUrl, origin) => {
+  modelProviderFindFirstMock.mockResolvedValue({
+    id: "mp-1",
+    workspaceId: "ws-1",
+    adapter: "openai",
+    provider: "Team proxy",
+    baseUrl: "https://user:password@old.test:8443/secret-path?token=hidden",
+    keyCipher: "old-cipher",
+  });
+  const res = await PATCH(makeRequest({ baseUrl, apiKey: "new-key" }), makeParams());
+  expect(res.status).toBe(200);
+  expect(auditCreate).toHaveBeenCalledTimes(1);
+  const { data } = auditCreate.mock.calls[0][0];
+  expect(data).toMatchObject({
+    actorUserId: "user-1",
+    workspaceId: "ws-1",
+    resourceId: "mp-1",
+    operation: "set_model_provider_endpoint",
+    transport: "ui",
+  });
+  expect(data.summary).toEqual({ previousOrigin: "https://old.test:8443", origin });
+});
+
+it("does not audit an unchanged destination or a failed update", async () => {
+  await PATCH(makeRequest({ baseUrl: null, apiKey: "replacement" }), makeParams());
+  modelProviderUpdateMock.mockRejectedValueOnce(new Error("write failed"));
+  await expect(
+    PATCH(makeRequest({ baseUrl: "https://new.test", apiKey: "new" }), makeParams()),
+  ).rejects.toThrow("write failed");
+  expect(auditCreate).not.toHaveBeenCalled();
 });

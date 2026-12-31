@@ -41,6 +41,8 @@ export class SandboxRegistry {
   private readonly now: () => number;
   private sweepTimer: NodeJS.Timeout | null = null;
   private closed = false;
+  private readonly destroying = new Set<Promise<void>>();
+  private draining?: Promise<void>;
 
   constructor(options: {
     create: (sessionId: string) => Executor;
@@ -102,7 +104,13 @@ export class SandboxRegistry {
     const entry = this.entries.get(sessionId);
     if (!entry) return;
     this.entries.delete(sessionId);
-    await entry.executor.destroy();
+    const operation = Promise.resolve().then(() => entry.executor.destroy());
+    this.destroying.add(operation);
+    try {
+      await operation;
+    } finally {
+      this.destroying.delete(operation);
+    }
   }
 
   /** Tear down every sandbox idle for longer than the TTL. Returns their ids. */
@@ -146,16 +154,21 @@ export class SandboxRegistry {
    * source: compose's default 10s stop grace period can expire partway through N
    * `docker rm -f` calls, after which SIGKILL leaves the remainder running.
    */
-  async destroyAll(): Promise<void> {
+  destroyAll(): Promise<void> {
+    if (this.draining) return this.draining;
     this.stopSweeping();
     // Close admission first, then drain. Snapshotting the map without closing
     // leaves a window where an in-flight request creates a container that the
     // teardown has already walked past, and the process exits owning it.
     this.closed = true;
-    while (this.entries.size > 0) {
-      const sessionIds = [...this.entries.keys()];
-      await Promise.allSettled(sessionIds.map((sessionId) => this.release(sessionId)));
-    }
+    this.draining = (async () => {
+      while (this.entries.size > 0 || this.destroying.size > 0) {
+        const releases = [...this.entries.keys()].map((sessionId) => this.release(sessionId));
+        // Include removals already started by DELETE or the idle sweeper.
+        await Promise.allSettled([...this.destroying, ...releases]);
+      }
+    })();
+    return this.draining;
   }
 }
 
@@ -178,7 +191,9 @@ export function reclaimOnStartFromEnv(env: NodeJS.ProcessEnv = process.env): boo
  * fails with EADDRINUSE before it gets here, so it never reclaims the running
  * instance's sandboxes.
  *
- * Only docker sandboxes are ours to expire. Daytona sandboxes are created with
+ * Docker and BoxLite sandboxes are ours to expire. A local BoxLite box runs
+ * until the agent exits and a cloud box only stops, so the idle sweep removes
+ * them; reclaim matches docker labels only. Daytona sandboxes are created with
  * an autoStopInterval and stop themselves, so the idle sweep must not destroy
  * them, and they carry none of the labels reclaim matches on.
  */
@@ -188,6 +203,10 @@ export async function startSandboxHousekeeping(options: {
   reclaimOnStart: boolean;
   reclaim: () => Promise<unknown>;
 }): Promise<void> {
+  if (options.provider === "boxlite") {
+    options.registry.startSweeping();
+    return;
+  }
   if (options.provider !== "docker") return;
   options.registry.startSweeping();
   if (options.reclaimOnStart) await options.reclaim();

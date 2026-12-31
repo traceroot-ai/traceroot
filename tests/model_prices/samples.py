@@ -60,7 +60,7 @@ LITELLM_FILLER = {
 
 
 def md_catalog(**providers):
-    keys = ("openai", "anthropic", "google", "xai", "deepseek", "zai", "moonshotai")
+    keys = ("openai", "anthropic", "google", "xai", "deepseek", "zai", "moonshotai", "mistral")
     catalog = {key: {"models": {}} for key in keys}
     catalog["zai"]["models"]["glm-filler"] = md_model(outputs=("image",), cost={"cache_write": 1.0})
     for key, models in providers.items():
@@ -153,7 +153,8 @@ def _track_prs(rows, litellm, heads, modelsdev=None):
     prs = []
     for number, head in heads.items():
         found = {"error": head} if isinstance(head, str) else {"report": evaluate(head)}
-        prs.append({"number": number, "url": f"https://github.test/pull/{number}", **found})
+        url = f"https://github.com/example-org/prices/pull/{number}"
+        prs.append({"number": number, "url": url, **found})
     track(report, prs)
     return report
 

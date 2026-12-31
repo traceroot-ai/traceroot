@@ -1,11 +1,32 @@
 import { prisma } from "../lib/prisma.ts";
 import standardModels from "../standard-model-prices.json" with { type: "json" };
 
+// OpenAI Fast (reported as "priority") and Flex rates: the Standard key with the tier
+// as a suffix, e.g. inputPriority or cacheReadFlex. Each is synced as its own usage
+// type, like the Standard keys; the Python worker picks them by the call's tier.
+type ServiceTierRates = Partial<
+  Record<`${"input" | "output" | "cacheRead" | "cacheWrite"}${"Priority" | "Flex"}`, number | null>
+>;
+
 interface StandardModelEntry {
   id: string;
   modelName: string;
   matchPattern: string;
   provider: string;
+  // Set on Claude 4.5+ cards. Applied to regional Bedrock ids, not to global.
+  regionalPremium?: number;
+  // Present when a prompt over thresholdTokens is billed on a second rate card. A
+  // provider that bills it from a size itself ("reaches 200K") sets one below it.
+  longContext?: {
+    thresholdTokens: number;
+    prices: {
+      input?: number | null;
+      output?: number | null;
+      cacheRead?: number | null;
+      cacheWrite?: number | null;
+      cacheWrite1h?: number | null;
+    } & ServiceTierRates;
+  };
   prices: {
     input: number;
     output: number;
@@ -13,7 +34,7 @@ interface StandardModelEntry {
     cacheWrite: number | null;
     // Optional 1-hour cache-write rate; synced generically via Object.entries.
     cacheWrite1h?: number | null;
-  };
+  } & ServiceTierRates;
 }
 
 /**
@@ -40,6 +61,13 @@ export async function syncStandardPrices(): Promise<void> {
         priceRows.push({ usageType, price });
       }
     }
+    if (entry.longContext) {
+      for (const [usageType, price] of Object.entries(entry.longContext.prices)) {
+        if (price != null) {
+          priceRows.push({ usageType: `${usageType}_long`, price });
+        }
+      }
+    }
 
     // Wrap in transaction to avoid a race window where prices are deleted but not yet recreated
     await prisma.$transaction(async (tx) => {
@@ -50,6 +78,8 @@ export async function syncStandardPrices(): Promise<void> {
           modelName: entry.modelName,
           matchPattern: entry.matchPattern,
           provider: entry.provider,
+          regionalPremium: entry.regionalPremium ?? null,
+          longContextThreshold: entry.longContext?.thresholdTokens ?? null,
           prices: {
             create: priceRows.map((r) => ({
               usageType: r.usageType,
@@ -60,6 +90,8 @@ export async function syncStandardPrices(): Promise<void> {
         update: {
           matchPattern: entry.matchPattern,
           provider: entry.provider,
+          regionalPremium: entry.regionalPremium ?? null,
+          longContextThreshold: entry.longContext?.thresholdTokens ?? null,
           prices: {
             deleteMany: {},
           },

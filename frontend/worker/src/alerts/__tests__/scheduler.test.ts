@@ -582,6 +582,62 @@ describe("runAlertTick — a page that never reached anyone", () => {
     expect(enqueueAlertNotification.mock.calls.map(([p]) => p.alertId)).toEqual(["a", "b"]);
   });
 
+  it.each([
+    ["partial-slack-failed", { slack: "" }],
+    ["partial-smtp-not-configured", { email: "oncall@example.com" }],
+  ] as const)(
+    "retries only the repaired destination after %s with renotify off",
+    async (error, expected) => {
+      const seq = ruleOverTicks({
+        targets: { slack: "", email: "oncall@example.com" },
+        renotify: { mode: "OFF" },
+      });
+      expect(await seq.tick(0, 250)).toBeDefined();
+      seq.deliver({
+        status: "DELIVERED",
+        severity: "ALERT",
+        error,
+        at: minutesAfter(0, 5),
+        slackUpdatedAt: null,
+      });
+      vi.stubEnv("TRACEROOT_SMTP_URL", "");
+      try {
+        expect(await seq.tick(1, 250)).toBeUndefined();
+        seq.deliver({ slackUpdatedAt: minutesAfter(1, 5) });
+        vi.stubEnv("TRACEROOT_SMTP_URL", "smtp://localhost");
+        expect(await seq.tick(2, 250)).toMatchObject({ targets: expected, delivered: true });
+        expect(enqueueAlertNotification.mock.lastCall?.[0].targets).toEqual(expected);
+        expect(await seq.tick(3, 250)).toBeUndefined();
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
+  it("re-arms an email-only rule after SMTP is configured and leaves permanent recipient rejections alone", async () => {
+    const seq = ruleOverTicks({
+      targets: { email: "oncall@example.com" },
+      renotify: { mode: "OFF" },
+    });
+    await seq.tick(0, 250);
+    seq.deliver({
+      status: "FAILED",
+      severity: "ALERT",
+      error: "smtp-not-configured",
+      at: minutesAfter(0, 5),
+    });
+    vi.stubEnv("TRACEROOT_SMTP_URL", "");
+    try {
+      expect(await seq.tick(1, 250)).toBeUndefined();
+      vi.stubEnv("TRACEROOT_SMTP_URL", "smtp://localhost");
+      expect((await seq.tick(2, 250))?.targets).toEqual({ email: "oncall@example.com" });
+      seq.deliver({ error: "permanent-email-error", at: minutesAfter(2, 5) });
+      expect(await seq.tick(3, 250)).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("stays quiet until Slack's settings actually change", async () => {
     // Retrying into the same wall every tick is the loop the permanent record exists to end.
     claimDueAlerts.mockResolvedValue([
@@ -599,6 +655,27 @@ describe("runAlertTick — a page that never reached anyone", () => {
 
     expect(completeAlertEvaluation).toHaveBeenCalledTimes(3);
     expect(enqueueAlertNotification).not.toHaveBeenCalled();
+  });
+
+  it("re-arms a wholly undelivered dual-channel page when Slack is repaired first", async () => {
+    const targets = { email: "oncall@example.com", slack: "" };
+    const seq = ruleOverTicks({ targets });
+    await seq.tick(0, 250);
+    seq.deliver({
+      status: "FAILED",
+      severity: "ALERT",
+      error: "smtp-not-configured",
+      at: minutesAfter(0, 5),
+      slackUpdatedAt: null,
+    });
+    vi.stubEnv("TRACEROOT_SMTP_URL", "");
+    try {
+      expect(await seq.tick(1, 250)).toBeUndefined();
+      seq.deliver({ slackUpdatedAt: minutesAfter(1, 5) });
+      expect((await seq.tick(2, 250))?.targets).toEqual(targets);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("re-pages a breach that went quiet under HOLD and returned before Slack was connected", async () => {
@@ -958,7 +1035,7 @@ describe("runAlertTick — a page an edit or a resume discarded", () => {
 
     await runAlertTick(NOW);
 
-    expect(restoreAlertPendingClose).toHaveBeenCalledWith("a", marker);
+    expect(restoreAlertPendingClose).toHaveBeenCalledWith("a", marker, undefined);
   });
 
   it("puts the marker back with the page it rode on when that page cannot be queued", async () => {
@@ -971,7 +1048,7 @@ describe("runAlertTick — a page an edit or a resume discarded", () => {
 
     expect(revertAlertEmissionState).toHaveBeenCalledTimes(1);
     expect(restoreAlertPendingClose).toHaveBeenCalledTimes(1);
-    expect(restoreAlertPendingClose).toHaveBeenCalledWith("a", marker);
+    expect(restoreAlertPendingClose).toHaveBeenCalledWith("a", marker, BOUNDARY);
   });
 
   it("puts the marker back when the page's state turns out to be stale", async () => {
@@ -983,7 +1060,7 @@ describe("runAlertTick — a page an edit or a resume discarded", () => {
     await runAlertTick(NOW);
 
     expect(enqueueAlertNotification).not.toHaveBeenCalled();
-    expect(restoreAlertPendingClose).toHaveBeenCalledWith("a", marker);
+    expect(restoreAlertPendingClose).toHaveBeenCalledWith("a", marker, undefined);
   });
 
   it("puts the marker back when writing the page's state throws", async () => {
@@ -998,7 +1075,7 @@ describe("runAlertTick — a page an edit or a resume discarded", () => {
     expect(recordAlertEvaluationFailure).toHaveBeenCalledTimes(1);
     expect(enqueueAlertNotification).not.toHaveBeenCalled();
     expect(restoreAlertPendingClose).toHaveBeenCalledTimes(1);
-    expect(restoreAlertPendingClose).toHaveBeenCalledWith("a", marker);
+    expect(restoreAlertPendingClose).toHaveBeenCalledWith("a", marker, undefined);
   });
 
   it("evaluates as usual when the stopped rules' closes cannot be read", async () => {

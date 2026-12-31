@@ -167,12 +167,12 @@ exports[`every exposed tool > is a snapshot of the surface, so a change to it is
       "readOnlyHint": true,
       "title": "Get evaluation run",
     },
-    "description": "Read one evaluation run's summary: its status, result counts, per-scorer scores, and mean cost and duration per case. scored_count, task_error_count and scorer_error_count are null until the run completes. A case is errored or not_scored; passed and failed are older statuses, so passed_count and failed_count are usually 0. Each score and metric carries observed_count, the number of results it was taken over. A numeric score's value is its mean and a boolean score's is its pass rate. A categorical or mixed-type score, or one no result reported, has a null value: it has no mean, and is not a score of 0.",
+    "description": "Read one evaluation run's summary: its status, result counts, per-scorer scores, and per-case means of duration, cost, prompt/completion/total tokens, LLM calls and time spent in model calls (summed over a case's calls, so it can exceed the case's duration). The LLM metrics cover the task under test, not its scorers, and count embedding and decision calls as LLM calls. Each is averaged over the cases that have it rather than counted as 0, so a case that made no model call is left out. A model call that reported no token counts takes them from the nearest model-call span around it when that span reported them and wraps no other call, and otherwise usually carries an estimate ingest made from its text. A case is left out of a token metric when its calls' counts for it are missing or add up to 0, so llm_calls and the token metrics can have different observed_count values. scored_count, task_error_count and scorer_error_count are null until the run completes. A case is errored or not_scored; passed and failed are older statuses, so passed_count and failed_count are usually 0. Each score and metric carries observed_count, the number of results it was taken over. A numeric score's value is its mean and a boolean score's is its pass rate. A categorical or mixed-type score, or one no result reported, has a null value: it has no mean, and is not a score of 0. \`usage\` totals the run's cost and LLM calls for the task and for the scorers, as of the spans received so far. The cost includes what paid tools reported, and is null when nothing had a price. Each has a state: \`processing\` means traces are still being processed, and \`unavailable\` means the run has no totals, as when it predates them.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
         "run_id": {
-          "description": "Id of the evaluation run, as shown on its page in TraceRoot or reported by the evaluation SDK. There is no tool that lists runs.",
+          "description": "Id of the evaluation run, as returned by list_evaluation_runs.",
           "type": "string",
         },
       },
@@ -265,6 +265,30 @@ exports[`every exposed tool > is a snapshot of the surface, so a change to it is
     },
     "name": "get_session",
     "title": "Get session",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Get signal",
+    },
+    "description": "Fetch one signal by id, including when it was resolved and the traces it hit most recently. recent_hits lists up to 20 hits, latest trace start first, each with its trace_id, finding_id and trace_start_time; only traces that started inside the plan's retention window are listed, so each trace_id can be fetched with get_trace. A merged signal names the signal its findings moved to in merged_into_id. source names what raised the signal: a detector, a Loop or a deleted Loop. A detector's hit names its finding, read with get_finding; a Loop's findings are not detector findings, so its hits have a null finding_id and open with get_trace. Resolve the signal id by listing signals — never guess an id. A Loop's signal carries the Loop's own detector_id, which get_detector and list_findings don't read.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "signal_id": {
+          "description": "Id of the signal, as returned by list_signals.",
+          "type": "string",
+        },
+      },
+      "required": [
+        "signal_id",
+      ],
+      "type": "object",
+    },
+    "name": "get_signal",
+    "title": "Get signal",
   },
   {
     "annotations": {
@@ -577,6 +601,92 @@ exports[`every exposed tool > is a snapshot of the surface, so a change to it is
       "destructiveHint": false,
       "openWorldHint": false,
       "readOnlyHint": true,
+      "title": "List evaluation runs",
+    },
+    "description": "List evaluation runs, newest first. Filter by evaluation_id to see one evaluation's runs, or by status to see only runs in that state. Each row is identity and outcome only: which run it is, what was evaluated, the dataset version it pinned, its status, and when it started and finished. A run's counts and per-scorer means come from get_evaluation_run. Use this to find a run id. Runs that started before the plan's retention window are still listed, but get_evaluation_run refuses to read them.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "Opaque cursor from a previous page",
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string",
+        },
+        "evaluation_id": {
+          "description": "Id of the evaluation whose runs to list, as returned by list_evaluations.",
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string",
+        },
+        "limit": {
+          "default": 50,
+          "description": "Runs per page",
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "status": {
+          "description": "Only runs in this status",
+          "enum": [
+            "running",
+            "completed",
+            "completed_with_errors",
+            "failed",
+            "incomplete",
+            "cancelled",
+          ],
+          "type": "string",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "name": "list_evaluation_runs",
+    "title": "List evaluation runs",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "List evaluations",
+    },
+    "description": "List the project's evaluations, newest first: each one's name, the key an SDK reports it under, the dataset it runs against, how many runs it has, and its latest run. Filter by a case-insensitive substring of the name. An evaluation that has never been run reports a null latest_run. Use this to find an evaluation before listing its runs.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "Opaque cursor from a previous page",
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string",
+        },
+        "limit": {
+          "default": 50,
+          "description": "Evaluations per page",
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "name": {
+          "description": "Case-insensitive substring of the name",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "name": "list_evaluations",
+    "title": "List evaluations",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
       "title": "List findings",
     },
     "description": "List detector findings for the project, optionally filtered by detector (id, name, or template), trace id, or time range.",
@@ -653,6 +763,51 @@ exports[`every exposed tool > is a snapshot of the surface, so a change to it is
     },
     "name": "list_sessions",
     "title": "List sessions",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "List signals",
+    },
+    "description": "List the project's signals, newest first: the recurring problems that detector and Loop findings are grouped into, with status (open, resolved, dismissed), source (a detector, a Loop or a deleted Loop), hit count, reopen count and the state of the current root cause analysis. Filter by status or detector_id. Merged signals are left out. Returns 50 results by default; increment page to fetch subsequent pages until all needed signals are found. A Loop's signal carries the Loop's own detector_id, which get_detector and list_findings don't read.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "detector_id": {
+          "description": "Id of the detector whose signals to list, as returned by list_detectors.",
+          "type": "string",
+        },
+        "limit": {
+          "default": 50,
+          "description": "Items per page",
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "page": {
+          "default": 0,
+          "description": "0-based page index",
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer",
+        },
+        "status": {
+          "description": "Only signals with this status",
+          "enum": [
+            "open",
+            "resolved",
+            "dismissed",
+          ],
+          "type": "string",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "name": "list_signals",
+    "title": "List signals",
   },
   {
     "annotations": {
@@ -1134,6 +1289,11 @@ exports[`every exposed tool > is a snapshot of the surface, so a change to it is
           "description": "A single read-only SELECT over the public schema",
           "maxLength": 65536,
           "minLength": 1,
+          "type": "string",
+        },
+        "start_after": {
+          "description": "Earliest start time the query may read, applied to every table it references. A start bound only; the plan's retention cutoff still applies",
+          "format": "date-time",
           "type": "string",
         },
       },

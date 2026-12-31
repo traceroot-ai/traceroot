@@ -26,6 +26,5 @@ client.chat.completions.create(
     model="gpt-4o",
     messages=[{"role": "user", "content": "Hello"}],
 )
-# [end:tracing-cost-tracking-python]
-
 traceroot.flush()
+# [end:tracing-cost-tracking-python]

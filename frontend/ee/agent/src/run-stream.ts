@@ -1,5 +1,5 @@
 import type { Agent } from "@earendil-works/pi-agent-core";
-import { runAgent } from "./agent.js";
+import { runAgent, type AgentEventHandler } from "./agent.js";
 import { clearSessionDeleted } from "./executors/deleted-session-fence.js";
 import {
   CLIENT_DISCONNECTED_SKIP_REASON,
@@ -18,6 +18,7 @@ import {
 } from "./session.js";
 import { withAgentTrace, currentToolSpanIds, type AgentTraceMeta } from "./self-trace.js";
 import { publicErrorMessage } from "@traceroot/core/public-error";
+import { endedWithoutReason, NO_REASON_ERROR, sanitizeEventErrors } from "./forwarded-errors.js";
 
 /**
  * The slice of hono's SSEStreamingApi the run needs — kept structural so
@@ -58,6 +59,8 @@ export interface RunStreamResult {
   error: string | null;
   usage?: TokenUsageData;
 }
+
+export { NO_REASON_ERROR };
 
 /** Sessions with a run in flight — one prompt per session at a time. */
 const activeRuns = new Set<string>();
@@ -138,8 +141,9 @@ export function waitForRunToSettle(
  * as skip, so the turn can finish narrating instead of hanging forever.
  *
  * Resolves with how the run ended, for a caller with no stream reader (the
- * Loop run route): the sanitised error (the run's own, else a model call that
- * ended with stopReason "error"), and the turn's token usage as persisted.
+ * Loop run route): the sanitised error (the run's own, thrown or caught by the
+ * SDK's run loop, else a model call that ended with stopReason "error"), and
+ * the turn's token usage as persisted.
  */
 export async function runAgentStream(
   stream: AgentRunStream,
@@ -158,6 +162,8 @@ export async function runAgentStream(
   const usageAccumulator = new UsageAccumulator();
   let loggedFirstUpdate = false;
   let modelError: string | null = null;
+  // A failure the agent SDK caught inside its run loop (see agent_end below).
+  let loopFailure: Error | undefined;
   let usage: TokenUsageData | undefined;
 
   // The write-policy hook parks confirm-class calls against this channel:
@@ -192,8 +198,9 @@ export async function runAgentStream(
   const run = () =>
     new Promise<{ persister: StreamPersister; error?: Error }>((resolve) => {
       const persister = new StreamPersister(append, { toolSpanIds: currentToolSpanIds });
-      runAgent(agent, message, {
+      const handler: AgentEventHandler = {
         onEvent: (event) => {
+          let outbound = event;
           if (event.type === "message_update") {
             // Log only the very first message_update for debugging
             if (!loggedFirstUpdate) {
@@ -218,14 +225,32 @@ export async function runAgentStream(
             );
             if (msg?.stopReason === "error") {
               console.error(`[Agent] API error:`, msg.errorMessage || "unknown");
-              modelError = publicErrorMessage(new Error(msg.errorMessage || "model call failed"));
+              if (endedWithoutReason(msg)) {
+                outbound = { ...event, message: { ...msg, errorMessage: NO_REASON_ERROR } };
+              }
+              modelError = publicErrorMessage(
+                new Error((outbound as { message: typeof msg }).message.errorMessage),
+              );
+            }
+          }
+          // pi-agent-core catches a throw inside its run loop (the model stream
+          // cannot be opened, the key lookup rejects) and ends the run with an
+          // agent_end whose last message is the failure, rather than rejecting
+          // prompt(). That is the run's error, reported in onDone like a thrown
+          // one. Not when a model call already ended in an error: its
+          // message_end reported it, and the agent_end after it carries the same
+          // message (first error wins). An aborted run (stopReason "aborted":
+          // a deleted session, a Loop run stopped at its deadline) is no error.
+          if (event.type === "agent_end" && modelError === null) {
+            const last = event.messages.at(-1);
+            if (last && "stopReason" in last && last.stopReason === "error") {
+              loopFailure = new Error(last.errorMessage ?? "");
             }
           }
           // A declined proposal's blocked result leaves the loop with empty
           // details (the block path only carries text) — stamp the recorded
           // decline onto the surfaced result so the panel and reloaded
           // history can label the outcome without inference.
-          let outbound = event;
           if (event.type === "tool_execution_end") {
             const declined = decisions.takeDecline(sessionId, event.toolCallId);
             if (declined !== undefined) {
@@ -233,10 +258,22 @@ export async function runAgentStream(
             }
           }
 
+          // The browser gets a copy where a failed model call's raw error text
+          // (provider detail, stack frames) is replaced by the same public
+          // text the run's error frame and a reload carry. Every event that
+          // carries the failed message is covered, not only message_end. The
+          // persister and the usage accumulator read the unsanitised outbound:
+          // the persister sanitises once itself (the same function on the same
+          // input, so a reload equals the chat) and nothing is sanitised twice.
+          // A reply the provider ended without a reason gets NO_REASON_ERROR on
+          // every event, as message_end above. A failure inside the run loop is
+          // not a reply: its agent_end keeps the text its error frame shows.
+          const wire = sanitizeEventErrors(outbound, { explainNoReason: !loopFailure });
+
           // Forward all events to the frontend
           stream.writeSSE({
-            event: outbound.type,
-            data: JSON.stringify(outbound),
+            event: wire.type,
+            data: JSON.stringify(wire),
           });
 
           // Mirror the event into token totals and durable rows
@@ -278,6 +315,8 @@ export async function runAgentStream(
           }
         },
         onDone: async () => {
+          // prompt() resolved, but the run failed inside the SDK's loop.
+          if (loopFailure) return handler.onError(loopFailure);
           try {
             // Backstop: a completed run must leave nothing parked behind.
             decisions.releaseSession(sessionId, RUN_ENDED_SKIP_REASON);
@@ -287,7 +326,8 @@ export async function runAgentStream(
             resolve({ persister });
           }
         },
-      });
+      };
+      runAgent(agent, message, handler, options.attribution.turnKind);
     });
 
   try {
@@ -322,7 +362,7 @@ export async function runAgentStream(
       // `!trace` gate must see undefined, not a present-but-inert object, or a
       // tool-only turn with the flag off would gain an extra empty assistant
       // row that main never writes (byte-identical row set with the flag off).
-      await persister.finish(
+      const storedUsage = await persister.finish(
         tokenUsage,
         outcome.trace === "disabled" || !options.trace
           ? undefined
@@ -337,6 +377,21 @@ export async function runAgentStream(
         await stream.writeSSE({
           event: "trace",
           data: JSON.stringify({ status: outcome.trace, traceId: options.trace.traceId }),
+        });
+      }
+      // The usage the final row stores, whenever it stores one (0 in, 0 out and $0
+      // included), so the live footer shows what a reload shows. message_end carries
+      // one call's stream cost, which is 0 for a model with a long-context tier: that
+      // cost exists only once the turn is priced, above.
+      if (storedUsage) {
+        await stream.writeSSE({
+          event: "usage",
+          data: JSON.stringify({
+            inputTokens: storedUsage.inputTokens,
+            outputTokens: storedUsage.outputTokens,
+            cost: storedUsage.cost,
+            ...(storedUsage.totalTokens != null ? { totalTokens: storedUsage.totalTokens } : {}),
+          }),
         });
       }
       if (!error) {

@@ -460,4 +460,49 @@ describe("proxy Content-Security-Policy", () => {
     expect(res.headers.get("content-security-policy-report-only")).toContain("'strict-dynamic'");
     expect(forwarded(res, "content-security-policy-report-only")).toBeTruthy();
   });
+
+  it("adds the origins in CSP_MEDIA_ORIGINS to img-src and media-src", () => {
+    vi.stubEnv("CSP_MEDIA_ORIGINS", "https://media.example");
+    const policy = policyFor();
+    expect(policy).toContain("img-src 'self' data: blob: https://media.example;");
+    expect(policy).toContain("media-src 'self' data: blob: https://media.example;");
+  });
+
+  it("allows no external media origin unless CSP_MEDIA_ORIGINS is set", () => {
+    const policy = policyFor();
+    expect(policy).toContain("img-src 'self' data: blob:;");
+    expect(policy).toContain("media-src 'self' data: blob:;");
+  });
+});
+
+function policyFor(): string {
+  return proxy(request("/auth/sign-in")).headers.get("content-security-policy") ?? "";
+}
+
+it("sends only the bare redemption path through signup while preserving campaign attribution", () => {
+  vi.stubEnv("NEXT_PUBLIC_POSTHOG_KEY", "phc_test");
+  vi.stubEnv("NEXT_PUBLIC_POSTHOG_HOST", "https://analytics.example.com");
+  try {
+    const untagged = new NextRequest("https://example.org/redeem?code=ignored");
+    expect(proxy(untagged).headers.get("location")).toBe(
+      "https://example.org/auth/sign-up?callbackUrl=%2Fredeem",
+    );
+
+    const tagged = new NextRequest(
+      "https://example.org/redeem?utm_source=sample&utm_campaign=partner&code=ignored",
+    );
+    const signedOut = proxy(tagged);
+    expect(signedOut.headers.get("location")).toBe(
+      "https://example.org/auth/sign-up?callbackUrl=%2Fredeem&utm_source=sample&utm_campaign=partner",
+    );
+    expect(readAttributionCookie(signedOut.headers.get("set-cookie"))?.utm).toEqual({
+      utm_source: "sample",
+      utm_campaign: "partner",
+    });
+
+    tagged.cookies.set("better-auth.session_token", "stale");
+    expect(proxy(tagged).headers.get("location")).toBe("https://example.org/redeem");
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

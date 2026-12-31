@@ -1,4 +1,4 @@
-"""Unit tests for ClickHouseClient row-building logic.
+"""Unit tests for ClickHouseClient initialization and row-building logic.
 
 Tests row construction without a real ClickHouse connection.
 
@@ -9,11 +9,41 @@ no error anywhere. Looking each value up through the column list is what turns t
 silent corruption into a failing assertion.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from threading import Barrier, Event
 from typing import Any
 from unittest.mock import MagicMock
 
+from db.clickhouse import client
 from db.clickhouse.client import ClickHouseClient
+
+
+def test_concurrent_first_reads_share_one_client(monkeypatch):
+    monkeypatch.setattr(client, "_client", None)
+    start = Barrier(2, timeout=5)
+    second_build = Event()
+    created = []
+
+    def build():
+        instance = ClickHouseClient(MagicMock())
+        created.append(instance)
+        if len(created) == 2:
+            second_build.set()
+        # Keep initialization in flight while the other caller requests a client.
+        second_build.wait(timeout=0.1)
+        return instance
+
+    def read():
+        start.wait()
+        return client.get_clickhouse_client()
+
+    monkeypatch.setattr(ClickHouseClient, "from_settings", build)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = pool.submit(read), pool.submit(read)
+
+    assert first.result() is second.result()
+    assert len(created) == 1
 
 
 def _insert_call(mock_internal: MagicMock) -> tuple[str, list[Any], list[str]]:
@@ -380,6 +410,28 @@ class TestInsertSpansBatch:
         assert rows[0][source_idx] == "detector"
         assert rows[1][source_idx] == "user"
         assert all(len(row) == len(columns) for row in rows)
+
+    def test_a_failing_usage_log_view_cannot_fail_the_insert(self):
+        """usage_log_mv runs inside every spans insert; if it breaks, the span must still land."""
+        mock_internal = MagicMock()
+        client = ClickHouseClient(mock_internal)
+
+        client.insert_spans_batch(
+            [
+                {
+                    "span_id": "span-1",
+                    "trace_id": "trace-1",
+                    "project_id": "proj-1",
+                    "span_start_time": datetime(2024, 1, 15, 12, 0, 0),
+                    "name": "span",
+                    "span_kind": "SPAN",
+                }
+            ]
+        )
+
+        assert mock_internal.insert.call_args[1]["settings"] == {
+            "materialized_views_ignore_errors": 1
+        }
 
 
 class TestDerivedColumnsAreNotInserted:

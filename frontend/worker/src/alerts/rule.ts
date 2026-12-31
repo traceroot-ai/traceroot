@@ -1,4 +1,5 @@
 import {
+  type AlertDeliveryTargets,
   DEFAULT_ALERT_NO_DATA_MODE,
   clampRenotifyInterval,
   isAlertAggregation,
@@ -20,6 +21,8 @@ import type { AlertRuntimeState } from "./severity-state-machine.js";
 
 /** Structural rather than the Prisma row type, so parsing stays client-free. */
 export interface AlertRowLike {
+  readonly emailRecipient?: string | null;
+  readonly slackEnabled?: boolean;
   readonly id: string;
   readonly projectId: string;
   readonly name: string;
@@ -54,6 +57,7 @@ export interface AlertLastDelivery {
 }
 
 export interface AlertRule {
+  readonly targets?: AlertDeliveryTargets;
   readonly id: string;
   readonly projectId: string;
   readonly name: string;
@@ -165,6 +169,10 @@ export function parseAlertRule(row: AlertRowLike): AlertRule | null {
   return {
     id: row.id,
     projectId: row.projectId,
+    targets: {
+      ...(row.emailRecipient ? { email: row.emailRecipient } : {}),
+      ...(row.slackEnabled !== false ? { slack: "" } : {}),
+    },
     name: row.name,
     view: row.view,
     measure: row.measure,

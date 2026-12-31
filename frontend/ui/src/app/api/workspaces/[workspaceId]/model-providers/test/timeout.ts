@@ -21,9 +21,8 @@ export const TEST_CONNECTION_TIMEOUT_MS = resolveTimeoutMs(
   process.env.MODEL_PROVIDER_TEST_TIMEOUT_MS,
 );
 
-// A deadline breach, as opposed to a transport failure. Callers surface the two
-// differently: a timeout message is meaningful on its own, while a transport
-// error's raw text belongs in the detail line rather than the headline.
+// A deadline breach is distinct internally, but the API returns the same
+// message as for other connection failures.
 export class TimeoutError extends Error {
   constructor(message?: string) {
     super(message);
@@ -51,5 +50,7 @@ export async function withTimeout<T>(
     throw err;
   } finally {
     clearTimeout(timer);
+    // Stop downloading response bodies once the check has its answer.
+    controller.abort();
   }
 }

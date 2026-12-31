@@ -1,0 +1,166 @@
+---
+title: "Troubleshoot tracing: missing traces and spans"
+sidebarTitle: Tracing
+description: Fix traces that never arrive, spans missing from a trace, and lost spans at process exit, using the warnings the Python and TypeScript SDKs print.
+---
+
+Most tracing problems show up as a warning in your application's own output, or as nothing at all. Start with the setup checks, then find the symptom below.
+
+If you used `traceroot setup` and it stopped before the first trace, see [Setup stopped partway](/tracing/get-started#setup-stopped-partway) and [No trace arrived](/tracing/get-started#no-trace-arrived) first.
+
+## Turn on SDK logging
+
+The SDKs report most problems through their logs, so make those visible before you change anything else.
+
+<Tabs>
+  <Tab title="Python">
+    The Python SDK logs through the standard `logging` module under `traceroot.*` logger names. Warnings print to stderr unless your logging configuration hides them. To see more detail:
+
+    ```python
+    import logging
+
+    logging.basicConfig()
+    logging.getLogger("traceroot").setLevel(logging.DEBUG)
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    The TypeScript SDK prints its own warnings with `console.warn`. OpenTelemetry messages, such as export errors, are logged at `error` level by default. Pass `logLevel` to see more:
+
+    ```typescript
+    TraceRoot.initialize({ logLevel: 'debug' });
+    ```
+
+    Accepted values are `'debug'`, `'info'`, `'warn'` and `'error'`.
+  </Tab>
+</Tabs>
+
+## No traces appear
+
+### Python says "no API key provided"
+
+```text
+traceroot: no API key provided — tracing is disabled. Set the TRACEROOT_API_KEY environment variable or pass api_key= to traceroot.initialize().
+```
+
+**Cause:** the SDK found no key when `initialize()` ran, so it turned tracing off for the life of the process. Neither SDK loads `.env` files on its own, so a key that only sits in `.env` counts as missing.
+
+**Fix:** export `TRACEROOT_API_KEY` in the shell or deployment that runs the app, or load your `.env` before `initialize()`, as shown in [Set environment variables](/tracing/get-started#3-set-environment-variables).
+
+### TypeScript says "No API key provided"
+
+```text
+[traceroot] No API key provided. Set TRACEROOT_API_KEY env var or pass apiKey to initialize(). Spans will be emitted but export will fail.
+```
+
+**Cause:** the same missing key. The TypeScript SDK keeps creating spans, so your code can still print trace IDs, but the backend refuses every export.
+
+**Fix:** set `TRACEROOT_API_KEY` before `TraceRoot.initialize()` runs, or pass `apiKey`.
+
+### Exports fail with 401
+
+**Cause:** the backend rejected the key. Either the header was missing, or the key is invalid, expired, revoked, or belongs to a different deployment than the one in `TRACEROOT_HOST_URL`. A key from traceroot Cloud does not work against a self-hosted backend, and the reverse.
+
+**Fix:** create a key in the project you expect under **Settings → API Keys** on the same host the SDK sends to. [API authentication](/api-reference/authentication#errors) lists every status code.
+
+### Exports fail after you set `TRACEROOT_HOST_URL`
+
+**Cause:** the value points at the wrong service or includes a path. Both SDKs add `/api/v1/public/traces` to the value, so it must be an origin only. The default is `https://app.traceroot.ai`.
+
+**Fix:**
+
+- traceroot Cloud: leave `TRACEROOT_HOST_URL` unset, or set it to `https://app.traceroot.ai`.
+- Self-hosted: set it to your API's origin, such as `http://localhost:8000`. Your web app's origin, `http://localhost:3000` by default, is where you sign in and does not accept traces.
+- Remove any path, such as `/api/v1`, from the value.
+
+### Traces land in a different project
+
+**Cause:** an API key belongs to one project, and the trace goes to that key's project. Two services with different keys, or a stale key in `.env`, split traces across projects.
+
+**Fix:** check which project the key belongs to with `npx -y traceroot-cli@latest status --api-key "$TRACEROOT_API_KEY"` (add `--host` if you self-host), then give every service the key of the project you want. See [Traces or reads go to the wrong project](/troubleshooting/cli-and-mcp#traces-or-reads-go-to-the-wrong-project).
+
+### Tracing is turned off by `TRACEROOT_ENABLED`
+
+**Cause:** `TRACEROOT_ENABLED` disables tracing, and the two SDKs read it differently. Python treats `false`, `0`, `no` and `off` as off, in any case. TypeScript turns tracing off only for the exact string `false`.
+
+**Fix:** check the value in the environment that runs the app. To turn TypeScript tracing off, use `TRACEROOT_ENABLED=false`; `0` and `False` leave it on. See [Disable tracing entirely](/tracing/data-capture#disable-tracing-entirely).
+
+### Exports fail with 402 on traceroot Cloud
+
+```text
+Free plan limit exceeded. Please upgrade to continue.
+```
+
+**Cause:** the workspace is on the Free plan and has used the 50k events the plan includes in total, so the ingest endpoint refuses new batches. The allowance does not reset each month. The check is refreshed hourly. Self-hosted deployments with billing turned off never return this.
+
+**Fix:** upgrade the workspace. Plans and limits are on the [pricing page](https://traceroot.ai/pricing).
+
+### Plain OpenTelemetry exports fail with 415
+
+```text
+Content-Type must be application/x-protobuf
+```
+
+**Cause:** you send spans with your own OpenTelemetry exporter, and it sends OTLP as JSON. The ingest endpoint accepts protobuf only, optionally gzip-compressed. Any other `Content-Encoding` gets `400` and `Content-Encoding must be gzip or omitted`.
+
+**Fix:** use an OTLP/HTTP protobuf exporter, for example `@opentelemetry/exporter-trace-otlp-proto` in Node, pointed at `<host>/api/v1/public/traces` with `Authorization: Bearer <api key>`. Or use a traceroot SDK, which does this for you.
+
+## Spans are missing from a trace
+
+### Function spans appear, but no LLM or framework spans
+
+**Cause:** the integration for your provider or framework was never turned on. Common reasons:
+
+- Python: `@observe` works without `initialize()`, but [auto-initialization](/tracing/python-sdk#initialization) instruments no frameworks. Pass `integrations=[...]` to `traceroot.initialize()`.
+- Python: the package the integration needs is not installed. The SDK skips it and logs `traceroot: skipping <integration> integration — '<package>' is not installed.` DSPy and Microsoft Agent Framework also need the SDK extras `traceroot[dspy]` and `traceroot[agent-framework]`.
+- Python: `traceroot.initialize()` ran twice. The second call logs `traceroot.initialize() called more than once — ignoring.` and its integrations are never applied. Pass every integration on the first call.
+- TypeScript: the module was not passed in `instrumentModules`. Pass the provider module, as in [Instrument your code](/tracing/get-started#4-instrument-your-code).
+
+**Fix:** initialize once, where your application starts, with every integration you use. [Supported Integrations](/tracing/python-sdk#supported-integrations) lists the Python enum members and the packages they need.
+
+### Another OpenTelemetry SDK was set up first
+
+**Cause:** OpenTelemetry allows one global tracer provider per process. If another library registered one before traceroot, spans can flow through that provider instead.
+
+- TypeScript prints `[traceroot] tracer-provider registration was rejected: another OpenTelemetry provider is already registered globally (registered before TraceRoot.initialize()).`
+- Python attaches its span processor to an existing OpenTelemetry SDK provider. If the existing provider is a different kind, it logs `the global TracerProvider (...) is not an OpenTelemetry SDK TracerProvider, so it cannot be shared; @observe spans will not be sent to traceroot.`
+
+**Fix:** call traceroot's `initialize()` before any other OpenTelemetry setup in the process.
+
+### "git context incomplete" warning
+
+```text
+traceroot: git context incomplete (repo=unset, ref=unset). The AI agent needs both to correlate traces to source. Set TRACEROOT_GIT_REPO / TRACEROOT_GIT_REF
+```
+
+**Cause:** the SDK could not find the repository or commit, which is usual in production containers without a `.git` directory. Traces are still sent; only source correlation is missing.
+
+**Fix:** set `TRACEROOT_GIT_REPO` and `TRACEROOT_GIT_REF` at build time. See [Git context in production](/tracing/git-context#git-context-in-production).
+
+## The last spans before exit are lost
+
+Both SDKs batch spans and send them every 5 seconds or every 100 spans. Spans still in the buffer when the process ends are lost unless something flushes them.
+
+### Short-lived Node.js scripts and serverless functions
+
+**Cause:** the TypeScript SDK's only automatic flush is a `beforeExit` hook. Node.js skips it on `process.exit()`, uncaught exceptions and signals such as SIGINT and SIGTERM, and serverless runtimes that freeze the process skip it too.
+
+**Fix:** `await TraceRoot.shutdown()` (or `flush()`) in a `finally` block before the process ends. See [Flushing and Shutdown](/tracing/typescript-sdk#flushing-and-shutdown).
+
+### Python serverless handlers, notebooks and signal shutdowns
+
+**Cause:** the Python SDK flushes from an `atexit` handler. It does not run when a serverless runtime freezes the process, or when the process is killed by a signal Python does not handle.
+
+**Fix:** call `traceroot.flush()` before a serverless handler returns or at the end of a notebook cell, and call `traceroot.shutdown()` from your server's shutdown hook. See [SDK Utilities and Context](/tracing/python-sdk#sdk-utilities-and-context).
+
+## Still stuck?
+
+Ask on [Discord](https://discord.gg/TM2m3CtKuC) or [open an issue](https://github.com/traceroot-ai/traceroot/issues) with the SDK version, the warning text and your `TRACEROOT_HOST_URL` (never the API key).
+
+<CardGroup cols={2}>
+  <Card title="Cost and tokens" icon="coins" href="/troubleshooting/cost-and-tokens">
+    Spans with tokens but no cost, or missing token counts.
+  </Card>
+  <Card title="Self-hosting" icon="server" href="/troubleshooting/self-hosting">
+    A self-hosted stack that won't start, or accepts traces that never show up.
+  </Card>
+</CardGroup>

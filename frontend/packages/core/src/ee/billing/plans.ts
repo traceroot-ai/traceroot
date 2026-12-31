@@ -172,10 +172,11 @@ export const SEAT_LIMITS: Record<PlanType, number> = {
 // =============================================================================
 // DATA RETENTION
 // =============================================================================
-// Query-access window per plan, in days. null = unlimited. Data is never
-// deleted — retention only restricts how far back a query may reach. This is
-// the single source of truth for the numbers; the backend gate mirrors them in
-// backend/rest/retention.py (Python cannot import this module).
+// Query-access window per plan, in days. null = unlimited. Plans never delete
+// data; retention only restricts how far back a query may reach. A project's
+// trace_ttl_days is what deletes old traces (backend/rest/services/trace_ttl.py).
+// This is the single source of truth for the numbers; the backend gate mirrors
+// them in backend/rest/retention.py (Python cannot import this module).
 export const RETENTION_DAYS: Record<PlanType, number | null> = {
   [PlanType.FREE]: 15,
   [PlanType.STARTER]: 30,
@@ -342,6 +343,24 @@ export function mapPriceIdToPlan(priceId: string | null): PlanType {
     }
   }
   return PlanType.FREE;
+}
+
+// Stripe statuses that still entitle a workspace to its paid plan.
+// `past_due` keeps access during Stripe's dunning/retry grace window; any other
+// status (`unpaid`, `canceled`, `incomplete`, `incomplete_expired`, `paused`)
+// is not paying and must fall back to free.
+const ENTITLED_SUBSCRIPTION_STATUSES = new Set(["active", "trialing", "past_due"]);
+
+export function isEntitledStatus(status: string | null | undefined): boolean {
+  return !!status && ENTITLED_SUBSCRIPTION_STATUSES.has(status);
+}
+
+/** The plan a subscription actually grants, given its price and payment status. */
+export function planForSubscription(
+  priceId: string | null,
+  status: string | null | undefined,
+): PlanType {
+  return isEntitledStatus(status) ? mapPriceIdToPlan(priceId) : PlanType.FREE;
 }
 
 export function getPlanOrder(plan: PlanType): number {
