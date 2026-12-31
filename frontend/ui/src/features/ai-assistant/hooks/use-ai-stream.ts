@@ -356,9 +356,16 @@ export function useAIStream(options?: UseAIStreamOptions) {
         );
       };
 
-      // Helper: show an error in the current bubble or open a new one.
-      const showError = (errorMessage: string) => {
+      // Whether this run has shown an error. A run failure after a model
+      // call's error is the same failure, and a reload shows only the first
+      // (the persister keeps the first message it records).
+      let errorShown = false;
+
+      // Helper: show an error in the current bubble or open a new one, and
+      // return the id of the bubble that shows it.
+      const showError = (errorMessage: string): string => {
         const targetId = currentTextId ?? openTextBubble();
+        errorShown = true;
         safeUpdate((prev) =>
           prev.map((m) =>
             m.id === targetId
@@ -376,6 +383,7 @@ export function useAIStream(options?: UseAIStreamOptions) {
           ),
         );
         currentTextId = null;
+        return targetId;
       };
 
       // The bubble the turn's usage line and trace link go on: the last one the run
@@ -531,9 +539,10 @@ export function useAIStream(options?: UseAIStreamOptions) {
                 if (eventData.type === "message_end") {
                   const msg = eventData.message;
 
-                  if (msg?.stopReason === "error" && msg.errorMessage) {
-                    showError(msg.errorMessage);
-                  }
+                  const errorId =
+                    msg?.stopReason === "error" && msg.errorMessage
+                      ? showError(msg.errorMessage)
+                      : null;
 
                   if (msg?.usage) {
                     const lastId = currentTextId ?? lastFrozenId;
@@ -553,6 +562,11 @@ export function useAIStream(options?: UseAIStreamOptions) {
                       );
                     }
                   }
+
+                  // The run's trace event goes on the bubble showing this error, the
+                  // row a reload shows it on. Set only after the usage above: this
+                  // call's numbers keep the bubble they went to before.
+                  if (errorId) lastFrozenId = errorId;
                 }
 
                 // Tool call starts: freeze current text bubble, then append the tool step
@@ -659,10 +673,18 @@ export function useAIStream(options?: UseAIStreamOptions) {
                   );
                 }
 
-                if (eventData.type === "error") {
-                  const errorMsg =
-                    eventData.message || eventData.error?.errorMessage || "Unknown error";
-                  showError(errorMsg);
+                // The run failed: the agent sends a named `error` event whose
+                // data is {message}, with no `type` field.
+                if (eventName === "error") {
+                  if (!errorShown) {
+                    const errorMsg =
+                      typeof eventData?.message === "string" && eventData.message
+                        ? eventData.message
+                        : "Unknown error";
+                    // The trace event that follows goes on the error bubble,
+                    // the row a reload shows it on.
+                    lastFrozenId = showError(errorMsg);
+                  }
                   // The run is dead: the server released its parked call as
                   // a skip before sending this, so the card goes with it.
                   safeUpdate(frozen);
@@ -676,7 +698,10 @@ export function useAIStream(options?: UseAIStreamOptions) {
       } catch (error) {
         if ((error as Error).name !== "AbortError") {
           console.error("[AI Stream] Error:", error);
-          showError((error as Error).message || "Failed to get response.");
+          // An error already shown stays the only one: the connection
+          // dropping after the run's error is not a second failure, and a
+          // reload shows only the first.
+          if (!errorShown) showError((error as Error).message || "Failed to get response.");
         }
       } finally {
         // Freeze the last open bubble (if streaming was cut short) and

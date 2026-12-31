@@ -49,6 +49,14 @@ function createSSE() {
         // already cancelled
       }
     },
+    /** Break the connection: the reader rejects instead of reaching EOF. */
+    fail(error: Error) {
+      try {
+        controller.error(error);
+      } catch {
+        // already cancelled
+      }
+    },
   };
 }
 
@@ -794,7 +802,7 @@ describe("useAIStream live tool-result callback", () => {
     const send = startSend(result, sse);
 
     sse.emit(textDelta("Half an answer"));
-    sse.emit({ type: "error", message: "boom" });
+    sse.emitNamed("error", { message: "boom" });
     sse.close();
     await act(() => send);
 
@@ -807,13 +815,187 @@ describe("useAIStream live tool-result callback", () => {
     const { result } = renderHook(() => useAIStream());
     const send = startSend(result, sse);
 
-    sse.emit({ type: "error", message: "boom" });
+    sse.emitNamed("error", { message: "boom" });
     sse.close();
     await act(() => send);
 
     const assistant = result.current.messagesBySession["s1"]?.find((m) => m.role === "assistant");
     expect(assistant?.content).toBe("Error: boom");
   });
+
+  // A failed run ends with a named `error` event ({message}) and then, when
+  // traced, the trace event. A reload shows the error on the run's last row,
+  // with the trace link on that same row.
+  const afterUser = (result: { current: ReturnType<typeof useAIStream> }) =>
+    result.current.messagesBySession["s1"]
+      ?.filter((m) => m.role !== "user")
+      .map((m) => [m.role, m.content, m.traceId]);
+
+  it("shows a run error after the partial answer, with the trace link on that bubble", async () => {
+    const sse = createSSE();
+    const { result } = renderHook(() => useAIStream());
+    const send = startSend(result, sse);
+
+    sse.emit(textDelta("partial"));
+    sse.emitNamed("error", { message: "agent crashed" });
+    sse.emitNamed("trace", { status: "available", traceId: "tr-1" });
+    sse.close();
+    await act(() => send);
+
+    expect(afterUser(result)).toEqual([["assistant", "partial\n\nError: agent crashed", "tr-1"]]);
+  });
+
+  it("shows a run error after a tool step in a new bubble, which gets the trace link", async () => {
+    const sse = createSSE();
+    const { result } = renderHook(() => useAIStream());
+    const send = startSend(result, sse);
+
+    sse.emit(textDelta("looking"));
+    sse.emit({ type: "tool_execution_start", toolCallId: "tc1", toolName: "create_dashboard" });
+    sse.emit(toolEndEvent);
+    sse.emitNamed("error", { message: "agent crashed" });
+    sse.emitNamed("trace", { status: "available", traceId: "tr-1" });
+    sse.close();
+    await act(() => send);
+
+    expect(afterUser(result)).toEqual([
+      ["assistant", "looking", undefined],
+      ["tool_step", "", undefined],
+      ["assistant", "Error: agent crashed", "tr-1"],
+    ]);
+  });
+
+  it("shows a run that failed before any output as an error bubble with the trace link", async () => {
+    const sse = createSSE();
+    const { result } = renderHook(() => useAIStream());
+    const send = startSend(result, sse);
+
+    sse.emitNamed("error", { message: "agent crashed" });
+    sse.emitNamed("trace", { status: "available", traceId: "tr-1" });
+    sse.close();
+    await act(() => send);
+
+    expect(afterUser(result)).toEqual([["assistant", "Error: agent crashed", "tr-1"]]);
+  });
+
+  it("shows only the model call's error when the run then fails as well", async () => {
+    // A reload shows the first error the run recorded, once.
+    const sse = createSSE();
+    const { result } = renderHook(() => useAIStream());
+    const send = startSend(result, sse);
+
+    sse.emit(textDelta("partial"));
+    sse.emit({ type: "message_end", message: { stopReason: "error", errorMessage: "overloaded" } });
+    sse.emitNamed("error", { message: "run failed" });
+    sse.close();
+    await act(() => send);
+
+    expect(afterUser(result)).toEqual([["assistant", "partial\n\nError: overloaded", undefined]]);
+  });
+
+  it("keeps a single error bubble when the connection drops after the run's error", async () => {
+    // The run's error was delivered; the reader then rejects before EOF. A
+    // reload shows only the first error, so the live chat must too.
+    const sse = createSSE();
+    const { result } = renderHook(() => useAIStream());
+    const send = startSend(result, sse);
+
+    sse.emitNamed("error", { message: "agent crashed" });
+    // Let the reader deliver the error frame before the connection breaks.
+    await waitFor(() =>
+      expect(afterUser(result)).toEqual([["assistant", "Error: agent crashed", undefined]]),
+    );
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    sse.fail(new Error("network connection lost"));
+    await act(() => send);
+
+    expect(afterUser(result)).toEqual([["assistant", "Error: agent crashed", undefined]]);
+    expect(logged).toHaveBeenCalled();
+    logged.mockRestore();
+  });
+
+  it("shows a dropped connection's error when no error came before it", async () => {
+    const sse = createSSE();
+    const { result } = renderHook(() => useAIStream());
+    const send = startSend(result, sse);
+
+    sse.emit(textDelta("partial"));
+    await waitFor(() => expect(afterUser(result)).toEqual([["assistant", "partial", undefined]]));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    sse.fail(new Error("network connection lost"));
+    await act(() => send);
+
+    expect(afterUser(result)).toEqual([
+      ["assistant", "partial\n\nError: network connection lost", undefined],
+    ]);
+    logged.mockRestore();
+  });
+
+  // A failed model call ends with its message_end (stopReason "error"), then the
+  // trace event and the end of the run. In the review's sequence the run's named
+  // `error` follows the message_end: the same failure, so it adds nothing. Either
+  // way a reload shows the call's error once, with the trace link on that row.
+  const failedCall = {
+    type: "message_end",
+    message: {
+      stopReason: "error",
+      errorMessage: "overloaded",
+      usage: { input: 900, output: 10, totalTokens: 910, cost: { total: 0 } },
+    },
+  };
+  const callEnd = {
+    type: "message_end",
+    message: { usage: { input: 800, output: 20, totalTokens: 820, cost: { total: 0 } } },
+  };
+  const failModelCall = async (
+    namedError: boolean,
+    before: (sse: ReturnType<typeof createSSE>) => void,
+  ) => {
+    const sse = createSSE();
+    const { result } = renderHook(() => useAIStream());
+    const send = startSend(result, sse);
+
+    before(sse);
+    sse.emit(failedCall);
+    if (namedError) sse.emitNamed("error", { message: "run failed" });
+    sse.emitNamed("trace", { status: "available", traceId: "tr-1" });
+    if (!namedError) sse.emitNamed("done", {});
+    sse.close();
+    await act(() => send);
+    return afterUser(result);
+  };
+
+  for (const namedError of [true, false]) {
+    const label = namedError ? "then the run's error" : "alone";
+
+    it(`failed model call after text: trace link on its error bubble (${label})`, async () => {
+      const rows = await failModelCall(namedError, (sse) => sse.emit(textDelta("partial")));
+      expect(rows).toEqual([["assistant", "partial\n\nError: overloaded", "tr-1"]]);
+    });
+
+    it(`failed model call after a tool: trace link on its error bubble (${label})`, async () => {
+      const rows = await failModelCall(namedError, (sse) => {
+        sse.emit(textDelta("looking"));
+        sse.emit(callEnd);
+        sse.emit({
+          type: "tool_execution_start",
+          toolCallId: "tc1",
+          toolName: "create_dashboard",
+        });
+        sse.emit(toolEndEvent);
+      });
+      expect(rows).toEqual([
+        ["assistant", "looking", undefined],
+        ["tool_step", "", undefined],
+        ["assistant", "Error: overloaded", "tr-1"],
+      ]);
+    });
+
+    it(`failed model call before any output: trace link on its error bubble (${label})`, async () => {
+      const rows = await failModelCall(namedError, () => {});
+      expect(rows).toEqual([["assistant", "Error: overloaded", "tr-1"]]);
+    });
+  }
 });
 
 describe("useAIStream confirmation_pending", () => {
@@ -1176,7 +1358,7 @@ describe("useAIStream releases parked steps when their run ends", () => {
     const { result } = renderHook(() => useAIStream());
     const { send } = await parkCall(result, sse);
 
-    sse.emit({ type: "error", message: "model exploded" });
+    sse.emitNamed("error", { message: "model exploded" });
     sse.close();
     await act(() => send);
 
