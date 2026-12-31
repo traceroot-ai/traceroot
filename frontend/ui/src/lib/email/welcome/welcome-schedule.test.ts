@@ -112,11 +112,11 @@ const deployment = vi.hoisted(() => ({ cloud: true, followUps: "off" }));
 vi.mock("@/lib/server/cloud", () => ({ isCloud: () => deployment.cloud }));
 vi.mock("@/lib/lifecycle/follow-up-job", () => ({ followUpMode: () => deployment.followUps }));
 vi.mock("@/env", () => ({ env: { NEXT_PUBLIC_APP_URL: "https://app.example" } }));
-vi.mock("@/env.client", () => ({
-  clientEnv: {
-    NEXT_PUBLIC_FOUNDERS_CAL_URL: "https://cal.example/30min",
-    NEXT_PUBLIC_GITHUB_REPO_URL: "https://github.com/traceroot-ai/traceroot",
-  },
+vi.mock("@/lib/runtime-config", () => ({
+  runtimeConfig: () => ({
+    foundersCalUrl: "https://cal.example/30min",
+    githubRepoUrl: "https://github.com/traceroot-ai/traceroot",
+  }),
 }));
 vi.mock("../demo-link", () => ({
   demoProjectUrl: async (appUrl: string) => `${appUrl}/projects/demo/traces`,

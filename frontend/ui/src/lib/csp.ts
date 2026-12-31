@@ -23,8 +23,8 @@ export interface CspOptions {
   posthogHost?: string;
   // Absolute when the REST API is on another origin, as in local development.
   apiUrl?: string;
-  // NEXT_PUBLIC_APP_URL, which the auth client calls (lib/auth-client.ts). It
-  // matches the page's own origin unless the app is reached by another name.
+  // The app's configured public URL (lib/runtime-config.ts). It matches the
+  // page's own origin unless the app is reached by another name.
   appUrl?: string;
   // Comma-separated https origins the trace viewer may load span image and video
   // previews from (CSP_MEDIA_ORIGINS). Added to img-src and media-src only; empty

@@ -5,6 +5,8 @@ import "./globals.css";
 import { Providers } from "./providers";
 import { AppLayout } from "@/components/layout/app-layout";
 import { isLoopsEnabled } from "@/lib/loops-enabled";
+import { readRuntimeConfig } from "@/lib/runtime-config";
+import { RuntimeConfigProvider } from "@/providers/runtime-config-provider";
 import { PHProvider } from "@/providers/posthog-provider";
 import { PostHogPageView } from "@/providers/posthog-pageview";
 import { PostHogIdentifier } from "@/providers/posthog-identifier";
@@ -27,18 +29,24 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   // also renders every page per request, which the policy needs: a prerendered
   // page has no nonce.
   const nonce = (await headers()).get("x-nonce") ?? undefined;
+  const runtimeConfig = readRuntimeConfig();
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className={`${geistSans.variable} ${geistMono.variable} font-sans antialiased`}>
-        <PHProvider>
-          <Suspense fallback={null}>
-            <PostHogPageView />
-          </Suspense>
-          <PostHogIdentifier />
-          <Providers nonce={nonce}>
-            <AppLayout loopsEnabled={isLoopsEnabled()}>{children}</AppLayout>
-          </Providers>
-        </PHProvider>
+      <body
+        data-runtime-config={JSON.stringify(runtimeConfig)}
+        className={`${geistSans.variable} ${geistMono.variable} font-sans antialiased`}
+      >
+        <RuntimeConfigProvider value={runtimeConfig}>
+          <PHProvider>
+            <Suspense fallback={null}>
+              <PostHogPageView />
+            </Suspense>
+            <PostHogIdentifier />
+            <Providers nonce={nonce}>
+              <AppLayout loopsEnabled={isLoopsEnabled()}>{children}</AppLayout>
+            </Providers>
+          </PHProvider>
+        </RuntimeConfigProvider>
       </body>
     </html>
   );

@@ -7,6 +7,8 @@
  * which is why both are returned and callers are told to print `run_url` verbatim.
  */
 
+import { readRuntimeEnv } from "@/lib/runtime-config";
+
 const DEFAULT_APP_BASE_URL = "http://localhost:3000";
 
 /**
@@ -19,7 +21,7 @@ const DEFAULT_APP_BASE_URL = "http://localhost:3000";
  * prints into CI logs.
  */
 export function appBaseUrl(): string {
-  const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
+  const configured = readRuntimeEnv("NEXT_PUBLIC_APP_URL")?.trim();
   if (!configured) return DEFAULT_APP_BASE_URL;
   try {
     const url = new URL(configured);

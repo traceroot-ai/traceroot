@@ -109,9 +109,20 @@ jobs:
           context: .
           file: ${{ matrix.dockerfile }}
           target: ${{ matrix.target }}
+          build-args: |
+            ${{ matrix.service == 'web' && 'NEXT_PUBLIC_APP_URL=https://app.build-only.invalid' || '' }}
+            ${{ matrix.service == 'web' && 'NEXT_PUBLIC_API_URL=https://api.build-only.invalid/api/v1' || '' }}
+            ${{ matrix.service == 'web' && 'BETTER_AUTH_URL=https://auth.build-only.invalid' || '' }}
           push: false
           load: true
           tags: traceroot-${{ matrix.service }}:test
           cache-from: type=gha
           cache-to: type=gha,mode=max
           platforms: linux/amd64
+
+      - name: Check release aliases
+        if: matrix.service == 'web'
+        run: bash scripts/test-image-tags.sh
+      - name: Reject build-time URLs in the web image
+        if: matrix.service == 'web'
+        run: bash scripts/check-web-image.sh traceroot-web:test --built

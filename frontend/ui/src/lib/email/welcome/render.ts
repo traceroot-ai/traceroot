@@ -12,7 +12,7 @@ import {
   escapeHtml,
   renderEmailHeaderRow,
 } from "@traceroot/core";
-import { clientEnv } from "@/env.client";
+import { runtimeConfig } from "@/lib/runtime-config";
 import {
   WELCOME_SUBJECT,
   greeting,
@@ -46,10 +46,11 @@ export function renderWelcome(input: RenderWelcomeInput): {
   html: string;
   header: EmailHeader;
 } {
+  const config = runtimeConfig();
   const body = welcomeBody({
     appUrl: input.appUrl,
-    docsUrl: clientEnv.NEXT_PUBLIC_DOCS_URL,
-    githubUrl: clientEnv.NEXT_PUBLIC_GITHUB_REPO_URL,
+    docsUrl: config.docsUrl,
+    githubUrl: config.githubRepoUrl,
   });
   const textLines = [
     greeting(input.firstName),

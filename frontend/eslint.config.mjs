@@ -115,7 +115,16 @@ export default [
     files: ["ui/src/**/*.{ts,tsx}"],
     ignores: ["**/*.{test,spec}.{ts,tsx}", "**/__tests__/**"],
     rules: {
-      "no-restricted-syntax": ["error", ...demoWorkspaceQueryRestrictions],
+      "no-restricted-syntax": [
+        "error",
+        ...demoWorkspaceQueryRestrictions,
+        {
+          selector:
+            "MemberExpression[object.object.name='process'][object.property.name='env'][property.name=/^NEXT_PUBLIC_(APP|API)_URL$/]",
+          message:
+            "Next.js inlines this URL at build time. Read deployment URLs through lib/runtime-config.",
+        },
+      ],
     },
   },
   {

@@ -17,6 +17,7 @@ import {
   type WebhookFailureReason,
 } from "@traceroot/core/signal-webhook";
 import { isPrismaKnownError } from "@/lib/eval/prisma-errors";
+import { runtimeConfig } from "@/lib/runtime-config";
 import { writeAudit } from "./audit";
 import { requireProjectMember } from "./project-access";
 import type { Provenance } from "./types";
@@ -302,7 +303,7 @@ export async function testSignalWebhook(input: Target): Promise<Result<SignalWeb
   } catch {
     return { ok: false, status: 503, error: UNREADABLE_SECRET };
   }
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+  const appUrl = runtimeConfig().appUrl;
   const body = buildTestWebhookBody({
     projectId: input.projectId,
     now: new Date(),

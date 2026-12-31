@@ -162,9 +162,9 @@ function UnresolvedHostWarning({ variable, value }: { variable: string; value: s
       <code className="font-mono">{variable}</code> is set to{" "}
       <code className="font-mono">{value}</code>. Set{" "}
       <code className="font-mono">TRACEROOT_HOST_URL</code> to the API&apos;s origin yourself, or
-      your traces go to traceroot Cloud. Once <code className="font-mono">{variable}</code> is
-      corrected and the web app rebuilt, the address appears here: the value is built into the app
-      rather than read at startup.
+      your traces go to traceroot Cloud. To show the address here, correct{" "}
+      <code className="font-mono">{variable}</code> and restart the web service with the new
+      setting. In Docker Compose, recreate the web container. Then reload this page.
     </p>
   );
 }
@@ -182,8 +182,7 @@ function UnresolvedHostWarning({ variable, value }: { variable: string; value: s
  * The host line is drawn only off Cloud, with the origin the setup command
  * passes as `--host` (see `sdkHostUrl`). When that origin cannot be resolved,
  * no value is guessed: the reader is told which variable stopped it, that the
- * API's origin still has to be set by hand, and that correcting the variable
- * takes a rebuild, since `NEXT_PUBLIC_*` is inlined at build time.
+ * API's origin still has to be set by hand, and how to apply the new setting.
  *
  * TypeScript gets dotenv's `config()`, as setup writes it, rather than
  * `import "dotenv/config"`: a call can be given a `path` to the `.env` file.

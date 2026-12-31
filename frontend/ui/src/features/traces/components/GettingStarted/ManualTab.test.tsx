@@ -70,8 +70,8 @@ afterEach(() => {
  * Renders the tab against a stated deployment.
  *
  * Both env vars are stubbed, never left to the machine running the suite.
- * `NEXT_PUBLIC_API_URL` is read through `@/env.client`, which parses it once at
- * module load, so the stub has to be followed by a fresh import of the tab.
+ * They are read through the runtime config at call time, so the stub has to be
+ * followed by a fresh import of the tab.
  */
 async function renderTabWith(env: { apiUrl: string; appUrl: string }, integrationId = "openai") {
   vi.stubEnv("NEXT_PUBLIC_API_URL", env.apiUrl);
@@ -300,9 +300,8 @@ describe("the environment step", () => {
     // Pointed at the API's origin, never at the value just named as unusable.
     expect(text).toContain("Set TRACEROOT_HOST_URL to the API's origin yourself");
     expect(text).not.toContain("to that address");
-    // The variable is inlined at build time, so correcting it alone changes
-    // nothing on this page.
-    expect(text).toContain("NEXT_PUBLIC_API_URL is corrected and the web app rebuilt");
+    expect(text).toContain("correct NEXT_PUBLIC_API_URL and restart the web service");
+    expect(text).toContain("In Docker Compose, recreate the web container");
   });
 
   it("points coding-agent plugins at this deployment", async () => {
