@@ -59,6 +59,21 @@ describe("resolveWorkspaceApiKey", () => {
     expect(findFirst).toHaveBeenCalledTimes(2);
   });
 
+  it("does not cache a lookup that was in flight during invalidation", async () => {
+    let finishLookup!: (row: { keyCipher: string }) => void;
+    findFirst.mockReturnValueOnce(new Promise((resolve) => (finishLookup = resolve)));
+    decryptKey.mockReturnValue("sk-old");
+
+    const pending = resolveWorkspaceApiKey("ws-1", "openai", envVar);
+    invalidateWorkspaceApiKeyCache("ws-1", "openai");
+    finishLookup({ keyCipher: "cipher-old" });
+    await pending;
+
+    findFirst.mockResolvedValue({ keyCipher: "cipher-new" });
+    decryptKey.mockReturnValue("sk-new");
+    await expect(resolveWorkspaceApiKey("ws-1", "openai", envVar)).resolves.toBe("sk-new");
+  });
+
   it("evicts all providers for a workspace without affecting other workspaces", async () => {
     findFirst.mockResolvedValue({ keyCipher: "cipher" });
     decryptKey.mockReturnValue("sk-1");
