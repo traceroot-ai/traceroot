@@ -58,7 +58,7 @@ export function VerificationResend({
       setDeadline(Date.now() + 60000);
       setWait(60);
       setNotice(
-        "Check your inbox for the latest link. You can request up to three emails an hour.",
+        "If eligible, you’ll receive a link. Sending limits may apply. You can still try an earlier unexpired link.",
       );
     } catch {
       setNotice("Couldn’t request a link. Please try again.");
@@ -78,7 +78,11 @@ export function VerificationResend({
         disabled={pending || wait > 0 || !challenge.ready}
         onClick={resend}
       >
-        {pending ? "Requesting…" : wait ? "Resend in " + wait + "s" : "Resend verification email"}
+        {pending
+          ? "Requesting…"
+          : wait
+            ? "Resend button available in " + wait + "s"
+            : "Resend verification email"}
       </Button>
       {notice && (
         <p role="status" className="text-sm text-muted-foreground">

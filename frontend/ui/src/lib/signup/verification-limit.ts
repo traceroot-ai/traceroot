@@ -2,7 +2,7 @@ import { limitsEnabled } from "./captcha";
 // Verification sends have a shared budget independent of Better Auth's
 // per-route limits. The database that owns sessions stays unchanged.
 import { createHmac, randomUUID } from "node:crypto";
-import { getIP } from "@better-auth/core/utils/ip";
+import { getIPFromHeader, isValidIP } from "@better-auth/core/utils/ip";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import Redis from "ioredis";
 import { z } from "zod";
@@ -48,6 +48,7 @@ return redis.call('ZCARD', KEYS[1])
 `;
 
 type Config = {
+  SIGNUP_TRUST_INGRESS?: string;
   SIGNUP_GUARD_REDIS_URL?: string;
   TRACEROOT_CLOUD_ENV?: string;
   BETTER_AUTH_SECRET: string;
@@ -79,7 +80,16 @@ export function verificationLimiter(config: Config, existing?: Redis) {
     const parsed = z.email().safeParse(ctx.body?.email);
     if (!parsed.success) return; // the endpoint rejects malformed input
     const email = parsed.data.toLowerCase();
-    const ip = ctx.request ? getIP(ctx.request, ctx.context.options) : null;
+    const tracking = ctx.context.options.advanced?.ipAddress;
+    const forwarded = ctx.request?.headers.get("x-forwarded-for");
+    // A CIDR list describes hops, but cannot authenticate the peer of a Fetch request.
+    const ip =
+      config.SIGNUP_TRUST_INGRESS === "true" &&
+      !tracking?.disableIpTracking &&
+      forwarded &&
+      forwarded.split(",").every((hop) => isValidIP(hop.trim()))
+        ? getIPFromHeader(forwarded, tracking)
+        : null;
     const recipient = digest("email:" + email);
     let originCount: number;
     let surge: boolean;
