@@ -23,7 +23,7 @@ import {
 
 // What the mcp:read scope lets an assistant read in the chosen project.
 const READABLE =
-  "Traces and sessions, findings, detectors, alerts, dashboards, datasets, evaluation runs and SQL";
+  "Traces and sessions, findings, signals, detectors, alerts, dashboards, datasets, evaluations and their runs, and SQL";
 
 // What the mcp:write scope lets an assistant change in the chosen project: the
 // MCP server's write tools (create_detector, create_widget, set_signal_status).

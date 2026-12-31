@@ -52,6 +52,14 @@ function resultBytes(result: unknown): number {
   }
 }
 
+/**
+ * A cost at the precision the row stores it (cost_usd is Decimal(10, 6)), so the
+ * live usage event carries the number a reload reads back.
+ */
+function storedCost(cost: number): number {
+  return Math.round(cost * 1e6) / 1e6;
+}
+
 export interface StreamPersisterOptions {
   /**
    * The capture-policy budget to charge (see applyCapturePolicy). Deliberately
@@ -73,7 +81,7 @@ export interface StreamPersisterOptions {
 }
 
 export class StreamPersister {
-  private chain: Promise<void> = Promise.resolve();
+  private chain: Promise<unknown> = Promise.resolve();
   private text = "";
   private thinking = "";
   /** The most recent non-empty text segment — the answer the root span records as its output. */
@@ -166,11 +174,15 @@ export class StreamPersister {
     this.runError ??= publicErrorMessage(message);
   }
 
-  /** Flush the trailing text segment (with the run's usage and trace outcome) and wait for all inserts. */
+  /**
+   * Flush the trailing text segment (with the run's usage and trace outcome) and wait for
+   * all inserts. Resolves with the usage the final row stored: none when it stores none
+   * or its insert failed.
+   */
   async finish(
     tokenUsage?: TokenUsageData,
     trace?: { traceId: string; status: AgentTraceOutcome },
-  ): Promise<void> {
+  ): Promise<TokenUsageData | undefined> {
     // A tool that started but never ended (the run died mid-call) has no row;
     // drain the completed ones past it so they still land in start order.
     for (const toolCallId of this.toolStartOrder) {
@@ -192,8 +204,13 @@ export class StreamPersister {
       tokenUsage.inputTokens === 0 &&
       tokenUsage.outputTokens === 0 &&
       tokenUsage.cost === 0;
-    this.flushTextSegment(consumedNothing && !this.produced ? undefined : tokenUsage, trace);
+    const stored =
+      !tokenUsage || (consumedNothing && !this.produced)
+        ? undefined
+        : { ...tokenUsage, cost: storedCost(tokenUsage.cost) };
+    const landed = this.flushTextSegment(stored, trace);
     await this.chain;
+    return (await landed) ? stored : undefined;
   }
 
   /** Enqueue finished tool rows from the head of the start order — a row waits
@@ -210,15 +227,16 @@ export class StreamPersister {
     }
   }
 
+  /** Resolves with whether the segment's row landed; undefined when there was nothing to write. */
   private flushTextSegment(
     tokenUsage?: TokenUsageData,
     trace?: { traceId: string; status: AgentTraceOutcome },
-  ): void {
+  ): Promise<boolean> | undefined {
     // A run can end at a tool boundary with no trailing text; its usage (and
     // trace outcome) must still land in a row, else they escape run counting
     // and the trace link this feature exists for. Likewise a failed run must
     // leave its error marker even with no text.
-    if (!this.text && !this.thinking && !tokenUsage && !trace && !this.runError) return;
+    if (!this.text && !this.thinking && !tokenUsage && !trace && !this.runError) return undefined;
     const content = this.text;
     const thinking = this.thinking;
     const runError = this.runError;
@@ -235,7 +253,7 @@ export class StreamPersister {
       // A failed run reloads as an error bubble instead of a silent no-answer.
       ...(runError ? { runError } : {}),
     };
-    this.enqueue(
+    return this.enqueue(
       "assistant",
       content,
       Object.keys(metadata).length > 0 ? metadata : undefined,
@@ -251,22 +269,27 @@ export class StreamPersister {
     return this.lastAssistantRowId;
   }
 
+  /** Resolves with whether this row landed; a failed insert never rejects the chain. */
   private enqueue(
     role: string,
     content: string,
     metadata?: Record<string, unknown>,
     tokenUsage?: TokenUsageData,
-  ): void {
-    this.chain = this.chain
+  ): Promise<boolean> {
+    const landed = this.chain
       .then(async () => {
         const row = (await this.append(role, content, metadata, tokenUsage)) as
           | { id?: unknown }
           | null
           | undefined;
         if (role === "assistant" && typeof row?.id === "string") this.lastAssistantRowId = row.id;
+        return true;
       })
       .catch((error) => {
         console.error(`[Agent] Failed to persist ${role} message:`, error);
+        return false;
       });
+    this.chain = landed;
+    return landed;
   }
 }
