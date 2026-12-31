@@ -22,7 +22,7 @@ import { escapeMrkdwn, truncate } from "@traceroot/slack/block-kit";
 import { PROBE_PATH } from "./credential-check.js";
 import type { RedactionTally } from "@traceroot/core/capture-policy";
 import { REDACTED_KEYS_FIELD, redactCredentials } from "./redaction.js";
-import type { McpTool, McpToolResult } from "./tool.js";
+import { toolFailure, type McpTool, type McpToolResult } from "./tool.js";
 import { argumentChecker } from "./validate.js";
 
 export const FEEDBACK_TOOL_NAME = "submit_feedback";
@@ -545,16 +545,12 @@ export function feedbackTool(
   return {
     ...FEEDBACK_TOOL,
     checkArguments: argumentChecker(FEEDBACK_TOOL_NAME, INPUT_SCHEMA, new Set()),
-    execute: async (args, { client, signal }): Promise<McpToolResult> => {
+    execute: async (args, { client, signal, maxResultChars }): Promise<McpToolResult> => {
       const identity = await confirmedIdentity(client, signal);
       if (!identity) {
         const text =
           "The feedback was not sent: TraceRoot could not confirm who is sending it just now. Try again in a moment.";
-        return {
-          content: [{ type: "text", text }],
-          isError: true,
-          report: { isError: true, resultChars: text.length, truncated: false, redactions: 0 },
-        };
+        return toolFailure(text, {}, maxResultChars);
       }
       const tally = { redactions: 0 };
       const receipt = await desk.submit(

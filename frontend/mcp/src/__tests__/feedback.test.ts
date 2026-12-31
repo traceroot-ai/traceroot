@@ -265,6 +265,15 @@ describe("the submit_feedback tool", () => {
     expect(tool.checkArguments({ summary: "x", feedback_type: "mcp" }).ok).toBe(false);
   });
 
+  it("fits the identity check error to the server's result budget", async () => {
+    const { client } = backendAnswering(503, { detail: "down" });
+    const tool = feedbackTool(new FeedbackDesk({}), () => ({}));
+    const result = await tool.execute({ ...FEEDBACK }, { client, maxResultChars: 48 });
+    expect(result.content[0]!.text).toContain("not sent");
+    expect(result.content[0]!.text).toHaveLength(48);
+    expect(result.report).toMatchObject({ isError: true, truncated: true, resultChars: 48 });
+  });
+
   it("sends with the caller the credential check names", async () => {
     const { client, calls } = backendAnswering(200, CHECKED);
     const desk = new FeedbackDesk({});

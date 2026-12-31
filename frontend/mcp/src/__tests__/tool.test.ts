@@ -175,6 +175,33 @@ describe("toMcpTool", () => {
     expect(result.structuredContent).toBeUndefined();
   });
 
+  it("fits a long backend error to the advertised result limit and reports the cut", async () => {
+    const tool = toMcpTool(listTraces);
+    const client = clientWith(fakeFetch(422, { detail: "Bad filter: " + "📎".repeat(50_000) }));
+    const result = await tool.execute({ project_id: "p" }, { client, maxResultChars: 119 });
+    const text = result.content[0]!.text;
+
+    expect(result.isError).toBe(true);
+    expect(text.length).toBeLessThanOrEqual(119);
+    expect(text).toContain("API error 422: Bad filter");
+    expect(text).toContain("truncated");
+    expect(text).not.toMatch(/\p{Cs}/u);
+    expect(result.report).toMatchObject({
+      isError: true,
+      errorKind: "api_error",
+      httpStatus: 422,
+      truncated: true,
+      resultChars: text.length,
+    });
+  });
+
+  it("fits a failure even when the limit is smaller than the truncation marker", async () => {
+    const client = clientWith(fakeFetch(503, { detail: "unavailable" }));
+    const result = await toMcpTool(listTraces).execute({}, { client, maxResultChars: 1 });
+    expect(result.content[0]!.text).toBe("…");
+    expect(result.report).toMatchObject({ resultChars: 1, truncated: true, httpStatus: 503 });
+  });
+
   it("classifies a network failure and a timeout", async () => {
     const failing = (error: Error) =>
       new ApiClient({

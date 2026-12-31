@@ -179,7 +179,11 @@ export function toMcpTool(entry: RegistryEntry, options: ToMcpToolOptions = {}):
         return success(fitToBudget(value, maxResultChars, { hint }), redactions);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        return failure(`Error calling ${entry.name}: ${message}`, classify(error, signal));
+        return toolFailure(
+          `Error calling ${entry.name}: ${message}`,
+          classify(error, signal),
+          maxResultChars,
+        );
       }
     },
   };
@@ -209,14 +213,23 @@ function success(fitted: FittedResult, redactions: number): McpToolResult {
   };
 }
 
-function failure(
-  text: string,
+export function toolFailure(
+  message: string,
   report: Pick<McpCallReport, "errorKind" | "httpStatus">,
+  limit = DEFAULT_MAX_RESULT_CHARS,
 ): McpToolResult {
+  // Error results are plain text. Keep the tool name, status and start of the
+  // detail even when the backend includes a large request body in its error.
+  const truncated = message.length > limit;
+  const marker = "…[truncated]";
+  const suffix = limit >= marker.length ? marker : "…";
+  const text = truncated
+    ? message.slice(0, limit - suffix.length).replace(/[\uD800-\uDBFF]$/, "") + suffix
+    : message;
   return {
     content: [{ type: "text", text }],
     isError: true,
-    report: { isError: true, resultChars: text.length, truncated: false, redactions: 0, ...report },
+    report: { isError: true, resultChars: text.length, truncated, redactions: 0, ...report },
   };
 }
 
