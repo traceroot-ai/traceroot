@@ -17,6 +17,8 @@ export const authSecret = () =>
 
 const serverSchema = z.object({
   BETTER_AUTH_SECRET: authSecret(),
+  TURNSTILE_SECRET_KEY: z.string().optional(),
+  TURNSTILE_SITE_KEY: z.string().optional(),
   SIGNUP_GUARD_REDIS_URL: z.string().optional(),
   SIGNUP_TRUST_INGRESS: z.string().optional(),
   BETTER_AUTH_URL: z.string().default("http://localhost:3000"),
@@ -110,3 +112,15 @@ const serverSchema = z.object({
 });
 
 export const env = serverSchema.parse(process.env);
+if (
+  env.TRACEROOT_CLOUD_ENV &&
+  (env.TURNSTILE_SITE_KEY?.trim() || env.TURNSTILE_SECRET_KEY?.trim())
+) {
+  if (
+    !env.SIGNUP_GUARD_REDIS_URL?.trim() ||
+    !env.TURNSTILE_SITE_KEY?.trim() ||
+    !env.TURNSTILE_SECRET_KEY?.trim()
+  ) {
+    throw new Error("Cloud verification requires both Turnstile keys and SIGNUP_GUARD_REDIS_URL");
+  }
+}

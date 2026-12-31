@@ -1,3 +1,4 @@
+import { limitsEnabled } from "./captcha";
 // Verification sends have a shared budget independent of Better Auth's
 // per-route limits. The database that owns sessions stays unchanged.
 import { createHmac, randomUUID } from "node:crypto";
@@ -52,10 +53,6 @@ type Config = {
   TRACEROOT_CLOUD_ENV?: string;
   BETTER_AUTH_SECRET: string;
 };
-
-export function limitsEnabled(config: Config) {
-  return Boolean(config.TRACEROOT_CLOUD_ENV && config.SIGNUP_GUARD_REDIS_URL?.trim());
-}
 
 export function verificationLimiter(config: Config, existing?: Redis) {
   if (!limitsEnabled(config)) return null;

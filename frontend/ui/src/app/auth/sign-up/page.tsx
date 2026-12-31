@@ -1,4 +1,4 @@
-import { limitsEnabled } from "@/lib/signup/verification-limit";
+import { limitsEnabled, turnstileKeys } from "@/lib/signup/captcha";
 import { env } from "@/env";
 import { isCloud } from "@/lib/server/cloud";
 import { configuredSocialProviders } from "@/lib/social-providers";
@@ -18,6 +18,7 @@ export default async function SignUpPage({
   return (
     <SignUpClient
       explicitResend={limitsEnabled(env)}
+      turnstileSiteKey={turnstileKeys(env)?.siteKey}
       socialProviders={configuredSocialProviders(env)}
       emailDomainPolicyEnabled={isCloud()}
       connection={connection}

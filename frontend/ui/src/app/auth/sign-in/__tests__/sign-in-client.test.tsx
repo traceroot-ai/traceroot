@@ -432,4 +432,13 @@ it("waits for an explicit resend and preserves the destination during cooldown",
     callbackURL: NESTED_CALLBACK,
   });
   expect(button.hasAttribute("disabled")).toBe(true);
+  // A backgrounded tab may skip timer callbacks while the user checks email.
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000);
+  try {
+    fireEvent(document, new Event("visibilitychange"));
+    expect(button.hasAttribute("disabled")).toBe(false);
+    expect(mocks.resend).toHaveBeenCalledTimes(1);
+  } finally {
+    clock.mockRestore();
+  }
 });

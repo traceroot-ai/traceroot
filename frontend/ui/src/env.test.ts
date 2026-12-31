@@ -38,3 +38,32 @@ describe("env", () => {
     expect(env.AUTH_GITHUB_CLIENT_SECRET).toBe("github-client-secret");
   });
 });
+
+describe("cloud verification settings", () => {
+  const configured = {
+    TRACEROOT_CLOUD_ENV: "staging",
+    SIGNUP_GUARD_REDIS_URL: "redis://localhost",
+    TURNSTILE_SITE_KEY: "test-site",
+    TURNSTILE_SECRET_KEY: "test-secret",
+  };
+
+  it.each(["TURNSTILE_SITE_KEY", "TURNSTILE_SECRET_KEY", "SIGNUP_GUARD_REDIS_URL"])(
+    "rejects a partially configured challenge missing %s",
+    async (key) => {
+      await expect(loadEnv({ ...configured, [key]: " " })).rejects.toThrow(
+        /requires both Turnstile keys/,
+      );
+    },
+  );
+
+  it("accepts both a complete challenge and the limits-only rollout", async () => {
+    await expect(loadEnv(configured)).resolves.toBeDefined();
+    await expect(
+      loadEnv({
+        ...configured,
+        TURNSTILE_SITE_KEY: undefined,
+        TURNSTILE_SECRET_KEY: undefined,
+      }),
+    ).resolves.toBeDefined();
+  });
+});

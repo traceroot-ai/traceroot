@@ -59,6 +59,14 @@ Ordering follows value and risk: PR1 is a pure, well-contained check; PR2 change
 and needs PR1 so fake domains never receive verification mail; PR3 is infrastructure-adjacent;
 PR4 adds a third-party dependency and is optional.
 
+### Optional Turnstile challenge
+
+To enable Turnstile, set `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` together
+for the hostname in `BETTER_AUTH_URL`. Cloud startup fails if either key is set
+without the other or if the Redis URL is missing. Leave both keys empty to run
+the limits alone. Checks require the configured hostname and `verify_email` action
+on signup and manual resend. Sign-in and social login do not require a challenge.
+
 ## Integration deltas for email verification
 
 | Area | Behavior after integrating the current signup flow |

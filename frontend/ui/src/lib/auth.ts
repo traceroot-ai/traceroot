@@ -1,4 +1,5 @@
 import { queueAfterTransactionHook } from "@better-auth/core/context";
+import { verificationCaptcha } from "@/lib/signup/verification-captcha";
 import { verificationLimiter } from "@/lib/signup/verification-limit";
 import { betterAuth } from "better-auth";
 import { createAuthMiddleware } from "better-auth/api";
@@ -267,6 +268,7 @@ export const auth = betterAuth({
       jwt: { expirationTime: "10m" },
       jwks: { keyPairConfig: { alg: "EdDSA" } },
     }),
+    ...verificationCaptcha(env),
     ...(configuredSocialProviders(env).includes(AGENTID_PROVIDER_ID)
       ? [genericOAuth({ config: [agentIdProvider(env)] })]
       : []),
