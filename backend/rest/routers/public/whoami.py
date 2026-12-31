@@ -71,7 +71,7 @@ async def whoami(request: Request, response: Response, auth: KeyStampedAuth) -> 
             ui_base_url=ui_base_url,
             integrations_url=build_workspace_integrations_url(ui_base_url, auth.workspace_id),
         )
-    except ValidationError as e:
+    except (ValidationError, TypeError) as e:
         raise auth_service_error() from e
 
 
@@ -149,5 +149,5 @@ async def check_credential(
                 api_key_name=auth.key_name,
             ),
         )
-    except ValidationError as e:
+    except (ValidationError, TypeError) as e:
         raise auth_service_error() from e

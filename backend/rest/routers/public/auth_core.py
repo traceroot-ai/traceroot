@@ -117,7 +117,7 @@ async def post_internal_auth(
         error = data.get("error")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=error if isinstance(error, str) and error else invalid_detail,
+            detail=error if isinstance(error, str) and error.strip() else invalid_detail,
         )
 
     return data
@@ -149,7 +149,7 @@ def project_auth_result(
         raise auth_service_error() from e
 
     if not all(
-        isinstance(v, str) and v
+        isinstance(v, str) and v.strip()
         for v in (resolved_project_id, workspace_id, billing_plan, role, user_id)
     ):
         logger.error("Auth service response has invalid required field type or empty value")
