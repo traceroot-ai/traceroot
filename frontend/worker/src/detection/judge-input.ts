@@ -153,7 +153,20 @@ function messageJson(message: Record<string, JsonValue>): string {
   return JSON.stringify({ ...message, parts });
 }
 
+const CHAT_ROLES = new Set([
+  "system",
+  "developer",
+  "user",
+  "assistant",
+  "tool",
+  "function",
+  "model",
+]);
+
 function messageText(message: Record<string, JsonValue>): string {
+  // A business record can have both role and content. Preserve its other evidence
+  // through the same blob-safe fallback used for messages without a body.
+  if (!CHAT_ROLES.has(String(message.role))) return messageJson(message);
   const { content } = message;
   const pieces: string[] = [];
   if (Array.isArray(content)) pieces.push(...content.map(partText));
