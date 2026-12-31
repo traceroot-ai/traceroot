@@ -35,6 +35,16 @@ const CHART_FOCUS_RESET = "[&_*:focus]:outline-none [&_*:focus-visible]:outline-
 const coerceNumeric = (v: unknown): unknown =>
   typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v)) ? Number(v) : v;
 
+// Escape the prefix itself so "bucket" and "series:bucket" cannot share a cell.
+// Only the pivot uses these keys. The legend and tooltip show the original names.
+function breakdownKey(name: string): string {
+  return name === "bucket" || name === "__proto__" || name.startsWith("series:")
+    ? `series:${name}`
+    : name;
+}
+
+const breakdownLabel = (key: string) => key.replace(/^series:/, "");
+
 export function pivotRows(
   columns: string[],
   rows: WidgetQueryResult["rows"],
@@ -87,10 +97,7 @@ export function pivotRows(
       if (!byBucket.has(bucket)) byBucket.set(bucket, { bucket });
       continue;
     }
-    // Guard against key collisions with internal properties: if a dim value is
-    // "bucket" or "__proto__", prefix it so it doesn't stomp on the pivot row shape.
-    const dim =
-      rawDim === "bucket" || rawDim === "__proto__" ? `series:${rawDim}` : String(rawDim ?? "null");
+    const dim = breakdownKey(String(rawDim ?? "null"));
 
     if (!seriesKeySet.has(dim)) {
       seriesKeys.push(dim);
@@ -286,7 +293,7 @@ function legendFor(
       .filter((v): v is number => typeof v === "number");
     const sum = nums.reduce((a, b) => a + b, 0);
     const value = nums.length === 0 ? null : summable ? sum : sum / nums.length;
-    return { key: k, label: k, color: seriesColorFor(k, i), value };
+    return { key: k, label: breakdownLabel(k), color: seriesColorFor(k, i), value };
   });
   const total = summable ? entries.reduce((a, e) => a + (e.value ?? 0), 0) : null;
   return { entries, total };
@@ -391,7 +398,9 @@ function TimeSeries({
           filterNull={false}
           content={
             <ChartTip
-              nameFormatter={seriesNameFormatter(seriesLabel)}
+              nameFormatter={
+                result.columns.length === 3 ? breakdownLabel : seriesNameFormatter(seriesLabel)
+              }
               labelFormatter={bucketLabel}
               unit={unit}
             />
