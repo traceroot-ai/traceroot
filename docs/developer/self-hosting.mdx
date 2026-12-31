@@ -70,13 +70,19 @@ with the desired URLs or upgrade before changing hosts.
   `http://localhost:8000/api/v1`.
 - For an Ingress routing `/api/v1` to REST, set `NEXT_PUBLIC_APP_URL` and
   `BETTER_AUTH_URL` to the public UI origin and `NEXT_PUBLIC_API_URL=/api/v1`.
-- For separate hosts, set `NEXT_PUBLIC_API_URL` to the browser-reachable
-  REST base including `/api/v1`. REST derives `CORS_ORIGINS` from the UI
-  origin unless you supply a JSON array of allowed origins. Keep
-  `BACKEND_INTERNAL_URL` private to server calls.
+- For separate ports on the same hostname, set `NEXT_PUBLIC_APP_URL` and
+  `BETTER_AUTH_URL` to the public UI origin and `NEXT_PUBLIC_API_URL` to
+  the public REST URL including `/api/v1`. REST derives `CORS_ORIGINS`
+  from the UI origin unless you supply a JSON array of allowed origins.
 
-Run `make prod-lite`. The included `docker-compose.selfhost.yml` pulls
-the images. To check the stack, run
+The browser sends its session cookie only to the UI hostname. If REST runs
+on a different hostname, route `/api/v1` through the UI origin as above.
+Allowing the UI origin in CORS alone leaves trace requests unauthenticated.
+Keep `BACKEND_INTERNAL_URL` private to server calls.
+
+Run `make prod-lite` to start the stack. The included
+`docker-compose.selfhost.yml` pulls the images. Rerun `make prod-lite` after
+editing `.env` to recreate affected containers. To check the stack, run
 `docker compose -f docker-compose.selfhost.yml ps`. Sign in and open a trace.
 Billing is disabled by default. Images include Apache-2.0 code and code
 under the [enterprise license](https://github.com/traceroot-ai/traceroot/blob/main/ee/LICENSE).
