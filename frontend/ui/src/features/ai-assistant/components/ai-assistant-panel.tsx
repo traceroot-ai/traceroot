@@ -128,6 +128,7 @@ export function AiAssistantPanel({
     isStreaming,
     sessions,
     historyOpen,
+    agentUnavailable,
     currentSessionId,
     modelSelection,
     hasPendingDecision,
@@ -297,6 +298,12 @@ export function AiAssistantPanel({
             decision={pendingDecision}
             onDecide={handleDecision}
           />
+        )}
+
+        {agentUnavailable && (
+          <p role="alert" className="px-4 py-2 text-sm text-muted-foreground">
+            The agent is unavailable. Check that the agent service is running and try again.
+          </p>
         )}
 
         {/* Input. It stays mounted while the demo access check runs, so the

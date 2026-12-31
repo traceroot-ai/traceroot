@@ -138,6 +138,7 @@ export function useAiChat({
   // background — a send crossing a hard boundary must not start a run at all.
   const hardBoundaryEpochRef = useRef(0);
   const [sessions, setSessions] = useState<AISession[]>([]);
+  const [agentUnavailable, setAgentUnavailable] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   // activeSends covers the gap between user hitting send and isStreaming
   // becoming true (session creation + first network round-trip). Without this,
@@ -165,6 +166,7 @@ export function useAiChat({
   // handleSend below. When initialSessionId is set, the loading useEffect
   // below owns session selection, so we bail here to avoid clobbering it.
   useEffect(() => {
+    setAgentUnavailable(false);
     if (initialSessionId) return;
     sessionEpochRef.current++;
     hardBoundaryEpochRef.current++;
@@ -226,6 +228,9 @@ export function useAiChat({
           body: JSON.stringify({ traceId, traceSessionId }),
           signal: ac.signal,
         });
+        if (ac.signal.aborted) return null;
+        setAgentUnavailable(res.status === 503);
+        if (res.status === 503) return null;
         if (!res.ok) throw new Error(`Failed to create session: ${res.status}`);
         const data = await res.json();
         return data.id;
@@ -437,11 +442,11 @@ export function useAiChat({
           // message shows up in.
           epoch = sessionEpochRef.current;
           sessionId = await ensureSession();
-          if (!sessionId) return;
           // A hard boundary crossed while the creation was in flight drops
           // the send entirely — a closed panel or an abandoned project must
           // not start a new run.
           if (hardEpoch !== hardBoundaryEpochRef.current) return;
+          if (!sessionId) return false;
         }
         // Commit to the ref synchronously so a second send arriving before
         // the next render sees the session and doesn't create a duplicate —
@@ -506,6 +511,7 @@ export function useAiChat({
   // Switching traces within the same page does NOT trigger this — the panel
   // stays open in that case.
   const handleClose = useCallback(() => {
+    setAgentUnavailable(false);
     sessionEpochRef.current++;
     hardBoundaryEpochRef.current++;
     for (const ac of ensureSessionAbortersRef.current) ac.abort();
@@ -533,8 +539,12 @@ export function useAiChat({
       setSessions([]);
       setHistoryOpen(true);
     }
+    const boundary = hardBoundaryEpochRef.current;
     try {
       const res = await fetch(`/api/projects/${projectId}/ai/sessions`);
+      if (boundary !== hardBoundaryEpochRef.current) return;
+      setAgentUnavailable(res.status === 503);
+      if (!res.ok) return;
       const data = await res.json();
       setSessions(data.sessions || []);
       // A demo visitor may have closed History or picked an example meanwhile.
@@ -698,6 +708,7 @@ export function useAiChat({
         ? [...DEMO_EXAMPLES.map(({ session }) => ({ ...session, projectId })), ...sessions]
         : sessions,
     historyOpen,
+    agentUnavailable,
     currentSessionId: activeSessionId,
     modelSelection,
     hasPendingDecision,

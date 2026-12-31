@@ -120,6 +120,17 @@ describe("useAiChat session switching", () => {
 
   const renderChat = () => renderHook(() => useAiChat({ projectId: "p1" }), { wrapper });
 
+  it("preserves a draft when the agent is offline and clears the notice on retry", async () => {
+    const { result } = renderChat();
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await act(async () => {
+      expect(await result.current.handleSend("hello", MODEL)).toBe(false);
+    });
+    expect(result.current.agentUnavailable).toBe(true);
+    await act(async () => result.current.handleOpenHistory());
+    expect(result.current.agentUnavailable).toBe(false);
+  });
+
   const startStreamInA = async (result: ReturnType<typeof renderChat>["result"]) => {
     await act(async () => {
       await result.current.handleSend("hi there", MODEL);
