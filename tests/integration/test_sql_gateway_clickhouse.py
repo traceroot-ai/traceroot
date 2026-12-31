@@ -17,6 +17,7 @@ from __future__ import annotations
 import re
 import uuid
 from collections.abc import Callable
+from datetime import timedelta
 
 import pytest
 from clickhouse_connect.driver.exceptions import DatabaseError
@@ -41,10 +42,15 @@ from .conftest import (
     PROJECT_CAP,
     PROJECT_SEM,
     PROJECTS_WIDE,
+    T0,
+    V1,
     WIDE_TRACES_PER_PROJECT,
     Gateway,
     Seeded,
     _direct_count,
+    _insert,
+    _span,
+    _trace,
 )
 
 pytestmark = pytest.mark.integration
@@ -896,3 +902,64 @@ def test_the_server_records_the_tenant_query_id_the_service_sent(gateway, monkey
     for query_id, initial_query_id, _ in logged:
         assert shape.fullmatch(query_id), query_id
         assert initial_query_id == query_id
+
+
+# --- Time filters outside WHERE ---------------------------------------------------
+
+PROJECT_MOVED = "proj_moved_span"
+_SINCE = f"'{T0:%Y-%m-%d}'"
+
+
+@pytest.fixture(scope="module")
+def moved_span(gateway):
+    """One span written twice: first starting in the window, then, newer, a month before it."""
+    _insert(gateway.admin, "traces", [_trace(PROJECT_MOVED, "moved-t", T0)])
+    _insert(
+        gateway.admin,
+        "spans",
+        [
+            _span(PROJECT_MOVED, "moved-s", "moved-t", T0),
+            _span(
+                PROJECT_MOVED,
+                "moved-s",
+                "moved-t",
+                T0 - timedelta(days=31),
+                updated=V1 + timedelta(days=1),
+            ),
+        ],
+    )
+
+
+_OUTSIDE_WHERE = {
+    "HAVING": "SELECT span_id FROM spans GROUP BY span_id, span_start_time"
+    f" HAVING span_start_time >= {_SINCE}",
+    "JOIN ON": "SELECT s.span_id FROM spans AS s JOIN traces AS t"
+    f" ON s.trace_id = t.trace_id AND s.span_start_time >= {_SINCE}",
+}
+
+
+@pytest.mark.parametrize("clause", _OUTSIDE_WHERE)
+def test_a_time_filter_outside_where_would_lose_the_row_and_is_refused(
+    gateway, moved_span, monkeypatch, clause
+):
+    where = f"SELECT span_id FROM spans WHERE span_start_time >= {_SINCE}"
+    assert _rows(gateway, where, PROJECT_MOVED) == [("moved-s",)]
+    with pytest.raises(SqlValidationError, match=clause.replace(" ON", " ... ON")):
+        _render(_OUTSIDE_WHERE[clause], PROJECT_MOVED)
+
+    # Without the refusal the server answers, and the row WHERE finds is gone.
+    monkeypatch.setattr(rewriter, "_check_unscoped_time_filters", lambda *args: None)
+    assert _rows(gateway, _OUTSIDE_WHERE[clause], PROJECT_MOVED) == []
+
+
+def test_a_join_on_filter_over_a_cte_column_answers_like_where_over_it(gateway, moved_span):
+    """Not refused: CTE columns are not traced to their table, in ON or in WHERE. Both
+    filter the latest version of the span, so both leave out this moved one."""
+    cte = "WITH e AS (SELECT span_id, trace_id, span_start_time FROM spans) "
+    join_on = (
+        cte + "SELECT e.span_id FROM e JOIN traces AS t"
+        f" ON e.trace_id = t.trace_id AND e.span_start_time >= {_SINCE}"
+    )
+    where = cte + f"SELECT span_id FROM e WHERE span_start_time >= {_SINCE}"
+    assert _rows(gateway, where, PROJECT_MOVED) == []
+    assert _rows(gateway, join_on, PROJECT_MOVED) == []
