@@ -120,6 +120,38 @@ describe("useAiChat session switching", () => {
 
   const renderChat = () => renderHook(() => useAiChat({ projectId: "p1" }), { wrapper });
 
+  it("preserves a draft when the agent is offline and clears the notice on retry", async () => {
+    const { result } = renderChat();
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await act(async () => {
+      expect(await result.current.handleSend("hello", MODEL)).toBe(false);
+    });
+    expect(result.current.agentUnavailable).toBe(true);
+    await act(async () => result.current.handleOpenHistory());
+    expect(result.current.agentUnavailable).toBe(false);
+  });
+
+  it.each([200, 503])(
+    "ignores a late History response (%i) after a successful retry",
+    async (status) => {
+      const { result } = renderChat();
+      let release!: (response: Response) => void;
+      fetchMock.mockReturnValueOnce(
+        new Promise<Response>((resolve) => {
+          release = resolve;
+        }),
+      );
+      const first = result.current.handleOpenHistory();
+      await act(async () => result.current.handleOpenHistory());
+      await act(async () => {
+        release(Response.json({ sessions: [] }, { status }));
+        await first;
+      });
+      expect(result.current.agentUnavailable).toBe(false);
+      expect(result.current.sessions).toEqual([sessionB]);
+    },
+  );
+
   const startStreamInA = async (result: ReturnType<typeof renderChat>["result"]) => {
     await act(async () => {
       await result.current.handleSend("hi there", MODEL);
@@ -146,6 +178,21 @@ describe("useAiChat session switching", () => {
     });
     return release;
   };
+
+  it("opens pending History even when a later send changes agent availability", async () => {
+    const { result } = renderChat();
+    const release = holdSessionLists();
+    const opening = result.current.handleOpenHistory();
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await act(async () => {
+      await result.current.handleSend("hello", MODEL);
+      release();
+      await opening;
+    });
+    expect(result.current.agentUnavailable).toBe(true);
+    expect(result.current.historyOpen).toBe(true);
+    expect(result.current.sessions).toEqual([sessionB]);
+  });
 
   it("opens History for an ordinary member only when this project's list has arrived", async () => {
     const release = holdSessionLists();

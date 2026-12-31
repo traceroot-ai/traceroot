@@ -28,8 +28,9 @@ async function handleGET(_request: NextRequest, { params }: RouteParams) {
         workspaceId: accessResult.project.workspaceId,
       }),
     },
-  );
+  ).catch(() => null);
 
+  if (!res) return Response.json({ error: "Agent service unavailable" }, { status: 503 });
   if (!res.ok) {
     return new Response(JSON.stringify({ error: `Agent service error: ${res.status}` }), {
       status: res.status,
@@ -76,8 +77,9 @@ async function handlePOST(request: NextRequest, { params }: RouteParams) {
         traceSessionId: body.traceSessionId,
       }),
     },
-  );
+  ).catch(() => null);
 
+  if (!res) return Response.json({ error: "Agent service unavailable" }, { status: 503 });
   if (!res.ok) {
     return new Response(JSON.stringify({ error: `Agent service error: ${res.status}` }), {
       status: res.status,

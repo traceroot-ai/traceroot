@@ -192,3 +192,14 @@ describe("agent execution permissions", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+it.each([list, create])(
+  "reports an unavailable agent when the service is absent",
+  async (handler) => {
+    state.role = "MEMBER";
+    fetchMock.mockRejectedValueOnce(new TypeError("fetch failed"));
+    const res = await handler(request() as never, params());
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ error: "Agent service unavailable" });
+  },
+);
