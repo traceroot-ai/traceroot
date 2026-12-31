@@ -176,7 +176,7 @@ The gateway reserves a row beyond the returned result to detect truncation. If t
 
 On self-hosted deployments, operators can change the four ClickHouse caps with `CLICKHOUSE_SQL_MAX_EXECUTION_TIME`, `CLICKHOUSE_SQL_MAX_RESULT_ROWS`, `CLICKHOUSE_SQL_MAX_RESULT_BYTES`, and `CLICKHOUSE_SQL_MAX_MEMORY_USAGE`.
 
-If `CLICKHOUSE_RO_PASSWORD` is set, queries run as a read-only account whose ClickHouse settings profile enforces the caps in the table, so these variables can't raise them. Keep `CLICKHOUSE_SQL_MAX_RESULT_ROWS` at 100,000 or lower there.
+If `CLICKHOUSE_RO_PASSWORD` is set, queries run as a read-only account whose ClickHouse settings profile enforces the caps in the table instead. The time, size, and memory variables then have no effect. `CLICKHOUSE_SQL_MAX_RESULT_ROWS` can still lower the row limit, but keep it at 100,000 or lower: with a higher value, a query that matches more than 100,000 rows fails instead of being truncated.
 
 Concurrency is not a queue. If either per-process slot limit is full, the API returns HTTP 429 with `Too many queries are running. Retry shortly.` and a one-second `Retry-After` header.
 
