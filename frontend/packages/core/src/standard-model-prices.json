@@ -3040,6 +3040,18 @@
     }
   },
   {
+    "id": "tr-mistral-5-nano",
+    "modelName": "mistral-5-nano",
+    "matchPattern": "(?i)^(mistral\\/)?mistral-5(-0)?-nano$",
+    "provider": "mistral",
+    "prices": {
+      "input": 0.000000105,
+      "output": 0.0000003,
+      "cacheRead": 0.0000000125,
+      "cacheWrite": null
+    }
+  },
+  {
     "id": "tr-codestral-latest",
     "modelName": "codestral-latest",
     "matchPattern": "(?i)^(mistral\\/)?codestral-(latest|2508)(-[\\d-]+)?$",
