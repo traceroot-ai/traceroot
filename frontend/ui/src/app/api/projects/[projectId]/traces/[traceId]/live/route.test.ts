@@ -53,15 +53,18 @@ it.each([200, 204])("returns 502 when upstream responds %i with no body", async 
   expect(await response.json()).toEqual({ error: "Failed to connect to live stream" });
 });
 
-it("preserves upstream non-OK status codes", async () => {
+it("preserves upstream non-OK status codes and cancels the unused body", async () => {
+  const cancel = vi.fn();
+  const upstream = new Response(new ReadableStream({ cancel }), { status: 404 });
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => new Response("missing", { status: 404 })),
+    vi.fn(async () => upstream),
   );
   const request = new NextRequest("http://localhost/api/projects/p/traces/t/live");
   const response = await GET(request, {
     params: Promise.resolve({ projectId: "p", traceId: "t" }),
   });
   expect(response.status).toBe(404);
+  expect(cancel).toHaveBeenCalledTimes(1);
   expect(await response.json()).toEqual({ error: "Failed to connect to live stream" });
 });
