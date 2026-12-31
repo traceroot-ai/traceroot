@@ -16,16 +16,33 @@ describe("timezone helpers", () => {
   });
 
   it("maps legacy IANA aliases to modern names accepted by Postgres without tzdata-legacy", () => {
-    expect(canonicalTimeZone("Asia/Calcutta")).toBe("Asia/Kolkata");
-    expect(canonicalTimeZone("asia/calcutta")).toBe("Asia/Kolkata");
-    expect(canonicalTimeZone("Asia/Saigon")).toBe("Asia/Ho_Chi_Minh");
-    expect(canonicalTimeZone("Europe/Kiev")).toBe("Europe/Kyiv");
-    expect(canonicalTimeZone("America/Buenos_Aires")).toBe("America/Argentina/Buenos_Aires");
-    expect(canonicalTimeZone("America/Indianapolis")).toBe("America/Indiana/Indianapolis");
-    expect(canonicalTimeZone("Asia/Katmandu")).toBe("Asia/Kathmandu");
-    expect(canonicalTimeZone("Asia/Rangoon")).toBe("Asia/Yangon");
-    expect(canonicalTimeZone("US/Eastern")).toBe("America/New_York");
-    expect(canonicalTimeZone("US/Pacific")).toBe("America/Los_Angeles");
+    const cases: Array<[string, string]> = [
+      ["Africa/Asmara", "Africa/Asmara"],
+      ["Africa/Asmera", "Africa/Asmara"],
+      ["America/Buenos_Aires", "America/Argentina/Buenos_Aires"],
+      ["America/Catamarca", "America/Argentina/Catamarca"],
+      ["America/Cordoba", "America/Argentina/Cordoba"],
+      ["America/Godthab", "America/Nuuk"],
+      ["America/Indianapolis", "America/Indiana/Indianapolis"],
+      ["America/Jujuy", "America/Argentina/Jujuy"],
+      ["America/Louisville", "America/Kentucky/Louisville"],
+      ["America/Mendoza", "America/Argentina/Mendoza"],
+      ["Asia/Calcutta", "Asia/Kolkata"],
+      ["asia/calcutta", "Asia/Kolkata"],
+      ["Asia/Katmandu", "Asia/Kathmandu"],
+      ["Asia/Rangoon", "Asia/Yangon"],
+      ["Asia/Saigon", "Asia/Ho_Chi_Minh"],
+      ["Atlantic/Faeroe", "Atlantic/Faroe"],
+      ["Europe/Kiev", "Europe/Kyiv"],
+      ["Pacific/Enderbury", "Pacific/Kanton"],
+      ["Pacific/Ponape", "Pacific/Pohnpei"],
+      ["Pacific/Truk", "Pacific/Chuuk"],
+      ["US/Eastern", "America/New_York"],
+      ["US/Pacific", "America/Los_Angeles"],
+    ];
+    for (const [input, expected] of cases) {
+      expect(canonicalTimeZone(input)).toBe(expected);
+    }
   });
 
   it("reads the offset in force at the instant, east positive", () => {
