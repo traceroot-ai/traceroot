@@ -3028,6 +3028,18 @@
     }
   },
   {
+    "id": "tr-mistral-5-flash",
+    "modelName": "mistral-5-flash",
+    "matchPattern": "(?i)^(mistral\\/)?mistral-5(-0)?-flash$",
+    "provider": "mistral",
+    "prices": {
+      "input": 0.00000021,
+      "output": 0.0000006,
+      "cacheRead": 0.000000025,
+      "cacheWrite": null
+    }
+  },
+  {
     "id": "tr-codestral-latest",
     "modelName": "codestral-latest",
     "matchPattern": "(?i)^(mistral\\/)?codestral-(latest|2508)(-[\\d-]+)?$",
