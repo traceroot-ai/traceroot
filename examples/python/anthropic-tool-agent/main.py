@@ -99,7 +99,7 @@ def get_current_time(timezone: str = "UTC") -> dict:
     """Get current time in the requested IANA timezone (e.g. 'UTC', 'America/New_York')."""
     try:
         zone = ZoneInfo(timezone)
-    except (ZoneInfoNotFoundError, ValueError):
+    except (ZoneInfoNotFoundError, TypeError, ValueError):
         return {
             "timezone": "UTC",
             "time": datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S"),
