@@ -13,7 +13,7 @@ team (see [Feedback](#feedback)).
 
 | File                      | Role                                                                                         |
 | ------------------------- | -------------------------------------------------------------------------------------------- |
-| `src/exposure.ts`         | Which registry tools are exposed (24 reads, plus 3 writes where allowed), checked against it |
+| `src/exposure.ts`         | Which registry tools are exposed (28 reads, plus 3 writes where allowed), checked against it |
 | `src/server.ts`           | Builds the tools once; one `McpServer` per request, for the caller's bearer and write grant  |
 | `src/tool.ts`             | A registry entry as an MCP tool: dispatch, per-tool shaping, redaction, fit to the budget    |
 | `src/validate.ts`         | The SDK's argument validator hook: ajv decides, the errors are rewritten for a model         |
@@ -85,7 +85,7 @@ MCP_URL=http://localhost:8200/mcp TRACEROOT_API_KEY=tr-… \
 
 ## Making changes
 
-Every connection gets the 24 reads. A connection also gets three writes when
+Every connection gets the 28 reads. A connection also gets three writes when
 the credential check answers `can_write: true`, which rest does only for an
 OAuth sign-in the user turned "Allow changes" on for, by someone with the
 MEMBER role or higher in the project:
@@ -168,8 +168,8 @@ says it was reached.
 
 ## Parity check
 
-`scripts/parity.ts` calls each of the 24 reads over MCP and compares the result
-with a baseline: the pinned `traceroot-cli` (`--json`) for 20 tools, and a plain
+`scripts/parity.ts` calls each of the 28 reads over MCP and compares the result
+with a baseline: the pinned `traceroot-cli` (`--json`) for 24 tools, and a plain
 HTTP request to the public API for the 4 the CLI has no command for
 (`list_sessions`, `get_session`, `get_dashboard_data`, `run_widget_query`). The
 mapping and the short allow-list of expected differences are in
@@ -193,8 +193,10 @@ pnpm parity --url http://localhost:8200/mcp --key tr-… --host http://localhost
   [--only get_trace] [--run-id <evaluation run id>]
 ```
 
-`get_evaluation_run` has no list tool, so a live run needs `--run-id`; a call
-with no seed data is reported as SKIP and the run exits non-zero.
+Each id a case needs comes from the first row of its list tool, and a widget id
+comes from the first widget `get_dashboard` returns; `get_evaluation_run` reads
+the newest run unless `--run-id` names another. A call with no seed data is
+reported as SKIP and the run exits non-zero.
 
 ## Signing in with OAuth
 

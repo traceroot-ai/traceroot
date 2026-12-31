@@ -18,7 +18,7 @@ import type { Api, Model } from "@earendil-works/pi-ai";
 import { prisma } from "./lib/prisma.ts";
 import { decryptKey } from "./lib/encryption.ts";
 import { assertPublicProviderUrl, InvalidProviderUrlError } from "./provider-url.ts";
-import { isRegionalProfileId } from "./model-pricing/lookup.ts";
+import { hasTierRates, isRegionalProfileId, priceFileRow } from "./model-pricing/lookup.ts";
 import standardModels from "./standard-model-prices.json" with { type: "json" };
 import {
   SYSTEM_MODELS,
@@ -93,35 +93,58 @@ function catalogHasLongContext(modelId: string): boolean {
   );
 }
 
-/** Flat zeros so pi-ai's calculateCost still runs and reports total 0. */
-const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+/** Flat rates in dollars per million tokens, the shape of pi-ai's `model.cost`. */
+type FlatCost = { input: number; output: number; cacheRead: number; cacheWrite: number };
+
+/** A catalogue row's flat (short, Standard) rates, per token, in pi-ai's $ per 1M. */
+function flatCost(prices: Record<string, number | null | undefined>): FlatCost {
+  return {
+    input: (prices.input ?? 0) * 1_000_000,
+    output: (prices.output ?? 0) * 1_000_000,
+    cacheRead: (prices.cacheRead ?? 0) * 1_000_000,
+    cacheWrite: (prices.cacheWrite ?? 0) * 1_000_000,
+  };
+}
 
 /**
- * The exact catalogue row's flat rates in dollars per million tokens, as pi-ai
- * expects (the row is per token). Zeros for a row with a long-context tier, so
- * the price file prices each call. Undefined when no row has this name.
+ * The exact catalogue row's flat (short, Standard) rates in dollars per million
+ * tokens, as pi-ai expects. Undefined when no row has this name. For a row with a
+ * long-context card or tier rates these rates also carry pi-ai's OpenAI service-tier
+ * factor back: priceReportedCall reads the served tier from it and prices the call
+ * from the price file (model-pricing/lookup.ts).
  */
-function catalogRowCost(modelId: string): typeof ZERO_COST | undefined {
+function catalogRowCost(modelId: string): FlatCost | undefined {
   const row = (
     standardModels as Array<{
       modelName: string;
-      longContext?: unknown;
       regionalPremium?: number | null;
       prices: Record<string, number | null | undefined>;
     }>
   ).find((entry) => entry.modelName === modelId);
   if (!row) return undefined;
-  if (row.longContext != null) return { ...ZERO_COST };
   // A regional profile row (us.…, in.…) holds the global card plus regionalPremium, as
   // the price lookup applies it. A bare-name row keeps its card: the premium is for
   // the regional IDs its pattern also matches.
   const premium = row.regionalPremium && isRegionalProfileId(modelId) ? row.regionalPremium : 1;
+  const cost = flatCost(row.prices);
   return {
-    input: (row.prices.input ?? 0) * 1_000_000 * premium,
-    output: (row.prices.output ?? 0) * 1_000_000 * premium,
-    cacheRead: (row.prices.cacheRead ?? 0) * 1_000_000 * premium,
-    cacheWrite: (row.prices.cacheWrite ?? 0) * 1_000_000 * premium,
+    input: cost.input * premium,
+    output: cost.output * premium,
+    cacheRead: cost.cacheRead * premium,
+    cacheWrite: cost.cacheWrite * premium,
   };
+}
+
+/**
+ * For an id with no row of its own, such as the dated snapshot gpt-5.4-2026-03-05, the
+ * flat rates of the row its pattern matches, when priceReportedCall reads the served
+ * tier back from that row's streamed total or reprices the row's calls: a row with
+ * tier rates or a long-context card. Other ids keep the exact-name rule.
+ */
+function matchedTierRowCost(modelId: string): FlatCost | undefined {
+  const row = priceFileRow(modelId);
+  if (!row || !(hasTierRates(row) || row.longContext != null)) return undefined;
+  return flatCost(row.prices);
 }
 
 /**
@@ -129,11 +152,11 @@ function catalogRowCost(modelId: string): typeof ZERO_COST | undefined {
  * pi-ai registry data (pricing, context window) when available.
  * Falls back to a manual object for models not in the registry.
  *
- * A catalogue row with a long-context tier must not carry pi-ai's flat short
- * rates. Those rates make usage.cost.total positive, and callers that keep any
- * positive total never ask the price file. Zero the rates instead of deleting
- * `cost`: pi-ai's calculateCost reads model.cost.input and throws if it is
- * missing.
+ * A catalogue row with a long-context tier carries its own short Standard card,
+ * whatever pi-ai's registry says. priceReportedCall prices every call of such a
+ * row from the price file, on the long card past the threshold, and reads the
+ * served OpenAI tier back from the factor pi-ai multiplied this card by. Zero
+ * rates would lose that factor.
  */
 function buildFallbackModel(
   modelId: string,
@@ -148,7 +171,7 @@ function buildFallbackModel(
   if (registryModel) {
     const model = { ...registryModel, api: apiProtocol } as Model<Api>;
     if (catalogHasLongContext(modelId)) {
-      (model as { cost: typeof ZERO_COST }).cost = { ...ZERO_COST };
+      (model as { cost: FlatCost }).cost = catalogRowCost(modelId)!;
     }
     return model;
   }
@@ -165,7 +188,7 @@ function buildFallbackModel(
     reasoning: false,
     input: ["text", "image"] as ("text" | "image")[],
     cost: catalogHasLongContext(modelId)
-      ? { ...ZERO_COST }
+      ? catalogRowCost(modelId)!
       : {
           input: (prices?.input ?? 0) * 1_000_000,
           output: (prices?.output ?? 0) * 1_000_000,
@@ -266,10 +289,14 @@ export function resolvePiModel(
       );
       // A BYOK model with a catalogue row carries that row's rates, not pi-ai's
       // registry rates, which can differ. Hosted models keep their rates: their
-      // recorded cost is what overage billing charges.
-      const rowCost = catalogRowCost(fallbackModelId);
+      // recorded cost is what overage billing charges. On OpenAI, whose transport
+      // scales the total by the served tier, an id without a row of its own carries
+      // its matched row's rates where the tier is read back from them.
+      const rowCost =
+        catalogRowCost(fallbackModelId) ??
+        (providerConfig.adapter === "openai" ? matchedTierRowCost(fallbackModelId) : undefined);
       if (rowCost) {
-        (model as { cost: typeof ZERO_COST }).cost = rowCost;
+        (model as { cost: FlatCost }).cost = rowCost;
       }
       const baseUrl = providerConfig.baseUrl || ADAPTER_DEFAULT_BASE_URL[providerConfig.adapter];
       if (baseUrl) {
