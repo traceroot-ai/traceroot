@@ -2175,6 +2175,7 @@ class TestManualUsageAttribute:
             _, spans = transform_otel_to_clickhouse(payload, "proj-1")
 
         span = spans[0]
+        assert span.get("cost_reported", False) is (expected is not None)
         if expected is None:
             expected = 1000 * MANUAL_USAGE_PRICES["input"] + 200 * MANUAL_USAGE_PRICES["output"]
         assert span["cost"] == pytest.approx(expected)
@@ -2239,6 +2240,7 @@ class TestManualUsageAttribute:
             _, spans = transform_otel_to_clickhouse(payload, "proj-1")
 
         assert spans[0].get("cost") == pytest.approx(expected)
+        assert spans[0].get("cost_reported", False) is (expected is not None)
 
     def test_manual_net_input_floors_uncached_and_prices_cache_in_full(self):
         from unittest.mock import patch

@@ -228,6 +228,7 @@ class TestInsertSpansBatch:
                 "status_message": None,
                 "model_name": "gpt-4o",
                 "cost": 0.005,
+                "cost_reported": True,
                 "input_tokens": 100,
                 "output_tokens": 50,
                 "total_tokens": 150,
@@ -249,15 +250,14 @@ class TestInsertSpansBatch:
         assert _value(row, columns, "source") == "user"
         assert _value(row, columns, "model_name") == "gpt-4o"
         assert _value(row, columns, "cost") == 0.005
+        assert _value(row, columns, "cost_reported") == 1
         assert _value(row, columns, "input_tokens") == 100
         assert _value(row, columns, "output_tokens") == 50
         assert _value(row, columns, "total_tokens") == 150
         assert "usage_details" in columns
         assert "environment" in columns
         assert row[columns.index("environment")] == "production"
-        # 3 fixed breakdown columns collapsed into one usage_details map (net -2),
-        # then source, environment, is_evaluation and error_type added.
-        assert len(columns) == 28
+        assert len(columns) == 29
         # Addressed by name, not position: `is_evaluation` extends the row, and a
         # positional assert would silently follow the wrong column.
         assert "is_evaluation" in columns
@@ -299,6 +299,7 @@ class TestInsertSpansBatch:
             "error_type",
             "model_name",
             "cost",
+            "cost_reported",
             "input_tokens",
             "output_tokens",
             "total_tokens",
@@ -338,6 +339,7 @@ class TestInsertSpansBatch:
         assert _value(row, columns, "status_message") is None
         assert _value(row, columns, "model_name") is None
         assert _value(row, columns, "cost") is None
+        assert _value(row, columns, "cost_reported") == 0
         assert _value(row, columns, "input_tokens") is None
         assert _value(row, columns, "output_tokens") is None
         assert _value(row, columns, "total_tokens") is None

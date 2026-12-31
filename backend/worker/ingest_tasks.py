@@ -169,9 +169,8 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
     ``_price_is_estimated``). Only the sole wrapper is asked: an estimate stands when the
     figures were reported further up, or on a step around several calls.
 
-    A cost of 0 on a span with no tokens at all is not a price (see ``_price``), on the
-    call and on the wrapper alike. Such a call takes its sole wrapper's cost, or, with no
-    wrapper, stays unpriced.
+    A zero cost with no tokens counts as a price only when explicitly reported, on
+    the call and on the wrapper alike (see ``_price``).
 
     A call is priced when it ends up with a cost.
 
@@ -181,8 +180,8 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
 
     ``rows`` are ``(trace_id, span_id, parent_span_id, span_kind, cost, input_tokens,
     output_tokens, total_tokens, span_start_time, span_end_time, usage_details,
-    model_name)``. A span row that appears more than once is one span. A part with no model
-    call folds to all-zero.
+    model_name, cost_reported)``. A span row that appears more than once is one span.
+    A part with no model call folds to all-zero.
     """
     per_trace: dict[str, dict] = defaultdict(
         lambda: {"children": defaultdict(list), "parents": {}, "spans": {}}
@@ -200,17 +199,19 @@ def _eval_metrics_by_trace(rows) -> dict[str, EvalTraceMetrics]:
         span_end_time,
         usage_details,
         model_name,
+        cost_reported,
     ) in rows:
         t = per_trace[trace_id]
         t["spans"][span_id] = {
             "kind": span_kind,
             "cost": cost,
+            "cost_reported": cost_reported,
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
             "total_tokens": total_tokens,
             # Ingest fills this map whenever the span reported its tokens, and leaves it
             # empty when it estimated them.
-            "reported": bool(usage_details),
+            "tokens_reported": bool(usage_details),
             "model": model_name,
             "start": span_start_time,
             "end": span_end_time,
@@ -394,22 +395,26 @@ def _has_usage(span: dict) -> bool:
 
 
 def _reported_usage(span: dict) -> bool:
-    return span["reported"] and _has_usage(span)
+    return span["tokens_reported"] and _has_usage(span)
 
 
 def _price_is_estimated(span: dict) -> bool:
     """Whether the span's cost is the price ingest gave the tokens it estimated, and not a
     cost the span reported.
 
-    The row doesn't say which, but ingest prices an estimate from the two token counts it
-    stores, so a cost the estimate doesn't come to was reported, a 0 included. Where the
-    catalog's price for the model has changed since, an estimate's price no longer matches
-    and is kept as if it had been reported.
+    A reported cost can equal the estimate. For unmarked rows, including those written
+    before cost_reported, keep inferring from the stored counts. If the catalog has
+    changed since ingest, an old estimate that no longer matches is kept.
 
     A span whose response reported Fast or Flex has its estimate priced on that tier. The
     columns read here leave out the metadata ingest records the tier in, so each tier's
     estimate is tried after Standard's."""
-    if span["reported"] or not _has_usage(span) or span["cost"] is None:
+    if (
+        span["cost_reported"]
+        or span["tokens_reported"]
+        or span["cost"] is None
+        or not _has_usage(span)
+    ):
         return False
     from worker.tokens.pricing import estimated_cost
 
@@ -425,12 +430,11 @@ def _price_is_estimated(span: dict) -> bool:
 def _price(span: dict) -> float | None:
     """The span's cost if it is a real price, else None.
 
-    A cost of 0 on a span with no tokens at all is missing telemetry, not a free call:
-    ingest prices a call with no usage and no captured text from zero tokens, and a priced
-    model then stores exactly 0. A 0 on a span with tokens is a real price.
+    Ingest can calculate 0 from missing usage and empty text. Only an explicitly
+    reported 0 or a 0 backed by tokens counts as a real price.
     """
     cost = span["cost"]
-    if cost is None or (not cost and not _has_usage(span)):
+    if cost is None or (not cost and not span["cost_reported"] and not _has_usage(span)):
         return None
     return float(cost)
 
@@ -627,7 +631,8 @@ def _update_eval_result_costs(project_id: str, trace_ids: set[str], ch_client) -
                 rows = ch_client.query(
                     "SELECT trace_id, span_id, parent_span_id, span_kind, cost,"
                     " input_tokens, output_tokens, total_tokens,"
-                    " span_start_time, span_end_time, usage_details, model_name FROM spans FINAL"
+                    " span_start_time, span_end_time, usage_details, model_name, cost_reported"
+                    " FROM spans FINAL"
                     " WHERE project_id = {pid:String} AND trace_id IN {ids:Array(String)}",
                     parameters={"pid": project_id, "ids": eval_trace_ids},
                 ).result_rows

@@ -8,7 +8,7 @@ scorer subtree is kept out of the task's totals and measured on its own.
 
 `rows` mirror the ClickHouse projection the worker queries:
 ``(trace_id, span_id, parent_span_id, span_kind, cost, input_tokens, output_tokens,
-total_tokens, span_start_time, span_end_time, usage_details, model_name)``.
+total_tokens, span_start_time, span_end_time, usage_details, model_name, cost_reported)``.
 
 The same exclusion governs TOKENS, and matters more there: an llm_judge reports usage
 just as a candidate model call does, so a naive trace-wide sum would bill the candidate
@@ -49,7 +49,7 @@ def _row(span_id, parent, kind, cost, *, tokens=None, ms=None, at=0, trace=T):
     start = datetime(2026, 8, 24, 12, 0, 0) + timedelta(milliseconds=at)
     end = start + timedelta(milliseconds=ms) if ms is not None else None
     usage_details = {"cache_read_tokens": 0, "cache_write_tokens": 0} if tokens else {}
-    return (trace, span_id, parent, kind, cost, it, ot, tt, start, end, usage_details, None)
+    return (trace, span_id, parent, kind, cost, it, ot, tt, start, end, usage_details, None, 0)
 
 
 def _cost(rows, trace=T):
@@ -286,6 +286,7 @@ class TestCacheTokensAreCountedOnce:
                 "span_end_time",
                 "usage_details",
                 "model_name",
+                "cost_reported",
             )
         )
         return s, row
@@ -688,6 +689,7 @@ def _span(
     parent,
     kind="LLM",
     *,
+    prompt=PROMPT,
     output=None,
     usage=None,
     cost=None,
@@ -708,7 +710,7 @@ def _span(
     if kind == "LLM":
         attributes += [
             make_attr("llm.model_name", model),
-            make_attr("input.value", PROMPT),
+            make_attr("input.value", prompt),
         ]
     if output is not None:
         attributes.append(make_attr("output.value", output))
@@ -851,6 +853,14 @@ class TestAnEstimateGivesWayToReportedUsage:
         assert _tokens(result) == (2054, 500, 2554)
         assert (result["cost"], result["priced_llm_calls"]) == (0, 1)
 
+    @pytest.mark.parametrize(("cost", "expected"), [(0.0, 0.0), (None, 0.5)])
+    def test_only_a_reported_zero_without_text_or_tokens_overrides_a_wrapper(self, cost, expected):
+        result = _ingested_result(
+            _span(3, 2, usage=(8, 1), cost=0.5), _span(4, 3, prompt="", cost=cost)
+        )
+        assert _tokens(result) == (8, 1, 9)
+        assert (result["cost"], result["priced_llm_calls"]) == (expected, 1)
+
     def test_a_call_that_reported_its_usage_takes_no_estimated_price(self):
         # The wrapper's price is still part of the cost, as a step's is above an unpriced call.
         result = _ingested_result(
@@ -935,6 +945,46 @@ class TestAFastOrFlexEstimateGivesWayToo:
     """Ingest prices a call on the service tier its response reported, an estimate's price
     included. The columns the worker reads leave the tier out, so a Fast or Flex estimate
     must still be told from a reported cost."""
+
+    @pytest.mark.parametrize(("cost", "priced"), [(0.000035, 0), (0.5, 1)])
+    def test_unmarked_legacy_cost_still_uses_tier_inference(self, cost, priced):
+        # Rows written before cost_reported read back with the column default of 0.
+        rows = [
+            _row("wrapper", None, "LLM", None, tokens=(8, 1, 9)),
+            (T, "client", "wrapper", "LLM", cost, 1, 1, 2, None, None, {}, TIER_MODEL, 0),
+        ]
+        with patch("worker.tokens.pricing.get_model_price", side_effect=TIER_PRICES.get):
+            task = _eval_metrics_by_trace(rows)[T].task
+        assert (task.total_tokens, task.priced_llm_calls) == (9, priced)
+        assert task.cost == (cost if priced else 0)
+
+    @pytest.mark.parametrize("tier", [None, "priority", "flex"])
+    def test_a_genuine_estimate_drops_out_when_borrowing_usage(self, tier):
+        result = _ingested_result(
+            _span(3, 2, model="unlisted", usage=(8, 1)),
+            _tier_span(4, 3, tier, prompt="Hello", output="Hi"),
+            prices=TIER_PRICES,
+        )
+        assert _tokens(result) == (8, 1, 9)
+        assert (result["cost"], result["priced_llm_calls"]) == (0, 0)
+
+    @pytest.mark.parametrize(
+        "cost", [0.0000175, 0.000035, 0.00000875], ids=["standard", "priority", "flex"]
+    )
+    def test_a_reported_cost_matching_a_tier_estimate_survives_borrowed_usage(self, cost):
+        # The client's text estimates to one token each way. Its bill can match any
+        # tier's price for those tokens even when it didn't report a service tier.
+        result = _ingested_result(
+            _span(3, 2, model="unlisted", usage=(8, 1)),
+            _tier_span(4, 3, None, prompt="Hello", output="Hi", cost=cost),
+            prices=TIER_PRICES,
+        )
+        assert _tokens(result) == (8, 1, 9)
+        assert (result["llm_calls"], result["priced_llm_calls"], result["cost"]) == (
+            1,
+            1,
+            pytest.approx(cost),
+        )
 
     @pytest.mark.parametrize("tier", ["priority", "flex"])
     def test_a_streamed_call_takes_what_its_wrapper_reported(self, tier):

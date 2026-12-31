@@ -1334,6 +1334,7 @@ def transform_otel_to_clickhouse(
                     reported_cost = _usable_cost(span_attrs.get("llm.cost.total"))
                     if reported_cost is not None:
                         span_record["cost"] = reported_cost
+                        span_record["cost_reported"] = True
 
                 # Extract metadata
                 # Priority: explicit traceroot.span.metadata > remaining attributes.
