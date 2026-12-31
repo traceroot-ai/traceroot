@@ -387,6 +387,7 @@
             "pages": [
               "integrations/claude-code",
               "integrations/codex",
+              "integrations/deepseek-harness",
               "integrations/pi-cli"
             ]
           },

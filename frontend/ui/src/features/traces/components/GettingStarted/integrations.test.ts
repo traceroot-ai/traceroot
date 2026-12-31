@@ -23,6 +23,33 @@ describe("GettingStarted integrations", () => {
     );
     expect(languages?.typescript?.initSnippet).toContain('baseURL: "https://openrouter.ai/api/v1"');
   });
+
+  it("includes DeepSeek Harness headless plugin setup and host handling", () => {
+    const dsh = INTEGRATIONS.find((integration) => integration.id === "deepseek-harness");
+
+    expect(dsh).toMatchObject({
+      name: "DeepSeek Harness",
+      href: "https://traceroot.ai/docs/integrations/deepseek-harness",
+      category: "coding-agent",
+      providerKey: { kind: "suggested", adapter: LLMAdapter.DEEPSEEK },
+      logo: "/logo/integrations/openai.svg",
+      logoDark: "/logo/integrations/openai-dark.svg",
+    });
+    expect(dsh?.setup.kind).toBe("plugin");
+    if (dsh?.setup.kind !== "plugin") return;
+    expect(dsh.setup.install(null)).toBe(
+      "dsh plugin --profile headless add @traceroot-ai/deepseek-harness --strict-peer-dependencies --ignore-scripts",
+    );
+    expect(dsh.setup.config(null)).toEqual({
+      label: "bash",
+      value: 'export TRACEROOT_ENABLED=true\nexport TRACEROOT_API_KEY="your_key_here"',
+    });
+    expect(dsh.setup.config("https://self-hosted.example.com")).toEqual({
+      label: "bash",
+      value:
+        'export TRACEROOT_ENABLED=true\nexport TRACEROOT_API_KEY="your_key_here"\nexport TRACEROOT_HOST_URL="https://self-hosted.example.com"',
+    });
+  });
 });
 
 describe("the groups the picker offers", () => {

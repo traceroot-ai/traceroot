@@ -1,0 +1,151 @@
+---
+title: Trace DeepSeek Harness (dsh) Sessions with traceroot
+sidebarTitle: DeepSeek Harness
+description: "Install @traceroot-ai/deepseek-harness to trace DeepSeek Harness headless sessions with per-turn OpenTelemetry spans, tool calls, and token usage."
+---
+
+traceroot traces [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`dsh`) sessions with the [`@traceroot-ai/deepseek-harness`](https://www.npmjs.com/package/@traceroot-ai/deepseek-harness) Cordis plugin ([source](https://github.com/traceroot-ai/traceroot-dsh-plugin)), with no changes to your prompts or agent code. Each live turn becomes one OpenTelemetry trace grouped by the DSH session ID, capturing model calls, tool executions, and token usage. Use traceroot Cloud, whose free plan includes 50k events in total, or [self-host](/developer/self-hosting) it.
+
+<Note>
+  This guide covers `@traceroot-ai/deepseek-harness` `0.1.0` on the **`headless` profile** only. Other DSH profiles are not supported by this release.
+</Note>
+
+## Install
+
+Requires Node.js `^24.22.3 || >=26.13.1` and DeepSeek Harness `0.2.3-alpha.4 || 0.4.0-rc.1`.
+
+Install the published npm package into the `headless` profile:
+
+```bash
+dsh plugin --profile headless add @traceroot-ai/deepseek-harness --strict-peer-dependencies --ignore-scripts
+```
+
+## Set up
+
+Tracing is **opt-in** and reads its credentials only from the trusted launch environment provided by the host (`launchEnvironment.getFrom(name, ["process"])` with `source === "process"`). Export these variables before launching DSH, then restart DSH:
+
+```bash
+export TRACEROOT_ENABLED=true
+export TRACEROOT_API_KEY="tr-..."
+# Optional: only needed for self-hosted deployments
+# export TRACEROOT_HOST_URL="https://your-traceroot.example.com"
+# Optional: disable prompt, assistant reply, and tool I/O capture
+# export TRACEROOT_CAPTURE_CONTENT=false
+```
+
+| Setting | Env var | Default | Description |
+|---|---|---|---|
+| Enabled | `TRACEROOT_ENABLED` | `false` | Required opt-in. Accepts `true`, `1`, `yes`, `y`, or `on`. |
+| API key | `TRACEROOT_API_KEY` | — | Required project API key from **Project Settings > API Keys**. |
+| Host | `TRACEROOT_HOST_URL` | `https://app.traceroot.ai` | Optional self-hosted origin. Must be `https://` or loopback `http://` (`localhost`, `127.0.0.1`, `[::1]`) with no userinfo, path, query, or hash. |
+| Capture content | `TRACEROOT_CAPTURE_CONTENT` | `true` | Captures bounded prompts, assistant text, and tool I/O. Set to `false` to send metadata only. |
+| Environment | `TRACEROOT_ENVIRONMENT` | — | Optional deployment tag written to `deployment.environment` and `traceroot.environment`. |
+
+Plugin config options:
+
+- `serviceName`: Optional OpenTelemetry `service.name` (defaults to `deepseek-harness`).
+- `environment`: Optional deployment tag (takes precedence over `TRACEROOT_ENVIRONMENT`).
+- `enabled`: Setting `enabled: false` disables tracing. Setting `enabled: true` cannot override `TRACEROOT_ENABLED`.
+- Legacy fields `apiKey` and `hostUrl` in plugin config are rejected with `untrusted_config`.
+
+## Usage
+
+Run DeepSeek Harness under the `headless` profile as usual. Each live turn starts its own trace, grouped under `traceroot.trace.session_id`:
+
+```
+DeepSeek Harness Turn        # AGENT span — one root span per turn
+├── <model> (or dsh.llm)     # LLM span — tokens when route and usage are complete
+│   └── <tool-name>          # TOOL span — arguments and result (or error event)
+```
+
+Only live events (`seq >= max(inheritedEventCount, firstLiveSeq)`) on sessions whose origin is unset or `"rewind"` are traced. Sessions with IDs longer than 256 bytes are ignored.
+
+## Verify
+
+Run a short two-turn session in DSH under the `headless` profile and confirm both traces arrive:
+
+1. **In the traceroot UI**: Open **Tracing > Traces** in [traceroot Cloud](https://app.traceroot.ai) (or your self-hosted instance). You should see two `DeepSeek Harness Turn` root traces sharing the same session ID, with `dsh.turn` values matching each turn.
+2. **Via the CLI**: Run `traceroot traces list` to inspect your recent traces from the terminal.
+
+Check that no startup warning such as `[traceroot] tracing disabled: ...` was printed when DSH launched.
+
+## What gets captured
+
+| Span | Created for | What it records |
+|---|---|---|
+| `DeepSeek Harness Turn` (`AGENT`) | Each live turn (`turn/start` to `turn/end`) | Session ID (`traceroot.trace.session_id`), `dsh.turn`, `dsh.usage.excluded_attempts`, optional `dsh.trace.incomplete` and `dsh.trace.dropped_events`; user prompt and final assistant text when content capture is on |
+| `<model>` or `dsh.llm` (`LLM`) | Each `assistant/message` or `assistant/attempt` | `dsh.turn`, `dsh.step`, model and provider (`gen_ai.request.model`, `gen_ai.system`), net input flag (`traceroot.llm.usage.input_is_net: true`), input/output/cache read/cache write/optional reasoning tokens; prompts and replies when content capture is on |
+| `<tool-name>` (`TOOL`) | Each `tool/call` paired with `tool/result` | `gen_ai.tool.name`, `dsh.turn`, `dsh.step`, arguments and result when content capture is on; errors mark `ERROR` status and emit an `exception` event |
+
+When `TRACEROOT_CAPTURE_CONTENT=true` (the default), captured text is **bounded before insertion** (not redacted by the plugin):
+
+- Each text attribute is truncated to `20,000` characters.
+- Total retained text across active turns is capped at `2 MiB`; exceeding the cap sets `dsh.trace.incomplete = true` and increments `dsh.trace.dropped_events`.
+
+When `TRACEROOT_CAPTURE_CONTENT=false`, prompts, assistant text, tool arguments, tool results, and error messages are omitted, and tool exception types fall back to `ToolError`. See [Data Capture and Privacy](/tracing/data-capture#what-is-captured-by-default).
+
+## Limitations
+
+- **Supported profile only**: Documented and packaged for the `headless` profile (`dsh` `0.2.3-alpha.4 || 0.4.0-rc.1`). Other profiles are not supported.
+- **Trusted launch environment required**: If the host does not expose `launchEnvironment.getFrom(name, ["process"])` with `source === "process"`, tracing stays disabled with `launch_environment_unavailable`.
+- **Unknown accounting**: If token usage is missing, non-integer, negative, or internally inconsistent (or the model route is missing), the LLM span records `dsh.usage.status = "unknown"` with `dsh.usage.reason` (`incomplete_sample` or `missing_route`) and increments `dsh.usage.excluded_attempts` on the root span rather than fabricating counts.
+- **No cost emission**: The plugin does not emit cost attributes. Any cost shown in traceroot comes only from traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage) when a recognized model and complete token counts are present.
+- **Bounded best-effort delivery and burst loss**: No durable disk buffer or retry queue exists. Active tracking is capped at `32` concurrent sessions, `128` LLM attempts per turn, `512` child spans per turn, and `128` pending tool calls per turn. The OTLP exporter holds at most `1,024` reserved/queued spans (batches of up to `32`, `5s` scheduled delay, `5s` export timeout, `4s` per-batch HTTP deadline) and splits protobuf payloads over `256 KiB` (dropping any single span over `256 KiB`). Bursts or outages drop spans and log `[traceroot] export_summary dropped=... failed_or_uncertain=...` on shutdown.
+- **Host-forced exit**: Graceful shutdown drains accepted batches for up to `10s` before aborting. If the host terminates forcefully (for example `SIGKILL`), queued or in-flight spans can be lost.
+- **Direct HTTP/HTTPS transport**: Requests use `node:http`/`node:https` with `agent: false` and do not read `HTTP_PROXY` or `HTTPS_PROXY`.
+
+## Troubleshooting
+
+### `[traceroot] tracing disabled: launch_environment_unavailable`
+
+The plugin only reads credentials from a host-provided `launchEnvironment` snapshot with `source === "process"`. Confirm you are running a supported DSH version (`0.2.3-alpha.4 || 0.4.0-rc.1`) under the `headless` profile and launching from a process where `TRACEROOT_ENABLED` and `TRACEROOT_API_KEY` are set.
+
+### `[traceroot] tracing disabled: invalid_destination` or `untrusted_config`
+
+- `invalid_destination`: `TRACEROOT_HOST_URL` must be an `https://` origin (or loopback `http://localhost`, `http://127.0.0.1`, `http://[::1]`) with no userinfo, path, query string, or hash.
+- `untrusted_config`: Remove `apiKey` and `hostUrl` from plugin config and pass `TRACEROOT_API_KEY` / `TRACEROOT_HOST_URL` via the launch environment instead.
+
+### No traces appear, or `[traceroot] export_summary` reports drops
+
+Verify `TRACEROOT_ENABLED=true` and `TRACEROOT_API_KEY` are exported before DSH starts. If you see `export_summary dropped=... failed_or_uncertain=...`, the exporter hit its `1,024`-span queue cap, a `256 KiB` single-span limit, a `4s` batch deadline, or a network/proxy block. On proxy-only networks, route to a reachable [self-hosted](/developer/self-hosting) endpoint.
+
+### Spans show `dsh.usage.status = "unknown"`
+
+Either the event lacked a valid model route (`missing_route`) or its token usage sample was missing or inconsistent (`incomplete_sample`). The plugin preserves unknown accounting instead of estimating token counts, and increments `dsh.usage.excluded_attempts` on the turn root span.
+
+## Run the example
+
+<Card title="traceroot-dsh-plugin" icon="github" href="https://github.com/traceroot-ai/traceroot-dsh-plugin">
+  Published plugin source (`@traceroot-ai/deepseek-harness`), unit tests, and package smoke check
+</Card>
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Why doesn't the plugin read apiKey or hostUrl from plugin config?">
+    To prevent a workspace or repository config from redirecting traces or substituting credentials, the plugin rejects `apiKey` and `hostUrl` in plugin config (`untrusted_config`) and reads environment variables exclusively from the host's trusted `launchEnvironment` snapshot.
+  </Accordion>
+  <Accordion title="Does @traceroot-ai/deepseek-harness calculate or send cost?">
+    No. The plugin sends token counts only when the usage sample is complete and consistent, and never emits cost attributes. traceroot calculates cost from its [pricing table](/tracing/cost-tracking#pricing-coverage) when the model ID matches.
+  </Accordion>
+  <Accordion title="How do I stop prompts and tool outputs from leaving my machine?">
+    Set `TRACEROOT_CAPTURE_CONTENT=false` in the launch environment before starting DSH. The plugin will still trace turn/step/tool structure and token counts without attaching prompt text, assistant text, or tool I/O.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [Claude Code](/integrations/claude-code)
+- [Codex](/integrations/codex)
+- [pi CLI](/integrations/pi-cli)
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Data Capture and Privacy" icon="shield-halved" href="/tracing/data-capture">
+    Control what content leaves your machine.
+  </Card>
+  <Card title="Cost Tracking" icon="coins" href="/tracing/cost-tracking">
+    See how traceroot prices traced model calls.
+  </Card>
+</CardGroup>
