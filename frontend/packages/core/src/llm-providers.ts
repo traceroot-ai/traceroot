@@ -260,6 +260,7 @@ export const ADAPTER_MODELS: Partial<Record<LLMAdapter, LLMModelDef[]>> = {
     { id: "gemini-4-argon", label: "gemini-4-argon" },
     { id: "gemini-4-carbon", label: "gemini-4-carbon" },
     { id: "gemini-4-hydrogen", label: "gemini-4-hydrogen" },
+    { id: "gemini-helium", label: "gemini-helium" },
     { id: "gemini-4-neon", label: "gemini-4-neon" },
     { id: "gemini-3.6-flash", label: "gemini-3.6-flash" },
     { id: "gemini-3.5-flash", label: "gemini-3.5-flash" },
@@ -270,6 +271,8 @@ export const ADAPTER_MODELS: Partial<Record<LLMAdapter, LLMModelDef[]>> = {
     { id: "gemini-robotics-er-2-preview", label: "gemini-robotics-er-2-preview" },
     { id: "gemini-2.5-flash", label: "gemini-2.5-flash" },
     { id: "gemini-2.5-pro", label: "gemini-2.5-pro" },
+    { id: "gemma-4-26b-a4b-it", label: "gemma-4-26b-a4b-it" },
+    { id: "gemma-4-31b-it", label: "gemma-4-31b-it" },
   ],
   deepseek: [
     { id: "deepseek-v4-pro", label: "deepseek-v4-pro" },
