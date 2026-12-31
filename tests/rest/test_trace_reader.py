@@ -1160,3 +1160,37 @@ def test_list_window_bounds_use_half_open_interval(method_name):
         assert "t.trace_start_time <= {end_before:DateTime64(3)}" not in sql
         assert params["start_after"] == datetime(2026, 6, 1, 0, 0)
         assert params["end_before"] == datetime(2026, 6, 2, 0, 0)
+
+
+@pytest.mark.parametrize("include_evaluations", [False, True])
+def test_session_io_backfill_uses_the_same_trace_filters_as_the_page(include_evaluations):
+    service, client = _make_service(
+        [
+            _rows([("chat-1", 1, [], None, None, None, None, None, None, "", "")]),
+            _rows([(1,)]),
+            _rows([]),
+        ]
+    )
+    start = datetime(2026, 6, 1)
+    end = datetime(2026, 6, 2)
+    service.list_sessions(
+        project_id="p1",
+        search_query="chat",
+        start_after=start,
+        end_before=end,
+        include_evaluations=include_evaluations,
+    )
+
+    page, _, backfill = client.query.call_args_list
+    sql = " ".join(backfill.args[0].split())
+    assert "t.trace_start_time >= {start_after:DateTime64(3)}" in sql
+    assert "t.trace_start_time < {end_before:DateTime64(3)}" in sql
+    assert "t.session_id ILIKE {search_kw:String}" in sql
+    assert "t.source = 'user'" in sql
+    assert ("t.trace_id NOT IN" in sql) is not include_evaluations
+    assert "t.session_id IN ({session_ids:Array(String)})" in sql
+    params = backfill.kwargs["parameters"]
+    assert params == {**page.kwargs["parameters"], "session_ids": ["chat-1"]}
+    assert params["start_after"] == start
+    assert params["end_before"] == end
+    assert params["search_kw"] == "%chat%"
