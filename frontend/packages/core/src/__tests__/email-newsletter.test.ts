@@ -8,6 +8,7 @@ import {
   localExclusion,
   NEWSLETTER_DELAY_MS,
   runNewsletterAudience,
+  retryBounceRemovals,
   type AudienceClient,
 } from "../lib/email/newsletter.ts";
 
@@ -356,23 +357,27 @@ describe("permanent delivery failures", () => {
     async (stamped) => {
       person("late", START);
       let bounced = false;
-      let removalPending = false;
       let attempts = 0;
-      const pending = vi.fn(async (_args: unknown) =>
-        removalPending ? [{ pendingRemovalEmail: "late@acme.test" }] : [],
-      );
+      const row = {
+        addressHash: "blocked",
+        pendingRemovalEmail: "late@acme.test" as string | null,
+        pendingSegmentId: "seg_news",
+        nextRemovalAt: new Date(0),
+        removalAttempt: 1,
+      };
+      const pending = vi.fn(async () => [row]);
       const store = {
         ...db,
         productEmailBounce: {
           findUnique: async () => (bounced ? { addressHash: "blocked" } : null),
-          findMany: (args: { select: { addressHash?: boolean } }) =>
-            args.select.addressHash ? [] : pending(args),
-          update: async () => {
-            removalPending = true;
-            return { removalAttempt: attempts + 1 };
-          },
-          updateMany: async () => {
-            removalPending = false;
+          findUniqueOrThrow: async () => row,
+          findMany: (args: { select?: { addressHash?: boolean } }) =>
+            args.select?.addressHash ? [] : pending(),
+          aggregate: async () => ({ _count: 1, _min: { recordedAt: new Date() } }),
+          updateMany: async ({ data }: { data: { pendingRemovalEmail?: string | null } }) => {
+            if (data.pendingRemovalEmail !== undefined)
+              row.pendingRemovalEmail = data.pendingRemovalEmail;
+            return { count: 1 };
           },
         },
       } as unknown as AudienceClient;
@@ -405,25 +410,16 @@ describe("permanent delivery failures", () => {
           log: () => {},
         });
       expect(await tick(true)).toMatchObject({ added: 0, failed: 1, excluded: { hard_bounce: 1 } });
-      expect(removalPending).toBe(true);
+      expect(row.pendingRemovalEmail).toBe("late@acme.test");
       expect(segment.size).toBe(1);
       const excluded = stamped ? {} : { hard_bounce: 1 };
       expect(await tick(false)).toMatchObject({ added: 0, excluded });
       expect(attempts).toBe(1);
-      expect(pending).toHaveBeenCalledTimes(1);
       expect(await tick(true)).toMatchObject({ failed: 0, added: 0, excluded });
-      expect(pending).toHaveBeenCalledTimes(2);
-      for (const args of pending.mock.calls) {
-        expect(args).toEqual([
-          {
-            where: { pendingRemovalEmail: { not: null } },
-            select: { pendingRemovalEmail: true },
-            orderBy: [{ removalAttempt: "asc" }, { recordedAt: "asc" }],
-            take: 3,
-          },
-        ]);
-      }
-      expect(removalPending).toBe(false);
+      expect(pending).not.toHaveBeenCalled();
+      await retryBounceRemovals(store, { limit: 3, budgetMs: 5000, fetchImpl: race }, ENV);
+      expect(pending).toHaveBeenCalledOnce();
+      expect(row.pendingRemovalEmail).toBeNull();
       expect(attempts).toBe(2);
       expect(segment.size).toBe(0);
       expect(users[0].onboarding?.newsletterAddedAt ?? null).toEqual(stamped ? START : null);
@@ -620,9 +616,9 @@ describe("does nothing without its settings", () => {
     {
       label: "staging cloud",
       values: { TRACEROOT_CLOUD_ENV: "staging" },
-      reason: "not_production",
+      reason: "no_segment",
     },
-    { label: "staging mail", values: { TRACEROOT_MAIL_ENV: "staging" }, reason: "not_production" },
+    { label: "staging mail", values: { TRACEROOT_MAIL_ENV: "staging" }, reason: "no_segment" },
     {
       label: "missing signing secret",
       values: { TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET: " , " },

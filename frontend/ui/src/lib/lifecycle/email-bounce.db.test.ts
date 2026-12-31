@@ -215,6 +215,7 @@ it.skipIf(!url)(
     vi.stubEnv("TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET", "legacy-test");
     vi.stubEnv("RESEND_WEBHOOK_SECRET", secret);
     vi.stubEnv("RESEND_NEWSLETTER_SEGMENT_ID", "news");
+    vi.stubEnv("RESEND_PRODUCT_TOPIC_ID", "updates");
     vi.stubEnv("RESEND_API_KEY", "re_local_only");
     const provider = vi.fn(async () => Response.json({ deleted: true }));
     vi.stubGlobal("fetch", provider);
@@ -257,11 +258,107 @@ it.skipIf(!url)(
     expect(await hasHardBounce(prisma, email)).toBe(true);
     expect(await hasHardBounce(prisma, corrected)).toBe(false);
     expect(await prisma.productEmailBounce.count({ where: { providerId } })).toBe(1);
-    expect(provider).toHaveBeenCalledTimes(2);
+    expect(provider).toHaveBeenCalledTimes(1);
     expect(provider).toHaveBeenCalledWith(
       "https://api.resend.com/contacts/" + encodeURIComponent(email) + "/segments/news",
       expect.objectContaining({ method: "DELETE" }),
     );
   },
   20000,
+);
+
+it.skipIf(!url)(
+  "drains failed removals with enrollment off, without retargeting or changing consent",
+  async () => {
+    const id = randomUUID(),
+      email = id + "+bounced@example.test";
+    const env = {
+      DATABASE_URL: url,
+      TRACEROOT_CLOUD_ENV: "production",
+      TRACEROOT_MAIL_ENV: "production",
+      TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET: randomUUID(),
+      RESEND_WEBHOOK_SECRET: secret,
+      RESEND_NEWSLETTER_SEGMENT_ID: "news",
+      RESEND_PRODUCT_TOPIC_ID: "updates",
+      RESEND_API_KEY: randomUUID(),
+      NEWSLETTER_SEGMENT_ENABLED: "false",
+      NEWSLETTER_START_AT: "",
+      NEWSLETTER_SEGMENT_DRY_RUN: "false",
+    };
+    for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v);
+    const transport = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 429, headers: { "retry-after": "300" } }))
+      .mockImplementation(async () => Response.json({ deleted: true }));
+    vi.stubGlobal("fetch", transport);
+    const { prisma } = await import("@traceroot/core");
+    onTestFinished(async () => {
+      try {
+        await prisma.productEmailBounce.deleteMany({ where: { providerId: id } });
+        await prisma.$disconnect();
+      } finally {
+        vi.unstubAllGlobals();
+        vi.unstubAllEnvs();
+      }
+    });
+    const { POST } = await import("@/app/api/email/resend/route");
+    const { runNewsletterJob } = await import("../newsletter-job");
+    const post = () =>
+      POST(
+        signedRequest({
+          type: "email.bounced",
+          data: {
+            email_id: id,
+            to: [email],
+            bounce: { type: "Permanent" },
+            tags: {
+              category: "transactional",
+              template: "verify-email",
+              traceroot_env: "production",
+            },
+          },
+        }),
+      );
+    const row = () => prisma.productEmailBounce.findFirstOrThrow({ where: { providerId: id } });
+    const now = Date.now();
+    expect((await post()).status).toBe(503);
+    await post();
+    await runNewsletterJob();
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect((await row()).nextRemovalAt!.getTime()).toBeGreaterThanOrEqual(now + 300000);
+    const due = async () =>
+      prisma.productEmailBounce.updateMany({
+        where: { providerId: id },
+        data: { nextRemovalAt: new Date(0) },
+      });
+    await due();
+    for (const [name, value] of Object.entries({
+      NEWSLETTER_SEGMENT_DRY_RUN: "true",
+      TRACEROOT_MAIL_ENV: "staging",
+      RESEND_NEWSLETTER_SEGMENT_ID: "other",
+      RESEND_API_KEY: "",
+      NEWSLETTER_REMOVALS_PAUSED: "true",
+    })) {
+      const before = process.env[name];
+      vi.stubEnv(name, value);
+      await runNewsletterJob();
+      vi.stubEnv(name, before);
+    }
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect((await row()).pendingRemovalEmail).toBe(email);
+    await Promise.all([runNewsletterJob(), runNewsletterJob()]);
+    await runNewsletterJob();
+    expect(transport).toHaveBeenCalledTimes(2);
+    for (const [input, init] of transport.mock.calls) {
+      expect(init?.method).toBe("DELETE");
+      expect(decodeURIComponent(new URL(String(input)).pathname)).toBe(
+        "/contacts/" + email + "/segments/news",
+      );
+    }
+    expect(await row()).toMatchObject({
+      pendingRemovalEmail: null,
+      pendingSegmentId: null,
+      nextRemovalAt: null,
+    });
+  },
 );

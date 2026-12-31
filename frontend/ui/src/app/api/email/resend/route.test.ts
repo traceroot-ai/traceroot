@@ -9,7 +9,7 @@ const db = vi.hoisted(() => ({
   productEmailBounce: {
     findUnique: vi.fn(),
     createMany: vi.fn(),
-    update: vi.fn(),
+    findUniqueOrThrow: vi.fn(),
     updateMany: vi.fn(),
   },
 }));
@@ -41,7 +41,14 @@ beforeEach(() => {
   vi.stubGlobal("fetch", provider);
   db.emailSend.findMany.mockResolvedValue([send]);
   saved.mockResolvedValue({ count: 1 });
-  db.productEmailBounce.update.mockResolvedValue({ removalAttempt: 1 });
+  db.productEmailBounce.findUniqueOrThrow.mockResolvedValue({
+    addressHash: send.recipientHash,
+    removalAttempt: 0,
+    pendingRemovalEmail: address,
+    pendingSegmentId: "newsletter",
+    nextRemovalAt: new Date(0),
+  });
+  db.productEmailBounce.updateMany.mockResolvedValue({ count: 1 });
   provider.mockImplementation(async () => Response.json({ deleted: true }));
 });
 
@@ -118,28 +125,27 @@ describe("Resend delivery events", () => {
       .mockImplementationOnce(async () => new Response(null, { status: 404 }));
     expect((await post()).status).toBe(503);
     expect(saved.mock.invocationCallOrder[0]).toBeLessThan(provider.mock.invocationCallOrder[0]);
-    const where = { addressHash: saved.mock.calls[0][0].data[0].addressHash };
-    expect(db.productEmailBounce.update).toHaveBeenLastCalledWith({
-      where,
-      data: { pendingRemovalEmail: address, removalAttempt: { increment: 1 } },
-      select: { removalAttempt: true },
-    });
-    expect(db.productEmailBounce.updateMany).not.toHaveBeenCalled();
-    saved.mockResolvedValue({ count: 0 });
-    db.productEmailBounce.update.mockResolvedValueOnce({ removalAttempt: 2 });
-    expect((await post()).status).toBe(204);
-    expect(db.productEmailBounce.updateMany).toHaveBeenLastCalledWith({
-      where: { ...where, removalAttempt: 2 },
-      data: { pendingRemovalEmail: null },
-    });
     expect(saved).toHaveBeenCalledWith({
       data: [
         {
-          addressHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+          addressHash: send.recipientHash,
           providerId: permanent.data.email_id,
+          pendingRemovalEmail: address,
+          pendingSegmentId: "newsletter",
+          nextRemovalAt: expect.any(Date),
         },
       ],
       skipDuplicates: true,
+    });
+    expect(db.productEmailBounce.updateMany).toHaveBeenLastCalledWith({
+      where: { addressHash: send.recipientHash, removalAttempt: 1 },
+      data: { nextRemovalAt: expect.any(Date) },
+    });
+    // Even when due again, an ambiguous 404 must leave the address pending.
+    expect((await post()).status).toBe(503);
+    expect(db.productEmailBounce.updateMany).toHaveBeenLastCalledWith({
+      where: { addressHash: send.recipientHash, removalAttempt: 1 },
+      data: { nextRemovalAt: null },
     });
     expect(provider).toHaveBeenCalledTimes(2);
     for (const [url, init] of provider.mock.calls) {
@@ -161,7 +167,12 @@ describe("Resend delivery events", () => {
     expect(saved).not.toHaveBeenCalled();
     expect((await post()).status).toBe(204);
     expect(saved).toHaveBeenCalledExactlyOnceWith({
-      data: [{ addressHash: send.recipientHash, providerId: permanent.data.email_id }],
+      data: [
+        expect.objectContaining({
+          addressHash: send.recipientHash,
+          providerId: permanent.data.email_id,
+        }),
+      ],
       skipDuplicates: true,
     });
   });
@@ -172,10 +183,15 @@ describe("Resend delivery events", () => {
     db.productEmailBounce.findUnique.mockResolvedValue({ addressHash: send.recipientHash });
     expect((await post()).status).toBe(204);
     expect(saved).toHaveBeenCalledWith({
-      data: [{ addressHash: send.recipientHash, providerId: permanent.data.email_id }],
+      data: [
+        expect.objectContaining({
+          addressHash: send.recipientHash,
+          providerId: permanent.data.email_id,
+        }),
+      ],
       skipDuplicates: true,
     });
-    expect(db.productEmailBounce.update).toHaveBeenCalledWith(
+    expect(db.productEmailBounce.findUniqueOrThrow).toHaveBeenCalledWith(
       expect.objectContaining({ where: { addressHash: send.recipientHash } }),
     );
   });

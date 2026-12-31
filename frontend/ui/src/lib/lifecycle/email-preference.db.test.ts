@@ -240,6 +240,9 @@ const tick = async () =>
 
 describe.skipIf(!DATABASE_URL)("product-email choices against a real database", () => {
   beforeAll(async () => {
+    // This isolated provider exercises production choices even on a staging runner.
+    vi.stubEnv("TRACEROOT_CLOUD_ENV", "production");
+    vi.stubEnv("TRACEROOT_MAIL_ENV", "production");
     Object.assign(process.env, {
       DATABASE_URL,
       RESEND_API_KEY: "re_local_stub_only",
@@ -288,6 +291,7 @@ describe.skipIf(!DATABASE_URL)("product-email choices against a real database", 
   });
 
   afterAll(async () => {
+    vi.unstubAllEnvs();
     if (!prisma) return;
     await prisma.user.deleteMany({ where: { id: { startsWith: TAG } } });
     await prisma.$disconnect();

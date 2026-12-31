@@ -105,14 +105,21 @@ async function call(
   path: string,
   apiKey: string,
   fetchImpl: Fetch,
-): Promise<{ status: number | null; body: unknown }> {
+  deadline = Date.now() + REQUEST_TIMEOUT_MS,
+): Promise<{ status: number | null; body: unknown; retryAfter?: string | null }> {
   try {
+    if (deadline <= Date.now()) return { status: null, body: null };
     const response = await fetchImpl(`${RESEND_API_URL}${path}`, {
       method,
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      redirect: "error",
+      signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
     });
-    return { status: response.status, body: await response.json().catch(() => null) };
+    return {
+      status: response.status,
+      retryAfter: response.headers?.get("retry-after"),
+      body: await response.json().catch(() => null),
+    };
   } catch {
     return { status: null, body: null };
   }
@@ -128,36 +135,176 @@ function segmentPath(email: string, segment: string) {
   return `/contacts/${encodeURIComponent(normalizeEmail(email))}/segments/${encodeURIComponent(segment)}`;
 }
 
-/** Only the configured newsletter segment is ours to change. Never delete the contact. */
+type RemovalStore = Pick<PrismaClient, "productEmailBounce">;
+type Pending = {
+  addressHash: string;
+  pendingRemovalEmail: string | null;
+  pendingSegmentId: string | null;
+  removalAttempt: number;
+  nextRemovalAt: Date | null;
+};
+
+function removalPolicy(env: NodeJS.ProcessEnv) {
+  const { apiKey, productTopicId } = resendConfig(env);
+  const { segmentId } = audienceSettings(env);
+  if (
+    env.TRACEROOT_CLOUD_ENV !== "production" ||
+    env.TRACEROOT_MAIL_ENV === "staging" ||
+    env.NEWSLETTER_REMOVALS_PAUSED?.trim().toLowerCase() === "true" ||
+    env.NEWSLETTER_SEGMENT_DRY_RUN?.trim().toLowerCase() === "true" ||
+    !isBounceCheckConfigured(env) ||
+    !productTopicId ||
+    !apiKey ||
+    !segmentId
+  )
+    return null;
+  return { apiKey, segmentId };
+}
+
+function retryDelay(attempt: number, header?: string | null) {
+  const seconds = Number(header);
+  const requested =
+    header && (Number.isFinite(seconds) ? seconds * 1000 : Date.parse(header) - Date.now());
+  const backoff =
+    Math.min(3600000, 60000 * 2 ** Math.min(attempt, 6)) * (0.8 + Math.random() * 0.2);
+  return Math.max(
+    backoff,
+    typeof requested === "number" && Number.isFinite(requested) ? Math.min(requested, 86400000) : 0,
+  );
+}
+
+// nextRemovalAt doubles as a crash-recoverable lease. Both paths contend for
+// the same version, and late replies cannot erase a subsequent enrollment race.
+async function attemptRemoval(
+  db: RemovalStore,
+  row: Pending,
+  policy: NonNullable<ReturnType<typeof removalPolicy>>,
+  fetchImpl: Fetch,
+  deadline: number,
+) {
+  const {
+    addressHash,
+    pendingRemovalEmail: email,
+    pendingSegmentId,
+    removalAttempt,
+    nextRemovalAt,
+  } = row;
+  if (!email) return true;
+  if (pendingSegmentId !== policy.segmentId || !nextRemovalAt || +nextRemovalAt > Date.now())
+    return false;
+  const claim = await db.productEmailBounce.updateMany({
+    where: {
+      addressHash,
+      removalAttempt,
+      nextRemovalAt,
+      pendingSegmentId,
+      pendingRemovalEmail: email,
+    },
+    data: { removalAttempt: { increment: 1 }, nextRemovalAt: new Date(Date.now() + 30000) },
+  });
+  if (!claim.count) return false;
+  const result = await call(
+    "DELETE",
+    segmentPath(email, policy.segmentId),
+    policy.apiKey,
+    fetchImpl,
+    deadline,
+  );
+  const removed =
+    result.status === 200 && (result.body as { deleted?: unknown } | null)?.deleted === true;
+  const transient =
+    result.status === null ||
+    result.status === 429 ||
+    result.status === 408 ||
+    result.status >= 500;
+  // A 404 can also mean that the target is wrong. Keep ambiguous results
+  // paused for inspection instead of destroying the only removal record.
+  const next = transient
+    ? new Date(Date.now() + retryDelay(removalAttempt, result.retryAfter))
+    : null;
+  const settled = await db.productEmailBounce.updateMany({
+    where: { addressHash, removalAttempt: removalAttempt + 1 },
+    data: removed
+      ? { pendingRemovalEmail: null, pendingSegmentId: null, nextRemovalAt: null }
+      : { nextRemovalAt: next },
+  });
+  if (!removed && !transient)
+    console.warn("[newsletter] removal needs review", { status: result.status });
+  return removed && settled.count === 1;
+}
+
 export async function removeBouncedMember(
-  db: Pick<PrismaClient, "productEmailBounce">,
+  db: RemovalStore,
   email: string,
   env: NodeJS.ProcessEnv = process.env,
   fetchImpl: Fetch = fetch,
+  lateAdd = false,
 ): Promise<boolean> {
-  const { segmentId } = audienceSettings(env);
-  if (!segmentId || env.TRACEROOT_CLOUD_ENV !== "production") return true;
-  // Keep the exact address until Resend confirms removal, even after a user changes email.
-  const hash = await bounceRecordKey(db, email, env);
-  const { removalAttempt } = await db.productEmailBounce.update({
-    where: { addressHash: hash },
-    data: { pendingRemovalEmail: normalizeEmail(email), removalAttempt: { increment: 1 } },
-    select: { removalAttempt: true },
+  if (env.TRACEROOT_CLOUD_ENV !== "production" || env.TRACEROOT_MAIL_ENV === "staging") return true;
+  const where = { addressHash: await bounceRecordKey(db, email, env) };
+  if (lateAdd) {
+    const { segmentId } = audienceSettings(env);
+    if (!segmentId) return false;
+    await db.productEmailBounce.updateMany({
+      where: { ...where, OR: [{ pendingRemovalEmail: null }, { pendingSegmentId: segmentId }] },
+      data: {
+        pendingRemovalEmail: normalizeEmail(email),
+        pendingSegmentId: segmentId,
+        removalAttempt: { increment: 1 },
+        nextRemovalAt: new Date(),
+      },
+    });
+  }
+  const row = await db.productEmailBounce.findUniqueOrThrow({ where });
+  if (!row.pendingRemovalEmail) return true;
+  const policy = removalPolicy(env);
+  return !!policy && attemptRemoval(db, row, policy, fetchImpl, Date.now() + REQUEST_TIMEOUT_MS);
+}
+
+export async function retryBounceRemovals(
+  db: RemovalStore,
+  options: { limit: number; budgetMs: number; fetchImpl?: Fetch },
+  env: NodeJS.ProcessEnv = process.env,
+) {
+  if (env.TRACEROOT_CLOUD_ENV !== "production" || env.TRACEROOT_MAIL_ENV === "staging") return 0;
+  const deadline = Date.now() + options.budgetMs;
+  const where = { pendingRemovalEmail: { not: null } };
+  const backlog = await db.productEmailBounce.aggregate({
+    where,
+    _count: true,
+    _min: { recordedAt: true },
   });
-  const { apiKey } = resendConfig(env);
-  if (!apiKey) return false;
-  const result = await call("DELETE", segmentPath(email, segmentId), apiKey, fetchImpl);
-  if (
-    result.status !== 404 &&
-    !(result.status === 200 && (result.body as { deleted?: unknown } | null)?.deleted === true)
-  )
-    return false;
-  // A late DELETE response must not clear a newer failed cleanup.
-  await db.productEmailBounce.updateMany({
-    where: { addressHash: hash, removalAttempt },
-    data: { pendingRemovalEmail: null },
+  if (!backlog._count) return 0;
+  const policy = removalPolicy(env);
+  const ageMs = Date.now() - Number(backlog._min.recordedAt);
+  if (!policy || ageMs > 3600000)
+    console.warn("[newsletter] check pending removals", {
+      count: backlog._count,
+      ageMs,
+      enabled: !!policy,
+    });
+  if (!policy) return 0;
+  const rows = await db.productEmailBounce.findMany({
+    where: { ...where, pendingSegmentId: policy.segmentId, nextRemovalAt: { lte: new Date() } },
+    orderBy: [{ nextRemovalAt: "asc" }, { recordedAt: "asc" }, { addressHash: "asc" }],
+    take: options.limit,
   });
-  return true;
+  let attempted = 0,
+    removed = 0;
+  for (const row of rows) {
+    if (attempted && deadline - Date.now() <= 600) break;
+    if (attempted) await new Promise((resolve) => setTimeout(resolve, 600));
+    if (Date.now() >= deadline) break;
+    attempted++;
+    if (await attemptRemoval(db, row, policy, options.fetchImpl ?? fetch, deadline)) removed++;
+  }
+  console.log("[newsletter] removal pass", {
+    attempted,
+    removed,
+    pending: backlog._count - removed,
+    ageMs,
+  });
+  return attempted;
 }
 
 /** Resend sends all broadcasts on the account to the same endpoint. */
@@ -322,36 +469,22 @@ export async function runNewsletterAudience(
     failed: 0,
     remaining: 0,
   };
-  if (!settings.segmentId) return { ...run, notRun: "no_segment" };
+  const env = options.env ?? process.env;
+  if (
+    !settings.segmentId ||
+    env.TRACEROOT_CLOUD_ENV === "staging" ||
+    env.TRACEROOT_MAIL_ENV === "staging"
+  )
+    return { ...run, notRun: "no_segment" };
   if (!config.apiKey) return { ...run, notRun: "no_api_key" };
-  // Validate the entire run before touching even the pending removal queue.
+  // Only enrollment and import require a signup cutoff.
   if (!config.productTopicId) return { ...run, notRun: "no_topic" };
   if (!settings.startAt) return { ...run, notRun: "no_start" };
-  const env = options.env ?? process.env;
-  if (apply && (env.TRACEROOT_CLOUD_ENV !== "production" || env.TRACEROOT_MAIL_ENV === "staging"))
+  if (apply && env.TRACEROOT_CLOUD_ENV !== "production")
     return { ...run, notRun: "not_production" };
   if (!isBounceCheckConfigured(env)) return { ...run, notRun: "no_signing_secret" };
   const fetchImpl = pacedFetch(options.fetchImpl ?? fetch, options.minIntervalMs ?? 600);
   const started = Date.now();
-  // A different worker may have stamped newsletterAddedAt before our late add finished.
-  // Retry independently of signup windows, current addresses and enrollment eligibility.
-  if (apply) {
-    const pending = await db.productEmailBounce.findMany({
-      where: { pendingRemovalEmail: { not: null } },
-      select: { pendingRemovalEmail: true },
-      orderBy: [{ removalAttempt: "asc" }, { recordedAt: "asc" }],
-      take: Math.min(options.limit ?? 25, 25),
-    });
-    for (const { pendingRemovalEmail } of pending) {
-      if (options.budgetMs !== undefined && Date.now() - started > options.budgetMs) break;
-      if (
-        pendingRemovalEmail &&
-        !(await removeBouncedMember(db, pendingRemovalEmail, options.env, fetchImpl))
-      )
-        run.failed += 1;
-    }
-  }
-
   const signedUp =
     mode.kind === "scheduled"
       ? { gte: settings.startAt, lte: new Date(mode.now.getTime() - NEWSLETTER_DELAY_MS) }
@@ -429,7 +562,11 @@ export async function runNewsletterAudience(
   const blocked = async (person: { id: string; email: string }, afterAdd = false) => {
     if (!(await hasHardBounce(db, person.email, env))) return false;
     exclude("hard_bounce");
-    if (apply && afterAdd && !(await removeBouncedMember(db, person.email, options.env, fetchImpl)))
+    if (
+      apply &&
+      afterAdd &&
+      !(await removeBouncedMember(db, person.email, options.env, fetchImpl, true))
+    )
       run.failed += 1;
     return true;
   };

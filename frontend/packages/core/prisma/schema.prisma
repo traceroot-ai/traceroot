@@ -257,6 +257,8 @@ model ProductEmailBounce {
   addressHash    String   @id @map("address_hash") @db.VarChar(64)
   providerId     String   @map("provider_id") @db.VarChar
   pendingRemovalEmail String? @map("pending_removal_email") @db.VarChar
+  pendingSegmentId String? @map("pending_segment_id") @db.VarChar
+  nextRemovalAt DateTime? @map("next_removal_at") @db.Timestamp(6)
   removalAttempt Int @default(0) @map("removal_attempt")
   recordedAt     DateTime @default(now()) @map("recorded_at") @db.Timestamp(6)
 

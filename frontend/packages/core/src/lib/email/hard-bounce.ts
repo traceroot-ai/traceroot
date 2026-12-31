@@ -72,8 +72,20 @@ export async function bouncedUserIds(
 
 export async function recordHardBounce(db: BounceClient, email: string, providerId: string) {
   // Retain the first provider ID for diagnostics, even on duplicate events.
+  const production =
+    process.env.TRACEROOT_CLOUD_ENV === "production" &&
+    process.env.TRACEROOT_MAIL_ENV !== "staging";
+  const segment = process.env.RESEND_NEWSLETTER_SEGMENT_ID?.trim();
+  // Never infer a historical target from later deployment configuration.
+  const intent = production
+    ? {
+        pendingRemovalEmail: normalizeEmail(email),
+        pendingSegmentId: segment || null,
+        nextRemovalAt: segment ? new Date() : null,
+      }
+    : {};
   await db.productEmailBounce.createMany({
-    data: [{ addressHash: await bounceRecordKey(db, email), providerId }],
+    data: [{ addressHash: await bounceRecordKey(db, email), providerId, ...intent }],
     skipDuplicates: true,
   });
 }

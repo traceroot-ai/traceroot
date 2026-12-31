@@ -34,6 +34,7 @@ export {
   audienceSettings,
   isNewsletterBroadcast,
   removeBouncedMember,
+  retryBounceRemovals,
   localExclusion,
   providerState,
   runNewsletterAudience,
