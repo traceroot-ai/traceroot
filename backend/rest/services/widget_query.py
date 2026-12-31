@@ -8,6 +8,7 @@ never appear in SQL text, so injection is structurally impossible.
 import math
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from types import MappingProxyType
 from typing import Any
 
 from db.clickhouse import get_clickhouse_client
@@ -35,6 +36,17 @@ _PERCENTILE_LEVELS = {
     "p95": "0.95",
     "p99": "0.99",
 }
+
+EXACT_QUANTILE_MAX_MEMORY_BYTES = 128 * 1024**2
+EXACT_QUANTILE_READ_QUERY_SETTINGS: MappingProxyType[str, Any] = MappingProxyType(
+    {**READ_QUERY_SETTINGS, "max_memory_usage": EXACT_QUANTILE_MAX_MEMORY_BYTES}
+)
+
+
+def is_percentile_agg(agg: str) -> bool:
+    """Return True if agg compiles via a percentile level."""
+    return agg in _PERCENTILE_LEVELS
+
 
 _AGG_SQL = {
     "count": "count({expr})",
@@ -503,7 +515,12 @@ def run_widget_query(
     # Execution bounds (readonly, timeout, GROUP BY spill ceiling) are the shared read
     # settings: a dashboard tile is the same interactive, time-windowed GROUP BY as the
     # trace list and the filter-option scans, so it gets the same ceilings.
-    result = client.query(sql, parameters=params, settings=READ_QUERY_SETTINGS)
+    query_settings = (
+        EXACT_QUANTILE_READ_QUERY_SETTINGS
+        if exact_quantiles and is_percentile_agg(spec.metric.agg)
+        else READ_QUERY_SETTINGS
+    )
+    result = client.query(sql, parameters=params, settings=query_settings)
     meta: dict[str, Any] = {}
     if is_series(spec):
         # An explicit bucket has no name in the hour/day vocabulary, so it

@@ -501,3 +501,50 @@ def test_throughput_p99_alert_uses_exact_quantile(fake_ch):
     assert result.error is None
     assert result.value == 42.5
     assert "quantileExact(0.99)(tokens_per_second)" in ch.sqls[0]
+
+
+def test_percentile_alerts_bound_query_memory_and_concurrency(monkeypatch):
+    from db.clickhouse.query_settings import READ_QUERY_SETTINGS
+
+    lock = threading.Lock()
+    in_flight = 0
+    max_in_flight = 0
+    seen_settings = []
+    barrier = threading.Barrier(ae._MAX_CONCURRENT_EXACT_QUANTILES, timeout=5)
+
+    class _RecordingClickHouse:
+        def query(self, sql, parameters=None, settings=None):
+            nonlocal in_flight, max_in_flight
+            is_exact = "quantileExact(" in sql
+            with lock:
+                seen_settings.append((is_exact, settings))
+                if is_exact:
+                    in_flight += 1
+                    max_in_flight = max(max_in_flight, in_flight)
+            try:
+                if is_exact:
+                    try:
+                        barrier.wait(timeout=0.05)
+                    except threading.BrokenBarrierError:
+                        pass
+                return _folded_result((10.0, 100))
+            finally:
+                if is_exact:
+                    with lock:
+                        in_flight -= 1
+
+    monkeypatch.setattr(wq, "get_clickhouse_client", lambda: _RecordingClickHouse())
+    alerts = [make_alert(alert_id=f"p-{i}", aggregation="p99") for i in range(6)]
+    alerts.append(make_alert(alert_id="avg-0", aggregation="avg"))
+    results = evaluate(alerts)
+
+    assert [r.error for r in results] == [None] * 7
+    assert max_in_flight <= ae._MAX_CONCURRENT_EXACT_QUANTILES
+    assert all(
+        settings is wq.EXACT_QUANTILE_READ_QUERY_SETTINGS
+        for is_exact, settings in seen_settings
+        if is_exact
+    )
+    assert all(
+        settings is READ_QUERY_SETTINGS for is_exact, settings in seen_settings if not is_exact
+    )

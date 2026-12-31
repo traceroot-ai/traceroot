@@ -6,8 +6,10 @@ reaches the widget query engine over the internal alert-evaluate endpoint.
 
 import logging
 import math
+import threading
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
@@ -20,7 +22,12 @@ from rest.schemas.alerts import (
     AlertEvaluationSpec,
 )
 from rest.schemas.dashboards import AggName, WidgetDisplay, WidgetFilter, WidgetMetric, WidgetSpec
-from rest.services.widget_query import _NON_ADDITIVE_AGGS, WidgetSpecError, run_widget_query
+from rest.services.widget_query import (
+    _NON_ADDITIVE_AGGS,
+    WidgetSpecError,
+    is_percentile_agg,
+    run_widget_query,
+)
 from rest.sql_utils import to_utc_naive
 
 logger = logging.getLogger(__name__)
@@ -36,6 +43,8 @@ COUNT_FIELD = "count"
 # waves — inside the client's budget with margin — without letting a single
 # tick monopolize the shared ClickHouse connection pool.
 _MAX_CONCURRENT_QUERIES = 13
+_MAX_CONCURRENT_EXACT_QUANTILES = 3
+_EXACT_QUANTILE_SEMAPHORE = threading.BoundedSemaphore(_MAX_CONCURRENT_EXACT_QUANTILES)
 
 
 class _MeasureSource(NamedTuple):
@@ -184,14 +193,17 @@ def _run_scalar_and_count(
     returned null; folding it as a second column halves what evaluation asks
     of ClickHouse compared to a separate count(*) probe.
     """
-    result = run_widget_query(
-        spec=spec,
-        project_id=project_id,
-        start_time=start_time,
-        end_time=end_time,
-        include_row_count=True,
-        exact_quantiles=True,
-    )
+    use_exact_quantiles = is_percentile_agg(spec.metric.agg)
+    guard = _EXACT_QUANTILE_SEMAPHORE if use_exact_quantiles else nullcontext()
+    with guard:
+        result = run_widget_query(
+            spec=spec,
+            project_id=project_id,
+            start_time=start_time,
+            end_time=end_time,
+            include_row_count=True,
+            exact_quantiles=use_exact_quantiles,
+        )
     rows = result["rows"]
     if not rows or not rows[0]:
         return None, 0

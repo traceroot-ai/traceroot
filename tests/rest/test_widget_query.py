@@ -1015,3 +1015,34 @@ def test_exact_quantiles_compiles_percentiles_to_quantile_exact(agg, level):
     )
     assert f"quantileExact({level})(duration_ms)" in sql
     assert f"quantile({level})(duration_ms)" not in sql
+
+
+def test_exact_quantiles_enforces_memory_cap_only_for_percentiles(monkeypatch):
+    fake_client = MagicMock()
+    fake_client.query.return_value = MagicMock(column_names=["value"], result_rows=[(1,)])
+    monkeypatch.setattr(wq, "get_clickhouse_client", lambda: fake_client)
+
+    wq.run_widget_query(
+        spec=WidgetSpec.model_validate(
+            make_spec(metric={"measure": "duration_ms", "agg": "p99"}, breakdown=None)
+        ),
+        project_id="p1",
+        start_time=START,
+        end_time=END,
+        exact_quantiles=True,
+    )
+    p99_settings = fake_client.query.call_args.kwargs["settings"]
+    assert p99_settings is wq.EXACT_QUANTILE_READ_QUERY_SETTINGS
+    assert p99_settings["max_memory_usage"] == wq.EXACT_QUANTILE_MAX_MEMORY_BYTES
+
+    wq.run_widget_query(
+        spec=WidgetSpec.model_validate(
+            make_spec(metric={"measure": "duration_ms", "agg": "avg"}, breakdown=None)
+        ),
+        project_id="p1",
+        start_time=START,
+        end_time=END,
+        exact_quantiles=True,
+    )
+    avg_settings = fake_client.query.call_args.kwargs["settings"]
+    assert avg_settings is READ_QUERY_SETTINGS
