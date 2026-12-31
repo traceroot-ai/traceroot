@@ -130,8 +130,15 @@ describe("SDK snippets", () => {
     expect(datasetPullCodeTs(value)).toContain(`pullDataset(${literal})`);
     expect(datasetPullVersionCode(value)).toContain(`pull_dataset_version(${literal})`);
     expect(datasetPullVersionCodeTs(value)).toContain(`pullDatasetVersion(${literal})`);
-    expect(reproduceRunCode(value, value, value)).toContain(`pull_dataset_version(${literal})`);
-    expect(reproduceRunCodeTs(value, value, value)).toContain(`pullDatasetVersion(${literal})`);
+    const pyReproduce = reproduceRunCode(value, value, value);
+    expect(pyReproduce).toContain(`pull_dataset_version(${literal})`);
+    expect(pyReproduce).toContain(`name=${literal}`);
+    expect(pyReproduce).toContain(`baseline=${literal}`);
+
+    const tsReproduce = reproduceRunCodeTs(value, value, value);
+    expect(tsReproduce).toContain(`pullDatasetVersion(${literal})`);
+    expect(tsReproduce).toContain(`name: ${literal}`);
+    expect(tsReproduce).toContain(`baseline: ${literal}`);
   });
 
   it("embeds the dataset id in the pull snippets", () => {
