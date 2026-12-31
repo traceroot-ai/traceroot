@@ -47,8 +47,8 @@ def _usage_bound(value: datetime, *, log: bool = False) -> str:
     """First representable timestamp at or after either bound of a [start, end) read."""
     # usage_log records whole seconds. Ingestion and detector tables store milliseconds.
     tick_us = 1_000_000 if log else 1_000
-    stamp = to_utc_naive(value)
     try:
+        stamp = to_utc_naive(value)
         stamp += timedelta(microseconds=-stamp.microsecond % tick_us)
     except OverflowError as exc:
         raise HTTPException(status_code=400, detail="Usage bound is out of range") from exc
@@ -337,13 +337,18 @@ def _repeat_counts(ch, id_column: IdColumn, window: dict[str, Any]) -> dict[str,
     return {str(p): int(n) for p, n in result.result_rows}
 
 
-def _utc_window(start: datetime, end: datetime) -> tuple[datetime, datetime]:
-    """The window in naive UTC; 400 unless it ends after it starts."""
-    # Compared once both are UTC: a zone-aware and a naive value cannot be.
-    start_utc, end_utc = to_utc_naive(start), to_utc_naive(end)
+def _utc_window(
+    start: datetime, end: datetime, lookback: timedelta
+) -> tuple[datetime, datetime, datetime]:
+    """Normalize the window and its required history before building query parameters."""
+    try:
+        start_utc, end_utc = to_utc_naive(start), to_utc_naive(end)
+        history_start = start_utc - lookback
+    except OverflowError as exc:
+        raise HTTPException(status_code=400, detail="Usage bound is out of range") from exc
     if end_utc <= start_utc:
         raise HTTPException(status_code=400, detail="end must be after start")
-    return start_utc, end_utc
+    return start_utc, end_utc, history_start
 
 
 def _read_new_id_counts(window: dict[str, Any]) -> UsageLogResponse:
@@ -395,11 +400,11 @@ async def get_usage_log_counts(
     freezes each closed hour from it; any window works, so an open hour can be
     read the same way. Trace ids are taken from the spans that carry them.
     """
-    start_utc, end_utc = _utc_window(start, end)
+    start_utc, end_utc, lookback = _utc_window(start, end, USAGE_LOG_LOOKBACK)
     window = {
         "start": _usage_bound(start_utc, log=True),
         "end": _usage_bound(end_utc, log=True),
-        "lookback": _usage_bound(start_utc - USAGE_LOG_LOOKBACK, log=True),
+        "lookback": _usage_bound(lookback, log=True),
     }
     # Off the event loop: the ClickHouse client is synchronous, and a REST pod
     # serves everything, OTLP ingest included, from one event loop.
@@ -423,13 +428,13 @@ async def get_usage_log_repeats(
     daily comparison, never for the freeze. The window must be on the hour, since
     the count follows the freeze's hours.
     """
-    start_utc, end_utc = _utc_window(start, end)
+    start_utc, end_utc, history_start = _utc_window(start, end, USAGE_LOG_HISTORY)
     if any(t != t.replace(minute=0, second=0, microsecond=0) for t in (start_utc, end_utc)):
         raise HTTPException(status_code=400, detail="start and end must be on the hour")
     window = {
         "start": start_utc.strftime(_FORMAT),
         "end": end_utc.strftime(_FORMAT),
-        "history_start": (start_utc - USAGE_LOG_HISTORY).strftime(_FORMAT),
+        "history_start": history_start.strftime(_FORMAT),
     }
     # Off the event loop, as above.
     return await asyncio.to_thread(_read_repeats, window)

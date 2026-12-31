@@ -1861,7 +1861,7 @@ class TestUsageBillsEveryStoredRow:
             params={
                 "project_ids": "p1",
                 "start": "2026-07-01T02:00:00.199999+02:00",
-                "end": "2026-08-01T02:00:00.401+02:00",
+                "end": "2026-08-01T02:00:00.400001+02:00",
             },
             headers={"X-Internal-Secret": secret},
         )

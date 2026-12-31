@@ -101,6 +101,18 @@ def test_fractional_start_moves_the_lookback_with_the_window(monkeypatch):
         assert call["lookback"] == "2026-12-02 10:00:01"
 
 
+@READS
+@pytest.mark.parametrize(
+    "start", [datetime.min, datetime.min.replace(tzinfo=timezone(timedelta(hours=1)))]
+)
+def test_unrepresentable_log_history_is_rejected_before_query(monkeypatch, read, start):
+    ch = _FakeClickHouse()
+    with pytest.raises(HTTPException) as raised:
+        read(monkeypatch, ch, start, START)
+    assert raised.value.status_code == 400
+    assert ch.calls == []
+
+
 def test_unrepresentable_log_end_is_rejected_before_query(monkeypatch):
     ch = _FakeClickHouse()
     with pytest.raises(HTTPException) as raised:
