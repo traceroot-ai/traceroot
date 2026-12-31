@@ -204,6 +204,28 @@ def test_a_trace_with_no_trace_scope_row_merges_its_span_scope_keys_anyway():
     assert _merge_metadata_values(None, [{"tier": "gold"}]) == {"tier": ["gold"]}
 
 
+def test_many_distinct_span_values_do_not_rescan_the_previous_values():
+    """Count equality checks so the regression test is independent of machine speed."""
+    comparisons = 0
+
+    class CountingString(str):
+        __hash__ = str.__hash__
+
+        def __eq__(self, other):
+            nonlocal comparisons
+            comparisons += 1
+            return super().__eq__(other)
+
+    values = [CountingString(str(i)) for i in range(512)]
+    span_maps = [{"request": value} for value in values]
+    merged = _merge_metadata_values(
+        {"request": "root"}, [None, *span_maps, {"request": "root"}, {"request": "42"}]
+    )
+
+    assert comparisons <= len(values)
+    assert merged == {"request": ["root", *values]}
+
+
 # --- Fetching the summary ---
 
 
