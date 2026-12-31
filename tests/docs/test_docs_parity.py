@@ -147,6 +147,7 @@ def test_integrations_overview_parity() -> None:
 
     # Bidirectional: Docs pages not in Python Integration enum (TypeScript-only or external integrations)
     non_py_docs = {
+        "deepseek-harness",
         "langchain-deepagents",
         "mastra",
         "openrouter",
@@ -176,7 +177,12 @@ def test_integrations_overview_parity() -> None:
         )
 
     # Bidirectional: Docs pages that no SDK README lists
-    known_non_sdk_docs = {"langchain-deepagents", "openrouter", "typesafe"} | no_picker_card_docs
+    known_non_sdk_docs = {
+        "deepseek-harness",
+        "langchain-deepagents",
+        "openrouter",
+        "typesafe",
+    } | no_picker_card_docs
     docs_missing_from_sdk = (docs_integrations - all_sdk_slugs) - known_non_sdk_docs
     assert not docs_missing_from_sdk, (
         f"Docs integrations missing from all SDK READMEs and not in known non-SDK set: {sorted(docs_missing_from_sdk)}"

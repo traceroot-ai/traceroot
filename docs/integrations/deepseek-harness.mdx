@@ -122,22 +122,22 @@ Either the event lacked a valid model route (`missing_route`) or its token usage
 ## FAQ
 
 <AccordionGroup>
-  <Accordion title="Why doesn't the plugin read apiKey or hostUrl from plugin config?">
-    To prevent a workspace or repository config from redirecting traces or substituting credentials, the plugin rejects `apiKey` and `hostUrl` in plugin config (`untrusted_config`) and reads environment variables exclusively from the host's trusted `launchEnvironment` snapshot.
+  <Accordion title="Is traceroot's DeepSeek Harness tracing based on OpenTelemetry?">
+    Yes. The plugin runs inside DeepSeek Harness as a Cordis plugin on Node.js `^24.22.3 || >=26.13.1` and listens to live session events. It converts each turn, model call, and tool execution into OpenTelemetry spans and exports them over OTLP protobuf with gzip compression to `/api/v1/public/traces`. Tracing stays off until `TRACEROOT_ENABLED=true` and `TRACEROOT_API_KEY` are set in the trusted launch environment.
   </Accordion>
-  <Accordion title="Does @traceroot-ai/deepseek-harness calculate or send cost?">
-    No. The plugin sends token counts only when the usage sample is complete and consistent, and never emits cost attributes. traceroot calculates cost from its [pricing table](/tracing/cost-tracking#pricing-coverage) when the model ID matches.
+  <Accordion title="How is the token cost of DeepSeek Harness sessions calculated?">
+    The plugin does not emit cost attributes. When a model route and complete, consistent token counts are present, it records input, output, cache read, cache write, and optional reasoning tokens on each LLM span. traceroot matches the span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage) to calculate cost. Missing or inconsistent usage stays marked `unknown` with no estimated cost.
   </Accordion>
-  <Accordion title="How do I stop prompts and tool outputs from leaving my machine?">
-    Set `TRACEROOT_CAPTURE_CONTENT=false` in the launch environment before starting DSH. The plugin will still trace turn/step/tool structure and token counts without attaching prompt text, assistant text, or tool I/O.
+  <Accordion title="Can I trace DeepSeek Harness on the free plan or self-host traceroot?">
+    Yes. The traceroot Cloud free plan includes 50k events in total for the workspace and 2 seats, and the allowance does not reset each month. Usage is checked hourly, and once the 50k is used ingestion returns HTTP 402 `Free plan limit exceeded`. After that, [upgrade](https://traceroot.ai/pricing) or [self-host](/developer/self-hosting) traceroot and set `TRACEROOT_HOST_URL` to your deployment.
   </Accordion>
 </AccordionGroup>
 
 ## Related guides
 
-- [Claude Code](/integrations/claude-code)
-- [Codex](/integrations/codex)
-- [pi CLI](/integrations/pi-cli)
+- [traceroot CLI: talk to your traces from your coding agent](https://traceroot.ai/blog/2026-09-17-cli-talk-to-your-traces-from-your-coding-agent)
+- [AI agent monitoring: how to catch failures that never throw an error](https://traceroot.ai/blog/ai-agent-monitoring)
+- [traceroot pricing](https://traceroot.ai/pricing): plans and included events
 
 ## Next steps
 
