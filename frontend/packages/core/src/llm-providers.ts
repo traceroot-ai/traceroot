@@ -260,6 +260,7 @@ export const ADAPTER_MODELS: Partial<Record<LLMAdapter, LLMModelDef[]>> = {
     { id: "gemini-4-argon", label: "gemini-4-argon" },
     { id: "gemini-4-carbon", label: "gemini-4-carbon" },
     { id: "gemini-4-hydrogen", label: "gemini-4-hydrogen" },
+    { id: "gemini-helium", label: "gemini-helium" },
     { id: "gemini-4-neon", label: "gemini-4-neon" },
     { id: "gemini-3.6-flash", label: "gemini-3.6-flash" },
     { id: "gemini-3.5-flash", label: "gemini-3.5-flash" },

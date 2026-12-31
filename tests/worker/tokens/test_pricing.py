@@ -505,6 +505,9 @@ GEMINI_MODEL_CASES = [
     ("gemini-4-hydrogen", "gemini-4-hydrogen"),
     ("google/gemini-4-hydrogen", "gemini-4-hydrogen"),
     ("models/gemini-4-hydrogen", "gemini-4-hydrogen"),
+    ("gemini-helium", "gemini-helium"),
+    ("google/gemini-helium", "gemini-helium"),
+    ("models/gemini-helium", "gemini-helium"),
     ("gemini-3.8-flash", "gemini-3.8-flash"),
     ("google/gemini-3.8-flash", "gemini-3.8-flash"),
     ("gemini-4-neon", "gemini-4-neon"),
@@ -1530,6 +1533,35 @@ class TestGemini4HydrogenPublishedPrices:
         assert entry["prices"]["cacheRead"] == pytest.approx(7.5e-08)  # $0.075 / 1M tokens
 
     @pytest.mark.parametrize("owner,model_id", GEMINI_4_HYDROGEN_NON_MATCHES)
+    def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
+GEMINI_HELIUM_NON_MATCHES = [
+    ("gemini-helium", "gemini-helium-cyber-permissive"),
+    ("gemini-helium", "gemini-helium-fast"),
+]
+
+
+class TestGeminiHeliumPublishedPrices:
+    """Assert the provider-published rates directly
+    (https://ai.google.dev/gemini-api/docs/pricing).
+
+    Standard tier: $1.5 input, $7.5 output, $0.075 cache read per 1M tokens.
+    The page lists cache writes at 1.25x the input rate from January 12, 2027.
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gemini-helium")
+        assert entry["prices"]["input"] == pytest.approx(1.5e-06)  # $1.5 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(7.5e-06)  # $7.5 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(7.5e-08)  # $0.075 / 1M tokens
+        assert entry["prices"]["cacheWrite"] is None
+
+    @pytest.mark.parametrize("owner,model_id", GEMINI_HELIUM_NON_MATCHES)
     def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
         entry = next(e for e in real_cache if e["model_name"] == owner)
         assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
