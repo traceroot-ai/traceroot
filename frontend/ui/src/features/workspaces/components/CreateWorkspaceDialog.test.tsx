@@ -64,4 +64,26 @@ describe("CreateWorkspaceDialog focus", () => {
     expect(screen.getByPlaceholderText<HTMLInputElement>("Workspace name").value).toBe("");
     expect(screen.queryByText("Workspace already exists")).toBeNull();
   });
+
+  it("resets when a controlled parent closes it", () => {
+    const { rerender } = render(<CreateWorkspaceDialog open={true} />);
+    const placeholder = "Workspace name";
+    fireEvent.change(screen.getByPlaceholderText(placeholder), { target: { value: "dup" } });
+
+    rerender(<CreateWorkspaceDialog open={false} />);
+    rerender(<CreateWorkspaceDialog open={true} />);
+
+    expect(screen.getByPlaceholderText<HTMLInputElement>(placeholder).value).toBe("");
+    expect(mocks.reset).toHaveBeenCalledTimes(1);
+  });
+
+  it("cannot be dismissed while the create request is pending", () => {
+    mocks.isPending = true;
+    const onOpenChange = vi.fn();
+    render(<CreateWorkspaceDialog open={true} onOpenChange={onOpenChange} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
 });

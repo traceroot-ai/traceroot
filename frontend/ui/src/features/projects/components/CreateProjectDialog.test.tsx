@@ -64,4 +64,26 @@ describe("CreateProjectDialog focus", () => {
     expect(screen.getByPlaceholderText<HTMLInputElement>("Project name").value).toBe("");
     expect(screen.queryByText("Project already exists")).toBeNull();
   });
+
+  it("resets when a controlled parent closes it", () => {
+    const { rerender } = render(<CreateProjectDialog workspaceId="ws-1" open={true} />);
+    const placeholder = "Project name";
+    fireEvent.change(screen.getByPlaceholderText(placeholder), { target: { value: "dup" } });
+
+    rerender(<CreateProjectDialog workspaceId="ws-1" open={false} />);
+    rerender(<CreateProjectDialog workspaceId="ws-1" open={true} />);
+
+    expect(screen.getByPlaceholderText<HTMLInputElement>(placeholder).value).toBe("");
+    expect(mocks.reset).toHaveBeenCalledTimes(1);
+  });
+
+  it("cannot be dismissed while the create request is pending", () => {
+    mocks.isPending = true;
+    const onOpenChange = vi.fn();
+    render(<CreateProjectDialog workspaceId="ws-1" open={true} onOpenChange={onOpenChange} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
 });
