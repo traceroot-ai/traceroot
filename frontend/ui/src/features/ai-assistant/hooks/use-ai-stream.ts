@@ -308,6 +308,11 @@ export function useAIStream(options?: UseAIStreamOptions) {
       // mutate the live run's state via shared refs.
       let currentTextId: string | null = null;
       let lastFrozenId: string | null = null;
+      // Every assistant bubble this run opened, and the last of them: the one a
+      // reload shows the turn's usage and trace link on (an error bubble included,
+      // since a failed row is never folded into another).
+      const runBubbleIds = new Set<string>();
+      let lastBubbleId: string | null = null;
 
       const userMsg: AIMessage = {
         id: generateId(),
@@ -325,6 +330,8 @@ export function useAIStream(options?: UseAIStreamOptions) {
       const openTextBubble = (): string => {
         const id = generateId();
         currentTextId = id;
+        runBubbleIds.add(id);
+        lastBubbleId = id;
         safeUpdate((prev) => [
           ...prev,
           {
@@ -349,9 +356,16 @@ export function useAIStream(options?: UseAIStreamOptions) {
         );
       };
 
-      // Helper: show an error in the current bubble or open a new one.
-      const showError = (errorMessage: string) => {
+      // Whether this run has shown an error. A run failure after a model
+      // call's error is the same failure, and a reload shows only the first
+      // (the persister keeps the first message it records).
+      let errorShown = false;
+
+      // Helper: show an error in the current bubble or open a new one, and
+      // return the id of the bubble that shows it.
+      const showError = (errorMessage: string): string => {
         const targetId = currentTextId ?? openTextBubble();
+        errorShown = true;
         safeUpdate((prev) =>
           prev.map((m) =>
             m.id === targetId
@@ -369,6 +383,17 @@ export function useAIStream(options?: UseAIStreamOptions) {
           ),
         );
         currentTextId = null;
+        return targetId;
+      };
+
+      // The bubble the turn's usage line and trace link go on: the last one the run
+      // opened. A turn whose only output was tool calls has none, and a reload shows
+      // its footer under an empty bubble after the tools, so open that same bubble.
+      const footerBubbleId = (): string => {
+        if (lastBubbleId) return lastBubbleId;
+        const id = openTextBubble();
+        freezeCurrentBubble();
+        return id;
       };
 
       try {
@@ -439,17 +464,47 @@ export function useAIStream(options?: UseAIStreamOptions) {
                   // {status, traceId} — same fields the persisted row carries,
                   // so the reloaded session renders the identical footer link.
                   if (eventData.traceId && eventData.status !== "disabled") {
-                    const lastId = currentTextId ?? lastFrozenId;
-                    if (lastId) {
-                      safeUpdate((prev) =>
-                        prev.map((m) =>
-                          m.id === lastId
-                            ? { ...m, traceId: eventData.traceId, traceStatus: eventData.status }
-                            : m,
-                        ),
-                      );
-                    }
+                    const lastId = footerBubbleId();
+                    safeUpdate((prev) =>
+                      prev.map((m) =>
+                        m.id === lastId
+                          ? { ...m, traceId: eventData.traceId, traceStatus: eventData.status }
+                          : m,
+                      ),
+                    );
                   }
+                  continue;
+                }
+
+                if (eventName === "usage") {
+                  // {inputTokens, outputTokens, cost, totalTokens?}: the turn as
+                  // stored. Its cost is priced even when every call streamed 0
+                  // (models with a long-context tier). A reload shows it on the
+                  // run's last bubble only, so earlier bubbles' per-call numbers go.
+                  const targetId = footerBubbleId();
+                  safeUpdate((prev) =>
+                    prev.map((m) =>
+                      m.id === targetId
+                        ? {
+                            ...m,
+                            inputTokens: eventData.inputTokens,
+                            outputTokens: eventData.outputTokens,
+                            costUsd: eventData.cost,
+                            ...(eventData.totalTokens != null
+                              ? { totalTokens: eventData.totalTokens }
+                              : {}),
+                          }
+                        : runBubbleIds.has(m.id)
+                          ? {
+                              ...m,
+                              inputTokens: undefined,
+                              outputTokens: undefined,
+                              totalTokens: undefined,
+                              costUsd: undefined,
+                            }
+                          : m,
+                    ),
+                  );
                   continue;
                 }
 
@@ -484,9 +539,10 @@ export function useAIStream(options?: UseAIStreamOptions) {
                 if (eventData.type === "message_end") {
                   const msg = eventData.message;
 
-                  if (msg?.stopReason === "error" && msg.errorMessage) {
-                    showError(msg.errorMessage);
-                  }
+                  const errorId =
+                    msg?.stopReason === "error" && msg.errorMessage
+                      ? showError(msg.errorMessage)
+                      : null;
 
                   if (msg?.usage) {
                     const lastId = currentTextId ?? lastFrozenId;
@@ -506,6 +562,11 @@ export function useAIStream(options?: UseAIStreamOptions) {
                       );
                     }
                   }
+
+                  // The run's trace event goes on the bubble showing this error, the
+                  // row a reload shows it on. Set only after the usage above: this
+                  // call's numbers keep the bubble they went to before.
+                  if (errorId) lastFrozenId = errorId;
                 }
 
                 // Tool call starts: freeze current text bubble, then append the tool step
@@ -612,10 +673,18 @@ export function useAIStream(options?: UseAIStreamOptions) {
                   );
                 }
 
-                if (eventData.type === "error") {
-                  const errorMsg =
-                    eventData.message || eventData.error?.errorMessage || "Unknown error";
-                  showError(errorMsg);
+                // The run failed: the agent sends a named `error` event whose
+                // data is {message}, with no `type` field.
+                if (eventName === "error") {
+                  if (!errorShown) {
+                    const errorMsg =
+                      typeof eventData?.message === "string" && eventData.message
+                        ? eventData.message
+                        : "Unknown error";
+                    // The trace event that follows goes on the error bubble,
+                    // the row a reload shows it on.
+                    lastFrozenId = showError(errorMsg);
+                  }
                   // The run is dead: the server released its parked call as
                   // a skip before sending this, so the card goes with it.
                   safeUpdate(frozen);
@@ -629,7 +698,10 @@ export function useAIStream(options?: UseAIStreamOptions) {
       } catch (error) {
         if ((error as Error).name !== "AbortError") {
           console.error("[AI Stream] Error:", error);
-          showError((error as Error).message || "Failed to get response.");
+          // An error already shown stays the only one: the connection
+          // dropping after the run's error is not a second failure, and a
+          // reload shows only the first.
+          if (!errorShown) showError((error as Error).message || "Failed to get response.");
         }
       } finally {
         // Freeze the last open bubble (if streaming was cut short) and
