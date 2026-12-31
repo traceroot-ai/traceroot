@@ -1471,6 +1471,7 @@ class TestGemma426bA4bPublishedPrices:
         assert entry["prices"]["input"] == pytest.approx(0.0)  # $0 / 1M tokens
         assert entry["prices"]["output"] == pytest.approx(0.0)  # $0 / 1M tokens
         assert entry["prices"]["cacheRead"] == pytest.approx(0.0)  # $0 / 1M tokens
+        assert entry["prices"]["cacheWrite"] is None
 
     @pytest.mark.parametrize("owner,model_id", GEMMA_4_26B_A4B_NON_MATCHES)
     def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
@@ -1500,6 +1501,7 @@ class TestGemma431bPublishedPrices:
         assert entry["prices"]["input"] == pytest.approx(0.0)  # $0 / 1M tokens
         assert entry["prices"]["output"] == pytest.approx(0.0)  # $0 / 1M tokens
         assert entry["prices"]["cacheRead"] == pytest.approx(0.0)  # $0 / 1M tokens
+        assert entry["prices"]["cacheWrite"] is None
 
     @pytest.mark.parametrize("owner,model_id", GEMMA_4_31B_NON_MATCHES)
     def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
