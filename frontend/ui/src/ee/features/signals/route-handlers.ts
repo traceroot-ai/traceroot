@@ -28,7 +28,7 @@ import {
   type MovedHits,
   type SignalStatus,
 } from "@traceroot/core/signals";
-import { isValidTimeZone } from "@traceroot/core/timezone";
+import { canonicalTimeZone } from "@traceroot/core/timezone";
 import { z } from "zod";
 import { env } from "@/env";
 import {
@@ -295,8 +295,8 @@ export async function handleGetSignal(
   const { searchParams } = req.nextUrl;
   const { window, error } = parseWindow(searchParams);
   if (error) return errorResponse(error, 400);
-  const tz = searchParams.get("tz") || "UTC";
-  if (!isValidTimeZone(tz)) return errorResponse("tz must be an IANA time zone", 400);
+  const tz = canonicalTimeZone(searchParams.get("tz") || "UTC");
+  if (!tz) return errorResponse("tz must be an IANA time zone", 400);
   const effectiveWindow = await retainedWindow(window, auth.project.workspaceId);
   const result = await getSignal(prisma, {
     projectId,

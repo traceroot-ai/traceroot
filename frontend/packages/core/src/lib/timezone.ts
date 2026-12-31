@@ -3,7 +3,22 @@
  * zone name, its canonical spelling, and its UTC offset at an instant.
  */
 
-/** Whether the runtime (and so Postgres and ClickHouse) knows `name` as an IANA timezone. */
+/**
+ * Legacy IANA timezone links that browsers/Node's `Intl` still accept and return
+ * as canonical, but slim `tzdata` builds without `tzdata-legacy` (including the
+ * official `postgres:17` Debian image) reject in `AT TIME ZONE`.
+ */
+const LEGACY_TIMEZONE_ALIASES: Readonly<Record<string, string>> = {
+  "Asia/Calcutta": "Asia/Kolkata",
+  "Asia/Saigon": "Asia/Ho_Chi_Minh",
+  "Europe/Kiev": "Europe/Kyiv",
+  "America/Buenos_Aires": "America/Argentina/Buenos_Aires",
+  "America/Indianapolis": "America/Indiana/Indianapolis",
+  "Asia/Katmandu": "Asia/Kathmandu",
+  "Asia/Rangoon": "Asia/Yangon",
+};
+
+/** Whether the runtime knows `name` as an IANA timezone. Use `canonicalTimeZone` before passing to Postgres. */
 export function isValidTimeZone(name: unknown): name is string {
   if (typeof name !== "string" || name.trim() === "") return false;
   try {
@@ -16,11 +31,13 @@ export function isValidTimeZone(name: unknown): name is string {
 
 /**
  * The canonical spelling of a timezone ("europe/berlin" -> "Europe/Berlin"),
- * so one zone is stored one way, or null when the name is not a timezone.
+ * mapping legacy IANA aliases ("Asia/Calcutta" -> "Asia/Kolkata") so Postgres
+ * without `tzdata-legacy` accepts it, or null when the name is not a timezone.
  */
 export function canonicalTimeZone(name: unknown): string | null {
   if (!isValidTimeZone(name)) return null;
-  return new Intl.DateTimeFormat("en-US", { timeZone: name }).resolvedOptions().timeZone;
+  const resolved = new Intl.DateTimeFormat("en-US", { timeZone: name }).resolvedOptions().timeZone;
+  return LEGACY_TIMEZONE_ALIASES[resolved] ?? resolved;
 }
 
 /**

@@ -15,6 +15,19 @@ describe("timezone helpers", () => {
     expect(canonicalTimeZone("nope")).toBeNull();
   });
 
+  it("maps legacy IANA aliases to modern names accepted by Postgres without tzdata-legacy", () => {
+    expect(canonicalTimeZone("Asia/Calcutta")).toBe("Asia/Kolkata");
+    expect(canonicalTimeZone("asia/calcutta")).toBe("Asia/Kolkata");
+    expect(canonicalTimeZone("Asia/Saigon")).toBe("Asia/Ho_Chi_Minh");
+    expect(canonicalTimeZone("Europe/Kiev")).toBe("Europe/Kyiv");
+    expect(canonicalTimeZone("America/Buenos_Aires")).toBe("America/Argentina/Buenos_Aires");
+    expect(canonicalTimeZone("America/Indianapolis")).toBe("America/Indiana/Indianapolis");
+    expect(canonicalTimeZone("Asia/Katmandu")).toBe("Asia/Kathmandu");
+    expect(canonicalTimeZone("Asia/Rangoon")).toBe("Asia/Yangon");
+    expect(canonicalTimeZone("US/Eastern")).toBe("America/New_York");
+    expect(canonicalTimeZone("US/Pacific")).toBe("America/Los_Angeles");
+  });
+
   it("reads the offset in force at the instant, east positive", () => {
     expect(tzOffsetMinutes(new Date("2026-01-15T12:00:00Z"), "Europe/Berlin")).toBe(60);
     expect(tzOffsetMinutes(new Date("2026-07-15T12:00:00Z"), "Europe/Berlin")).toBe(120);

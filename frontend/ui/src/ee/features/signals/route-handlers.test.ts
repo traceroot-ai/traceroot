@@ -418,6 +418,27 @@ describe("reads", () => {
     }
   });
 
+  it("normalizes legacy IANA timezone aliases before querying Postgres", async () => {
+    core.getSignal.mockResolvedValueOnce({
+      merged: false,
+      signal: { id: "s1", detectorId: "d1", source: { kind: "detector" } },
+      window: {
+        from: new Date("2026-12-24T00:00:00.000Z"),
+        to: new Date("2026-12-31T00:00:00.000Z"),
+        granularity: "day",
+      },
+      hits: [],
+      hitSeries: [],
+      statusEvents: [],
+    });
+    const res = await handleGetSignal(req(undefined, "?tz=Asia%2FCalcutta"), signalParams);
+    expect(res.status).toBe(200);
+    expect(core.getSignal).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ tz: "Asia/Kolkata" }),
+    );
+  });
+
   it("joins the two real hours of a DST fall-back night to their own counts, not each other's", async () => {
     // core's hitSeries (Postgres) and the backend's trace-counts (ClickHouse) both key
     // an hour bucket with its local hour's UTC offset; the join below is a plain
