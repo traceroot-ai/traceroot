@@ -177,6 +177,7 @@ ALLOWED_FUNCTIONS: frozenset[str] = frozenset(
         "stddevpopif",
         "stddevsampif",
         "topkif",
+        "anyif",  # any() is allowed above as any_value
         # countDistinct(x) is uniqExact(x) / count(DISTINCT x), both already
         # allowed; refusing the spelling only pushed callers to the others.
         # sqlglot models it as exp.CombinedAggFunc with the name preserved.

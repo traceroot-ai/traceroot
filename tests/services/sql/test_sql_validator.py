@@ -670,6 +670,7 @@ F5_ALLOWED_CASES = [
     "SELECT stddevSampIf(cost, cost > 1) FROM spans",
     "SELECT topKIf(3)(name, cost > 1) FROM spans",
     "SELECT countDistinct(trace_id) FROM spans",
+    "SELECT anyIf(name, cost > 1) FROM spans",
     "SELECT uniq(trace_id) FROM spans",
     "SELECT quantiles(0.5, 0.95)(cost) FROM spans",
     "SELECT topK(3)(name) FROM spans",
