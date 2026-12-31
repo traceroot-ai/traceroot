@@ -34,10 +34,16 @@ export function readRuntimeEnv(name: string): string | undefined {
   return value === "" ? undefined : value;
 }
 
+// Never serialize URL credentials or query parameters into the setup warning.
+function publicUrlSetting(name: string): string | undefined {
+  const value = readRuntimeEnv(name);
+  return value && /[?#]|\/\/[^/]*@/.test(value) ? "[redacted URL]" : value;
+}
+
 export function readRuntimeConfig(): RuntimeConfig {
   return runtimeConfigSchema.parse({
-    appUrl: readRuntimeEnv("NEXT_PUBLIC_APP_URL"),
-    apiUrl: readRuntimeEnv("NEXT_PUBLIC_API_URL"),
+    appUrl: publicUrlSetting("NEXT_PUBLIC_APP_URL"),
+    apiUrl: publicUrlSetting("NEXT_PUBLIC_API_URL"),
     posthogKey: readRuntimeEnv("NEXT_PUBLIC_POSTHOG_KEY"),
     posthogHost: readRuntimeEnv("NEXT_PUBLIC_POSTHOG_HOST"),
     docsUrl: readRuntimeEnv("NEXT_PUBLIC_DOCS_URL"),
@@ -58,23 +64,12 @@ export function runtimeConfig(): RuntimeConfig {
   return serialized ? runtimeConfigSchema.parse(JSON.parse(serialized)) : readRuntimeConfig();
 }
 
-// Validate before sending deployment settings to the browser. A network-path
+// Validate at the point of use so setup can explain a bad URL. A network-path
 // reference such as //host or /\host must never count as a same-origin path.
-function isPublicUrl(value: string, allowPath: boolean): boolean {
+export function isPublicUrl(value: string, allowPath: boolean): boolean {
   if (/[\\?#\s]/.test(value)) return false;
   if (allowPath && value.startsWith("/")) return !value.startsWith("//");
   if (!/^https?:\/\/[^/]/i.test(value) || !URL.canParse(value)) return false;
   const url = new URL(value);
   return !url.username && !url.password && (allowPath || url.pathname === "/");
-}
-
-export function readPageConfig(): RuntimeConfig {
-  const config = readRuntimeConfig();
-  if (!isPublicUrl(config.appUrl, false)) {
-    throw new Error("NEXT_PUBLIC_APP_URL must be an HTTP(S) origin");
-  }
-  if (!isPublicUrl(config.apiUrl, true)) {
-    throw new Error("NEXT_PUBLIC_API_URL must be an absolute path or HTTP(S) URL");
-  }
-  return config;
 }

@@ -4,7 +4,7 @@
 // deployment through `sdkHostUrl`, so the `TRACEROOT_HOST_URL` they print is
 // the `--host` the command carries.
 
-import { runtimeConfig } from "@/lib/runtime-config";
+import { isPublicUrl, runtimeConfig } from "@/lib/runtime-config";
 
 /**
  * The published CLI the printed command resolves to.
@@ -258,13 +258,13 @@ export function cliHostFlags(input: { apiUrl: string; appUrl: string | undefined
 /** `cliHostFlags` for the deployment that served this page. */
 function thisDeployment(): CliHostFlags {
   const config = runtimeConfig();
-  return cliHostFlags({
-    // Validated as a string, not as a URL: `NEXT_PUBLIC_API_URL` is
-    // `z.string()` with the `/api/v1` default, so a value that is not an origin
-    // at all reaches here rather than failing the schema.
-    apiUrl: config.apiUrl,
-    appUrl: config.appUrl,
-  });
+  if (!isPublicUrl(config.apiUrl, true)) {
+    return { kind: "unresolved", variable: "NEXT_PUBLIC_API_URL", value: config.apiUrl };
+  }
+  if (!isPublicUrl(config.appUrl, false)) {
+    return { kind: "unresolved", variable: "NEXT_PUBLIC_APP_URL", value: config.appUrl };
+  }
+  return cliHostFlags(config);
 }
 
 /** Whether a URL parses without a base, and so names its own origin. */

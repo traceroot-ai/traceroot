@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { readPageConfig, runtimeConfig } from "./runtime-config";
+import { isPublicUrl, readRuntimeConfig, runtimeConfig } from "./runtime-config";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -33,8 +33,18 @@ describe("public URLs served by the root layout", () => {
     ["NEXT_PUBLIC_API_URL", "/\\other.example.com"],
     ["NEXT_PUBLIC_API_URL", "https://user:password@api.example.com"],
     ["NEXT_PUBLIC_API_URL", "api/v1"],
-  ])("rejects invalid %s before serialization", (name, value) => {
-    vi.stubEnv(name, value);
-    expect(() => readPageConfig()).toThrow(name);
+  ])("rejects invalid %s at the point of use", (name, value) => {
+    expect(isPublicUrl(value, name === "NEXT_PUBLIC_API_URL")).toBe(false);
   });
+});
+
+it("keeps the page available for setup guidance when a host is malformed", () => {
+  vi.stubEnv("NEXT_PUBLIC_APP_URL", "not-a-url");
+  vi.stubEnv("NEXT_PUBLIC_API_URL", "http://:8000");
+  expect(readRuntimeConfig()).toMatchObject({ appUrl: "not-a-url", apiUrl: "http://:8000" });
+});
+
+it("keeps URL credentials out of the page", () => {
+  vi.stubEnv("NEXT_PUBLIC_API_URL", "https://user:private-fixture@example.com");
+  expect(JSON.stringify(readRuntimeConfig())).not.toContain("private-fixture");
 });

@@ -5,7 +5,7 @@ import "./globals.css";
 import { Providers } from "./providers";
 import { AppLayout } from "@/components/layout/app-layout";
 import { isLoopsEnabled } from "@/lib/loops-enabled";
-import { readPageConfig } from "@/lib/runtime-config";
+import { readRuntimeConfig } from "@/lib/runtime-config";
 import { RuntimeConfigProvider } from "@/providers/runtime-config-provider";
 import { PHProvider } from "@/providers/posthog-provider";
 import { PostHogPageView } from "@/providers/posthog-pageview";
@@ -29,7 +29,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   // also renders every page per request, which the policy needs: a prerendered
   // page has no nonce.
   const nonce = (await headers()).get("x-nonce") ?? undefined;
-  const runtimeConfig = readPageConfig();
+  const runtimeConfig = readRuntimeConfig();
   return (
     <html lang="en" suppressHydrationWarning>
       <body

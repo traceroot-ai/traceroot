@@ -7,6 +7,7 @@ import { ApiError } from "./errors";
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 describe("fetchTraceApi error classification", () => {
@@ -41,4 +42,12 @@ describe("fetchTraceApi error classification", () => {
     expect((err as ApiError).status).toBe(502);
     expect((err as ApiError).message).toBe("Unknown error");
   });
+});
+
+it("never sends trace credentials to a network-path reference", async () => {
+  vi.stubEnv("NEXT_PUBLIC_API_URL", "//untrusted.example.com");
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  await expect(fetchTraceApi("/x", {}, { id: "u1" })).rejects.toThrow("NEXT_PUBLIC_API_URL");
+  expect(fetch).not.toHaveBeenCalled();
 });

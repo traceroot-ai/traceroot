@@ -2,7 +2,7 @@
  * Base API client utilities for traceroot
  */
 import { authClient } from "@/lib/auth-client";
-import { runtimeConfig } from "@/lib/runtime-config";
+import { isPublicUrl, runtimeConfig } from "@/lib/runtime-config";
 
 import { ApiError, throwIfImpersonationDenied } from "./errors";
 
@@ -46,6 +46,10 @@ export async function fetchTraceApi<T>(
   options: RequestInit = {},
   user?: TraceApiUser,
 ): Promise<T> {
+  const { apiUrl } = runtimeConfig();
+  if (!isPublicUrl(apiUrl, true)) {
+    throw new Error("NEXT_PUBLIC_API_URL must be an absolute path or HTTP(S) URL");
+  }
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
@@ -65,7 +69,7 @@ export async function fetchTraceApi<T>(
     }
   }
 
-  const response = await fetch(`${runtimeConfig().apiUrl}${endpoint}`, {
+  const response = await fetch(`${apiUrl}${endpoint}`, {
     ...options,
     credentials: "include",
     headers: {
