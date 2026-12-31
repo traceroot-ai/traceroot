@@ -19,6 +19,7 @@ not downstream.
 import json
 import math
 from collections.abc import Callable, Sequence
+from decimal import ROUND_DOWN, Decimal
 from typing import Any, NoReturn
 
 from pydantic import BaseModel, ValidationError
@@ -467,6 +468,24 @@ def _signal_semijoin(idx: int, col: FilterColumn, pred: Predicate, params: dict)
     )
 
 
+def cost_filter_param(value: int | float | str) -> tuple[str, Decimal | float]:
+    """Bind a validated finite cost threshold for trace lists and widgets."""
+    # A Float64 binding can turn 0.000005 into 0.0000049999999999999996.
+    # Parse the original widget text to preserve digits beyond float precision.
+    amount = Decimal(str(value))
+    # Widgets also accept thresholds outside the Decimal64(9) range. Keep
+    # their existing binding instead of overflowing a decimal parameter.
+    if not -(10**9) < amount < 10**9:
+        return "Float64", float(value)
+    tick = amount.quantize(Decimal("1e-9"), rounding=ROUND_DOWN)
+    if tick == amount:
+        return "Decimal64(9)", tick
+    # A threshold between two possible costs must stay strictly between
+    # them for every comparison, including equality. Decimal64(9) would
+    # truncate it onto one of them. One extra digit represents the midpoint.
+    return "Decimal128(10)", tick + Decimal("5e-10").copy_sign(amount)
+
+
 def _having_clause(idx: int, col: FilterColumn, pred: Predicate, params: dict) -> str:
     """One per-trace aggregate HAVING comparison: ``<agg> <op> {param}``.
 
@@ -476,13 +495,16 @@ def _having_clause(idx: int, col: FilterColumn, pred: Predicate, params: dict) -
     field don't collide.
     """
     val = pred.value
+    ch_type = col.ch_type
     if col.is_integer:
         # Bind a validated whole number as int so a JSON float like 5.0 doesn't reach
         # ClickHouse as "5.0" (unparseable as Int64/UInt64).
         val = int(val)
+    elif col.name == "cost":
+        ch_type, val = cost_filter_param(val)
     pname = f"f_{col.name}_{idx}"
     params[pname] = val
-    return f"{col.aggregate_expr} {_COMPARISON_SQL[pred.op]} {{{pname}:{col.ch_type}}}"
+    return f"{col.aggregate_expr} {_COMPARISON_SQL[pred.op]} {{{pname}:{ch_type}}}"
 
 
 def _aggregate_semijoin(frags: list[tuple[int, FilterColumn, Predicate]], params: dict) -> str:
