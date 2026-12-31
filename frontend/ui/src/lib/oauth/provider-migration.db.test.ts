@@ -12,7 +12,7 @@ import { jwt } from "better-auth/plugins";
 // and the assistants' registrations hold the scopes of the config they were
 // written under, and config changes never reach them (the provider seeds the
 // resource insert-only, and a dynamic registration keeps its scopes). The migration
-// 20261222000100_mcp_write_scope is what lets those assistants get write access;
+// 20261231000100_mcp_write_scope is what lets those assistants get write access;
 // 20261225000000_mcp_write_scope_backfill repeats it for rows written after it.
 //
 // The migrations widen every matching row in the database they run on, so the
@@ -55,7 +55,7 @@ const migrationFile = (name: string) =>
   fileURLToPath(
     new URL(`../../../../packages/core/prisma/migrations/${name}/migration.sql`, import.meta.url),
   );
-const MIGRATION = migrationFile("20261222000100_mcp_write_scope");
+const MIGRATION = migrationFile("20261231000100_mcp_write_scope");
 const BACKFILL = migrationFile("20261225000000_mcp_write_scope_backfill");
 
 // A migration's statements, without its transaction wrapper: Prisma runs one
