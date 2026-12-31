@@ -505,6 +505,9 @@ GEMINI_MODEL_CASES = [
     ("gemini-4-hydrogen", "gemini-4-hydrogen"),
     ("google/gemini-4-hydrogen", "gemini-4-hydrogen"),
     ("models/gemini-4-hydrogen", "gemini-4-hydrogen"),
+    ("gemini-helium", "gemini-helium"),
+    ("google/gemini-helium", "gemini-helium"),
+    ("models/gemini-helium", "gemini-helium"),
     ("gemini-3.8-flash", "gemini-3.8-flash"),
     ("google/gemini-3.8-flash", "gemini-3.8-flash"),
     ("gemini-4-neon", "gemini-4-neon"),
@@ -548,6 +551,10 @@ GEMINI_MODEL_CASES = [
     ("gemini-2.0-flash-lite", "gemini-2.0-flash-lite"),
     ("gemini-1.5-flash", "gemini-1.5-flash"),
     ("gemini-1.5-pro", "gemini-1.5-pro"),
+    ("gemma-4-26b-a4b-it", "gemma-4-26b-a4b-it"),
+    ("models/gemma-4-26b-a4b-it", "gemma-4-26b-a4b-it"),
+    ("gemma-4-31b-it", "gemma-4-31b-it"),
+    ("models/gemma-4-31b-it", "gemma-4-31b-it"),
 ]
 
 DEEPSEEK_MODEL_CASES = [
@@ -1443,6 +1450,67 @@ class TestGemini4ArgonPublishedPrices:
         )
 
 
+# (pattern owner, id it must not absorb): paid hosts' IDs and the other Gemma 4 model.
+GEMMA_4_26B_A4B_NON_MATCHES = [
+    ("gemma-4-26b-a4b-it", "google/gemma-4-26b-a4b-it"),
+    ("gemma-4-26b-a4b-it", "google.gemma-4-26b-a4b"),
+    ("gemma-4-26b-a4b-it", "google/gemma-4-26b-a4b-it-maas"),
+    ("gemma-4-26b-a4b-it", "gemma-4-31b-it"),
+]
+
+
+class TestGemma426bA4bPublishedPrices:
+    """Assert the provider-published rates directly
+    (https://ai.google.dev/gemini-api/docs/pricing).
+
+    The page lists Gemma 4 as free of charge, with no paid tier.
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gemma-4-26b-a4b-it")
+        assert entry["prices"]["input"] == pytest.approx(0.0)  # $0 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(0.0)  # $0 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(0.0)  # $0 / 1M tokens
+        assert entry["prices"]["cacheWrite"] is None
+
+    @pytest.mark.parametrize("owner,model_id", GEMMA_4_26B_A4B_NON_MATCHES)
+    def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
+# (pattern owner, id it must not absorb): paid hosts' IDs and the other Gemma 4 model.
+GEMMA_4_31B_NON_MATCHES = [
+    ("gemma-4-31b-it", "google/gemma-4-31b-it"),
+    ("gemma-4-31b-it", "google.gemma-4-31b"),
+    ("gemma-4-31b-it", "gemma-4-26b-a4b-it"),
+]
+
+
+class TestGemma431bPublishedPrices:
+    """Assert the provider-published rates directly
+    (https://ai.google.dev/gemini-api/docs/pricing).
+
+    The page lists Gemma 4 as free of charge, with no paid tier.
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gemma-4-31b-it")
+        assert entry["prices"]["input"] == pytest.approx(0.0)  # $0 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(0.0)  # $0 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(0.0)  # $0 / 1M tokens
+        assert entry["prices"]["cacheWrite"] is None
+
+    @pytest.mark.parametrize("owner,model_id", GEMMA_4_31B_NON_MATCHES)
+    def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
 # $ per 1M tokens, off-peak: input, cache hit, output
 DEEPSEEK_PUBLISHED_RATES = {
     "deepseek-v4-flash": (0.15, 0.003, 0.60),
@@ -1467,6 +1535,35 @@ class TestGemini4HydrogenPublishedPrices:
         assert entry["prices"]["cacheRead"] == pytest.approx(7.5e-08)  # $0.075 / 1M tokens
 
     @pytest.mark.parametrize("owner,model_id", GEMINI_4_HYDROGEN_NON_MATCHES)
+    def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
+GEMINI_HELIUM_NON_MATCHES = [
+    ("gemini-helium", "gemini-helium-cyber-permissive"),
+    ("gemini-helium", "gemini-helium-fast"),
+]
+
+
+class TestGeminiHeliumPublishedPrices:
+    """Assert the provider-published rates directly
+    (https://ai.google.dev/gemini-api/docs/pricing).
+
+    Standard tier: $1.5 input, $7.5 output, $0.075 cache read per 1M tokens.
+    The page lists cache writes at 1.25x the input rate from January 12, 2027.
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gemini-helium")
+        assert entry["prices"]["input"] == pytest.approx(1.5e-06)  # $1.5 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(7.5e-06)  # $7.5 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(7.5e-08)  # $0.075 / 1M tokens
+        assert entry["prices"]["cacheWrite"] is None
+
+    @pytest.mark.parametrize("owner,model_id", GEMINI_HELIUM_NON_MATCHES)
     def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
         entry = next(e for e in real_cache if e["model_name"] == owner)
         assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
@@ -1928,6 +2025,14 @@ class TestMistralModelIds:
             ("mistral/mistral-small-latest", "mistral-small-latest"),
             ("mistral-small-2603", "mistral-small-latest"),
             ("mistral/mistral-small-2603", "mistral-small-latest"),
+            ("mistral-5-flash", "mistral-5-flash"),
+            ("mistral/mistral-5-flash", "mistral-5-flash"),
+            ("mistral-5-0-flash", "mistral-5-flash"),
+            ("mistral/mistral-5-0-flash", "mistral-5-flash"),
+            ("mistral-5-nano", "mistral-5-nano"),
+            ("mistral/mistral-5-nano", "mistral-5-nano"),
+            ("mistral-5-0-nano", "mistral-5-nano"),
+            ("mistral/mistral-5-0-nano", "mistral-5-nano"),
             ("codestral-latest", "codestral-latest"),
             ("mistral/codestral-latest", "codestral-latest"),
             ("codestral-2508", "codestral-latest"),
@@ -1962,6 +2067,8 @@ class TestMistralModelIds:
             ("mistral-large-latest", 0.0000007, 0.0000021, 0.00000007),
             ("mistral-large-2512", 0.0000005, 0.0000015, 0.00000005),
             ("mistral-small-latest", 0.00000015, 0.0000006, 0.000000015),
+            ("mistral-5-flash", 0.00000021, 0.0000006, 0.000000025),
+            ("mistral-5-nano", 0.000000105, 0.0000003, 0.0000000125),
             ("codestral-latest", 0.0000003, 0.0000009, 0.00000003),
             ("ministral-8b-latest", 0.00000015, 0.00000015, 0.000000015),
             ("ministral-3b-latest", 0.0000001, 0.0000001, 0.00000001),
@@ -1997,6 +2104,40 @@ class TestMistralModelIds:
         assert result["output_tokens"] > 0
         assert result["cost"] is not None
         assert result["cost"] > 0
+
+
+# (pattern owner, id it must not absorb): the sibling and OpenRouter's ID have their own prices.
+MISTRAL_5_FLASH_NON_MATCHES = [
+    ("mistral-5-flash", "mistral-5-nano"),
+    ("mistral-5-flash", "mistralai/mistral-5-flash"),
+    ("mistral-5-flash", "mistral-5-flash-fast"),
+]
+
+
+class TestMistral5FlashModelIds:
+    @pytest.mark.parametrize("owner,model_id", MISTRAL_5_FLASH_NON_MATCHES)
+    def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
+# (pattern owner, id it must not absorb): the sibling and OpenRouter's ID have their own prices.
+MISTRAL_5_NANO_NON_MATCHES = [
+    ("mistral-5-nano", "mistral-5-flash"),
+    ("mistral-5-nano", "mistralai/mistral-5-nano"),
+    ("mistral-5-nano", "mistral-5-nano-fast"),
+]
+
+
+class TestMistral5NanoModelIds:
+    @pytest.mark.parametrize("owner,model_id", MISTRAL_5_NANO_NON_MATCHES)
+    def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
 
 
 @patch("worker.tokens.pricing._load_cache", _mock_load_cache)
