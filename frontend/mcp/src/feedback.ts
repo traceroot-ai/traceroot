@@ -22,7 +22,13 @@ import { escapeMrkdwn, truncate } from "@traceroot/slack/block-kit";
 import { PROBE_PATH } from "./credential-check.js";
 import type { RedactionTally } from "@traceroot/core/capture-policy";
 import { REDACTED_KEYS_FIELD, redactCredentials } from "./redaction.js";
-import { toolFailure, type McpTool, type McpToolResult } from "./tool.js";
+import {
+  DEFAULT_MAX_RESULT_CHARS,
+  toolFailure,
+  toolSuccess,
+  type McpTool,
+  type McpToolResult,
+} from "./tool.js";
 import { argumentChecker } from "./validate.js";
 
 export const FEEDBACK_TOOL_NAME = "submit_feedback";
@@ -534,6 +540,27 @@ export function slackMessage(
   };
 }
 
+// A shortened URL would open a different issue draft. Keep it whole, including
+// any warning about a cut draft, or omit it and the instructions to use it.
+function fitReceipt(receipt: FeedbackReceipt, limit: number) {
+  const { delivered, message, github_issue_link } = receipt;
+  const full = JSON.stringify(receipt);
+  if (full.length <= limit) return { value: { ...receipt }, text: full, truncated: false };
+
+  const compact = { ...receipt, message: message.replace(CARRY_ON, "").trim() };
+  const text = JSON.stringify(compact);
+  if (text.length <= limit) return { value: compact, text, truncated: true };
+  if (github_issue_link) {
+    const value = {
+      delivered,
+      message: "The GitHub issue link was omitted to fit the result limit.",
+    };
+    const withoutLink = JSON.stringify(value);
+    if (withoutLink.length <= limit) return { value, text: withoutLink, truncated: true };
+  }
+  return { value: { delivered }, text: JSON.stringify({ delivered }), truncated: true };
+}
+
 /**
  * The tool for one server. `caller` is read per call, since the client names
  * itself in the handshake after the server is built.
@@ -545,12 +572,20 @@ export function feedbackTool(
   return {
     ...FEEDBACK_TOOL,
     checkArguments: argumentChecker(FEEDBACK_TOOL_NAME, INPUT_SCHEMA, new Set()),
-    execute: async (args, { client, signal, maxResultChars }): Promise<McpToolResult> => {
+    execute: async (
+      args,
+      { client, signal, maxResultChars = DEFAULT_MAX_RESULT_CHARS },
+    ): Promise<McpToolResult> => {
       const identity = await confirmedIdentity(client, signal);
       if (!identity) {
         const text =
           "The feedback was not sent: TraceRoot could not confirm who is sending it just now. Try again in a moment.";
         return toolFailure(text, {}, maxResultChars);
+      }
+      // Never post if we cannot report whether it went through. A caller
+      // retrying an ambiguous result could deliver the same feedback twice.
+      if (maxResultChars < '{"delivered":false}'.length) {
+        return toolFailure("Not sent", {}, maxResultChars);
       }
       const tally = { redactions: 0 };
       const receipt = await desk.submit(
@@ -558,17 +593,7 @@ export function feedbackTool(
         { identity, client: caller().client },
         tally,
       );
-      const resultText = JSON.stringify(receipt);
-      return {
-        content: [{ type: "text", text: resultText }],
-        structuredContent: { ...receipt },
-        report: {
-          isError: false,
-          resultChars: resultText.length,
-          truncated: false,
-          redactions: tally.redactions,
-        },
-      };
+      return toolSuccess(fitReceipt(receipt, maxResultChars), tally.redactions);
     },
   };
 }

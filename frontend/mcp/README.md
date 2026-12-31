@@ -124,6 +124,11 @@ project's API key) can make at most 20 delivery attempts a clock hour, counted
 per server process; failed attempts count too, and past the limit the answer
 says it was reached.
 
+If the receipt exceeds `MCP_MAX_RESULT_CHARS`, the server keeps the delivery
+status and omits the issue link if it cannot fit in full. Below 19 characters
+even `{"delivered":false}` would exceed the limit, so the tool returns an
+error before posting.
+
 ## Parity check
 
 `scripts/parity.ts` calls each of the 28 tools over MCP and compares the result

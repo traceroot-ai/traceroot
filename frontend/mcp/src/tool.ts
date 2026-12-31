@@ -176,7 +176,7 @@ export function toMcpTool(entry: RegistryEntry, options: ToMcpToolOptions = {}):
         const result = await dispatch(entry, sent, client, { signal });
         const { value, redactions } = redact(transformResult(result, sent));
         const hint = narrowingHint(inputSchema, maxResultChars);
-        return success(fitToBudget(value, maxResultChars, { hint }), redactions);
+        return toolSuccess(fitToBudget(value, maxResultChars, { hint }), redactions);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         return toolFailure(
@@ -200,7 +200,7 @@ function redact(value: unknown): { value: unknown; redactions: number } {
 }
 
 // Compact JSON: the model reads it as well as indented, in about a third fewer tokens.
-function success(fitted: FittedResult, redactions: number): McpToolResult {
+export function toolSuccess(fitted: FittedResult, redactions: number): McpToolResult {
   return {
     content: [{ type: "text", text: fitted.text }],
     ...(isPlainObject(fitted.value) ? { structuredContent: fitted.value } : {}),
