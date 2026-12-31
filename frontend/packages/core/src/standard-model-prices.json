@@ -2501,6 +2501,18 @@
     }
   },
   {
+    "id": "tr-gemma-4-31b-it",
+    "modelName": "gemma-4-31b-it",
+    "matchPattern": "(?i)^(models\\/)?gemma-4-31b-it$",
+    "provider": "google",
+    "prices": {
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": null
+    }
+  },
+  {
     "id": "tr-deepseek-v4-flash",
     "modelName": "deepseek-v4-flash",
     "matchPattern": "(?i)^(deepseek\\/)?(deepseek-flash|deepseek-v4-flash|deepseek-chat|deepseek-reasoner)(-[\\d-]+)?$",

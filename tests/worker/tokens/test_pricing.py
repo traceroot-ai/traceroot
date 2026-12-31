@@ -550,6 +550,8 @@ GEMINI_MODEL_CASES = [
     ("gemini-1.5-pro", "gemini-1.5-pro"),
     ("gemma-4-26b-a4b-it", "gemma-4-26b-a4b-it"),
     ("models/gemma-4-26b-a4b-it", "gemma-4-26b-a4b-it"),
+    ("gemma-4-31b-it", "gemma-4-31b-it"),
+    ("models/gemma-4-31b-it", "gemma-4-31b-it"),
 ]
 
 DEEPSEEK_MODEL_CASES = [
@@ -1468,6 +1470,35 @@ class TestGemma426bA4bPublishedPrices:
         assert entry["prices"]["cacheRead"] == pytest.approx(0.0)  # $0 / 1M tokens
 
     @pytest.mark.parametrize("owner,model_id", GEMMA_4_26B_A4B_NON_MATCHES)
+    def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
+# (pattern owner, id it must not absorb): paid hosts' IDs and the other Gemma 4 model.
+GEMMA_4_31B_NON_MATCHES = [
+    ("gemma-4-31b-it", "google/gemma-4-31b-it"),
+    ("gemma-4-31b-it", "google.gemma-4-31b"),
+    ("gemma-4-31b-it", "gemma-4-26b-a4b-it"),
+]
+
+
+class TestGemma431bPublishedPrices:
+    """Assert the provider-published rates directly
+    (https://ai.google.dev/gemini-api/docs/pricing).
+
+    The page lists Gemma 4 as free of charge, with no paid tier.
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gemma-4-31b-it")
+        assert entry["prices"]["input"] == pytest.approx(0.0)  # $0 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(0.0)  # $0 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(0.0)  # $0 / 1M tokens
+
+    @pytest.mark.parametrize("owner,model_id", GEMMA_4_31B_NON_MATCHES)
     def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
         entry = next(e for e in real_cache if e["model_name"] == owner)
         assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
