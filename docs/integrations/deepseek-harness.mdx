@@ -129,7 +129,7 @@ Either the event lacked a valid model route (`missing_route`) or its token usage
     The plugin does not emit cost attributes. When a model route and complete, consistent token counts are present, it records input, output, cache read, cache write, and optional reasoning tokens on each LLM span. traceroot matches the span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage) to calculate cost. Missing or inconsistent usage stays marked `unknown` with no estimated cost.
   </Accordion>
   <Accordion title="Can I trace DeepSeek Harness on the free plan or self-host traceroot?">
-    Yes. The traceroot Cloud free plan includes 50k events in total for the workspace and 2 seats, and the allowance does not reset each month. Usage is checked hourly, and once the 50k is used ingestion returns HTTP 402 `Free plan limit exceeded`. After that, [upgrade](https://traceroot.ai/pricing) or [self-host](/developer/self-hosting) traceroot and set `TRACEROOT_HOST_URL` to your deployment.
+    Yes. The traceroot Cloud free plan includes 50k events in total for the workspace and 2 seats, and the allowance does not reset each month. Usage is checked hourly, so blocking follows the check that observes the cap rather than happening immediately. While blocked, ingestion returns HTTP 402 `Free plan limit exceeded`. To continue, [upgrade](https://traceroot.ai/pricing) (ingestion resumes at the next hourly check) or [self-host](/developer/self-hosting) and set `TRACEROOT_HOST_URL`.
   </Accordion>
 </AccordionGroup>
 
