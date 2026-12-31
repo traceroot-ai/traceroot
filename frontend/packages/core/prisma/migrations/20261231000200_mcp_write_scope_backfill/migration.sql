@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
--- Repeat 20261222000100_mcp_write_scope before the MCP server asks for
+-- Repeat 20261231000100_mcp_write_scope before the MCP server asks for
 -- mcp:write. That migration runs before the release with write access starts,
 -- but pods still on the release before it keep serving until the rollout ends,
 -- and again after a rollback to it: an assistant one of them registers, or whose
