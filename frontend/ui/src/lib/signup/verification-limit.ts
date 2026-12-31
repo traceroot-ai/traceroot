@@ -54,6 +54,7 @@ type Config = {
   SIGNUP_GUARD_REDIS_URL?: string;
   TRACEROOT_MAIL_ENV?: string;
   TRACEROOT_STAGING_EMAIL_ALLOWLIST?: string;
+  SIGNUP_MAILBOX_SCREENING_ENABLED?: string;
   SIGNUP_ZEROBOUNCE_API_KEY?: string;
   TRACEROOT_CLOUD_ENV?: string;
   BETTER_AUTH_SECRET: string;
@@ -64,7 +65,9 @@ export function verificationLimiter(config: Config, existing?: Redis) {
   const cloud = config.TRACEROOT_CLOUD_ENV;
   const mail = config.TRACEROOT_MAIL_ENV?.trim();
   const apiKey =
-    (cloud === "production" || cloud === "staging") && (!mail || mail === cloud)
+    config.SIGNUP_MAILBOX_SCREENING_ENABLED === "true" &&
+    (cloud === "production" || cloud === "staging") &&
+    (!mail || mail === cloud)
       ? config.SIGNUP_ZEROBOUNCE_API_KEY?.trim()
       : undefined;
   // Screening happens before the mail transport can enforce its recipient list.

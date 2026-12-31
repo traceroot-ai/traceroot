@@ -91,6 +91,11 @@ on signup and manual resend. Sign-in and social login do not require a challenge
 
 ### Optional mailbox screening
 
+Keep `SIGNUP_MAILBOX_SCREENING_ENABLED` off pending auth and privacy review.
+A later password sign-in can distinguish a missing account from an unverified
+one. Set the flag to `true` only for isolated evaluation. Supplying the provider
+key alone never enables screening.
+
 Stock Compose and the mail-only staging flag do not activate cloud authentication
 or screening. Leave screening disabled until privacy, timing and staging isolation
 have been checked. Cloud web requires transactional verification mail, Redis,

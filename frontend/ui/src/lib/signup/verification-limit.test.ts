@@ -19,11 +19,13 @@ function fixture(
   db: Redis,
   {
     screening = false,
+    enabled = true,
     disableIpTracking = false,
     stagingList,
     mail,
   }: {
     screening?: boolean;
+    enabled?: boolean;
     disableIpTracking?: boolean;
     stagingList?: string;
     mail?: string;
@@ -37,6 +39,7 @@ function fixture(
     TRACEROOT_STAGING_EMAIL_ALLOWLIST: stagingList,
     ...(screening
       ? {
+          SIGNUP_MAILBOX_SCREENING_ENABLED: enabled ? "true" : undefined,
           SIGNUP_ZEROBOUNCE_API_KEY: "local-only",
           TURNSTILE_SITE_KEY: "site",
           TURNSTILE_SECRET_KEY: "demo",
@@ -277,6 +280,12 @@ describe.skipIf(!socket)("verification budgets across replicas", () => {
     });
     return check;
   }
+  it("does not activate mailbox screening from credentials alone", async () => {
+    const check = providers();
+    const { post } = fixture(connect(), { screening: true, enabled: false });
+    await post("send-verification-email", "fixture1234567898@gmail.com", "192.0.2.172");
+    expect(check).not.toHaveBeenCalled();
+  });
   it("only screens explicitly allowed internal test recipients in staging", async () => {
     const db = connect();
     const check = providers();
