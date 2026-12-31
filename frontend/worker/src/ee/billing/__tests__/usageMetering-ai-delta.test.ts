@@ -224,3 +224,48 @@ describe("paid-plan fallback calendar month when billingPeriodStart is null", ()
     ).toBe("2026-11-01T00:00:00.000Z");
   });
 });
+
+describe("baselines saved with a null period by the previous version", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-15T12:00:00Z"));
+    workspaceOverrides = { billingPeriodStart: null, billingPeriodEnd: null };
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const oldRecord = (updatedAt: string) => ({
+    updatedAt,
+    ai: { lastReportedUnits: 1000, lastReportedPeriodStart: null },
+    rca: { lastReportedUnits: 1000, lastReportedPeriodStart: null },
+  });
+
+  it("does not send units already reported this month again", async () => {
+    savedUsage = oldRecord("2026-10-15T11:00:00.000Z");
+    mocks.aiRunCount.mockResolvedValue(150);
+    mocks.rcaRunCount.mockResolvedValue(150);
+
+    await runBillingJob();
+
+    expect(acceptedEvents).toEqual([]);
+    expect(savedUsage).toMatchObject({
+      ai: { lastReportedUnits: 1000, lastReportedPeriodStart: "2026-10-01T00:00:00.000Z" },
+      rca: { lastReportedUnits: 1000, lastReportedPeriodStart: "2026-10-01T00:00:00.000Z" },
+    });
+  });
+
+  it("bills from zero when the record was last saved in an earlier month", async () => {
+    savedUsage = oldRecord("2026-09-30T23:00:00.000Z");
+    mocks.aiRunCount.mockResolvedValue(150);
+
+    // A run that skips Stripe must not turn the old record into this month's.
+    workspaceOverrides = { ...workspaceOverrides, billingCustomerId: null };
+    await runBillingJob();
+    workspaceOverrides = { billingPeriodStart: null, billingPeriodEnd: null };
+    await runBillingJob();
+
+    expect(acceptedAiUnits()).toBe(1000);
+  });
+});
