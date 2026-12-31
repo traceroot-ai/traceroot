@@ -1046,12 +1046,12 @@ describe("processRcaJob — digest scheduling at the flush seam", () => {
     vi.spyOn(p.detectorRca, "upsert").mockResolvedValue({} as any);
     vi.spyOn(p.detectorRca, "update").mockResolvedValue({} as any);
     vi.spyOn(p.gitHubInstallation, "count").mockResolvedValue(0);
-    vi.spyOn(p.project, "findUnique").mockResolvedValue({
-      rcaModel: null,
-      rcaProvider: null,
-      rcaSource: null,
-      alertConfig: { alertWindow: "30m" },
-    } as any);
+    // A later read returns a different window, so a retry that rereads the
+    // project instead of using the checkpoint fails the windowMs assertion.
+    const project = { rcaModel: null, rcaProvider: null, rcaSource: null };
+    vi.spyOn(p.project, "findUnique")
+      .mockResolvedValue({ ...project, alertConfig: { alertWindow: "5m" } } as any)
+      .mockResolvedValueOnce({ ...project, alertConfig: { alertWindow: "30m" } } as any);
 
     mockFetch
       .mockResolvedValueOnce({ ok: true, json: async () => ({ id: "s1" }) })
