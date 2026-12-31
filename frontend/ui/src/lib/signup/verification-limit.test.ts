@@ -8,23 +8,28 @@ import { verificationLimiter } from "./verification-limit";
 const config = {
   TRACEROOT_CLOUD_ENV: "staging",
   BETTER_AUTH_SECRET: randomUUID(),
+  SIGNUP_TRUST_INGRESS: "true",
   SIGNUP_GUARD_REDIS_URL: "redis://localhost",
 };
 const baseURL = "https://cloud.example.test";
 function fixture(db: Redis, disableIpTracking = false) {
   const guard = verificationLimiter(config, db)!;
+  const links: string[] = [];
   const delivered: string[] = [];
   const database = { user: [], session: [], account: [], verification: [] };
   const auth = betterAuth({
     secret: config.BETTER_AUTH_SECRET,
     baseURL,
     database: memoryAdapter(database),
-    advanced: { ipAddress: { disableIpTracking } },
+    advanced: { ipAddress: { disableIpTracking, trustedProxies: ["10.0.0.0/8"] } },
     emailAndPassword: { enabled: true, requireEmailVerification: true },
     emailVerification: {
       sendOnSignIn: false,
-      sendVerificationEmail: async ({ user }) => {
-        if (await guard.allowDelivery(user.email)) delivered.push(user.email);
+      sendVerificationEmail: async ({ user, url }) => {
+        if (await guard.allowDelivery(user.email)) {
+          delivered.push(user.email);
+          links.push(url);
+        }
       },
     },
     hooks: { before: guard.before },
@@ -43,7 +48,14 @@ function fixture(db: Redis, disableIpTracking = false) {
       }),
     );
   }
-  return { guard, delivered, database, post };
+  return {
+    guard,
+    delivered,
+    database,
+    post,
+    links,
+    verify: (link: string) => auth.handler(new Request(link)),
+  };
 }
 it("keeps other deployments and cloud without the shared store unchanged", () => {
   expect(verificationLimiter({ ...config, TRACEROOT_CLOUD_ENV: undefined })).toBeNull();
@@ -72,6 +84,35 @@ describe.skipIf(!socket)("verification budgets across replicas", () => {
     });
     return db;
   }
+  it("shares one budget for untrusted forwarding values even with tracking enabled", async () => {
+    const db = connect();
+    const settings = {
+      ...config,
+      SIGNUP_TRUST_INGRESS: undefined,
+      BETTER_AUTH_SECRET: randomUUID(),
+    };
+    const auth = betterAuth({
+      baseURL,
+      secret: settings.BETTER_AUTH_SECRET,
+      database: memoryAdapter({ user: [], session: [], account: [], verification: [] }),
+      emailVerification: { sendVerificationEmail: async () => {} },
+      hooks: { before: verificationLimiter(settings, db)!.before },
+    });
+    for (let i = 0; i <= 10; i++) {
+      const response = await auth.handler(
+        new Request(baseURL + "/api/auth/send-verification-email", {
+          method: "POST",
+          headers: {
+            origin: baseURL,
+            "content-type": "application/json",
+            "x-forwarded-for": "192.0.2." + i,
+          },
+          body: JSON.stringify({ email: "alias" + i + "@example.test" }),
+        }),
+      );
+      expect(response.status).toBe(i === 10 ? 429 : 200);
+    }
+  }, 15000);
   it("reserves one concurrent send and enforces both windows", async () => {
     const one = connect(),
       two = connect();
@@ -105,7 +146,7 @@ describe.skipIf(!socket)("verification budgets across replicas", () => {
   it("covers registration, login and explicit resend through the real handler", async () => {
     const db = connect();
     const previous = new Set(await db.keys("traceroot:staging:verification:to:*"));
-    const { post, delivered, database } = fixture(db);
+    const { post, delivered, database, links, verify } = fixture(db);
     const email = "new@example.test";
     expect((await post("sign-up/email", email)).status).toBe(200);
     expect(delivered).toEqual([email]);
@@ -124,7 +165,16 @@ describe.skipIf(!socket)("verification budgets across replicas", () => {
     expect(delivered).toEqual([email]);
     expect((await post("send-verification-email", email)).status).toBe(200);
     expect(delivered).toEqual([email, email]);
-  });
+    for (let i = 0; i < 2; i++) {
+      for (const id of await db.zrange(key, 0, -1))
+        await db.zadd(key, Number((await db.time())[0]) - 61, id);
+      expect((await post("send-verification-email", email)).status).toBe(200);
+    }
+    expect(links).toHaveLength(3);
+    const followed = await verify(links[0]);
+    expect(followed.headers.get("location")).toBe("/onboarding");
+    expect(database.user[0]).toMatchObject({ emailVerified: true });
+  }, 10000);
   it("shares a bounded fallback across replicas when Better Auth cannot resolve an IP", async () => {
     const replicas = [fixture(connect(), true), fixture(connect(), true)];
     for (let i = 0; i < 10; i++) {
@@ -151,6 +201,9 @@ describe.skipIf(!socket)("verification budgets across replicas", () => {
         (await post("send-verification-email", "member" + i + "@example.test", ip)).status,
       ).toBe(200);
     expect((await post("sign-up/email", "next@example.test", ip)).status).toBe(429);
+    expect(
+      (await post("send-verification-email", "next@example.test", ip + ", 10.0.0.8")).status,
+    ).toBe(429);
     expect((await post("sign-up/email", "next@example.test", "192.0.2.67")).status).toBe(200);
   }, 15000);
 });

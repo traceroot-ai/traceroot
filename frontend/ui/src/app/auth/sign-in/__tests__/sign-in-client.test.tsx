@@ -424,7 +424,9 @@ it("waits for an explicit resend and preserves the destination during cooldown",
   const button = await screen.findByRole("button", { name: "Resend verification email" });
   expect(mocks.resend).not.toHaveBeenCalled();
   fireEvent.click(button);
-  await screen.findByText("Resend in 60s");
+  fireEvent.click(button);
+  await screen.findByText("Resend button available in 60s");
+  expect(screen.getByText(/Sending limits may apply/).getAttribute("role")).toBe("status");
   expect(mocks.resend).toHaveBeenCalledExactlyOnceWith({
     email: "kai@example.com",
     callbackURL: NESTED_CALLBACK,
