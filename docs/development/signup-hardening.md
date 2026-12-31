@@ -36,41 +36,18 @@ up front, require proof of inbox ownership, throttle per client, and add bot fri
 | 1 | Reject reserved and disposable domains | `lib/signup/email-policy.ts` | Pure function; enforced server-side in `databaseHooks.user.create.before`, mirrored in the sign-up form schema for a clear inline error. Covers email signup and OAuth. Staff-created accounts are exempt. |
 | 2 | Require email verification | `lib/signup/verification-email.ts` | `requireEmailVerification` when transactional mail is configured, so deployments without mail keep working. Google sign-ups are already verified by the provider (its `email_verified` claim), so they are announced at creation as today. For email sign-ups the welcome email and Slack notice move to `afterEmailVerification`. The migration marks existing password accounts and legacy users without linked providers as verified, except for `@traceroot.ai`. Existing sessions are unchanged. |
 | 3 | Shared verification limits | `lib/signup/verification-limit.ts` | Cloud web replicas share a send budget when `SIGNUP_GUARD_REDIS_URL` is set. Registration and manual resend share a 60-second cooldown and a maximum of three sends per address per rolling hour. Each client IP may request up to ten distinct addresses per rolling hour. Unresolved origins share a separate budget. |
-| 4 | Optional Turnstile challenge | Better Auth `captcha` plugin | Checks the token, hostname and `verify_email` action for email registration and manual resend. Sign-in and social login do not require a challenge. |
 
 ### Cloud configuration
 
-1. Leave `SIGNUP_TRUST_INGRESS` unset unless web accepts requests only from
-   a trusted edge that overwrites client-supplied X-Forwarded-For. Without this
-   guarantee even single values use the shared unresolved budget, which can
-   throttle unrelated clients. Verify direct requests are blocked, configure
-   `AUTH_TRUSTED_PROXY_CIDRS` for any additional trusted hops and test with
-   two clients before setting `SIGNUP_TRUST_INGRESS=true`. Set
-   `SIGNUP_GUARD_REDIS_URL` on each web replica to the same environment-local Redis.
-   If Redis is unavailable, verification requests fail with HTTP 503 or the pending send
-   is skipped if it cannot reserve a slot. The guard does not gate ordinary sign-in.
-2. To enable Turnstile, set `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` together
-   for the hostname in `BETTER_AUTH_URL`. Cloud startup fails if either key is set
-   without the other or if the Redis URL is missing. Leave both keys empty to run
-   the limits alone.
-
-### Optional mailbox screening
-
-Stock Compose and the mail-only staging flag do not activate cloud authentication
-or screening. Leave screening disabled until privacy, timing and staging isolation
-have been checked. Cloud web requires transactional verification mail, Redis,
-both challenge keys and `SIGNUP_ZEROBOUNCE_API_KEY`. Only high-risk requests
-go to the US validation service in production. An unresolved origin counts as
-high risk. Conflicting mail and cloud modes disable screening. On cloud staging,
-configure the staging delivery policy and an isolated provider team first. Only
-exact internal aliases listed in `TRACEROOT_STAGING_EMAIL_ALLOWLIST` are screened.
-
-A matching missing mailbox receives the usual pending response without creating
-a user or dispatching mail. Pending signup returns a null token without a user.
-Unknown outcomes proceed under the normal limits. The vendor deadline is 750 ms
-and the public minimum response time is 1.5 seconds. Recheck both against actual
-service latency before activation. Use a coordinated cutover with screening off
-for ten minutes to expire old cache entries. The shared credit key stays unchanged.
+Leave `SIGNUP_TRUST_INGRESS` unset unless web accepts requests only from
+a trusted edge that overwrites client-supplied X-Forwarded-For. Without this
+guarantee even single values use the shared unresolved budget, which can
+throttle unrelated clients. Verify direct requests are blocked, configure
+`AUTH_TRUSTED_PROXY_CIDRS` for any additional trusted hops and test with
+two clients before setting `SIGNUP_TRUST_INGRESS=true`. Set
+`SIGNUP_GUARD_REDIS_URL` on each web replica to the same environment-local Redis.
+If Redis is unavailable, verification requests fail with HTTP 503 or the pending send
+is skipped if it cannot reserve a slot. The guard does not gate ordinary sign-in.
 
 ## Sequencing
 
@@ -81,6 +58,14 @@ main ← design (this doc) ← PR1 domain policy ← PR2 verification ← PR3 ra
 Ordering follows value and risk: PR1 is a pure, well-contained check; PR2 changes the signup flow
 and needs PR1 so fake domains never receive verification mail; PR3 is infrastructure-adjacent;
 PR4 adds a third-party dependency and is optional.
+
+### Optional Turnstile challenge
+
+To enable Turnstile, set `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` together
+for the hostname in `BETTER_AUTH_URL`. Cloud startup fails if either key is set
+without the other or if the Redis URL is missing. Leave both keys empty to run
+the limits alone. Checks require the configured hostname and `verify_email` action
+on signup and manual resend. Sign-in and social login do not require a challenge.
 
 ## Integration deltas for email verification
 
@@ -103,3 +88,21 @@ PR4 adds a third-party dependency and is optional.
   locally to exercise the domain policy. Enable `E2E_EMAIL_VERIFICATION=1` with a dummy Resend key
   and sender to check that signup issues no session and the verification link completes sign-in.
   Keep product email, Slack and the signup webhook disabled.
+
+### Optional mailbox screening
+
+Stock Compose and the mail-only staging flag do not activate cloud authentication
+or screening. Leave screening disabled until privacy, timing and staging isolation
+have been checked. Cloud web requires transactional verification mail, Redis,
+both challenge keys and `SIGNUP_ZEROBOUNCE_API_KEY`. Only high-risk requests
+go to the US validation service in production. An unresolved origin counts as
+high risk. Conflicting mail and cloud modes disable screening. On cloud staging,
+configure the staging delivery policy and an isolated provider team first. Only
+exact internal aliases listed in `TRACEROOT_STAGING_EMAIL_ALLOWLIST` are screened.
+
+A matching missing mailbox receives the usual pending response without creating
+a user or dispatching mail. Pending signup returns a null token without a user.
+Unknown outcomes proceed under the normal limits. The vendor deadline is 750 ms
+and the public minimum response time is 1.5 seconds. Recheck both against actual
+service latency before activation. Use a coordinated cutover with screening off
+for ten minutes to expire old cache entries. The shared credit key stays unchanged.

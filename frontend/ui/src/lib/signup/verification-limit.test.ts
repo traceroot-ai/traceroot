@@ -44,8 +44,8 @@ function fixture(
       : {}),
   };
   const guard = verificationLimiter(settings, db)!;
-  const links: string[] = [];
   const delivered: string[] = [];
+  const links: string[] = [];
   const database = { user: [], session: [], account: [], verification: [] };
   const auth = betterAuth({
     secret: config.BETTER_AUTH_SECRET,
@@ -138,7 +138,9 @@ describe.skipIf(!socket)("verification budgets across replicas", () => {
       database: memoryAdapter({ user: [], session: [], account: [], verification: [] }),
       emailVerification: { sendVerificationEmail: async () => {} },
       hooks: {
-        before: createAuthMiddleware((ctx) => verificationLimiter(settings, db)!.before(ctx)),
+        before: createAuthMiddleware(async (ctx) => {
+          await verificationLimiter(settings, db)!.before(ctx);
+        }),
       },
     });
     for (let i = 0; i <= 10; i++) {

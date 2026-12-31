@@ -2,13 +2,12 @@
 // per-route limits. The database that owns sessions stays unchanged.
 import { createHmac, randomUUID } from "node:crypto";
 import { getIPFromHeader, isValidIP } from "@better-auth/core/utils/ip";
-import type { GenericEndpointContext } from "@better-auth/core";
-import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import Redis from "ioredis";
 import { z } from "zod";
 import { limitsEnabled } from "./captcha";
-import { signupEmailError } from "./email-policy";
-import { screenMailbox } from "./mailbox-risk";
+import type { GenericEndpointContext } from "@better-auth/core";
+import { isScreenable, screenMailbox } from "./mailbox-risk";
 
 export const verificationPaths = ["/sign-up/email", "/send-verification-email"];
 
@@ -119,27 +118,13 @@ export function verificationLimiter(config: Config, existing?: Redis) {
       forwarded.split(",").every((hop) => isValidIP(hop.trim()))
         ? getIPFromHeader(forwarded, tracking)
         : null;
-    const signup = ctx.path === "/sign-up/email";
-    const password = ctx.body?.password;
-    const { minPasswordLength, maxPasswordLength } = ctx.context.password.config;
-    // Leave invalid input to the endpoint's normal validation.
-    const validSignup =
-      !signup ||
-      (typeof password === "string" &&
-        password.length >= minPasswordLength &&
-        password.length <= maxPasswordLength &&
-        typeof ctx.body.name === "string");
-    const screened =
-      apiKey &&
-      validSignup &&
-      ctx.request &&
-      ctx.context.options.emailAndPassword?.requireEmailVerification &&
-      !signupEmailError(email) &&
-      (!staging || testRecipients.has(email)) &&
-      (signup || !(await getSessionFromCtx(ctx)));
-    if (screened && ctx.request) deadlines.set(ctx.request, Date.now() + 1500);
     const recipient = digest("email:" + email);
     let originCount: number;
+    const signup = ctx.path === "/sign-up/email";
+    const password = ctx.body?.password;
+    const screened =
+      apiKey && (!staging || testRecipients.has(email)) && (await isScreenable(ctx, email));
+    if (screened && ctx.request) deadlines.set(ctx.request, Date.now() + 1500);
     let screening: Awaited<ReturnType<typeof screenMailbox>> | undefined;
     try {
       const db = client();

@@ -1,6 +1,29 @@
+import type { GenericEndpointContext } from "@better-auth/core";
+import { getSessionFromCtx } from "better-auth/api";
+import { signupEmailError } from "./email-policy";
 import { randomUUID } from "node:crypto";
 import type Redis from "ioredis";
 import { z } from "zod";
+
+// Preserve endpoint validation and authenticated resend behavior before
+// any early return based on an external verdict.
+export async function isScreenable(ctx: GenericEndpointContext, email: string) {
+  if (
+    !ctx.request ||
+    !ctx.context.options.emailAndPassword?.requireEmailVerification ||
+    signupEmailError(email)
+  )
+    return false;
+  if (ctx.path !== "/sign-up/email") return !(await getSessionFromCtx(ctx));
+  const password = ctx.body?.password;
+  const { minPasswordLength, maxPasswordLength } = ctx.context.password.config;
+  return (
+    typeof password === "string" &&
+    password.length >= minPasswordLength &&
+    password.length <= maxPasswordLength &&
+    typeof ctx.body.name === "string"
+  );
+}
 
 const responseSchema = z.object({
   address: z.string(),

@@ -22,8 +22,8 @@ const serverSchema = z.object({
   SIGNUP_ZEROBOUNCE_API_KEY: z.string().optional(),
   TURNSTILE_SECRET_KEY: z.string().optional(),
   TURNSTILE_SITE_KEY: z.string().optional(),
-  SIGNUP_TRUST_INGRESS: z.string().optional(),
   SIGNUP_GUARD_REDIS_URL: z.string().optional(),
+  SIGNUP_TRUST_INGRESS: z.string().optional(),
   BETTER_AUTH_URL: z.string().default("http://localhost:3000"),
   TRACEROOT_CLOUD_ENV: z.preprocess(
     (value) => (value === "" ? undefined : value),
