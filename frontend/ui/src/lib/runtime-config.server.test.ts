@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { runtimeConfig } from "./runtime-config";
+import { readPageConfig, runtimeConfig } from "./runtime-config";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -22,5 +22,19 @@ describe("runtimeConfig on the server", () => {
     vi.stubEnv("INTERNAL_API_SECRET", "internal-fixture");
     vi.stubEnv("NEXT_PUBLIC_UNLISTED", "unlisted-fixture");
     expect(JSON.stringify(runtimeConfig())).not.toMatch(/(private|internal|unlisted)-fixture/);
+  });
+});
+
+describe("public URLs served by the root layout", () => {
+  it.each([
+    ["NEXT_PUBLIC_APP_URL", "https://app.example.com/dashboard"],
+    ["NEXT_PUBLIC_APP_URL", "ftp://app.example.com"],
+    ["NEXT_PUBLIC_API_URL", "//other.example.com"],
+    ["NEXT_PUBLIC_API_URL", "/\\other.example.com"],
+    ["NEXT_PUBLIC_API_URL", "https://user:password@api.example.com"],
+    ["NEXT_PUBLIC_API_URL", "api/v1"],
+  ])("rejects invalid %s before serialization", (name, value) => {
+    vi.stubEnv(name, value);
+    expect(() => readPageConfig()).toThrow(name);
   });
 });

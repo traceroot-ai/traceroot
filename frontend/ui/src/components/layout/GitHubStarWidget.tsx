@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { ArrowUpRight, Github, Star, X } from "lucide-react";
-import { runtimeConfig } from "@/lib/runtime-config";
+import { useRuntimeConfig } from "@/providers/runtime-config-provider";
 import { PixelStrip } from "@/components/layout/PixelStrip";
 
 const DISMISSED_KEY = "github-star-widget-dismissed";
@@ -12,6 +12,7 @@ function formatStarCount(n: number): string {
 }
 
 export function GitHubStarWidget() {
+  const { githubRepoUrl } = useRuntimeConfig();
   const [dismissed, setDismissed] = useState(true); // true initially to avoid flash
   const [starCount, setStarCount] = useState<number | null>(null);
 
@@ -57,7 +58,7 @@ export function GitHubStarWidget() {
           </div>
           <div className="mt-2 flex items-center justify-between text-[13px]">
             <a
-              href={runtimeConfig().githubRepoUrl}
+              href={githubRepoUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="flex items-center gap-1 font-medium text-brand underline-offset-4 hover:underline"

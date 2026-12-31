@@ -2,10 +2,10 @@
 
 import { Github, BookOpen, MessageCircle, Calendar, ArrowUpRight } from "lucide-react";
 import { PageHeader } from "@/components/layout/page-header";
-import { runtimeConfig } from "@/lib/runtime-config";
+import { useRuntimeConfig } from "@/providers/runtime-config-provider";
 
 export default function SupportPage() {
-  const config = runtimeConfig();
+  const config = useRuntimeConfig();
   const supportChannels = [
     {
       id: "documentation",

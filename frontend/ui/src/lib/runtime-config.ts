@@ -57,3 +57,24 @@ export function runtimeConfig(): RuntimeConfig {
   const serialized = document.body?.dataset.runtimeConfig;
   return serialized ? runtimeConfigSchema.parse(JSON.parse(serialized)) : readRuntimeConfig();
 }
+
+// Validate before sending deployment settings to the browser. A network-path
+// reference such as //host or /\host must never count as a same-origin path.
+function isPublicUrl(value: string, allowPath: boolean): boolean {
+  if (/[\\?#\s]/.test(value)) return false;
+  if (allowPath && value.startsWith("/")) return !value.startsWith("//");
+  if (!/^https?:\/\/[^/]/i.test(value) || !URL.canParse(value)) return false;
+  const url = new URL(value);
+  return !url.username && !url.password && (allowPath || url.pathname === "/");
+}
+
+export function readPageConfig(): RuntimeConfig {
+  const config = readRuntimeConfig();
+  if (!isPublicUrl(config.appUrl, false)) {
+    throw new Error("NEXT_PUBLIC_APP_URL must be an HTTP(S) origin");
+  }
+  if (!isPublicUrl(config.apiUrl, true)) {
+    throw new Error("NEXT_PUBLIC_API_URL must be an absolute path or HTTP(S) URL");
+  }
+  return config;
+}

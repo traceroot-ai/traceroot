@@ -26,7 +26,7 @@ import { Logo } from "@/components/Logo";
 import { cn } from "@/lib/utils";
 import { GitHubStarWidget } from "@/components/layout/GitHubStarWidget";
 import { SidebarUpgradeButton } from "@/components/layout/SidebarUpgradeButton";
-import { runtimeConfig } from "@/lib/runtime-config";
+import { useRuntimeConfig } from "@/providers/runtime-config-provider";
 import { exitImpersonation } from "@/features/support/exit";
 import { ImpersonationBanner } from "@/features/support/impersonation-banner";
 import { isStaff } from "@/lib/support/policy";
@@ -89,6 +89,7 @@ function NavLink({
 }
 
 export function Sidebar({ collapsed = false }: SidebarProps) {
+  const { githubRepoUrl } = useRuntimeConfig();
   const { loopsEnabled } = useLayout();
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const pathname = usePathname();
@@ -228,7 +229,7 @@ export function Sidebar({ collapsed = false }: SidebarProps) {
           <Tooltip key={`gh-${collapsed}`}>
             <TooltipTrigger asChild>
               <a
-                href={runtimeConfig().githubRepoUrl}
+                href={githubRepoUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className={cn(
