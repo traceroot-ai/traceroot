@@ -103,6 +103,42 @@ def test_metadata_contains_is_case_insensitive_and_false_for_an_unknown_key():
     assert _eval_condition(summary, {**condition, "key": "unset"}) is False
 
 
+def test_metadata_not_equal_still_matches_valid_unset_key():
+    """A valid non-empty key that no span or trace set has no matching values,
+    so ``!=`` is True, matching span-membership semantics."""
+    summary = {"metadata": {"tenant": ["acme"]}}
+    assert (
+        _eval_condition(summary, {"field": "metadata", "key": "unset", "op": "!=", "value": "acme"})
+        is True
+    )
+    assert (
+        _eval_condition(
+            summary, {"field": "metadata", "key": "tenant", "op": "!=", "value": "acme"}
+        )
+        is False
+    )
+
+
+def test_malformed_metadata_key_evaluates_false_even_for_not_equal():
+    """A metadata condition missing a valid non-empty string key is malformed and
+    must evaluate False for every operator. Falling back to an empty list would
+    let ``!=`` match every trace in the project."""
+    summary = {"metadata": {"tenant": ["acme"], "": ["blank"]}}
+    malformed = [
+        {"field": "metadata", "op": "!=", "value": "acme"},
+        {"field": "metadata", "key": None, "op": "!=", "value": "acme"},
+        {"field": "metadata", "key": "", "op": "!=", "value": "acme"},
+        {"field": "metadata", "key": 123, "op": "!=", "value": "acme"},
+        {"field": "metadata", "key": ["tenant"], "op": "!=", "value": "acme"},
+        {"field": "metadata", "key": "", "op": "=", "value": "blank"},
+        {"field": "metadata", "key": "", "op": "contains", "value": "bla"},
+    ]
+    for condition in malformed:
+        assert _passes_trigger(summary, [condition]) is False, (
+            f"condition {condition!r} did not evaluate False"
+        )
+
+
 # --- Numeric fields ---
 
 

@@ -229,7 +229,9 @@ def _eval_condition(trace_summary: dict, condition: dict) -> bool:
     actual = trace_summary.get(field)
     if isinstance(actual, dict):
         key = condition.get("key")
-        actual = actual.get(key, []) if isinstance(key, str) else []
+        if not isinstance(key, str) or not key:
+            return False
+        actual = actual.get(key, [])
     if isinstance(actual, list | tuple | set):
         return _eval_membership(actual, op, value)
 
