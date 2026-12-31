@@ -44,7 +44,13 @@ it("keeps the page available for setup guidance when a host is malformed", () =>
   expect(readRuntimeConfig()).toMatchObject({ appUrl: "not-a-url", apiUrl: "http://:8000" });
 });
 
-it("keeps URL credentials out of the page", () => {
-  vi.stubEnv("NEXT_PUBLIC_API_URL", "https://user:private-fixture@example.com");
+it.each([
+  "https://user:private-fixture@example.com",
+  "https:user:private-fixture@example.com",
+  "https:/user:private-fixture@example.com",
+  "https:\\user:private-fixture@example.com",
+  "https://example.com/api?token=private-fixture",
+])("keeps credentials out of page URLs", (value) => {
+  vi.stubEnv("NEXT_PUBLIC_API_URL", value);
   expect(JSON.stringify(readRuntimeConfig())).not.toContain("private-fixture");
 });

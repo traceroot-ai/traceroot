@@ -37,7 +37,8 @@ export function readRuntimeEnv(name: string): string | undefined {
 // Never serialize URL credentials or query parameters into the setup warning.
 function publicUrlSetting(name: string): string | undefined {
   const value = readRuntimeEnv(name);
-  return value && /[?#]|\/\/[^/]*@/.test(value) ? "[redacted URL]" : value;
+  // Even malformed authorities can contain userinfo before an @ sign.
+  return value && /[?#@]/.test(value) ? "[redacted URL]" : value;
 }
 
 export function readRuntimeConfig(): RuntimeConfig {
