@@ -471,3 +471,33 @@ def test_a_chunk_s_queries_overlap_rather_than_queue(monkeypatch):
     results = evaluate([make_alert(alert_id=f"a{i}") for i in range(3)])
     assert [r.error for r in results] == [None, None, None]
     assert [r.value for r in results] == [1.0, 1.0, 1.0]
+
+
+@pytest.mark.parametrize(
+    ("agg", "level"),
+    [
+        ("p50", "0.5"),
+        ("p75", "0.75"),
+        ("p90", "0.9"),
+        ("p95", "0.95"),
+        ("p99", "0.99"),
+    ],
+)
+def test_percentile_alerts_compile_to_exact_quantiles(fake_ch, agg, level):
+    ch = fake_ch((1250.0, 100_000))
+    result = evaluate([make_alert(measure="latency", aggregation=agg)])[0]
+
+    assert result.error is None
+    assert result.value == 1250.0
+    assert result.row_count == 100_000
+    assert f"quantileExact({level})(duration_ms)" in ch.sqls[0]
+    assert f"quantile({level})(duration_ms)" not in ch.sqls[0]
+
+
+def test_throughput_p99_alert_uses_exact_quantile(fake_ch):
+    ch = fake_ch((42.5, 500))
+    result = evaluate([make_alert(measure="total_tokens_per_second", aggregation="p99")])[0]
+
+    assert result.error is None
+    assert result.value == 42.5
+    assert "quantileExact(0.99)(tokens_per_second)" in ch.sqls[0]

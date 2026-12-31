@@ -190,6 +190,7 @@ def _run_scalar_and_count(
         start_time=start_time,
         end_time=end_time,
         include_row_count=True,
+        exact_quantiles=True,
     )
     rows = result["rows"]
     if not rows or not rows[0]:

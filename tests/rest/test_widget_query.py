@@ -990,3 +990,28 @@ def test_non_finite_string_rejected_on_number_fields_only(raw_value):
     sql, params = compile_(make_spec(filters=[text, keyed], breakdown=None))
     assert params["f0"] == params["f1"] == raw_value
     assert "model_name = {f0:String}" in sql
+
+
+@pytest.mark.parametrize(
+    ("agg", "level"),
+    [
+        ("p50", "0.5"),
+        ("p75", "0.75"),
+        ("p90", "0.9"),
+        ("p95", "0.95"),
+        ("p99", "0.99"),
+    ],
+)
+def test_exact_quantiles_compiles_percentiles_to_quantile_exact(agg, level):
+    spec = WidgetSpec.model_validate(
+        make_spec(metric={"measure": "duration_ms", "agg": agg}, breakdown=None)
+    )
+    sql, _ = compile_widget_query(
+        spec,
+        project_id="proj-1",
+        start_time=START,
+        end_time=END,
+        exact_quantiles=True,
+    )
+    assert f"quantileExact({level})(duration_ms)" in sql
+    assert f"quantile({level})(duration_ms)" not in sql
