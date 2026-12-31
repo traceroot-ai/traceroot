@@ -138,6 +138,8 @@ export function useAiChat({
   // background — a send crossing a hard boundary must not start a run at all.
   const hardBoundaryEpochRef = useRef(0);
   const [sessions, setSessions] = useState<AISession[]>([]);
+  // Only the latest History or session creation request speaks for availability.
+  const latestSessionRequest = useRef(0);
   const [agentUnavailable, setAgentUnavailable] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   // activeSends covers the gap between user hitting send and isStreaming
@@ -221,6 +223,7 @@ export function useAiChat({
     const creation = (async () => {
       const ac = new AbortController();
       ensureSessionAbortersRef.current.add(ac);
+      const request = ++latestSessionRequest.current;
       try {
         const res = await fetch(`/api/projects/${projectId}/ai/sessions`, {
           method: "POST",
@@ -229,7 +232,7 @@ export function useAiChat({
           signal: ac.signal,
         });
         if (ac.signal.aborted) return null;
-        setAgentUnavailable(res.status === 503);
+        if (request === latestSessionRequest.current) setAgentUnavailable(res.status === 503);
         if (res.status === 503) return null;
         if (!res.ok) throw new Error(`Failed to create session: ${res.status}`);
         const data = await res.json();
@@ -540,12 +543,14 @@ export function useAiChat({
       setHistoryOpen(true);
     }
     const boundary = hardBoundaryEpochRef.current;
+    const request = ++latestSessionRequest.current;
     try {
       const res = await fetch(`/api/projects/${projectId}/ai/sessions`);
-      if (boundary !== hardBoundaryEpochRef.current) return;
+      const data = res.ok ? await res.json() : null;
+      if (boundary !== hardBoundaryEpochRef.current || request !== latestSessionRequest.current)
+        return;
       setAgentUnavailable(res.status === 503);
-      if (!res.ok) return;
-      const data = await res.json();
+      if (!data) return;
       setSessions(data.sessions || []);
       // A demo visitor may have closed History or picked an example meanwhile.
       if (!demoReadOnly) setHistoryOpen(true);

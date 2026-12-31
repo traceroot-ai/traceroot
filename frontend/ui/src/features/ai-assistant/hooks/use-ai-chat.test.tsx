@@ -131,6 +131,27 @@ describe("useAiChat session switching", () => {
     expect(result.current.agentUnavailable).toBe(false);
   });
 
+  it.each([200, 503])(
+    "ignores a late History response (%i) after a successful retry",
+    async (status) => {
+      const { result } = renderChat();
+      let release!: (response: Response) => void;
+      fetchMock.mockReturnValueOnce(
+        new Promise<Response>((resolve) => {
+          release = resolve;
+        }),
+      );
+      const first = result.current.handleOpenHistory();
+      await act(async () => result.current.handleOpenHistory());
+      await act(async () => {
+        release(Response.json({ sessions: [] }, { status }));
+        await first;
+      });
+      expect(result.current.agentUnavailable).toBe(false);
+      expect(result.current.sessions).toEqual([sessionB]);
+    },
+  );
+
   const startStreamInA = async (result: ReturnType<typeof renderChat>["result"]) => {
     await act(async () => {
       await result.current.handleSend("hi there", MODEL);
