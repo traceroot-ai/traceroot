@@ -1,8 +1,9 @@
 // Verification sends have a shared budget independent of Better Auth's
 // per-route limits. The database that owns sessions stays unchanged.
 import { createHmac, randomUUID } from "node:crypto";
-import { getIP } from "@better-auth/core/utils/ip";
-import { APIError, createAuthMiddleware } from "better-auth/api";
+import { getIPFromHeader, isValidIP } from "@better-auth/core/utils/ip";
+import type { GenericEndpointContext } from "@better-auth/core";
+import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import Redis from "ioredis";
 import { z } from "zod";
 import { limitsEnabled } from "./captcha";
@@ -50,7 +51,9 @@ return redis.call('ZCARD', KEYS[1])
 `;
 
 type Config = {
+  SIGNUP_TRUST_INGRESS?: string;
   SIGNUP_GUARD_REDIS_URL?: string;
+  TRACEROOT_MAIL_ENV?: string;
   TRACEROOT_STAGING_EMAIL_ALLOWLIST?: string;
   SIGNUP_ZEROBOUNCE_API_KEY?: string;
   TRACEROOT_CLOUD_ENV?: string;
@@ -59,7 +62,12 @@ type Config = {
 
 export function verificationLimiter(config: Config, existing?: Redis) {
   if (!limitsEnabled(config)) return null;
-  const apiKey = config.SIGNUP_ZEROBOUNCE_API_KEY?.trim();
+  const cloud = config.TRACEROOT_CLOUD_ENV;
+  const mail = config.TRACEROOT_MAIL_ENV?.trim();
+  const apiKey =
+    (cloud === "production" || cloud === "staging") && (!mail || mail === cloud)
+      ? config.SIGNUP_ZEROBOUNCE_API_KEY?.trim()
+      : undefined;
   // Screening happens before the mail transport can enforce its recipient list.
   // Exercise the real provider on staging fixtures only, even on a quiet network.
   const staging = config.TRACEROOT_CLOUD_ENV === "staging";
@@ -87,12 +95,49 @@ export function verificationLimiter(config: Config, existing?: Redis) {
     }
     return connection;
   };
-  const before = createAuthMiddleware(async (ctx) => {
+  // Include the bounded vendor lookup and the auth library's 500 ms resend
+  // floor in one deadline. Never serialize the library's real or synthetic user.
+  const deadlines = new WeakMap<Request, number>();
+  async function pending(ctx: GenericEndpointContext) {
+    const deadline = ctx.request && deadlines.get(ctx.request);
+    if (deadline)
+      await new Promise((resolve) => setTimeout(resolve, Math.max(0, deadline - Date.now())));
+    return ctx.path === "/sign-up/email" ? { token: null } : { status: true };
+  }
+  const before = async (ctx: GenericEndpointContext) => {
     if (!verificationPaths.includes(ctx.path)) return;
     const parsed = z.email().safeParse(ctx.body?.email);
     if (!parsed.success) return; // the endpoint rejects malformed input
     const email = parsed.data.toLowerCase();
-    const ip = ctx.request ? getIP(ctx.request, ctx.context.options) : null;
+    const tracking = ctx.context.options.advanced?.ipAddress;
+    const forwarded = ctx.request?.headers.get("x-forwarded-for");
+    // A CIDR list describes hops, but cannot authenticate the peer of a Fetch request.
+    const ip =
+      config.SIGNUP_TRUST_INGRESS === "true" &&
+      !tracking?.disableIpTracking &&
+      forwarded &&
+      forwarded.split(",").every((hop) => isValidIP(hop.trim()))
+        ? getIPFromHeader(forwarded, tracking)
+        : null;
+    const signup = ctx.path === "/sign-up/email";
+    const password = ctx.body?.password;
+    const { minPasswordLength, maxPasswordLength } = ctx.context.password.config;
+    // Leave invalid input to the endpoint's normal validation.
+    const validSignup =
+      !signup ||
+      (typeof password === "string" &&
+        password.length >= minPasswordLength &&
+        password.length <= maxPasswordLength &&
+        typeof ctx.body.name === "string");
+    const screened =
+      apiKey &&
+      validSignup &&
+      ctx.request &&
+      ctx.context.options.emailAndPassword?.requireEmailVerification &&
+      !signupEmailError(email) &&
+      (!staging || testRecipients.has(email)) &&
+      (signup || !(await getSessionFromCtx(ctx)));
+    if (screened && ctx.request) deadlines.set(ctx.request, Date.now() + 1500);
     const recipient = digest("email:" + email);
     let originCount: number;
     let screening: Awaited<ReturnType<typeof screenMailbox>> | undefined;
@@ -110,12 +155,7 @@ export function verificationLimiter(config: Config, existing?: Redis) {
           distinctRecipients: 31,
         });
       }
-      if (
-        apiKey &&
-        originCount >= 0 &&
-        (!staging || testRecipients.has(email)) &&
-        !signupEmailError(email)
-      ) {
+      if (apiKey && screened && originCount >= 0) {
         // Only a signal to check, never grounds to deny an address on its own.
         // A site-wide spike alone must neither disclose ordinary addresses
         // to the provider nor block them when the paid budget is exhausted.
@@ -128,10 +168,10 @@ export function verificationLimiter(config: Config, existing?: Redis) {
         message: "Email verification is temporarily unavailable. Please try again shortly.",
       });
     }
-    if (screening === "missing")
-      throw new APIError("BAD_REQUEST", {
-        message: "We couldn’t verify this address. Check the spelling or try a different email.",
-      });
+    if (screening === "missing" || screening === "pending") {
+      if (signup) await ctx.context.password.hash(password);
+      return pending(ctx);
+    }
     if (screening === "busy")
       throw new APIError("TOO_MANY_REQUESTS", {
         message: "Too many verification requests. Please try again later.",
@@ -140,9 +180,22 @@ export function verificationLimiter(config: Config, existing?: Redis) {
       throw new APIError("TOO_MANY_REQUESTS", {
         message: "Too many email requests from this network. Please try again later.",
       });
+  };
+  const after = createAuthMiddleware(async (ctx) => {
+    if (!ctx.request || !deadlines.has(ctx.request)) return;
+    const result = ctx.context.returned;
+    if (
+      result &&
+      typeof result === "object" &&
+      (ctx.path === "/sign-up/email"
+        ? "token" in result && result.token === null
+        : "status" in result && result.status === true)
+    )
+      return pending(ctx);
   });
   return {
     before,
+    after,
     async allowDelivery(email: string) {
       try {
         return (

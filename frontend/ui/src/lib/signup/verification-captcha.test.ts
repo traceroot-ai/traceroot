@@ -73,6 +73,19 @@ it("requires a server-verified token with the right action and hostname on both 
   expect((await post("send-verification-email", "resend")).status).toBe(200);
   expect(send).toHaveBeenCalledTimes(2);
   expect(provider).toHaveBeenCalledTimes(8);
+  for (const path of ["sign-up/email", "send-verification-email"]) {
+    provider
+      .mockResolvedValueOnce(
+        Response.json({ success: false, "error-codes": ["timeout-or-duplicate"] }),
+      )
+      .mockResolvedValueOnce(Response.json({}))
+      .mockRejectedValueOnce(new Error("offline"));
+    expect((await post(path, "resend")).status).toBe(403);
+    expect((await post(path, "malformed")).status).toBe(403);
+    expect((await post(path, "unavailable")).status).toBe(500);
+  }
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(database.user).toHaveLength(1);
   const [url, request] = provider.mock.calls[7];
   expect(String(url)).toBe("https://challenges.cloudflare.com/turnstile/v0/siteverify");
   expect(JSON.parse(request.body)).toMatchObject({ secret: "local", response: "resend" });

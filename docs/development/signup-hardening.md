@@ -35,8 +35,42 @@ up front, require proof of inbox ownership, throttle per client, and add bot fri
 | --- | --- | --- | --- |
 | 1 | Reject reserved and disposable domains | `lib/signup/email-policy.ts` | Pure function; enforced server-side in `databaseHooks.user.create.before`, mirrored in the sign-up form schema for a clear inline error. Covers email signup and OAuth. Staff-created accounts are exempt. |
 | 2 | Require email verification | `lib/signup/verification-email.ts` | `requireEmailVerification` when transactional mail is configured, so deployments without mail keep working. Google sign-ups are already verified by the provider (its `email_verified` claim), so they are announced at creation as today. For email sign-ups the welcome email and Slack notice move to `afterEmailVerification`. The migration marks existing password accounts and legacy users without linked providers as verified, except for `@traceroot.ai`. Existing sessions are unchanged. |
-| 3 | Tighter, shared rate limits | `lib/auth-rate-limit.ts` | Explicit `/sign-up/email` rule (10 per hour per IP). Counters move to Redis via `rateLimit.customStorage` when `REDIS_URL` is set (the prod compose file sets it), so every replica shares one budget. Without it, limits stay per-process: correct for a single instance, best-effort for multi-replica. Fails open if Redis is down, so a cache outage cannot lock out sign-in. Sessions stay in Postgres. |
-| 4 | CAPTCHA (optional) | better-auth `captcha` plugin | Turnstile on sign-up, active only when both site and secret keys are set. |
+| 3 | Shared verification limits | `lib/signup/verification-limit.ts` | Cloud web replicas share a send budget when `SIGNUP_GUARD_REDIS_URL` is set. Registration and manual resend share a 60-second cooldown and a maximum of three sends per address per rolling hour. Each client IP may request up to ten distinct addresses per rolling hour. Unresolved origins share a separate budget. |
+| 4 | Optional Turnstile challenge | Better Auth `captcha` plugin | Checks the token, hostname and `verify_email` action for email registration and manual resend. Sign-in and social login do not require a challenge. |
+
+### Cloud configuration
+
+1. Leave `SIGNUP_TRUST_INGRESS` unset unless web accepts requests only from
+   a trusted edge that overwrites client-supplied X-Forwarded-For. Without this
+   guarantee even single values use the shared unresolved budget, which can
+   throttle unrelated clients. Verify direct requests are blocked, configure
+   `AUTH_TRUSTED_PROXY_CIDRS` for any additional trusted hops and test with
+   two clients before setting `SIGNUP_TRUST_INGRESS=true`. Set
+   `SIGNUP_GUARD_REDIS_URL` on each web replica to the same environment-local Redis.
+   If Redis is unavailable, verification requests fail with HTTP 503 or the pending send
+   is skipped if it cannot reserve a slot. The guard does not gate ordinary sign-in.
+2. To enable Turnstile, set `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` together
+   for the hostname in `BETTER_AUTH_URL`. Cloud startup fails if either key is set
+   without the other or if the Redis URL is missing. Leave both keys empty to run
+   the limits alone.
+
+### Optional mailbox screening
+
+Stock Compose and the mail-only staging flag do not activate cloud authentication
+or screening. Leave screening disabled until privacy, timing and staging isolation
+have been checked. Cloud web requires transactional verification mail, Redis,
+both challenge keys and `SIGNUP_ZEROBOUNCE_API_KEY`. Only high-risk requests
+go to the US validation service in production. An unresolved origin counts as
+high risk. Conflicting mail and cloud modes disable screening. On cloud staging,
+configure the staging delivery policy and an isolated provider team first. Only
+exact internal aliases listed in `TRACEROOT_STAGING_EMAIL_ALLOWLIST` are screened.
+
+A matching missing mailbox receives the usual pending response without creating
+a user or dispatching mail. Pending signup returns a null token without a user.
+Unknown outcomes proceed under the normal limits. The vendor deadline is 750 ms
+and the public minimum response time is 1.5 seconds. Recheck both against actual
+service latency before activation. Use a coordinated cutover with screening off
+for ten minutes to expire old cache entries. The shared credit key stays unchanged.
 
 ## Sequencing
 
@@ -53,7 +87,7 @@ PR4 adds a third-party dependency and is optional.
 | Area | Behavior after integrating the current signup flow |
 | --- | --- |
 | Domain policy | Keep the Cloud-only email policy from PR 1. Verification depends on the mail configuration. |
-| Verification mail | Schedule delivery after sign-up commits and send after the response. This keeps slow mail requests out of the transaction and avoids sending links for rolled-back accounts. Sign-in requests a fresh link if needed. |
+| Verification mail | Schedule delivery after sign-up commits and send after the response. This keeps slow mail requests out of the transaction and avoids sending links for rolled-back accounts. With shared limits enabled, an unverified sign-in prompts the user to request a link manually. Without them, sign-in still triggers a fresh link. |
 | Verification sender | Use the password reset sender from `TRACEROOT_SMTP_MAIL_FROM` for the initial link and resends. Fall back to `TRACEROOT_UPDATES_EMAIL_FROM` if it is the only sender. Omit the product Reply-To so account mail does not direct replies to the product team. |
 | Existing accounts | Preserve the verification state of accounts that only use third-party providers. AgentID does not verify email ownership, and workspace invitations depend on that distinction. |
 | Signup events | Keep demo membership, analytics and the signed webhook at account creation so the webhook retains campaign attribution. Only resume deferred contact creation, welcome scheduling and Slack notifications for recent password accounts. An AgentID-only user can verify a mailbox without signing up by email. |
@@ -61,7 +95,10 @@ PR4 adds a third-party dependency and is optional.
 
 ## Testing
 
-- Unit tests per module (policy table, verification wiring, rate-limit storage).
+- Set `TEST_SIGNUP_REDIS_SOCKET` to an isolated, disposable Redis Unix socket for
+  the verification tests. They advance delivery windows by changing test entries.
+  Check delivery counts separately from HTTP status. A throttled resend can return
+  HTTP 200 without sending another email.
 - Playwright e2e (`frontend/ui/e2e/signup-hardening.spec.ts`): set `TRACEROOT_CLOUD_ENV=staging`
   locally to exercise the domain policy. Enable `E2E_EMAIL_VERIFICATION=1` with a dummy Resend key
   and sender to check that signup issues no session and the verification link completes sign-in.

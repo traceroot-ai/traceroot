@@ -115,13 +115,14 @@ export const auth = betterAuth({
   // A reset link does not recover an account with a sign-in identity that
   // never proved the mailbox; see lib/auth-recovery.ts. Read-only.
   hooks: {
+    after: verification?.after,
     before: createAuthMiddleware(async (ctx) => {
       if (ctx.path === "/change-password") {
         // Revocation is server policy, even when the caller explicitly opts out.
         return { context: { body: { ...ctx.body, revokeOtherSessions: true } } };
       }
-      await verification?.before(ctx);
       await refuseResetWithUnprovenIdentities(ctx);
+      return verification?.before(ctx);
     }),
   },
 
