@@ -57,7 +57,28 @@ def test_larger_widget_threshold_excludes_lower_cost(priced, threshold):
     assert priced.query(sql, parameters=params).result_rows == [(0,)]
 
 
-def _widget(view, op, threshold):
+@pytest.mark.parametrize(
+    ("threshold", "count"),
+    [
+        ("1000000000", 1),
+        ("1000000000.0000000001", 0),
+        ("1000000000.000000001", 0),
+        ("9999999999999999999999999999.999999999", 0),
+        ("1e30", 0),
+    ],
+)
+def test_trace_total_can_exceed_the_span_cost_range(gateway, threshold, count):
+    project = f"large-cost-{threshold}"
+    spans = [_span(project, f"s{i}", "t", T0) for i in range(2)]
+    for span in spans:
+        span["cost"] = Decimal("500000000")
+    _insert(gateway.admin, "spans", spans)
+    _insert(gateway.admin, "traces", [_trace(project, "t", T0)])
+    sql, params = _widget("traces", ">=", threshold, project)
+    assert gateway.admin.query(sql, parameters=params).result_rows == [(count,)]
+
+
+def _widget(view, op, threshold, project=PROJECT):
     spec = WidgetSpec.model_validate(
         {
             "view": view,
@@ -66,4 +87,4 @@ def _widget(view, op, threshold):
             "display": {"type": "number"},
         }
     )
-    return compile_widget_query(spec, PROJECT, T0 - timedelta(days=1), T0 + timedelta(days=1))
+    return compile_widget_query(spec, project, T0 - timedelta(days=1), T0 + timedelta(days=1))

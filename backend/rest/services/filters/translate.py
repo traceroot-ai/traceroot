@@ -19,7 +19,7 @@ not downstream.
 import json
 import math
 from collections.abc import Callable, Sequence
-from decimal import ROUND_DOWN, Decimal
+from decimal import ROUND_DOWN, Decimal, localcontext
 from typing import Any, NoReturn
 
 from pydantic import BaseModel, ValidationError
@@ -473,17 +473,19 @@ def cost_filter_param(value: int | float | str) -> tuple[str, Decimal | float]:
     # A Float64 binding can turn 0.000005 into 0.0000049999999999999996.
     # Parse the original widget text to preserve digits beyond float precision.
     amount = Decimal(str(value))
-    # Widgets also accept thresholds outside the Decimal64(9) range. Keep
-    # their existing binding instead of overflowing a decimal parameter.
-    if not -(10**9) < amount < 10**9:
+    # Trace widgets sum multiple Decimal64(9) spans into a Decimal128(9).
+    # Keep the original float binding beyond the wider parameter's range.
+    if amount.copy_abs() >= 10**28:
         return "Float64", float(value)
-    tick = amount.quantize(Decimal("1e-9"), rounding=ROUND_DOWN)
-    if tick == amount:
-        return "Decimal64(9)", tick
-    # A threshold between two possible costs must stay strictly between
-    # them for every comparison, including equality. Decimal64(9) would
-    # truncate it onto one of them. One extra digit represents the midpoint.
-    return "Decimal128(10)", tick + Decimal("5e-10").copy_sign(amount)
+    with localcontext() as context:
+        context.prec = 38  # Decimal128, including the fractional digits.
+        tick = amount.quantize(Decimal("1e-9"), rounding=ROUND_DOWN)
+        if tick == amount:
+            ch_type = "Decimal64(9)" if amount.copy_abs() < 10**9 else "Decimal128(9)"
+            return ch_type, tick
+        # Keep an in-between threshold strictly between adjacent costs for
+        # every comparison. One extra digit suffices to bind their midpoint.
+        return "Decimal128(10)", tick + Decimal("5e-10").copy_sign(amount)
 
 
 def _having_clause(idx: int, col: FilterColumn, pred: Predicate, params: dict) -> str:
