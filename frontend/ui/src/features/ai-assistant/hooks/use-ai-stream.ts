@@ -308,6 +308,11 @@ export function useAIStream(options?: UseAIStreamOptions) {
       // mutate the live run's state via shared refs.
       let currentTextId: string | null = null;
       let lastFrozenId: string | null = null;
+      // Every assistant bubble this run opened, and the last of them: the one a
+      // reload shows the turn's usage and trace link on (an error bubble included,
+      // since a failed row is never folded into another).
+      const runBubbleIds = new Set<string>();
+      let lastBubbleId: string | null = null;
 
       const userMsg: AIMessage = {
         id: generateId(),
@@ -325,6 +330,8 @@ export function useAIStream(options?: UseAIStreamOptions) {
       const openTextBubble = (): string => {
         const id = generateId();
         currentTextId = id;
+        runBubbleIds.add(id);
+        lastBubbleId = id;
         safeUpdate((prev) => [
           ...prev,
           {
@@ -369,6 +376,16 @@ export function useAIStream(options?: UseAIStreamOptions) {
           ),
         );
         currentTextId = null;
+      };
+
+      // The bubble the turn's usage line and trace link go on: the last one the run
+      // opened. A turn whose only output was tool calls has none, and a reload shows
+      // its footer under an empty bubble after the tools, so open that same bubble.
+      const footerBubbleId = (): string => {
+        if (lastBubbleId) return lastBubbleId;
+        const id = openTextBubble();
+        freezeCurrentBubble();
+        return id;
       };
 
       try {
@@ -439,17 +456,47 @@ export function useAIStream(options?: UseAIStreamOptions) {
                   // {status, traceId} — same fields the persisted row carries,
                   // so the reloaded session renders the identical footer link.
                   if (eventData.traceId && eventData.status !== "disabled") {
-                    const lastId = currentTextId ?? lastFrozenId;
-                    if (lastId) {
-                      safeUpdate((prev) =>
-                        prev.map((m) =>
-                          m.id === lastId
-                            ? { ...m, traceId: eventData.traceId, traceStatus: eventData.status }
-                            : m,
-                        ),
-                      );
-                    }
+                    const lastId = footerBubbleId();
+                    safeUpdate((prev) =>
+                      prev.map((m) =>
+                        m.id === lastId
+                          ? { ...m, traceId: eventData.traceId, traceStatus: eventData.status }
+                          : m,
+                      ),
+                    );
                   }
+                  continue;
+                }
+
+                if (eventName === "usage") {
+                  // {inputTokens, outputTokens, cost, totalTokens?}: the turn as
+                  // stored. Its cost is priced even when every call streamed 0
+                  // (models with a long-context tier). A reload shows it on the
+                  // run's last bubble only, so earlier bubbles' per-call numbers go.
+                  const targetId = footerBubbleId();
+                  safeUpdate((prev) =>
+                    prev.map((m) =>
+                      m.id === targetId
+                        ? {
+                            ...m,
+                            inputTokens: eventData.inputTokens,
+                            outputTokens: eventData.outputTokens,
+                            costUsd: eventData.cost,
+                            ...(eventData.totalTokens != null
+                              ? { totalTokens: eventData.totalTokens }
+                              : {}),
+                          }
+                        : runBubbleIds.has(m.id)
+                          ? {
+                              ...m,
+                              inputTokens: undefined,
+                              outputTokens: undefined,
+                              totalTokens: undefined,
+                              costUsd: undefined,
+                            }
+                          : m,
+                    ),
+                  );
                   continue;
                 }
 
