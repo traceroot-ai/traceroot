@@ -134,6 +134,20 @@ async function recordedCost(
   return (await accumulator.toTokenUsage(byok))!.cost;
 }
 
+it("keeps a long-context model's reported cost when message_end omits token counts", async () => {
+  const accumulator = new UsageAccumulator();
+  accumulator.onEvent({
+    type: "message_end",
+    message: { model: "gpt-5.4", usage: { cost: { total: 0.12 } } },
+  } as AgentEvent);
+
+  expect(await accumulator.toTokenUsage(false)).toMatchObject({
+    inputTokens: 0,
+    outputTokens: 0,
+    cost: 0.12,
+  });
+});
+
 describe("recorded cost by served tier (OpenAI Responses)", () => {
   // $ per call from the price file, Standard / Fast / Flex. A fourth entry of true
   // means bring-your-own-key only: the id is not a hosted system model.

@@ -11,6 +11,7 @@ import {
   calculateCost,
   calculateCostFromPricing,
   getModelPricing,
+  priceReportedCall,
   type ModelPricing,
 } from "../model-pricing/index.ts";
 import { prisma } from "../lib/prisma.ts";
@@ -341,6 +342,20 @@ describe("calculateCostFromPricing — long context", () => {
     // and a missing cache-read rate contributes nothing.
     const cost = calculateCostFromPricing(partial, 11, 1, 4, 2);
     expect(cost).toBeCloseTo(11 * 0.0000001 + 1 * 0.0000005 + 2 * 0.000000125, 12);
+  });
+});
+
+describe("priceReportedCall — long-context models with zero input and output", () => {
+  const call = { input: 0, output: 0, cost: 0.03 };
+
+  it("keeps the reported cost when there are no token counts", async () => {
+    expect(await priceReportedCall("claude-haiku-5-5", call)).toBe(call.cost);
+  });
+
+  it("still reprices cache-only calls above the long-context threshold", async () => {
+    const model = "claude-haiku-5-5";
+    expect(await priceReportedCall(model, { ...call, cacheRead: 200_000 })).toBeCloseTo(0.01, 12);
+    expect(await priceReportedCall(model, { ...call, cacheWrite: 200_000 })).toBeCloseTo(0.125, 12);
   });
 });
 
