@@ -179,6 +179,21 @@ describe("useAiChat session switching", () => {
     return release;
   };
 
+  it("opens pending History even when a later send changes agent availability", async () => {
+    const { result } = renderChat();
+    const release = holdSessionLists();
+    const opening = result.current.handleOpenHistory();
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await act(async () => {
+      await result.current.handleSend("hello", MODEL);
+      release();
+      await opening;
+    });
+    expect(result.current.agentUnavailable).toBe(true);
+    expect(result.current.historyOpen).toBe(true);
+    expect(result.current.sessions).toEqual([sessionB]);
+  });
+
   it("opens History for an ordinary member only when this project's list has arrived", async () => {
     const release = holdSessionLists();
     const { result } = renderChat();

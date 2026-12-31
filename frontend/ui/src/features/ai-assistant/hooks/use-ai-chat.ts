@@ -140,6 +140,8 @@ export function useAiChat({
   const [sessions, setSessions] = useState<AISession[]>([]);
   // Only the latest History or session creation request speaks for availability.
   const latestSessionRequest = useRef(0);
+  // A send can update availability without superseding a request to open History.
+  const latestHistoryRequest = useRef(0);
   const [agentUnavailable, setAgentUnavailable] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   // activeSends covers the gap between user hitting send and isStreaming
@@ -544,12 +546,13 @@ export function useAiChat({
     }
     const boundary = hardBoundaryEpochRef.current;
     const request = ++latestSessionRequest.current;
+    latestHistoryRequest.current = request;
     try {
       const res = await fetch(`/api/projects/${projectId}/ai/sessions`);
       const data = res.ok ? await res.json() : null;
-      if (boundary !== hardBoundaryEpochRef.current || request !== latestSessionRequest.current)
+      if (boundary !== hardBoundaryEpochRef.current || request !== latestHistoryRequest.current)
         return;
-      setAgentUnavailable(res.status === 503);
+      if (request === latestSessionRequest.current) setAgentUnavailable(res.status === 503);
       if (!data) return;
       setSessions(data.sessions || []);
       // A demo visitor may have closed History or picked an example meanwhile.
