@@ -35,7 +35,7 @@ export function quantizeRange(range: TimeRange): TimeRange {
   if (range.isCustom && range.start < range.end) return range;
   const start = Math.floor(range.start.getTime() / MINUTE) * MINUTE;
   const end = Math.floor(range.end.getTime() / MINUTE) * MINUTE;
-  return { start: new Date(start), end: new Date(Math.max(end, start + MINUTE)) };
+  return { ...range, start: new Date(start), end: new Date(Math.max(end, start + MINUTE)) };
 }
 
 /**

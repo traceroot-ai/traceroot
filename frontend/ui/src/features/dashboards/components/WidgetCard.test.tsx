@@ -29,6 +29,7 @@ vi.mock("./TraceFeedWidget", () => ({
 }));
 
 const RANGE: TimeRange = {
+  isCustom: false,
   start: new Date("2026-06-01T00:00:00Z"),
   end: new Date("2026-06-02T00:00:00Z"),
 };

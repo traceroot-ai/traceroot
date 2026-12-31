@@ -49,7 +49,11 @@ const baseProps = {
   onRemove: vi.fn(),
   projectId: "p1",
   view: "spans" as const,
-  range: { start: new Date("2026-06-01T00:00:00Z"), end: new Date("2026-06-02T00:00:00Z") },
+  range: {
+    start: new Date("2026-06-01T00:00:00Z"),
+    end: new Date("2026-06-02T00:00:00Z"),
+    isCustom: false,
+  },
 };
 
 describe("FilterRow value input", () => {

@@ -75,7 +75,7 @@ function rangeFor(
   customEnd: Date | null,
 ): TimeRange {
   if (option.isCustom && customStart && customEnd) {
-    return { start: customStart, end: customEnd };
+    return { start: customStart, end: customEnd, isCustom: true };
   }
   return makeRange(option.id);
 }

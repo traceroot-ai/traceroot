@@ -21,6 +21,7 @@ vi.mock("@/lib/auth-client", () => ({
 vi.mock("../api");
 
 const RANGE: TimeRange = {
+  isCustom: false,
   start: new Date("2026-06-01T00:00:00Z"),
   end: new Date("2026-06-02T00:00:00Z"),
 };
@@ -126,6 +127,7 @@ describe("useWidgetData", () => {
   it("floors the window to the minute for the request", async () => {
     vi.mocked(api.runWidgetQuery).mockResolvedValue({ columns: [], rows: [], meta: {} });
     const ragged: TimeRange = {
+      isCustom: false,
       start: new Date("2026-06-01T00:00:10.500Z"),
       end: new Date("2026-06-02T00:00:42.900Z"),
     };
@@ -175,6 +177,7 @@ describe("useWidgetData", () => {
     const first = renderHook(
       () =>
         useWidgetData("p1", "w1", SPEC, {
+          isCustom: false,
           start: new Date("2026-06-01T00:00:05Z"),
           end: new Date("2026-06-02T00:00:05Z"),
         }),
@@ -188,6 +191,7 @@ describe("useWidgetData", () => {
     const second = renderHook(
       () =>
         useWidgetData("p1", "w1", SPEC, {
+          isCustom: false,
           start: new Date("2026-06-01T00:00:25Z"),
           end: new Date("2026-06-02T00:00:25Z"),
         }),
@@ -202,6 +206,7 @@ describe("useWidgetData", () => {
 describe("quantizeRange", () => {
   it("widens a sub-minute window to one minute instead of an empty range", () => {
     const q = quantizeRange({
+      isCustom: false,
       start: new Date("2026-06-01T00:00:10Z"),
       end: new Date("2026-06-01T00:00:40Z"),
     });

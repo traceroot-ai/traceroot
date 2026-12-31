@@ -47,7 +47,7 @@ export default function DashboardDetailPage() {
         ? new Date(timestamps.startAfter)
         : new Date(Date.now() - 86_400_000),
       end: timestamps.endBefore ? new Date(timestamps.endBefore) : new Date(),
-      isCustom: dateFilter.isCustom,
+      isCustom: dateFilter.isCustom === true,
     }),
     [timestamps.startAfter, timestamps.endBefore, dateFilter.isCustom],
   );

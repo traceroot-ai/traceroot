@@ -54,7 +54,7 @@ export function AlertFilters({ projectId, filters, onFiltersChange }: AlertFilte
   // key per keystroke.
   const [range] = useState(() => {
     const end = new Date();
-    return { start: new Date(end.getTime() - FILTER_VALUE_LOOKBACK_MS), end };
+    return { start: new Date(end.getTime() - FILTER_VALUE_LOOKBACK_MS), end, isCustom: false };
   });
 
   // The row offers no `in` here (see filterableFields), so no patch carries a

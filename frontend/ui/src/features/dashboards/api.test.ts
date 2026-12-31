@@ -28,6 +28,7 @@ beforeEach(() => {
 describe("fetchWidgetFieldValues", () => {
   it("hits the widgets field-values route with the window bounds", async () => {
     const range = {
+      isCustom: true,
       start: new Date("2026-06-01T00:00:00Z"),
       end: new Date("2026-06-02T00:00:00Z"),
     };
@@ -125,6 +126,7 @@ describe("runWidgetQuery", () => {
       display: { type: "number" },
     };
     const range = {
+      isCustom: true,
       start: new Date("2026-06-01T00:00:00Z"),
       end: new Date("2026-06-02T00:00:00Z"),
     };

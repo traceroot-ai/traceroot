@@ -256,7 +256,11 @@ describe("DashboardPreview", () => {
     // The chart's query hook floors the shared window to the minute before
     // it reaches the API; the feed takes the window as frozen.
     const [, start, end] = feed.textContent!.match(/^p1:(\d+)-(\d+)$/)!;
-    const floored = quantizeRange({ start: new Date(Number(start)), end: new Date(Number(end)) });
+    const floored = quantizeRange({
+      start: new Date(Number(start)),
+      end: new Date(Number(end)),
+      isCustom: false,
+    });
     expect(vi.mocked(api.runWidgetQuery).mock.calls[0][2]).toEqual(floored);
     expect(Number(end) - Number(start)).toBe(24 * 60 * 60 * 1000);
   });
