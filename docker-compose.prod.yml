@@ -315,6 +315,8 @@ services:
       # CIDRs of the proxies in front of web, comma-separated, so rate limits see
       # the real caller. Blank trusts no proxy.
       AUTH_TRUSTED_PROXY_CIDRS: ${AUTH_TRUSTED_PROXY_CIDRS:-}
+      SIGNUP_MAILBOX_SCREENING_ENABLED: ${SIGNUP_MAILBOX_SCREENING_ENABLED:-false}
+      SIGNUP_ZEROBOUNCE_API_KEY: ${SIGNUP_ZEROBOUNCE_API_KEY:-}
       TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
       TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
       SIGNUP_GUARD_REDIS_URL: ${SIGNUP_GUARD_REDIS_URL:-}

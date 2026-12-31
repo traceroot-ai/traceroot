@@ -4,6 +4,8 @@ import { betterAuth } from "better-auth";
 import { memoryAdapter } from "better-auth/adapters/memory";
 import { describe, it, expect, vi, onTestFinished } from "vitest";
 import Redis from "ioredis";
+import { screenMailbox } from "./mailbox-risk";
+import { verificationCaptcha } from "./verification-captcha";
 import { verificationLimiter } from "./verification-limit";
 
 const config = {
@@ -13,8 +15,38 @@ const config = {
   SIGNUP_GUARD_REDIS_URL: "redis://localhost",
 };
 const baseURL = "https://cloud.example.test";
-function fixture(db: Redis, disableIpTracking = false) {
-  const guard = verificationLimiter(config, db)!;
+function fixture(
+  db: Redis,
+  {
+    screening = false,
+    enabled = true,
+    disableIpTracking = false,
+    stagingList,
+    mail,
+  }: {
+    screening?: boolean;
+    enabled?: boolean;
+    disableIpTracking?: boolean;
+    stagingList?: string;
+    mail?: string;
+  } = {},
+) {
+  const settings = {
+    ...config,
+    BETTER_AUTH_URL: baseURL,
+    TRACEROOT_CLOUD_ENV: screening && stagingList === undefined ? "production" : "staging",
+    TRACEROOT_MAIL_ENV: mail,
+    TRACEROOT_STAGING_EMAIL_ALLOWLIST: stagingList,
+    ...(screening
+      ? {
+          SIGNUP_MAILBOX_SCREENING_ENABLED: enabled ? "true" : undefined,
+          SIGNUP_ZEROBOUNCE_API_KEY: "local-only",
+          TURNSTILE_SITE_KEY: "site",
+          TURNSTILE_SECRET_KEY: "demo",
+        }
+      : {}),
+  };
+  const guard = verificationLimiter(settings, db)!;
   const delivered: string[] = [];
   const links: string[] = [];
   const database = { user: [], session: [], account: [], verification: [] };
@@ -33,13 +65,24 @@ function fixture(db: Redis, disableIpTracking = false) {
         }
       },
     },
-    hooks: { before: guard.before },
+    plugins: [...verificationCaptcha(settings)],
+    hooks: {
+      after: guard.after,
+      before: createAuthMiddleware(async (ctx) => {
+        return guard.before(ctx);
+      }),
+    },
   });
-  function post(path: string, email: string, ip = "192.0.2.25") {
+  function post(path: string, email: string, ip = "192.0.2.25", token = "pass") {
     return auth.handler(
       new Request(baseURL + "/api/auth/" + path, {
         method: "POST",
-        headers: { origin: baseURL, "content-type": "application/json", "x-forwarded-for": ip },
+        headers: {
+          origin: baseURL,
+          "content-type": "application/json",
+          "x-forwarded-for": ip,
+          "x-captcha-response": token,
+        },
         body: JSON.stringify({
           email,
           name: "Local",
@@ -181,7 +224,10 @@ describe.skipIf(!socket)("verification budgets across replicas", () => {
     expect(database.user[0]).toMatchObject({ emailVerified: true });
   }, 10000);
   it("shares a bounded fallback across replicas when Better Auth cannot resolve an IP", async () => {
-    const replicas = [fixture(connect(), true), fixture(connect(), true)];
+    const replicas = [
+      fixture(connect(), { disableIpTracking: true }),
+      fixture(connect(), { disableIpTracking: true }),
+    ];
     for (let i = 0; i < 10; i++) {
       const res = await replicas[i % 2].post(
         "send-verification-email",
@@ -210,5 +256,144 @@ describe.skipIf(!socket)("verification budgets across replicas", () => {
       (await post("send-verification-email", "next@example.test", ip + ", 10.0.0.8")).status,
     ).toBe(429);
     expect((await post("sign-up/email", "next@example.test", "192.0.2.67")).status).toBe(200);
+  }, 15000);
+
+  function providers() {
+    const check = vi.fn((email: string) =>
+      Response.json({ address: email, status: "invalid", sub_status: "mailbox_not_found" }),
+    );
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+      if (String(url) === "https://challenges.cloudflare.com/turnstile/v0/siteverify") {
+        const { response } = JSON.parse(String(options.body));
+        return Response.json({
+          success: response === "pass",
+          hostname: "cloud.example.test",
+          action: "verify_email",
+        });
+      }
+      if (String(url) !== "https://api-us.zerobounce.net/v2/validate")
+        throw Error("unhandled test URL");
+      return check(new URLSearchParams(String(options.body)).get("email")!);
+    });
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    return check;
+  }
+  it("does not activate mailbox screening from credentials alone", async () => {
+    const check = providers();
+    const { post } = fixture(connect(), { screening: true, enabled: false });
+    await post("send-verification-email", "fixture1234567898@gmail.com", "192.0.2.172");
+    expect(check).not.toHaveBeenCalled();
+  });
+  it("only screens explicitly allowed internal test recipients in staging", async () => {
+    const db = connect();
+    const check = providers();
+    const { post } = fixture(db, {
+      screening: true,
+      stagingList: " QA+one@traceroot.ai ,fixture1234567890@gmail.com",
+    });
+    const ip = "192.0.2.185";
+    const empty = fixture(db, { screening: true, stagingList: "" });
+    const mixed = fixture(db, { screening: true, mail: "staging" });
+    await mixed.post("send-verification-email", "fixture1234567890@gmail.com", ip);
+    await empty.post("send-verification-email", "qa+one@traceroot.ai", ip);
+    await post("send-verification-email", "fixture1234567890@gmail.com", ip);
+    await post("send-verification-email", "qa+other@traceroot.ai", ip);
+    expect(check).not.toHaveBeenCalled();
+    expect((await post("sign-up/email", "qa+one@traceroot.ai", ip)).status).toBe(200);
+    expect(check.mock.calls).toEqual([["qa+one@traceroot.ai"]]);
+  }, 15000);
+  it("orders human verification, network limits and optional checks before account creation", async () => {
+    const db = connect();
+    const { post, database, delivered } = fixture(db, { screening: true });
+    const check = providers();
+    const ip = "192.0.2.112";
+    const address = "person@guard-fixture.org";
+    for (let i = 0; i < 5; i++) {
+      expect(
+        (await post("send-verification-email", "m" + i + "@guard-fixture.org", ip)).status,
+      ).toBe(200);
+    }
+    expect((await post("sign-up/email", address, ip, "rejected")).status).toBe(403);
+    expect(check).not.toHaveBeenCalled();
+    const suppressed = await post("sign-up/email", address, ip);
+    expect(suppressed.status).toBe(200);
+    expect(await suppressed.json()).toEqual({ token: null });
+    expect(suppressed.headers.has("set-cookie")).toBe(false);
+    const retry = await post("send-verification-email", address, "192.0.2.201");
+    expect(retry.status).toBe(200);
+    expect(await retry.json()).toEqual({ status: true });
+    expect(check.mock.calls).toEqual([[address]]);
+    expect(delivered).toEqual([]);
+    expect(database.user).toHaveLength(0);
+    check.mockReturnValueOnce(
+      Response.json({ address: "unknown@guard-fixture.org", status: "unknown" }),
+    );
+    const accepted = await post("sign-up/email", "unknown@guard-fixture.org", ip);
+    expect(accepted.status).toBe(200);
+    expect(await accepted.json()).toEqual({ token: null });
+    expect([...accepted.headers]).toEqual([...suppressed.headers]);
+    expect(delivered).toEqual(["unknown@guard-fixture.org"]);
+    expect(check).toHaveBeenCalledTimes(2);
+    expect((await db.keys("traceroot:production:verification:*")).join()).not.toContain("@");
+  }, 20000);
+  it("does not replace a newer result after the checker loses its lease", async () => {
+    const db = connect(),
+      prefix = "fixture:",
+      key = "{fixture:checks}:screen:recipient";
+    const check = () =>
+      screenMailbox(db, prefix, "recipient", "local@example.test", "fixture", true);
+    const transport = vi.fn(async () => {
+      await db.set(key, "missing", "EX", 600);
+      return Response.json({ address: "local@example.test", status: "valid" });
+    });
+    vi.stubGlobal("fetch", transport);
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    expect(await check()).toBe("pending");
+    expect(await check()).toBe("missing");
+    expect(transport).toHaveBeenCalledOnce();
+  });
+  it("shares in-flight checks and caps vendor spend, with one warning per surge", async () => {
+    const one = connect(),
+      two = connect();
+    const check = providers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    onTestFinished(() => {
+      warn.mockRestore();
+    });
+    const guards = [fixture(one, { screening: true }), fixture(two, { screening: true })];
+    const ip = "192.0.2.190";
+    const key = "traceroot:production:verification:";
+    const now = Number((await one.time())[0]);
+    for (let i = 0; i < 31; i++) await one.zadd(key + "site", now, "synthetic" + i);
+    const statuses = await Promise.all(
+      guards.map(
+        async ({ post }) =>
+          (await post("send-verification-email", "fixture1234567890@gmail.com", ip)).status,
+      ),
+    );
+    expect(statuses).toEqual([200, 200]);
+
+    expect(check).toHaveBeenCalledTimes(1);
+    for (let i = 0; i < 30; i++) await one.zadd(key + "checks", now, "credit" + i);
+    expect((await guards[0].post("sign-up/email", "fixture1234567891@gmail.com", ip)).status).toBe(
+      429,
+    );
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(
+      (await guards[0].post("sign-up/email", "ordinary@guard-fixture.org", "192.0.2.176")).status,
+    ).toBe(200);
+    await one.del(key + "checks");
+    expect((await guards[0].post("sign-up/email", "fixture1234567891@gmail.com", ip)).status).toBe(
+      200,
+    );
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(guards[0].delivered).toEqual(["ordinary@guard-fixture.org"]);
+    expect(
+      warn.mock.calls.filter(([m]) => m === "[signup] verification request surge"),
+    ).toHaveLength(1);
   }, 15000);
 });

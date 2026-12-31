@@ -88,3 +88,26 @@ on signup and manual resend. Sign-in and social login do not require a challenge
   locally to exercise the domain policy. Enable `E2E_EMAIL_VERIFICATION=1` with a dummy Resend key
   and sender to check that signup issues no session and the verification link completes sign-in.
   Keep product email, Slack and the signup webhook disabled.
+
+### Optional mailbox screening
+
+Keep `SIGNUP_MAILBOX_SCREENING_ENABLED` off pending auth and privacy review.
+A later password sign-in can distinguish a missing account from an unverified
+one. Set the flag to `true` only for isolated evaluation. Supplying the provider
+key alone never enables screening.
+
+Stock Compose and the mail-only staging flag do not activate cloud authentication
+or screening. Leave screening disabled until privacy, timing and staging isolation
+have been checked. Cloud web requires transactional verification mail, Redis,
+both challenge keys and `SIGNUP_ZEROBOUNCE_API_KEY`. Only high-risk requests
+go to the US validation service in production. An unresolved origin counts as
+high risk. Conflicting mail and cloud modes disable screening. On cloud staging,
+configure the staging delivery policy and an isolated provider team first. Only
+exact internal aliases listed in `TRACEROOT_STAGING_EMAIL_ALLOWLIST` are screened.
+
+A matching missing mailbox receives the usual pending response without creating
+a user or dispatching mail. Pending signup returns a null token without a user.
+Unknown outcomes proceed under the normal limits. The vendor deadline is 750 ms
+and the public minimum response time is 1.5 seconds. Recheck both against actual
+service latency before activation. Use a coordinated cutover with screening off
+for ten minutes to expire old cache entries. The shared credit key stays unchanged.

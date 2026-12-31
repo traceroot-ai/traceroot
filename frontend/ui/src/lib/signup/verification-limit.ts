@@ -1,4 +1,3 @@
-import { limitsEnabled } from "./captcha";
 // Verification sends have a shared budget independent of Better Auth's
 // per-route limits. The database that owns sessions stays unchanged.
 import { createHmac, randomUUID } from "node:crypto";
@@ -6,6 +5,9 @@ import { getIPFromHeader, isValidIP } from "@better-auth/core/utils/ip";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import Redis from "ioredis";
 import { z } from "zod";
+import { limitsEnabled } from "./captcha";
+import type { GenericEndpointContext } from "@better-auth/core";
+import { isScreenable, screenMailbox } from "./mailbox-risk";
 
 export const verificationPaths = ["/sign-up/email", "/send-verification-email"];
 
@@ -50,12 +52,32 @@ return redis.call('ZCARD', KEYS[1])
 type Config = {
   SIGNUP_TRUST_INGRESS?: string;
   SIGNUP_GUARD_REDIS_URL?: string;
+  TRACEROOT_MAIL_ENV?: string;
+  TRACEROOT_STAGING_EMAIL_ALLOWLIST?: string;
+  SIGNUP_MAILBOX_SCREENING_ENABLED?: string;
+  SIGNUP_ZEROBOUNCE_API_KEY?: string;
   TRACEROOT_CLOUD_ENV?: string;
   BETTER_AUTH_SECRET: string;
 };
 
 export function verificationLimiter(config: Config, existing?: Redis) {
   if (!limitsEnabled(config)) return null;
+  const cloud = config.TRACEROOT_CLOUD_ENV;
+  const mail = config.TRACEROOT_MAIL_ENV?.trim();
+  const apiKey =
+    config.SIGNUP_MAILBOX_SCREENING_ENABLED === "true" &&
+    (cloud === "production" || cloud === "staging") &&
+    (!mail || mail === cloud)
+      ? config.SIGNUP_ZEROBOUNCE_API_KEY?.trim()
+      : undefined;
+  // Screening happens before the mail transport can enforce its recipient list.
+  // Exercise the real provider on staging fixtures only, even on a quiet network.
+  const staging = config.TRACEROOT_CLOUD_ENV === "staging";
+  const testRecipients = new Set(
+    config.TRACEROOT_STAGING_EMAIL_ALLOWLIST?.split(",")
+      .map((entry) => entry.trim().toLowerCase())
+      .filter((entry) => /^[a-z0-9._+-]+@traceroot\.ai$/.test(entry)),
+  );
   const prefix = "traceroot:" + config.TRACEROOT_CLOUD_ENV + ":verification:";
   const digest = (value: string) =>
     createHmac("sha256", config.BETTER_AUTH_SECRET)
@@ -75,7 +97,16 @@ export function verificationLimiter(config: Config, existing?: Redis) {
     }
     return connection;
   };
-  const before = createAuthMiddleware(async (ctx) => {
+  // Include the bounded vendor lookup and the auth library's 500 ms resend
+  // floor in one deadline. Never serialize the library's real or synthetic user.
+  const deadlines = new WeakMap<Request, number>();
+  async function pending(ctx: GenericEndpointContext) {
+    const deadline = ctx.request && deadlines.get(ctx.request);
+    if (deadline)
+      await new Promise((resolve) => setTimeout(resolve, Math.max(0, deadline - Date.now())));
+    return ctx.path === "/sign-up/email" ? { token: null } : { status: true };
+  }
+  const before = async (ctx: GenericEndpointContext) => {
     if (!verificationPaths.includes(ctx.path)) return;
     const parsed = z.email().safeParse(ctx.body?.email);
     if (!parsed.success) return; // the endpoint rejects malformed input
@@ -92,19 +123,32 @@ export function verificationLimiter(config: Config, existing?: Redis) {
         : null;
     const recipient = digest("email:" + email);
     let originCount: number;
-    let surge: boolean;
+    const signup = ctx.path === "/sign-up/email";
+    const password = ctx.body?.password;
+    const screened =
+      apiKey && (!staging || testRecipients.has(email)) && (await isScreenable(ctx, email));
+    if (screened && ctx.request) deadlines.set(ctx.request, Date.now() + 1500);
+    let screening: Awaited<ReturnType<typeof screenMailbox>> | undefined;
     try {
       const db = client();
       // An unresolved origin still gets a shared limit. Never substitute
       // untrusted forwarding headers for the framework's resolved address.
       const originKey = prefix + "ip:" + digest("ip:" + (ip ?? "unresolved"));
       originCount = Number(await db.eval(originWindow, 1, originKey, recipient));
-      surge = Number(await db.eval(siteWindow, 1, prefix + "site", recipient)) > 30;
+      const surge =
+        originCount >= 0 && Number(await db.eval(siteWindow, 1, prefix + "site", recipient)) > 30;
       if (surge && (await db.set(prefix + "warn", "1", "EX", 600, "NX"))) {
         console.warn("[signup] verification request surge", {
           windowSeconds: 600,
           distinctRecipients: 31,
         });
+      }
+      if (apiKey && screened && originCount >= 0) {
+        // Only a signal to check, never grounds to deny an address on its own.
+        // A site-wide spike alone must neither disclose ordinary addresses
+        // to the provider nor block them when the paid budget is exhausted.
+        const highRisk = staging || !ip || originCount > 5 || /\d{10,}@gmail\.com$/.test(email);
+        screening = await screenMailbox(db, prefix, recipient, email, apiKey, highRisk);
       }
     } catch {
       console.error("[signup] verification limits unavailable");
@@ -112,13 +156,34 @@ export function verificationLimiter(config: Config, existing?: Redis) {
         message: "Email verification is temporarily unavailable. Please try again shortly.",
       });
     }
+    if (screening === "missing" || screening === "pending") {
+      if (signup) await ctx.context.password.hash(password);
+      return pending(ctx);
+    }
+    if (screening === "busy")
+      throw new APIError("TOO_MANY_REQUESTS", {
+        message: "Too many verification requests. Please try again later.",
+      });
     if (originCount < 0)
       throw new APIError("TOO_MANY_REQUESTS", {
         message: "Too many email requests from this network. Please try again later.",
       });
+  };
+  const after = createAuthMiddleware(async (ctx) => {
+    if (!ctx.request || !deadlines.has(ctx.request)) return;
+    const result = ctx.context.returned;
+    if (
+      result &&
+      typeof result === "object" &&
+      (ctx.path === "/sign-up/email"
+        ? "token" in result && result.token === null
+        : "status" in result && result.status === true)
+    )
+      return pending(ctx);
   });
   return {
     before,
+    after,
     async allowDelivery(email: string) {
       try {
         return (

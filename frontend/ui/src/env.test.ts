@@ -56,6 +56,18 @@ describe("cloud verification settings", () => {
     },
   );
 
+  it("requires a working challenge before screening addresses", async () => {
+    const screening = { ...configured, SIGNUP_ZEROBOUNCE_API_KEY: "fixture-provider" };
+    await expect(loadEnv(screening)).resolves.toBeDefined();
+    await expect(
+      loadEnv({
+        ...screening,
+        TURNSTILE_SITE_KEY: "",
+        TURNSTILE_SECRET_KEY: "",
+      }),
+    ).rejects.toThrow(/Cloud verification/);
+  });
+
   it("accepts both a complete challenge and the limits-only rollout", async () => {
     await expect(loadEnv(configured)).resolves.toBeDefined();
     await expect(
@@ -63,6 +75,7 @@ describe("cloud verification settings", () => {
         ...configured,
         TURNSTILE_SITE_KEY: undefined,
         TURNSTILE_SECRET_KEY: undefined,
+        SIGNUP_ZEROBOUNCE_API_KEY: "",
       }),
     ).resolves.toBeDefined();
   });

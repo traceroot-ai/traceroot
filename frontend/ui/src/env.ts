@@ -17,6 +17,10 @@ export const authSecret = () =>
 
 const serverSchema = z.object({
   BETTER_AUTH_SECRET: authSecret(),
+  TRACEROOT_MAIL_ENV: z.string().optional(),
+  TRACEROOT_STAGING_EMAIL_ALLOWLIST: z.string().optional(),
+  SIGNUP_MAILBOX_SCREENING_ENABLED: z.string().optional(),
+  SIGNUP_ZEROBOUNCE_API_KEY: z.string().optional(),
   TURNSTILE_SECRET_KEY: z.string().optional(),
   TURNSTILE_SITE_KEY: z.string().optional(),
   SIGNUP_GUARD_REDIS_URL: z.string().optional(),
@@ -114,7 +118,9 @@ const serverSchema = z.object({
 export const env = serverSchema.parse(process.env);
 if (
   env.TRACEROOT_CLOUD_ENV &&
-  (env.TURNSTILE_SITE_KEY?.trim() || env.TURNSTILE_SECRET_KEY?.trim())
+  (env.TURNSTILE_SITE_KEY?.trim() ||
+    env.TURNSTILE_SECRET_KEY?.trim() ||
+    env.SIGNUP_ZEROBOUNCE_API_KEY?.trim())
 ) {
   if (
     !env.SIGNUP_GUARD_REDIS_URL?.trim() ||
