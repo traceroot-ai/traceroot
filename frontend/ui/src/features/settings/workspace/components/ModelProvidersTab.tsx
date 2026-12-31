@@ -119,6 +119,16 @@ export function ModelProvidersTab({ workspaceId }: ModelProvidersTabProps) {
     onError: (err) => setSaveError(err instanceof Error ? err.message : "Failed to save"),
   });
 
+  // Sends only `enabled`, so the stored key, Base URL and models are untouched.
+  const enabledMutation = useMutation({
+    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
+      updateModelProvider(workspaceId, id, { enabled }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["model-providers", workspaceId] });
+      queryClient.invalidateQueries({ queryKey: ["llm-models", workspaceId] });
+    },
+  });
+
   const deleteMutation = useMutation({
     mutationFn: (id: string) => deleteModelProvider(workspaceId, id),
     onSuccess: () => {
@@ -377,6 +387,11 @@ export function ModelProvidersTab({ workspaceId }: ModelProvidersTabProps) {
         <div className="flex h-9 items-center border-b border-border px-4">
           <h3 className="text-[13px] font-medium">Configured providers</h3>
         </div>
+        {enabledMutation.error && (
+          <p role="alert" className="border-b border-border px-4 py-2 text-[12px] text-destructive">
+            {enabledMutation.error.message}
+          </p>
+        )}
         {providers.length === 0 ? (
           <div className="px-4 py-8 text-center text-sm text-muted-foreground">
             No API keys configured. Add a provider to use your own LLM keys.
@@ -414,6 +429,15 @@ export function ModelProvidersTab({ workspaceId }: ModelProvidersTabProps) {
                       <div className="flex items-center gap-1">
                         <Button variant="ghost" size="sm" onClick={() => openEditDialog(p)}>
                           Edit
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          aria-label={`${p.enabled ? "Disable" : "Enable"} provider ${p.provider}`}
+                          disabled={enabledMutation.isPending}
+                          onClick={() => enabledMutation.mutate({ id: p.id, enabled: !p.enabled })}
+                        >
+                          {p.enabled ? "Disable" : "Enable"}
                         </Button>
                         <DeleteIconButton
                           aria-label={`Delete provider ${p.provider}`}
