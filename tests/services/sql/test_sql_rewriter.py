@@ -1766,8 +1766,8 @@ class TestTraceIds:
 class TestIntegerDivision:
     """``DIV`` reaches ClickHouse as ``intDiv``, the function it is an operator for.
 
-    sqlglot's default rendering is a cast to ``Int32``, which caps every result
-    above 2147483647 at that number without an error.
+    sqlglot's default rendering is a cast to ``Int32``, which overflows on any
+    result above 2147483647 without an error.
     """
 
     @pytest.mark.parametrize(

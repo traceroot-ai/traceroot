@@ -406,7 +406,7 @@ def test_aggregates_over_capped_data_still_answer(gateway):
 
 
 def test_div_answers_past_the_int32_range(gateway):
-    """An Int32 cast in the rendered query would answer 2147483647 here."""
+    """An Int32 cast in the rendered query would silently overflow here."""
     sql = "SELECT max(5000000000000) DIV 1000 FROM spans"
     assert _rows(gateway, sql, PROJECT_A) == [(5_000_000_000,)]
 
