@@ -1777,8 +1777,27 @@ class TestQualifyTimeFilter:
             " (ORDER BY span_start_time) = 1 AND span_start_time >= '2026-09-01'",
             "SELECT name FROM traces QUALIFY trace_start_time >= '2026-09-01'",
             "SELECT s.name FROM spans AS s QUALIFY s.span_start_time >= '2026-09-01'",
+            # A bare time column beside another public table is still
+            # unambiguous: the two time columns have distinct names.
+            "SELECT s.name FROM spans AS s JOIN traces AS t"
+            " ON s.trace_id = t.trace_id QUALIFY trace_start_time >= '2026-09-01'",
+            # Hidden behind a SELECT alias.
+            "SELECT span_start_time AS t, row_number() OVER () AS rn FROM spans"
+            " QUALIFY rn = 1 AND t < '2026-09-02'",
+            # Consumed by the window function itself, not its ORDER BY.
+            "SELECT name FROM spans QUALIFY max(span_start_time) OVER () < '2026-09-02'",
+            "SELECT max(span_start_time) OVER () AS m FROM spans QUALIFY m < '2026-09-02'",
         ],
-        ids=["spans window", "beside window function", "traces", "qualified"],
+        ids=[
+            "spans window",
+            "beside window function",
+            "traces",
+            "qualified",
+            "bare beside join",
+            "select alias",
+            "window function argument",
+            "window alias",
+        ],
     )
     def test_qualify_time_filter_refused(self, sql: str) -> None:
         with pytest.raises(SqlValidationError, match="QUALIFY filter cannot be scoped"):
@@ -1793,9 +1812,23 @@ class TestQualifyTimeFilter:
             # The same window in WHERE still scopes, QUALIFY included.
             "SELECT name FROM spans WHERE span_start_time >= '2026-09-01'"
             " QUALIFY row_number() OVER (ORDER BY span_start_time) = 1",
+            # An inner scope's WHERE filter bounds its own view; it is not
+            # the outer QUALIFY filter.
+            "SELECT name FROM spans QUALIFY row_number() OVER () = 1"
+            " AND name IN (SELECT name FROM spans"
+            " WHERE span_start_time >= '2026-09-01')",
         ],
-        ids=["window order by", "where filter with qualify"],
+        ids=["window order by", "where filter with qualify", "nested scope where"],
     )
     def test_qualify_without_time_filter_allowed(self, sql: str) -> None:
         rendered, _ = scope_and_render(sql, PID)
         assert "QUALIFY" in rendered
+
+    def test_where_bound_reaches_view_beside_qualify(self) -> None:
+        rendered, _ = scope_and_render(
+            "SELECT name FROM spans WHERE span_start_time >= '2026-09-01'"
+            " QUALIFY row_number() OVER (ORDER BY span_start_time) = 1",
+            PID,
+        )
+        assert "spans_public_v1" in rendered
+        assert "2026-09-01" in rendered

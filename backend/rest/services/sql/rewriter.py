@@ -509,6 +509,54 @@ def _extract_trace_ids(
     return min(candidates, key=len, default=[])
 
 
+def _qualify_filters_on_time(
+    qualify: exp.Expression, select: exp.Expression, column: str, aliases: set[str]
+) -> bool:
+    """True if this scope's QUALIFY predicate filters on *column*.
+
+    A bare reference counts even beside other public tables: the two time
+    columns have distinct names, so a bare ``trace_start_time`` beside a
+    spans join can only be the traces column (and in a self-join either
+    side filtering is the same hazard). That is the opposite of the WHERE
+    extraction rule, where guessing wrong would bound a view by the other
+    table's predicate; here the only outcome is refusal.
+
+    SELECT aliases are resolved to their expressions, since ClickHouse
+    resolves a bare name to an alias first: ``span_start_time AS t``
+    filtered as ``t`` in QUALIFY is a time filter. Nested query scopes are
+    not entered — an inner WHERE bounds its own view. Inside a window
+    definition only PARTITION BY / ORDER BY mentions are exempt; a time
+    column consumed by the window function itself, as in
+    ``max(span_start_time) OVER ()``, still controls the predicate.
+    """
+    select_aliases = {
+        node.alias.lower(): node.this
+        for node in select.expressions
+        if isinstance(node, exp.Alias) and node.alias
+    }
+
+    def scan(node: exp.Expression, exempt: bool, seen: frozenset[str]) -> bool:
+        if isinstance(node, (exp.Select, exp.Subquery, exp.Union)):
+            return False
+        if isinstance(node, exp.Column):
+            name = node.name.lower()
+            if not node.table and name in select_aliases and name not in seen:
+                return scan(select_aliases[name], exempt, seen | {name})
+            return not exempt and _is_time_column(node, column, aliases, qualified=False)
+        if isinstance(node, exp.Window):
+            # PARTITION BY / ORDER BY mentions are exempt and not scanned;
+            # the window function itself is not.
+            return node.this is not None and scan(node.this, exempt, seen)
+        return any(
+            scan(child, exempt, seen)
+            for value in node.args.values()
+            for child in (value if isinstance(value, list) else [value])
+            if isinstance(child, exp.Expression)
+        )
+
+    return scan(qualify, exempt=False, seen=frozenset())
+
+
 def _bounds_by_table(tree: exp.Expression) -> dict[int, _Bounds]:
     """Map each public table node to the bounds of the scope that owns it: its
     time window and, for the spans table, the trace IDs it is filtered on.
@@ -572,10 +620,8 @@ def _bounds_by_table(tree: exp.Expression) -> dict[int, _Bounds]:
             # for. Refuse it the same way, and say where the filter belongs.
             # Mentions inside a window definition (ORDER BY / PARTITION BY)
             # are not filters and stay allowed.
-            if qualify_arg is not None and any(
-                _is_time_column(node, column, aliases, qualified)
-                and node.find_ancestor(exp.Window) is None
-                for node in qualify_arg.walk()
+            if qualify_arg is not None and _qualify_filters_on_time(
+                qualify_arg, select, column, aliases
             ):
                 raise SqlValidationError(
                     "Query filters on a time column in a form that cannot be scoped. "
