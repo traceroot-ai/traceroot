@@ -435,6 +435,8 @@ export function ModelProvidersTab({ workspaceId }: ModelProvidersTabProps) {
                         <Button
                           variant="ghost"
                           size="sm"
+                          // Wide enough for either label, so Delete stays in place.
+                          className="min-w-[4.5rem]"
                           aria-label={`${p.enabled ? "Disable" : "Enable"} provider ${p.provider}`}
                           disabled={enabledMutation.isPending}
                           onClick={() => enabledMutation.mutate({ id: p.id, enabled: !p.enabled })}
