@@ -123,10 +123,12 @@ export function ModelProvidersTab({ workspaceId }: ModelProvidersTabProps) {
   const enabledMutation = useMutation({
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
       updateModelProvider(workspaceId, id, { enabled }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["model-providers", workspaceId] });
-      queryClient.invalidateQueries({ queryKey: ["llm-models", workspaceId] });
-    },
+    // Stay pending until the list has refetched, so the button never offers the old action.
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["model-providers", workspaceId] }),
+        queryClient.invalidateQueries({ queryKey: ["llm-models", workspaceId] }),
+      ]),
   });
 
   const deleteMutation = useMutation({

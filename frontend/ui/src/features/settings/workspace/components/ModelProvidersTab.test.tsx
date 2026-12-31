@@ -478,7 +478,7 @@ describe("ModelProvidersTab - turning a provider off and on", () => {
     fireEvent.click(screen.getByRole("button", { name: "Enable provider OpenAI" }));
 
     await waitFor(() => expect(mocks.updateModelProvider).toHaveBeenCalledTimes(1));
-    // Nothing else: a stray baseUrl or key field would ask for the credentials again.
+    // Only `enabled`: none of the edit form's fields, such as the Base URL or a key, ride along.
     expect(mocks.updateModelProvider).toHaveBeenCalledWith("ws-1", "provider-1", {
       enabled: true,
     });
