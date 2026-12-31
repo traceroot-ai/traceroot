@@ -534,7 +534,7 @@ class TraceReaderService:
             )
             WHERE value IS NOT NULL AND value != ''
             GROUP BY value
-            ORDER BY n DESC
+            ORDER BY n DESC, value ASC
             LIMIT {DISTINCT_VALUES_LIMIT}
         """
         result = self._client.query(query, parameters=params)
