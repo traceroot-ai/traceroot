@@ -25,7 +25,7 @@ export function mcpOAuthProviderOptions(resource: string) {
     // what a token can carry. Both are also stored in the database: the resource
     // row is seeded once and never updated from here, and a dynamic registration
     // keeps the scopes it registered with, so widening them needs a migration as
-    // well (20261222000100_mcp_write_scope).
+    // well (20261231000100_mcp_write_scope).
     scopes: MCP_GRANTABLE_SCOPES,
     resources: [
       { identifier: resource, name: "TraceRoot MCP", allowedScopes: MCP_GRANTABLE_SCOPES },
