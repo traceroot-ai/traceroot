@@ -270,6 +270,7 @@ export const ADAPTER_MODELS: Partial<Record<LLMAdapter, LLMModelDef[]>> = {
     { id: "gemini-robotics-er-2-preview", label: "gemini-robotics-er-2-preview" },
     { id: "gemini-2.5-flash", label: "gemini-2.5-flash" },
     { id: "gemini-2.5-pro", label: "gemini-2.5-pro" },
+    { id: "gemma-4-26b-a4b-it", label: "gemma-4-26b-a4b-it" },
   ],
   deepseek: [
     { id: "deepseek-v4-pro", label: "deepseek-v4-pro" },
