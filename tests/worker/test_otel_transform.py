@@ -248,6 +248,26 @@ class TestTransformOtelToClickhouse:
         assert spans[0]["span_kind"] == "SPAN"
         assert spans[0]["status"] == "OK"
 
+    @pytest.mark.parametrize(
+        ("name", "expected"),
+        [(None, "unknown"), ("", "unknown"), (42, "42")],
+    )
+    def test_null_empty_or_non_string_span_name_is_safe(self, name, expected):
+        span = make_span("aa" * 16, "bb" * 8)
+        span["name"] = name
+        traces, spans = transform_otel_to_clickhouse(make_otel_payload([span]), "proj-1")
+
+        assert traces[0]["name"] == expected
+        assert spans[0]["name"] == expected
+
+    def test_missing_span_name_defaults_to_unknown(self):
+        span = make_span("aa" * 16, "bb" * 8)
+        del span["name"]
+        traces, spans = transform_otel_to_clickhouse(make_otel_payload([span]), "proj-1")
+
+        assert traces[0]["name"] == "unknown"
+        assert spans[0]["name"] == "unknown"
+
     def test_zero_filled_parent_span_id_treated_as_root(self):
         """A zero-byte parentSpanId must normalize to None so the span is a root."""
         trace_hex = "aa" * 16
