@@ -35,6 +35,7 @@ field added or re-bounded on one layer only fails without needing a fixture for 
 """
 
 import json
+import math
 from typing import Annotated, Any, Literal, get_args
 
 from pydantic import BaseModel, BeforeValidator, Field, ValidationInfo, field_validator
@@ -55,9 +56,11 @@ from pydantic import BaseModel, BeforeValidator, Field, ValidationInfo, field_va
 
 
 def _json_number(v: Any) -> Any:
-    """Reject the values ``z.number()`` rejects: JSON strings and booleans."""
+    """Reject the values ``z.number()`` rejects: strings, booleans, and non-finite floats."""
     if isinstance(v, (bool, str)):
         raise ValueError("must be a JSON number (a string or boolean is not coerced)")
+    if isinstance(v, float) and not math.isfinite(v):
+        raise ValueError("must be a finite JSON number")
     return v
 
 
