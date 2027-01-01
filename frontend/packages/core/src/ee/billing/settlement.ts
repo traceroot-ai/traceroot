@@ -27,7 +27,7 @@ export async function firstPayment(stripe: Stripe, customer: string) {
       throw ineligible;
     expired.set(sub.latest_invoice, sub.id);
   }
-  for await (const invoice of stripe.invoices.list({ customer, limit: 1 })) {
+  for await (const invoice of stripe.invoices.list({ customer, limit: 100 })) {
     const sub = expired.get(invoice.id);
     if (!sub || !unpaid(invoice, sub)) throw ineligible;
     expired.delete(invoice.id);

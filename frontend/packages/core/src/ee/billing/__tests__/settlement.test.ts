@@ -1,4 +1,4 @@
-import { it, expect } from "vitest";
+import { it, expect, vi } from "vitest";
 import { paymentState, firstPayment } from "../settlement.ts";
 import type Stripe from "stripe";
 
@@ -27,6 +27,18 @@ it("checks beyond an exempt void invoice", async () => {
   await expect(history([expired], [{ ...invoice, amount_paid: 1 }])).rejects.toThrow();
   for (const status of ["active", "trialing", "canceled", "incomplete", "paused"])
     await expect(history([{ ...expired, status }])).rejects.toThrow();
+});
+it("requests full invoice pages so history is not read one request per invoice", async () => {
+  const list = vi.fn(() => [invoice]);
+  await firstPayment(
+    {
+      subscriptions: { list: () => [expired] },
+      invoices: { list },
+      customers: { retrieve: () => ({}) },
+    } as unknown as Stripe,
+    "customer",
+  );
+  expect(list).toHaveBeenCalledWith({ customer: "customer", limit: 100 });
 });
 it("keeps unverified payments pending, including ambiguous expiry", () => {
   const state = (status: string, latest_invoice: unknown = invoice) =>
