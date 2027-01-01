@@ -9,6 +9,7 @@ import { env } from "@/env";
 import { DEVICE_CLIENT_IDS } from "@/lib/auth-clients";
 import { generateUserCode } from "@/lib/device-user-code";
 import { mcpOAuthPlugins } from "@/lib/oauth/plugins";
+import { withTokenDatabaseOutageAdapter } from "@/lib/oauth/database-outage";
 import { trustedProxyCidrs } from "@/lib/trusted-proxies";
 import { createAccessControl } from "better-auth/plugins/access";
 import { defaultStatements, adminAc } from "better-auth/plugins/admin/access";
@@ -53,10 +54,12 @@ if (!requireEmailVerification) {
 }
 
 export const auth = betterAuth({
-  database: prismaAdapter(prisma, {
-    provider: "postgresql",
-    transaction: true,
-  }),
+  database: withTokenDatabaseOutageAdapter(
+    prismaAdapter(prisma, {
+      provider: "postgresql",
+      transaction: true,
+    }),
+  ),
 
   secret: env.BETTER_AUTH_SECRET,
   baseURL: env.BETTER_AUTH_URL,

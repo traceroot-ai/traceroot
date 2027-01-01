@@ -3,6 +3,7 @@ import { toNextJsHandler } from "better-auth/next-js";
 import { impersonationContext } from "@/lib/support/session";
 import { NextRequest } from "next/server";
 import { hasSupportRestoreCookie } from "@/lib/support/restoration";
+import { isDatabaseOutageError, tokenDatabaseOutageResponse } from "@/lib/oauth/database-outage";
 
 const handlers = toNextJsHandler(auth);
 
@@ -60,21 +61,29 @@ async function handle(request: NextRequest) {
   // endpoints as an alternate, unaudited privilege-management surface.
   if (path.startsWith("/admin/"))
     return Response.json({ error: "Use the support console" }, { status: 403 });
-  if (path !== "/support/stop") {
-    const session = await auth.api.getSession({ headers: request.headers });
-    if (!session && path === "/get-session" && hasSupportRestoreCookie(request.headers))
-      return endImpersonation(request, path);
-    if (session?.session.impersonatedBy) {
-      const context = await impersonationContext(session.session);
-      if (!context?.valid) return endImpersonation(request, path);
-      if (path !== "/get-session")
-        return Response.json(
-          { error: "Exit impersonation before managing authentication" },
-          { status: 403 },
-        );
+  try {
+    if (path !== "/support/stop") {
+      const session = await auth.api.getSession({ headers: request.headers });
+      if (!session && path === "/get-session" && hasSupportRestoreCookie(request.headers))
+        return endImpersonation(request, path);
+      if (session?.session.impersonatedBy) {
+        const context = await impersonationContext(session.session);
+        if (!context?.valid) return endImpersonation(request, path);
+        if (path !== "/get-session")
+          return Response.json(
+            { error: "Exit impersonation before managing authentication" },
+            { status: 403 },
+          );
+      }
     }
+    return await (request.method === "GET" ? handlers.GET(request) : handlers.POST(request));
+  } catch (error) {
+    if (path === "/oauth2/token" && isDatabaseOutageError(error)) {
+      console.error("[oauth] token endpoint database outage:", error);
+      return tokenDatabaseOutageResponse();
+    }
+    throw error;
   }
-  return request.method === "GET" ? handlers.GET(request) : handlers.POST(request);
 }
 export const GET = handle;
 export const POST = handle;
