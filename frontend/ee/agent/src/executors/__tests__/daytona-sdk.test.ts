@@ -77,8 +77,9 @@ beforeEach(async () => {
         res.end(JSON.stringify({ exitCode: 0, result: "" }));
         return;
       }
-      commands += 1;
-      const child = spawn("/bin/sh", ["-c", command], {
+      const script = join(root, `command-${(commands += 1)}.sh`);
+      writeFileSync(script, command);
+      const child = spawn("/bin/sh", [script], {
         env: { PATH: `${shadow}:/usr/bin:/bin` },
         stdio: ["ignore", "pipe", "ignore"],
         detached: true,

@@ -387,14 +387,18 @@ export async function installDependencies(
     `mkdir -p "$HOME" && cd "$TR_WORKDIR" && npm ${args.join(" ")} > "$TR_LOG" 2>&1`,
     { env, timeout: options.timeoutSec ?? 900 },
   );
-  const logTail = await executor
-    .exec('tail -c 4000 "$TR_LOG" 2>/dev/null', { env, timeout: 30 })
-    .then((r) => r.stdout)
-    .catch(() => "");
+  const readLog = (command: string) =>
+    executor
+      .exec(command, { env, timeout: 30 })
+      .then((r) => r.stdout)
+      .catch(() => "");
+  const logTail = await readLog('tail -c 4000 "$TR_LOG" 2>/dev/null');
   if (install.code !== 0) {
+    // npm names the cause first; its usage text can follow for thousands of characters.
+    const cause = await readLog(`sed -n '/^npm error/,$p' "$TR_LOG" 2>/dev/null | head -c 1500`);
     throw new InstallBlockedError(
       "install_failed",
-      `npm ci exited with ${install.code}: ${logTail.slice(-1500)}`,
+      `npm ci exited with ${install.code}: ${cause || logTail.slice(-1500)}`,
     );
   }
 
