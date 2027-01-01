@@ -4,6 +4,7 @@
 import { SpanKind, SpanStatus } from "@traceroot/core";
 import type { Span, TraceDetail } from "@/types/api";
 import type { SpanTreeRow } from "../types";
+import { decodeKeepingDigits, writeJson } from "@/lib/eval/json-value";
 import { parseAsUTC } from "@/lib/utils";
 
 export function parseTimestamp(ts: string): number {
@@ -297,18 +298,18 @@ export function truncateText(text: string | null, maxLength: number = 50): strin
 }
 
 /**
- * Format content preview, attempting JSON parsing
+ * Format content preview, attempting JSON parsing. A number keeps every digit, since it may
+ * be an id.
  */
 export function formatContentPreview(text: string | null): string {
   if (!text) return "-";
+  const { value, mark } = decodeKeepingDigits(text);
+  if (typeof value === "number") return truncateText(text.trim(), 80);
+  if (typeof value !== "object") return truncateText(String(value), 80);
   try {
-    const parsed = JSON.parse(text);
-    if (typeof parsed === "object") {
-      const preview = JSON.stringify(parsed).substring(0, 80);
-      return preview.length < JSON.stringify(parsed).length ? preview + "..." : preview;
-    }
-    return truncateText(String(parsed), 80);
+    return truncateText(writeJson(value, mark), 80);
   } catch {
+    // Nested deeper than the call stack allows, so it can't be written out again.
     return truncateText(text, 80);
   }
 }

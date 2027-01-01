@@ -178,3 +178,68 @@ export function displayJsonValue(text: string | null | undefined): string {
   if (decoded === null || decoded === undefined) return "";
   return typeof decoded === "string" ? decoded : JSON.stringify(decoded, null, 2);
 }
+
+/** Text that may hold a number a double can't (`losesDigits`): 16 digits or more, or a
+ *  three-digit exponent. */
+const LONG_NUMBER = /\d[\d.]{15}|\d[eE][+-]?\d{3}/;
+/** A string or a number in JSON text. */
+const JSON_TOKEN = /"[^"\\]*(?:\\.[^"\\]*)*"|-?\d[\d.eE+-]*/g;
+
+/** A decoded value, and how the strings that hold its kept numbers' digits start. */
+interface Decoded {
+  value: unknown;
+  mark?: string;
+}
+
+/** Decodes like `decodeJsonValue`, except that inside an object or array a number a double
+ *  can't hold is kept as its digits, in a string `writeJson` takes the quotes off again: two
+ *  ids that differ only past 2^53 would otherwise decode to one number. That string starts
+ *  with one more `#` than the value has in a row anywhere, so no string of its own is read as
+ *  a number. */
+export function decodeKeepingDigits(text: string): Decoded {
+  const value = decodeJsonValue(text);
+  if (value === null || typeof value !== "object" || !LONG_NUMBER.test(text)) return { value };
+  try {
+    // On the value written out, where a `#` stored as an escape is a `#` too.
+    const runs = JSON.stringify(value).match(/#+/g) ?? [];
+    const mark = "#".repeat(runs.reduce((longest, run) => Math.max(longest, run.length), 0) + 1);
+    const kept = text.replace(JSON_TOKEN, (token) =>
+      !token.startsWith('"') && losesDigits(token) ? `"${mark}${token}"` : token,
+    );
+    return { value: JSON.parse(kept), mark };
+  } catch {
+    // Megabytes of escapes in one string overflow the pattern's stack; the value still shows,
+    // its long numbers rounded.
+    return { value };
+  }
+}
+
+/** `value` as JSON, each number `decodeKeepingDigits` kept as digits written as that number. */
+export function writeJson(value: unknown, mark: string | undefined, indent?: number): string {
+  const json = JSON.stringify(value, null, indent);
+  return mark ? json.replace(new RegExp(`"${mark}(-?\\d[\\d.eE+-]*)"`, "g"), "$1") : json;
+}
+
+/** A JSON number a double can't hold, as the digits it was written with. */
+export class LongNumber {
+  constructor(readonly text: string) {}
+}
+
+/** Decodes like `decodeJsonValue`, for a view that renders the value itself: each number a
+ *  double can't hold comes back as a `LongNumber`, so an id past 2^53 shows as stored. */
+export function parseKeepingDigits(text: string): unknown {
+  const { value, mark } = decodeKeepingDigits(text);
+  if (typeof value === "number") {
+    return losesDigits(text.trim()) ? new LongNumber(text.trim()) : value;
+  }
+  if (!mark) return value;
+  try {
+    return JSON.parse(JSON.stringify(value), (_key, v: unknown) =>
+      typeof v === "string" && v.startsWith(mark) ? new LongNumber(v.slice(mark.length)) : v,
+    );
+  } catch {
+    // Reviving recurses, so a value nested deeper than the call stack allows shows its long
+    // numbers rounded.
+    return decodeJsonValue(text);
+  }
+}
