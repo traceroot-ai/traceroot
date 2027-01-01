@@ -7,6 +7,7 @@ goes through the trace reader's cost breakdown, which has only the stored model,
 and cost to find the row by.
 """
 
+import json
 from unittest.mock import patch
 
 import pytest
@@ -132,15 +133,22 @@ def ingest(scope, attrs, span_id="bb" * 8):
     return record
 
 
+def recorded_tier(record):
+    """The tier ingest recorded in the span's metadata, which the trace reader reads back
+    ('' when none was recorded)."""
+    return json.loads(record.get("metadata") or "{}").get("traceroot.service_tier", "")
+
+
 def breakdown(record):
-    """The trace reader's cost breakdown of a stored record. An estimated span has no
-    usage_details, which ClickHouse stores as an empty map."""
+    """The trace reader's cost breakdown of a stored record, on the recorded tier. An
+    estimated span has no usage_details, which ClickHouse stores as an empty map."""
     return span_cost_details(
         record["model_name"],
         record["input_tokens"],
         record["output_tokens"],
         record.get("usage_details", {}),
         record.get("cost"),
+        recorded_tier(record),
     )
 
 
@@ -215,12 +223,17 @@ def test_the_same_model_id_from_another_host_stays_unpriced(host):
     assert record.get("cost") is None
 
 
-@pytest.mark.parametrize("tier", ["on_demand", "flex", "performance"])
-def test_a_groq_service_tier_is_priced_at_the_on_demand_rates(tier):
+@pytest.mark.parametrize(
+    ("tier", "recorded"),
+    [("on_demand", ""), ("flex", "flex"), ("performance", ""), ("auto", "")],
+)
+def test_a_groq_service_tier_is_priced_at_the_on_demand_rates(tier, recorded):
     # Groq bills Flex at on-demand prices. It bills Performance by provisioned capacity and
-    # lists no per-token rates, so a Performance span gets the on-demand estimate.
+    # lists no per-token rates, so a Performance span gets the on-demand estimate. A Flex
+    # span's tier is still recorded, and the reader prices its breakdown on it.
     record = ingest(*_openai_client("api.groq.com", **{"openai.response.service_tier": tier}))
 
+    assert recorded_tier(record) == recorded
     assert record["cost"] == pytest.approx(COST_120B, rel=1e-9)
     assert sum(breakdown(record).values()) == pytest.approx(COST_120B, rel=1e-9)
 
