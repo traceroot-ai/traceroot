@@ -25,6 +25,23 @@ describe("GettingStarted integrations", () => {
   });
 });
 
+describe("the install command each Python integration shows", () => {
+  // DSPy and Microsoft Agent Framework are instrumented through optional extras
+  // of the traceroot package, so plain `pip install traceroot` leaves them untraced.
+  const withExtras: Record<string, string> = {
+    dspy: 'pip install "traceroot[dspy]"',
+    "microsoft-agent-framework": 'pip install "traceroot[agent-framework]" agent-framework-openai',
+  };
+
+  it("installs the extra for integrations that need one", () => {
+    for (const [id, command] of Object.entries(withExtras)) {
+      const integration = INTEGRATIONS.find((candidate) => candidate.id === id);
+      const languages = integration?.setup.kind === "sdk" ? integration.setup.languages : undefined;
+      expect(languages?.python?.installCommand, id).toBe(command);
+    }
+  });
+});
+
 describe("the groups the picker offers", () => {
   it("names them in the order the picker shows them", () => {
     expect(INTEGRATION_GROUPS.map((group) => group.category)).toEqual([
