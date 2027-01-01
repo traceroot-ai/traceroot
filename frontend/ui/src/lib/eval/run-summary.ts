@@ -97,8 +97,7 @@ export interface SummaryItem {
   valueType: ScorerValueType;
   /**
    * Mean over `observedCount` results. Null when none reported a value, and always null
-   * when there is no honest mean: a categorical score, or a scorer that stored labels and
-   * numbers side by side.
+   * for categorical, mixed-kind, or declared-kind-mismatched scores.
    */
   value: number | null;
   /** How many results reported a usable value for this item. */
@@ -198,11 +197,10 @@ export class ScoreSummarizer {
               : "numeric"
             : null;
       const valueType = meta?.valueType ?? observed ?? "numeric";
-      // A mean only over values all of ONE kind. A label among them, or booleans beside
-      // plain numbers, means the instrument changed (the engine calls that type_mismatch),
-      // so no single mean is honest.
+      // Only average a single numeric or boolean kind that agrees with the effective
+      // type. In particular, numeric observations cannot stand in for a boolean pass rate.
       const oneKind = a.labels === 0 && (a.booleans === 0 || a.booleans === a.numeric);
-      const averaged = valueType !== "categorical" && oneKind && a.numeric > 0;
+      const averaged = valueType !== "categorical" && oneKind && observed === valueType;
       return {
         name,
         unit: null,

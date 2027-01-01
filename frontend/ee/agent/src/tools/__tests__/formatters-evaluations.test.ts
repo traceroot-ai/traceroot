@@ -104,7 +104,7 @@ describe("formatEvaluationRun", () => {
     expect(text).not.toMatch(/cost \[\$\]: \$?0/);
   });
 
-  it("says a score whose stored values are not all numbers is not averaged", () => {
+  it("says an observed categorical score is not averaged", () => {
     const labels = {
       name: "tone",
       unit: null,
@@ -114,8 +114,20 @@ describe("formatEvaluationRun", () => {
       observed_count: 5,
     };
     const text = formatEvaluationRun(run({ scores: [labels] }));
+    expect(text).toContain('- "tone" [categorical, none]: not averaged · over 5 cases');
+  });
+
+  it("does not guess why an observed score has no mean", () => {
+    const mismatch = {
+      ...run().scores[0],
+      name: "is_correct",
+      value_type: "boolean",
+      value: null,
+      observed_count: 2,
+    };
+    const text = formatEvaluationRun(run({ scores: [mismatch] }));
     expect(text).toContain(
-      '- "tone" [categorical, none]: not averaged (its stored values are not all numbers) · over 5 cases',
+      '- "is_correct" [boolean, higher_is_better]: not averaged · over 2 cases',
     );
   });
 
