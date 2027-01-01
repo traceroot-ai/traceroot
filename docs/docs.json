@@ -323,6 +323,15 @@
             ]
           },
           {
+            "group": "Platform",
+            "pages": [
+              "platform/api-keys",
+              "platform/rate-limits",
+              "platform/usage-and-billing",
+              "platform/retention"
+            ]
+          },
+          {
             "group": "Troubleshooting",
             "pages": [
               "troubleshooting/tracing",
