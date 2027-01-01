@@ -455,9 +455,9 @@ def test_a_value_the_declared_type_cannot_hold_is_a_client_error(http, label, sq
     assert value not in resp.text, f"{label}: the refused value came back"
 
 
-#: Mistakes in the caller's own aggregates or calls. Each one fails while
-#: ClickHouse analyses the query, before any row is read, so the result does not
-#: depend on what the fixture inserted. Run live because the code is the contract.
+#: Mistakes in the caller's own aggregates, calls, scalar subqueries or arithmetic. None
+#: depends on which rows the fixture inserted beyond there being several spans, none
+#: named 'zzz'. Run live because the code is the contract.
 MISPLACED_AGGREGATE = (
     "Query uses an aggregate function where one is not allowed, such as in WHERE "
     "or inside another aggregate. An alias with the same name as a column does this "
@@ -495,11 +495,26 @@ CALLER_MISTAKES = [
         "SELECT round(duration_ms, 1, 2) FROM spans",
         "Query calls a function with the wrong number of arguments.",
     ),
+    (
+        "a scalar subquery with many rows",
+        "SELECT (SELECT span_id FROM spans) FROM spans",
+        "Query uses a subquery as a single value, but it does not return exactly one row.",
+    ),
+    (
+        "a scalar subquery with no rows and a type that cannot be null",
+        "SELECT (SELECT metadata FROM spans WHERE name = 'zzz') FROM spans",
+        "Query uses a subquery as a single value, but it does not return exactly one row.",
+    ),
+    (
+        "a modulo by zero",
+        "SELECT count() % 0 FROM spans",
+        "Query performs a division that is not allowed, such as by zero.",
+    ),
 ]
 
 
 @pytest.mark.parametrize("label,sql,detail", CALLER_MISTAKES, ids=[m[0] for m in CALLER_MISTAKES])
-def test_a_mistake_in_the_caller_s_aggregates_or_calls_is_a_client_error(http, label, sql, detail):
+def test_a_mistake_in_the_caller_s_sql_is_a_client_error(http, label, sql, detail):
     # These used to answer 500 with a generic message, so the caller could not tell
     # a typo in their GROUP BY from an outage, and every one paged the gateway.
     resp = http(PROJECT_A).post(SQL_URL, json={"query": sql}, headers=AUTH_HEADER)
