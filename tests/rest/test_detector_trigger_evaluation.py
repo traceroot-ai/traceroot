@@ -103,6 +103,14 @@ def test_metadata_contains_is_case_insensitive_and_false_for_an_unknown_key():
     assert _eval_condition(summary, {**condition, "key": "unset"}) is False
 
 
+def test_metadata_is_not_equal_when_no_span_carries_the_value():
+    """A key the trace never set counts as not carrying the value."""
+    summary = {"metadata": {"tenant": ["acme"]}}
+    condition = {"field": "metadata", "key": "tenant", "op": "!=", "value": "acme"}
+    assert _eval_condition(summary, condition) is False
+    assert _eval_condition(summary, {**condition, "key": "unset"}) is True
+
+
 # --- Numeric fields ---
 
 
@@ -133,6 +141,24 @@ def test_a_malformed_condition_evaluates_false_instead_of_raising():
     ]
     for condition in malformed:
         assert _passes_trigger(UNIFORM, [condition]) is False, (
+            f"condition {condition!r} did not evaluate False"
+        )
+
+
+def test_a_metadata_condition_without_a_usable_key_matches_no_trace():
+    """Read as a key the trace never set, a bad key would make ``!=`` match every trace."""
+    summary = {"metadata": {"tenant": ["acme"], "": ["blank"]}}
+    not_acme = {"field": "metadata", "op": "!=", "value": "acme"}
+    malformed = [
+        not_acme,
+        {**not_acme, "key": None},
+        {**not_acme, "key": ""},
+        {**not_acme, "key": 123},
+        {**not_acme, "key": ["tenant"]},
+        {**not_acme, "key": "", "op": "=", "value": "blank"},
+    ]
+    for condition in malformed:
+        assert _eval_condition(summary, condition) is False, (
             f"condition {condition!r} did not evaluate False"
         )
 

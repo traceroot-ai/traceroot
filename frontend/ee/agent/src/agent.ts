@@ -3,14 +3,19 @@ import { Agent, type AgentEvent, type AgentTool } from "@earendil-works/pi-agent
 import * as piAgentCore from "@earendil-works/pi-agent-core";
 import { getEnvApiKey } from "@earendil-works/pi-ai/compat";
 import { InvalidProviderUrlError, withProviderNetworkPolicy } from "@traceroot/core/provider-url";
-import { ADAPTER_TO_PI_AI, BEDROCK_USE_DEFAULT_CREDENTIALS, ModelSource } from "@traceroot/core";
+import {
+  ADAPTER_TO_PI_AI,
+  BEDROCK_USE_DEFAULT_CREDENTIALS,
+  isValidProviderCredential,
+  ModelSource,
+} from "@traceroot/core/llm-providers";
 import { applyCapturePolicy } from "@traceroot/core/capture-policy";
 import { withheldOutputText } from "@traceroot/core/capture-note";
 import { instrumentPiAgentCore, type ToolIoCaptureContext } from "@traceroot-ai/traceroot";
 import {
+  byokProviderMissingMessage,
   resolvePiModel,
   fetchProviderConfig,
-  findByokKeyForPiProvider,
   invalidateProviderConfigCache,
   providerConfigGeneration,
   type ProviderModelConfig,
@@ -84,20 +89,44 @@ instrumentPiAgentCore(piAgentCore, {
   onToolSpan: recordToolSpan,
 });
 
-/**
- * Resolve an API key for a pi-ai provider — workspace BYOK first, env var fallback.
- * Used as the getApiKey callback for the Agent.
- */
-async function fetchProviderKey(workspaceId: string, provider: string): Promise<string> {
-  const byokKey = await findByokKeyForPiProvider(workspaceId, provider);
-  if (byokKey) return byokKey;
+// Which workspace provider a request's model uses. Only a system model can use
+// the server's API keys, so a BYOK model must name its provider.
+function byokProviderName({ source, providerName }: AgentRunnerConfig): string | undefined {
+  if (source === undefined || source === ModelSource.SYSTEM) return undefined;
+  if (source !== ModelSource.BYOK) throw new Error("Unknown model source");
+  if (!providerName?.trim()) throw new Error("A BYOK provider name is required");
+  return providerName;
+}
 
-  const envKey = getEnvApiKey(provider);
-  if (!envKey) {
-    console.warn(`[Agent] No API key for provider "${provider}" (no BYOK, no env var)`);
-    return "";
+// Resolve the destination and its credentials together. A BYOK model uses the
+// provider configuration getOrCreateAgent confirmed for this turn.
+function resolveAgentModel(
+  { model, source }: AgentRunnerConfig,
+  providerConfig: ProviderModelConfig | null,
+) {
+  if (source !== ModelSource.BYOK) {
+    return { model: resolvePiModel(model, null), getApiKey: getEnvApiKey };
   }
-  return envKey;
+  if (!providerConfig) throw new Error("A BYOK model needs its provider configuration");
+
+  const { adapter, key } = providerConfig;
+  if (!isValidProviderCredential(adapter, key)) {
+    throw new Error("Invalid BYOK provider credential");
+  }
+  const expectedProvider = ADAPTER_TO_PI_AI[adapter];
+  return {
+    model: resolvePiModel(model, providerConfig),
+    // The SDK calls this before every model request. Never look up a new
+    // key for the old endpoint if the row changes during a turn.
+    getApiKey: async (provider: string) => {
+      if (provider !== expectedProvider) {
+        throw new Error("BYOK provider does not match the selected model");
+      }
+      // Only native Bedrock may use the AWS credential chain. An empty key
+      // on other transports would let the SDK read the server's environment.
+      return key === BEDROCK_USE_DEFAULT_CREDENTIALS ? undefined : key;
+    },
+  };
 }
 
 // Idle history is rebuilt from storage. Revalidate BYOK config between turns
@@ -108,12 +137,13 @@ const PROVIDER_RECHECK_MS = 60_000;
 // configuration for at most this long after the last check that worked.
 const PROVIDER_STALE_LIMIT_MS = 5 * 60_000;
 const CACHE_SWEEP_MS = 60_000;
-interface CachedSessionAgent {
+// Reused only for the exact workspace, model, provider and source it was built for.
+interface CachedSessionAgent extends Pick<
+  AgentRunnerConfig,
+  "workspaceId" | "model" | "providerName" | "source"
+> {
   agent: Agent;
   sessionManager: SessionManager;
-  modelKey: string;
-  workspaceId: string;
-  providerName?: string;
   providerConfig: ProviderModelConfig | null;
   providerCheckedAt: number;
   lastUsedAt: number;
@@ -173,8 +203,7 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
   agent: Agent;
   sessionManager: SessionManager;
 }> {
-  const requestedModel = config.model || "claude-sonnet-4-5";
-  const cacheKeyModel = `${requestedModel}:${config.providerName || ""}:${config.source || ""}`;
+  const providerName = byokProviderName(config);
   const cached = sessionAgents.get(config.sessionId);
   const now = Date.now();
   const expired = cached && now - cached.lastUsedAt >= SESSION_IDLE_TTL_MS;
@@ -182,23 +211,29 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
     throw new Error("Session already has an active agent run");
   }
 
-  const reusable = cached && cached.modelKey === cacheKeyModel && !expired;
+  const reusable =
+    cached &&
+    !expired &&
+    cached.workspaceId === config.workspaceId &&
+    cached.model === config.model &&
+    cached.providerName === config.providerName &&
+    cached.source === config.source;
   // An invalidation that lands while this call awaits the database or history
   // means what it read may predate the update; keep the entry marked for renewal.
   const readGeneration = () =>
-    config.providerName ? providerConfigGeneration(config.workspaceId, config.providerName) : 0;
+    providerName ? providerConfigGeneration(config.workspaceId, providerName) : 0;
   const generation = readGeneration();
   const changedSinceRead = () => readGeneration() !== generation;
   let providerConfig: ProviderModelConfig | null = null;
   let providerCheckedAt = cached?.providerCheckedAt ?? now;
-  if (config.source === ModelSource.BYOK && config.providerName) {
+  if (providerName) {
     const needsConfig =
       !reusable || cached.invalidated || now - cached.providerCheckedAt >= PROVIDER_RECHECK_MS;
     if (!needsConfig) {
       providerConfig = cached.providerConfig;
     } else {
       try {
-        providerConfig = await fetchProviderConfig(config.workspaceId, config.providerName, {
+        providerConfig = await fetchProviderConfig(config.workspaceId, providerName, {
           strict: true,
         });
         providerCheckedAt = now;
@@ -224,10 +259,7 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
     }
     if (!providerConfig) {
       removeAgent(config.sessionId);
-      throw new ProviderUnavailableError(
-        `BYOK provider "${config.providerName}" not found or disabled. ` +
-          `Check workspace settings.`,
-      );
+      throw new ProviderUnavailableError(byokProviderMissingMessage(providerName));
     }
   }
 
@@ -251,7 +283,7 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
   // A changed model/config or idle expiry needs a fresh history too.
   removeAgent(config.sessionId);
 
-  const model = resolvePiModel(config.model, providerConfig);
+  const { model, getApiKey } = resolveAgentModel(config, providerConfig);
   console.log(
     `[Agent] Using model="${config.model || "claude-sonnet-4-5"}" source=${config.source || ModelSource.SYSTEM} provider=${config.providerName || "—"}`,
     JSON.stringify(model),
@@ -268,21 +300,7 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
     // Session-bound so confirm-class writes can park against this session's
     // live run channel and wait for the user's decision.
     beforeToolCall: createWritePolicyHook(REGISTRY, { sessionId: config.sessionId }),
-    getApiKey: async (provider: string) => {
-      // If we have BYOK config with a decrypted key, use it directly
-      if (providerConfig && providerConfig.key !== BEDROCK_USE_DEFAULT_CREDENTIALS) {
-        const expectedPiAi = ADAPTER_TO_PI_AI[providerConfig.adapter];
-        if (expectedPiAi === provider) {
-          return providerConfig.key;
-        }
-      }
-      // System models: always use env var, never fall through to BYOK keys
-      if (config.source !== ModelSource.BYOK) {
-        const envKey = getEnvApiKey(provider);
-        if (envKey) return envKey;
-      }
-      return fetchProviderKey(config.workspaceId, provider);
-    },
+    getApiKey,
   });
 
   // Wrap the agent SDK's own stream function, preserving its pinned pi-ai version.
@@ -302,9 +320,10 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
   sessionAgents.set(config.sessionId, {
     agent,
     sessionManager,
-    modelKey: cacheKeyModel,
     workspaceId: config.workspaceId,
+    model: config.model,
     providerName: config.providerName,
+    source: config.source,
     providerConfig,
     providerCheckedAt: now,
     lastUsedAt: Date.now(),

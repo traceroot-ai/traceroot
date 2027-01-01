@@ -35,6 +35,8 @@ vi.mock("@traceroot/core/model-resolver", () => ({
   })),
   fetchProviderConfig: vi.fn(async () => mocks.provider && { ...mocks.provider }),
   findByokKeyForPiProvider: vi.fn(async () => null),
+  byokProviderMissingMessage: (providerName: string) =>
+    `BYOK provider "${providerName}" not found or disabled in workspace settings`,
   invalidateProviderConfigCache: vi.fn((workspaceId: string, providerName: string) => {
     const key = `${workspaceId}:${providerName}`;
     mocks.generations.set(key, (mocks.generations.get(key) ?? 0) + 1);

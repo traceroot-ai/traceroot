@@ -1,0 +1,54 @@
+{
+  "list": {
+    "data": [
+      {
+        "signal_id": "signal-002",
+        "detector_id": "loop-detector-001",
+        "detector_name": null,
+        "source": { "kind": "loop", "loop_id": "loop-001", "loop_name": "Nightly triage" },
+        "title": "Escalation promised without opening a ticket",
+        "status": "open",
+        "hit_count": 1,
+        "reopen_count": 0,
+        "first_seen_at": "2026-06-01T10:00:00Z",
+        "last_seen_at": "2026-06-01T10:00:00Z",
+        "created_at": "2026-06-01T10:30:00Z",
+        "rca_state": null
+      },
+      {
+        "signal_id": "signal-001",
+        "detector_id": "detector-001",
+        "detector_name": "Tool misuse",
+        "source": { "kind": "detector" },
+        "title": "Refund tool called without an order id",
+        "status": "open",
+        "hit_count": 3,
+        "reopen_count": 1,
+        "first_seen_at": "2026-05-28T08:00:00Z",
+        "last_seen_at": "2026-06-01T09:05:00Z",
+        "created_at": "2026-05-28T08:00:00Z",
+        "rca_state": "done"
+      }
+    ],
+    "meta": { "page": 0, "limit": 50, "total": 2 }
+  },
+  "detail": {
+    "signal_id": "signal-002",
+    "detector_id": "loop-detector-001",
+    "detector_name": null,
+    "source": { "kind": "loop", "loop_id": "loop-001", "loop_name": "Nightly triage" },
+    "title": "Escalation promised without opening a ticket",
+    "status": "open",
+    "hit_count": 1,
+    "reopen_count": 0,
+    "first_seen_at": "2026-06-01T10:00:00Z",
+    "last_seen_at": "2026-06-01T10:00:00Z",
+    "created_at": "2026-06-01T10:30:00Z",
+    "rca_state": null,
+    "resolved_at": null,
+    "merged_into_id": null,
+    "recent_hits": [
+      { "trace_id": "trace-001", "finding_id": null, "trace_start_time": "2026-06-01T10:00:00Z" }
+    ]
+  }
+}
