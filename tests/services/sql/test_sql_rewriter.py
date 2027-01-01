@@ -1761,3 +1761,35 @@ class TestTraceIds:
         rendered, _ = scope_and_render(sql, PID)
         assert _trace_ids(rendered) == {"spans": [written]}
         assert _where(rendered).this.expression.this == written
+
+
+class TestIntegerDivision:
+    """``DIV`` reaches ClickHouse as ``intDiv``, the function it is an operator for.
+
+    sqlglot's default rendering is a cast to ``Int32``, which overflows on any
+    result above 2147483647 without an error.
+    """
+
+    @pytest.mark.parametrize(
+        ("expression", "expected"),
+        [
+            ("sum(total_tokens) DIV 1000", "intDiv(sum(total_tokens), 1000)"),
+            ("total_tokens DIV 10 DIV 2", "intDiv(intDiv(total_tokens, 10), 2)"),
+            ("(1 + total_tokens) DIV 2 * 3", "intDiv((1 + total_tokens), 2) * 3"),
+        ],
+        ids=["aggregate", "chained", "precedence"],
+    )
+    def test_div_renders_as_int_div(self, expression: str, expected: str) -> None:
+        rendered, _ = scope_and_render(f"SELECT {expression} FROM spans", PID)
+        assert rendered.startswith(f"SELECT {expected} FROM spans_public_v1(")
+
+    def test_a_subquery_operand_is_still_scoped(self) -> None:
+        rendered, _ = scope_and_render("SELECT (SELECT count() FROM spans) DIV 2 FROM traces", PID)
+        assert "intDiv((SELECT count() FROM spans_public_v1(" in rendered
+
+    def test_a_time_bound_uses_int_div_too(self) -> None:
+        rendered, _ = scope_and_render(
+            "SELECT count() FROM spans WHERE span_start_time >= toDateTime(5000000000 DIV 2)", PID
+        )
+        # Once in the view's start_time, once in the caller's own WHERE.
+        assert rendered.count("toDateTime(intDiv(5000000000, 2))") == 2

@@ -925,7 +925,8 @@ def scope_and_render(
     -----
     1. Layer-1 validate (``validate(sql)``).  Any ``SqlValidationError`` raised
        by the validator propagates unchanged.
-    2. Copy the returned AST so the validator's tree is not mutated.
+    2. Copy the returned AST so the validator's tree is not mutated, and replace
+       each ``DIV`` in the copy with a call to ``intDiv``.
     3. Collect CTE aliases — table references whose name is a CTE alias must
        NOT be rewritten.
     4. Build the parameter-value node:
@@ -964,6 +965,10 @@ def scope_and_render(
     tree = validate(sql)
     # Step 2 — copy so we do not mutate the validator's returned tree.
     tree = tree.copy()
+    # sqlglot renders DIV as a cast to Int32, which silently overflows.
+    # Replaced before step 4b, which copies the caller's time bounds.
+    for node in list(tree.find_all(exp.IntDiv)):
+        node.replace(exp.Anonymous(this="intDiv", expressions=[node.this, node.expression]))
 
     # Step 3 — collect CTE aliases.
     #
