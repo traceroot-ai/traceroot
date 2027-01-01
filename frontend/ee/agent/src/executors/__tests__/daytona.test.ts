@@ -38,6 +38,7 @@ describe("DaytonaExecutor", () => {
 
     // Default mock returns
     mockSandbox.getWorkDir.mockResolvedValue("/home/daytona");
+    mockSandbox.delete.mockResolvedValue(undefined);
     mockSandbox.process.executeCommand.mockResolvedValue({
       exitCode: 0,
       result: "",
@@ -71,6 +72,75 @@ describe("DaytonaExecutor", () => {
       expect(apt).toBeTruthy();
       expect(apt).toContain("ca-certificates");
       expect(apt).toContain("git");
+    });
+
+    it.each([0, 1])(
+      "discards a sandbox when setup step %i rejects and permits retry",
+      async (step) => {
+        if (step === 1) mockSandbox.process.executeCommand.mockResolvedValueOnce({ exitCode: 0 });
+        const failure = new Error("setup unavailable");
+        mockSandbox.process.executeCommand.mockRejectedValueOnce(failure);
+        await expect(executor.init()).rejects.toBe(failure);
+        expect(executor.isReady()).toBe(false);
+        expect(mockSandbox.delete).toHaveBeenCalledTimes(1);
+        await expect(executor.exec("echo must-not-run")).rejects.toThrow("not initialized");
+        await executor.init();
+        expect(mockDaytona.create).toHaveBeenCalledTimes(2);
+        expect(executor.isReady()).toBe(true);
+      },
+    );
+
+    it.each([0, 1])("rejects a nonzero result from setup step %i", async (step) => {
+      if (step === 1) mockSandbox.process.executeCommand.mockResolvedValueOnce({ exitCode: 0 });
+      mockSandbox.process.executeCommand.mockResolvedValueOnce({
+        exitCode: 100,
+        result: "setup failed",
+      });
+      await expect(executor.init()).rejects.toThrow("setup failed");
+      expect(executor.isReady()).toBe(false);
+      expect(mockSandbox.delete).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the original setup error when bounded cleanup fails", async () => {
+      const failure = new Error("setup rejected");
+      mockSandbox.process.executeCommand.mockRejectedValueOnce(failure);
+      mockSandbox.delete.mockRejectedValueOnce(new Error("cleanup rejected"));
+      await expect(executor.init()).rejects.toBe(failure);
+      expect(mockSandbox.delete).toHaveBeenCalledWith(5);
+      expect(executor.isReady()).toBe(false);
+    });
+
+    it("does not report ready while setup is pending", async () => {
+      let finish!: (value: { exitCode: number }) => void;
+      mockSandbox.process.executeCommand.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      );
+      const initializing = executor.init();
+      await Promise.resolve();
+      const readyBeforeSetup = executor.isReady();
+      finish({ exitCode: 0 });
+      await initializing;
+      expect(readyBeforeSetup).toBe(false);
+      expect(executor.isReady()).toBe(true);
+    });
+
+    it("deletes a handle that arrives after destroy without publishing readiness", async () => {
+      let finish!: (value: typeof mockSandbox) => void;
+      mockDaytona.create.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      );
+      const initializing = executor.init();
+      const rejected = expect(initializing).rejects.toThrow("destroyed during initialization");
+      await executor.destroy();
+      finish(mockSandbox);
+      await rejected;
+      expect(mockSandbox.delete).toHaveBeenCalledTimes(1);
+      expect(mockSandbox.process.executeCommand).not.toHaveBeenCalled();
+      expect(executor.isReady()).toBe(false);
     });
   });
 
