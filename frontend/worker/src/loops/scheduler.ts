@@ -208,6 +208,8 @@ const attemptIs =
     return state !== null && check(state);
   };
 
+export const LOOP_NEVER_CLAIMED_ERROR = "No agent was free to start this run in time.";
+
 /** Accept stored results before considering their deadline or lease. */
 export async function reconcileDurableRuns(now: Date): Promise<void> {
   const runs = await prisma.loopRun.findMany({
@@ -230,7 +232,14 @@ export async function reconcileDurableRuns(now: Date): Promise<void> {
       attempts: true,
       metadata: true,
       durableAttempt: {
-        select: { result: true, deadline: true, model: true, provider: true, source: true },
+        select: {
+          result: true,
+          deadline: true,
+          owner: true,
+          model: true,
+          provider: true,
+          source: true,
+        },
       },
     },
     take: TICK_BATCH,
@@ -254,7 +263,9 @@ export async function reconcileDurableRuns(now: Date): Promise<void> {
       } else if (attempt.deadline <= now) {
         await finishLoopRun(
           running,
-          { status: "timed_out", error: "The run exceeded its deadline." },
+          attempt.owner === null
+            ? { status: "timed_out", error: LOOP_NEVER_CLAIMED_ERROR, neverStarted: true }
+            : { status: "timed_out", error: "The run exceeded its deadline." },
           now,
           attemptIs(run.id, (s) => s.result === null && s.expired),
         );

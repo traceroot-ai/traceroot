@@ -2,10 +2,17 @@ import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { ModelSource } from "../llm-providers.ts";
 
+/** A dispatched run no agent has claimed this long after it started is given up. */
+export const LOOP_CLAIM_WAIT_MS = 60 * 60_000;
+
 const NOW = Prisma.raw("(clock_timestamp() AT TIME ZONE 'UTC')");
 
-const lease = (leaseMs: number) =>
-  Prisma.sql`LEAST(a.deadline, ${NOW} + ${leaseMs} * interval '1 millisecond')`;
+const turnDeadline = Prisma.raw(
+  "COALESCE((clock_timestamp() AT TIME ZONE 'UTC') + a.timeout_ms * interval '1 millisecond', a.deadline)",
+);
+
+const lease = (leaseMs: number, deadline = Prisma.raw("a.deadline")) =>
+  Prisma.sql`LEAST(${deadline}, ${NOW} + ${leaseMs} * interval '1 millisecond')`;
 
 // Expects `loop_run_attempts a` and `loop_runs r` in scope.
 const owned = (owner: string) => Prisma.sql`r.id = a.run_id AND r.status = 'running'
@@ -29,7 +36,11 @@ function modelSource(value: string | null): ModelSource | null {
   throw new Error(`loop_run_attempts.source is not a model source: ${value}`);
 }
 
-/** Make the current attempt of a running run claimable. False if the run moved on. */
+/**
+ * Make the current attempt of a running run claimable. False if the run moved on.
+ * It can wait for an agent until LOOP_CLAIM_WAIT_MS after the run started;
+ * `timeoutMs` is the turn's own budget, which starts at the claim.
+ */
 export async function dispatchLoopAttempt(
   db: PrismaClient,
   job: {
@@ -43,9 +54,9 @@ export async function dispatchLoopAttempt(
   },
 ): Promise<boolean> {
   const count = await db.$executeRaw`
-    INSERT INTO loop_run_attempts (run_id, attempt, session_id, deadline, model, provider, source)
-    SELECT r.id, r.attempts, r.session_id, r.started_at + ${job.timeoutMs} * interval '1 millisecond',
-      ${job.model}, ${job.provider}, ${job.source}
+    INSERT INTO loop_run_attempts (run_id, attempt, session_id, deadline, timeout_ms, model, provider, source)
+    SELECT r.id, r.attempts, r.session_id, r.started_at + ${LOOP_CLAIM_WAIT_MS} * interval '1 millisecond',
+      ${job.timeoutMs}, ${job.model}, ${job.provider}, ${job.source}
     FROM loop_runs r
     WHERE r.id = ${job.runId} AND r.attempts = ${job.attempt} AND r.status = 'running'
       AND r.session_id = ${job.sessionId}
@@ -53,6 +64,7 @@ export async function dispatchLoopAttempt(
   return count === 1;
 }
 
+/** Claim the attempt that has waited longest, and start its turn's deadline. */
 export async function claimNextLoopAttempt(
   db: PrismaClient,
   leaseMs: number,
@@ -70,7 +82,8 @@ export async function claimNextLoopAttempt(
       source: string | null;
     }>
   >`
-    UPDATE loop_run_attempts a SET owner = ${owner}, lease_until = ${lease(leaseMs)}
+    UPDATE loop_run_attempts a SET owner = ${owner}, deadline = ${turnDeadline},
+      lease_until = ${lease(leaseMs, turnDeadline)}
     FROM loop_runs r
     WHERE r.id = a.run_id AND a.run_id = (
       SELECT c.run_id FROM loop_run_attempts c JOIN loop_runs cr ON cr.id = c.run_id
@@ -128,11 +141,14 @@ export async function storeLoopAttemptResult(
   return count === 1;
 }
 
-/** Return a claim the consumer never started. */
+/** Return a claim the consumer never started, to wait for as long as it could before. */
 export async function releaseLoopAttempt(db: PrismaClient, owner: string): Promise<boolean> {
   const count = await db.$executeRaw`
-    UPDATE loop_run_attempts SET owner = NULL, lease_until = NULL
-    WHERE owner = ${owner} AND result IS NULL`;
+    UPDATE loop_run_attempts a SET owner = NULL, lease_until = NULL,
+      deadline = CASE WHEN a.timeout_ms IS NULL THEN a.deadline
+        ELSE r.started_at + ${LOOP_CLAIM_WAIT_MS} * interval '1 millisecond' END
+    FROM loop_runs r
+    WHERE r.id = a.run_id AND a.owner = ${owner} AND a.result IS NULL`;
   return count === 1;
 }
 

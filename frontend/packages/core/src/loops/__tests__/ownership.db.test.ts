@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { PrismaClient } from "@prisma/client";
 import {
+  LOOP_CLAIM_WAIT_MS,
   claimNextLoopAttempt,
   dispatchLoopAttempt,
   heartbeatLoopAttempt,
@@ -133,7 +134,6 @@ describe.skipIf(!url)("Loop attempt ownership on Postgres", () => {
 
     const claimed = (await claimNextLoopAttempt(db, 30_000))!;
     expect(claimed.runId).toBe(runId);
-    expect(claimed.deadline.getTime()).toBe(startedAt.getTime() + 60_000);
     expect(await releaseLoopAttempt(db, claimed.owner)).toBe(true);
     const owner = (await claimNextLoopAttempt(db, 30_000))!;
     expect(owner.runId).toBe(runId);
@@ -147,14 +147,67 @@ describe.skipIf(!url)("Loop attempt ownership on Postgres", () => {
     expect(await lock(runId)).toEqual({ result: null, expired: true, lost: true });
   });
 
-  it("counts an unclaimed attempt's deadline from the run's start, not from its claim", async () => {
-    // The deadline is fixed at dispatch from started_at; waiting for an agent slot spends it.
+  it("counts the turn's deadline from each claim, not from the run's start", async () => {
+    // It already waited longer than the turn's whole budget.
+    const runId = await startRun(new Date(Date.now() - 30_000));
+    expect(await dispatchLoopAttempt(db, { ...job(runId), timeoutMs: 20_000 })).toBe(true);
+    const claim = async () => {
+      const [{ now }] = await db.$queryRaw<Array<{ now: Date }>>`
+        SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
+      const claimed = (await claimNextLoopAttempt(db, 30_000))!;
+      expect(claimed.runId).toBe(runId);
+      const budget = claimed.deadline.getTime() - now.getTime();
+      expect(budget).toBeGreaterThanOrEqual(20_000);
+      expect(budget).toBeLessThan(25_000);
+      // The lease never outlives the turn.
+      const { leaseUntil } = await db.loopRunAttempt.findUniqueOrThrow({ where: { runId } });
+      expect(leaseUntil!.getTime()).toBeLessThanOrEqual(claimed.deadline.getTime() + 1);
+      return claimed;
+    };
+    const waitEnds = async () =>
+      (await db.loopRunAttempt.findUniqueOrThrow({ where: { runId } })).deadline;
+    const before = await waitEnds();
+    const first = await claim();
+    // Released unstarted, it can wait as long as it could before the claim.
+    expect(await releaseLoopAttempt(db, first.owner)).toBe(true);
+    expect(await waitEnds()).toEqual(before);
+    await claim();
+  });
+
+  it("keeps the deadline of an attempt dispatched before it had a budget of its own", async () => {
     const runId = await startRun();
-    expect(await dispatchLoopAttempt(db, { ...job(runId), timeoutMs: 1_500 })).toBe(true);
+    expect(await dispatchLoopAttempt(db, job(runId))).toBe(true);
+    await db.loopRunAttempt.update({ where: { runId }, data: { timeoutMs: null } });
+    const { deadline } = await db.loopRunAttempt.findUniqueOrThrow({ where: { runId } });
+    expect((await claimNextLoopAttempt(db, 30_000))!.deadline).toEqual(deadline);
+  });
+
+  it("hands each waiting attempt to one of many agents claiming at once", async () => {
+    const runIds = [];
+    for (let i = 0; i < 6; i++) {
+      const runId = await startRun();
+      expect(await dispatchLoopAttempt(db, job(runId))).toBe(true);
+      runIds.push(runId);
+    }
+    const agent = async () => {
+      const mine: string[] = [];
+      for (let i = 0; i < runIds.length; i++) {
+        const claimed = await claimNextLoopAttempt(db, 30_000);
+        if (claimed) mine.push(claimed.runId);
+      }
+      return mine;
+    };
+    const claimed = (await Promise.all([agent(), agent(), agent(), agent()])).flat();
+    expect(claimed.sort()).toEqual(runIds.sort());
+  });
+
+  it("gives up an attempt no agent claims before the wait ends", async () => {
+    const runId = await startRun(new Date(Date.now() - LOOP_CLAIM_WAIT_MS + 1_500));
+    expect(await dispatchLoopAttempt(db, job(runId))).toBe(true);
     const [{ deadline }] = await db.$queryRaw<Array<{ deadline: Date }>>`
       SELECT deadline FROM loop_run_attempts WHERE run_id = ${runId}`;
     const { startedAt } = await db.loopRun.findUniqueOrThrow({ where: { id: runId } });
-    expect(deadline.getTime()).toBe(startedAt!.getTime() + 1_500);
+    expect(deadline.getTime()).toBe(startedAt!.getTime() + LOOP_CLAIM_WAIT_MS);
 
     // No agent slot frees up until the deadline has passed on the DB clock.
     await vi.waitFor(
@@ -172,8 +225,8 @@ describe.skipIf(!url)("Loop attempt ownership on Postgres", () => {
     expect(attempt).toMatchObject({ owner: null, leaseUntil: null, result: null });
   });
 
-  it("dispatches an attempt whose deadline already passed, which no agent can then claim", async () => {
-    const runId = await startRun(new Date(Date.now() - 61_000));
+  it("dispatches an attempt whose wait already ended, which no agent can then claim", async () => {
+    const runId = await startRun(new Date(Date.now() - LOOP_CLAIM_WAIT_MS - 1_000));
     expect(await dispatchLoopAttempt(db, job(runId))).toBe(true);
     expect(await claimNextLoopAttempt(db, 30_000)).toBeNull();
     expect(await lock(runId)).toEqual({ result: null, expired: true, lost: false });

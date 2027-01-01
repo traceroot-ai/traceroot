@@ -895,7 +895,8 @@ model LoopRunAttempt {
   runId      String    @id @map("run_id") @db.VarChar
   attempt    Int
   sessionId  String    @map("session_id") @db.VarChar
-  deadline   DateTime  @db.Timestamp(6)
+  deadline   DateTime  @db.Timestamp(6) // until claimed, when the wait for an agent ends; then, when the turn does
+  timeoutMs  Int?      @map("timeout_ms") // the turn's budget, counted from the claim
   model      String?   @db.VarChar
   provider   String?   @db.VarChar
   source     String?   @db.VarChar
