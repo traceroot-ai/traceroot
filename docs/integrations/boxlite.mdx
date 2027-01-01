@@ -57,6 +57,7 @@ The agent creates the box the first time a session needs its sandbox.
 | Workspace | `/workspace`, with `repos`, `traces` and `notes` folders |
 | Network | Outbound access on, so the agent can clone your repository |
 | Idle stop (cloud) | After 15 minutes without a command |
+| Auto-delete (cloud) | A stopped box, a day after its last command |
 
 Repository credentials and command environment variables reach the box through the exec request and never appear in a command line. Files are written through the command's stdin, so their paths and contents are never parsed as shell. The agent removes the box when the session's sandbox is torn down or the agent shuts down.
 
@@ -96,7 +97,7 @@ If a setup step fails or runs longer than 10 minutes, the agent removes the box 
     `docker`, unless `SANDBOX_PROVIDER` says otherwise. Set `SANDBOX_PROVIDER=boxlite` in `.env` to run each session's sandbox as a BoxLite box with its own Linux kernel, on your computer or, with `BOXLITE_TARGET=cloud`, on BoxLite cloud. The agent reads these settings when it starts, so restart traceroot after changing them.
   </Accordion>
   <Accordion title="What happens to a BoxLite box after a session?">
-    The agent removes the box when the session's sandbox is torn down, when the session leaves it unused for `SANDBOX_IDLE_TTL_MINUTES`, or when the agent shuts down. On BoxLite cloud, a box also stops after 15 minutes without a command. A local box stops when the agent process exits.
+    The agent removes the box when the session's sandbox is torn down, when the session leaves it unused for `SANDBOX_IDLE_TTL_MINUTES`, or when the agent shuts down. On BoxLite cloud, a box also stops after 15 minutes without a command, and BoxLite deletes a stopped box a day after its last command, so a box the agent could not remove, for example after a crash, does not stay behind. A local box stops when the agent process exits.
   </Accordion>
 </AccordionGroup>
 

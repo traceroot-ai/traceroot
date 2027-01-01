@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 // load the SDK, and with it the native addon, before init().
 const sdk = vi.hoisted(() => ({
   loads: 0,
-  runtime: { create: vi.fn(), remove: vi.fn() },
+  runtime: { create: vi.fn(), remove: vi.fn(), getInfo: vi.fn() },
   box: { id: "box-test", exec: vi.fn() },
   withDefaultConfig: vi.fn(),
   initDefault: vi.fn(),
@@ -92,6 +92,7 @@ describe("BoxliteExecutor", () => {
     sdk.withDefaultConfig.mockReturnValue(sdk.runtime);
     sdk.rest.mockReturnValue(sdk.runtime);
     sdk.runtime.create.mockResolvedValue(sdk.box);
+    sdk.runtime.getInfo.mockResolvedValue({ id: sdk.box.id });
     sdk.box.exec.mockImplementation(async () => execution());
     executor = new BoxliteExecutor();
   });
@@ -152,7 +153,13 @@ describe("BoxliteExecutor", () => {
       pathPrefix: "org-1",
     });
     expect(sdk.withDefaultConfig).not.toHaveBeenCalled();
-    expect(sdk.runtime.create).toHaveBeenCalledWith({ image: "ubuntu:24.04", autoStop: 900 });
+    // A stopped box is kept until deleted, so one this process never removes
+    // must still delete itself.
+    expect(sdk.runtime.create).toHaveBeenCalledWith({
+      image: "ubuntu:24.04",
+      autoStop: 900,
+      autoDelete: 86_400,
+    });
   });
 
   it.each([
@@ -518,5 +525,84 @@ describe("BoxliteExecutor", () => {
 
     expect(sdk.runtime.remove).toHaveBeenCalledTimes(1);
     expect(executor.isReady()).toBe(false);
+  });
+
+  it("drops a box BoxLite deleted, so the next call creates a new one", async () => {
+    await executor.init();
+    sdk.box.exec.mockRejectedValueOnce(new Error("box not found"));
+    sdk.runtime.getInfo.mockResolvedValueOnce(null);
+
+    const failed = executor.exec("ls");
+    await expect(failed).rejects.toThrow(/no longer exists on BoxLite.*new, empty sandbox/);
+    await expect(failed).rejects.toMatchObject({ cause: new Error("box not found") });
+
+    expect(sdk.runtime.getInfo).toHaveBeenCalledWith("box-test");
+    expect(executor.isReady()).toBe(false);
+    await executor.init();
+    expect(sdk.runtime.create).toHaveBeenCalledTimes(2);
+    expect(executor.isReady()).toBe(true);
+  });
+
+  it.each([
+    {
+      name: "still exists",
+      answer: () => sdk.runtime.getInfo.mockResolvedValueOnce({ id: "box-test" }),
+    },
+    {
+      name: "cannot be checked",
+      answer: () => sdk.runtime.getInfo.mockRejectedValueOnce(new Error("503")),
+    },
+  ])("keeps the box when a command fails and the box $name", async ({ answer }) => {
+    await executor.init();
+    sdk.box.exec.mockRejectedValueOnce(new Error("connection reset"));
+    answer();
+
+    await expect(executor.exec("ls")).rejects.toThrow("connection reset");
+
+    expect(executor.isReady()).toBe(true);
+  });
+
+  it("keeps the box and rethrows when BoxLite does not answer the lookup", async () => {
+    await executor.init();
+    sdk.box.exec.mockRejectedValueOnce(new Error("connection reset"));
+    sdk.runtime.getInfo.mockReturnValueOnce(new Promise(() => {}));
+    vi.useFakeTimers();
+    try {
+      const failed = expect(executor.exec("ls")).rejects.toThrow("connection reset");
+      await vi.advanceTimersByTimeAsync(10_000);
+      await failed;
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(executor.isReady()).toBe(true);
+  });
+
+  it("stops waiting for the lookup when the call is aborted", async () => {
+    await executor.init();
+    sdk.box.exec.mockRejectedValueOnce(new Error("connection reset"));
+    const controller = new AbortController();
+    sdk.runtime.getInfo.mockImplementationOnce(() => {
+      controller.abort();
+      return new Promise(() => {});
+    });
+
+    await expect(executor.exec("ls", { signal: controller.signal })).rejects.toThrow(
+      "connection reset",
+    );
+
+    expect(executor.isReady()).toBe(true);
+  });
+
+  it("does not ask BoxLite about the box when a command only exits non-zero", async () => {
+    await executor.init();
+    sdk.box.exec.mockImplementationOnce(async () =>
+      execution({ exitCode: 2, stderr: "no such file" }),
+    );
+
+    await expect(executor.exec("ls missing")).resolves.toMatchObject({ code: 2 });
+
+    expect(sdk.runtime.getInfo).not.toHaveBeenCalled();
+    expect(executor.isReady()).toBe(true);
   });
 });
