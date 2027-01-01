@@ -8,7 +8,7 @@ Each case has an EXPLICIT id matching its twin one-for-one, so running both unde
 the same name + key + `evaluation_key` converges into ONE diffable history.
 """
 
-import re
+from mentions import mentions as mentions
 
 from traceroot import Dataset
 
@@ -52,19 +52,3 @@ def dataset() -> Dataset:
     )
 
     return ds
-
-
-def mentions(text, value) -> bool:
-    """True if `text` contains the number `value`.
-
-    Tolerates formatting: thousands separators are stripped, and trailing-zero
-    differences match (1136.7, 1136.70, "$1,136.70" all match 1136.70).
-    """
-    cleaned = str(text).replace(",", "")
-    for token in re.findall(r"-?\d+\.?\d*", cleaned):
-        try:
-            if abs(float(token) - float(value)) < 1e-6:
-                return True
-        except ValueError:
-            continue
-    return False

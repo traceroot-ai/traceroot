@@ -21,6 +21,10 @@ python main.py
 
 By default the run reports to traceroot; with no `TRACEROOT_API_KEY` set, `main.py` runs locally and reports nowhere (you still need `OPENAI_API_KEY` for the agent and judge).
 
+## Test the number matcher
+
+Run `python -m unittest test_dataset` from this directory. These tests need no package installation, API keys or model calls.
+
 ## What it does
 
 Runs four tool-use cases through the agent, then scores each with:
