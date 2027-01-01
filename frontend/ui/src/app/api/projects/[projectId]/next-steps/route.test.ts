@@ -50,6 +50,7 @@ vi.mock("@/lib/first-trace-backfill", () => ({
   resolveFirstTraceReceiveTime: (...args: unknown[]) => resolveMock(...args),
 }));
 
+import { FIRST_LOOK } from "@traceroot/core/loops";
 import { USER_DETECTOR_WHERE } from "@traceroot/core/detectors";
 import { GET } from "./route";
 
@@ -209,5 +210,71 @@ describe("Loop progress", () => {
     requireProjectAccessMock.mockResolvedValue({ membership: { role: "VIEWER" } });
     expect((await (await call()).json()).loop).toBeUndefined();
     expect(db.loop).toHaveBeenCalledTimes(1);
+  });
+  it("treats an untouched paused First look Loop as empty unless a member Loop exists", async () => {
+    const firstLook = {
+      id: "fl_1",
+      status: "paused",
+      createdBy: FIRST_LOOK.actor,
+      userTouchTime: null,
+      runs: [],
+    };
+    db.loop.mockResolvedValue([firstLook]);
+    expect((await (await call()).json()).loop.target).toBe("new");
+    db.loop.mockResolvedValue([
+      firstLook,
+      { id: "m_1", status: "paused", createdBy: "user-1", userTouchTime: null, runs: [] },
+    ]);
+    expect((await (await call()).json()).loop.target).toBeNull();
+    db.loop.mockResolvedValue([
+      firstLook,
+      { id: "m_1", status: "active", createdBy: "user-1", userTouchTime: null, runs: [] },
+    ]);
+    expect((await (await call()).json()).loop.target).toEqual({ id: "m_1" });
+  });
+  it("counts a touched paused First look Loop like a member Loop", async () => {
+    db.loop.mockResolvedValue([
+      {
+        id: "fl_1",
+        status: "paused",
+        createdBy: FIRST_LOOK.actor,
+        userTouchTime: new Date("2026-11-20T08:00:00Z"),
+        runs: [],
+      },
+    ]);
+    expect((await (await call()).json()).loop.target).toBeNull();
+  });
+  it("suppresses Create at the project limit or Free cap when only an untouched First look Loop exists", async () => {
+    db.loop.mockResolvedValue([
+      {
+        id: "fl_1",
+        status: "paused",
+        createdBy: FIRST_LOOK.actor,
+        userTouchTime: null,
+        runs: [],
+      },
+    ]);
+    usage.mockReturnValueOnce(24);
+    expect((await (await call()).json()).loop.target).toBeNull();
+    vi.stubEnv("ENABLE_BILLING", "true");
+    db.workspace.mockResolvedValue({ billingPlan: "free" });
+    freeUsage.mockResolvedValue(30);
+    expect((await (await call()).json()).loop.target).toBeNull();
+  });
+  it("still reports active when an untouched paused First look Loop has an active run", async () => {
+    db.loop.mockResolvedValue([
+      {
+        id: "fl_1",
+        status: "paused",
+        createdBy: FIRST_LOOK.actor,
+        userTouchTime: null,
+        runs: [{ id: "run_1" }],
+      },
+    ]);
+    expect((await (await call()).json()).loop).toEqual({
+      active: true,
+      done: false,
+      target: "new",
+    });
   });
 });
