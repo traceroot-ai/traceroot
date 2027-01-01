@@ -248,13 +248,13 @@ describe("free-plan lifetime usage", () => {
 
   it("keeps the calendar-month fallback bounded for paid workspaces", async () => {
     vi.useFakeTimers();
-    vi.setSystemTime(new Date(2026, 9, 15, 12));
+    vi.setSystemTime(new Date(Date.UTC(2026, 9, 15, 12)));
     state.billingPlan = "pro";
     await runBillingJob();
     expect(mocks.query.mock.lastCall?.[0]).toEqual({
       projectIds: ["a"],
-      start: new Date(2026, 9, 1),
-      end: new Date(2026, 10, 1),
+      start: new Date(Date.UTC(2026, 9, 1)),
+      end: new Date(Date.UTC(2026, 10, 1)),
     });
   });
 

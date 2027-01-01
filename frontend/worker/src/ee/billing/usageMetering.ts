@@ -152,6 +152,9 @@ async function processWorkspace(
   let start: Date;
   let end: Date;
 
+  const fallbackStart = new Date(Date.UTC(ctx.now.getUTCFullYear(), ctx.now.getUTCMonth(), 1));
+  const fallbackEnd = new Date(Date.UTC(ctx.now.getUTCFullYear(), ctx.now.getUTCMonth() + 1, 1));
+
   if (isFreePlan) {
     start = ctx.allTimeStart;
     // Rewrites refresh ClickHouse version timestamps. A fixed "now" can exclude
@@ -163,17 +166,20 @@ async function processWorkspace(
     start = workspace.billingPeriodStart;
     end = workspace.billingPeriodEnd;
   } else {
-    // Fallback to calendar month if no billing period set
-    start = new Date(ctx.now.getFullYear(), ctx.now.getMonth(), 1);
-    end = new Date(ctx.now.getFullYear(), ctx.now.getMonth() + 1, 1);
+    // Fallback to UTC calendar month if no billing period set
+    start = fallbackStart;
+    end = fallbackEnd;
   }
 
   const aiPeriodStart = isFreePlan
     ? ctx.allTimeStart
-    : (workspace.billingPeriodStart ?? new Date(ctx.now.getFullYear(), ctx.now.getMonth(), 1));
-  const aiPeriodEnd = isFreePlan
-    ? ctx.now
-    : (workspace.billingPeriodEnd ?? new Date(ctx.now.getFullYear(), ctx.now.getMonth() + 1, 1));
+    : (workspace.billingPeriodStart ?? fallbackStart);
+  const aiPeriodEnd = isFreePlan ? ctx.now : (workspace.billingPeriodEnd ?? fallbackEnd);
+
+  const previousUsage = keyNullBaselines(
+    workspace.currentUsage,
+    isFreePlan || workspace.billingPeriodStart ? null : fallbackStart,
+  );
 
   // Stored rows plus the usage trace deletions removed, read in billing's order
   // (meteredUsage.ts). The RCA records are read here too, before the live RCA count.
@@ -248,7 +254,7 @@ async function processWorkspace(
   } catch (error) {
     console.error(`[Billing] Loop metering failed for workspace ${workspace.id}:`, error);
   }
-  const previousLoop = (workspace.currentUsage as { loop?: LoopUsage } | null)?.loop;
+  const previousLoop = (previousUsage as { loop?: LoopUsage }).loop;
   const loopUsage: LoopUsage | undefined = loopMeter
     ? {
         ...loopMeter.usage,
@@ -263,7 +269,7 @@ async function processWorkspace(
   // Preserve detector cost fields written per-scan by the detector worker.
   // (scansRun comes from ClickHouse on every cron run — no need to preserve.)
   const previousDetector =
-    ((workspace.currentUsage as any)?.detector as
+    (previousUsage.detector as
       | {
           systemTokenCost?: number;
           systemInputTokens?: number;
@@ -294,7 +300,7 @@ async function processWorkspace(
   };
 
   // Keep baselines when Stripe is skipped, or the next run double-bills.
-  const { ai: previousAi, rca: previousRca } = (workspace.currentUsage ?? {}) as {
+  const { ai: previousAi, rca: previousRca } = previousUsage as {
     ai?: MeterBaseline;
     rca?: MeterBaseline;
   };
@@ -505,7 +511,7 @@ async function processWorkspace(
       totalBillableUnits = runOverageUnits + tokenMarkupUnits;
     }
 
-    const currentPeriodStart = workspace.billingPeriodStart?.toISOString() ?? null;
+    const currentPeriodStart = aiPeriodStart.toISOString();
     const meterTarget = {
       periodStart: currentPeriodStart,
       workspaceId: workspace.id,
@@ -650,6 +656,27 @@ async function processWorkspace(
       `system: ${systemAgg._count.id} msgs ($${systemCost.toFixed(4)}) | ` +
       `byok: ${byokAgg._count.id} msgs`,
   );
+}
+
+/**
+ * The previous version saved a calendar-month fallback baseline with a null
+ * period. Key one saved this month to this month, or the units it already
+ * reported are sent again. One saved in an earlier month starts from zero.
+ */
+function keyNullBaselines(currentUsage: unknown, fallbackStart: Date | null) {
+  const saved = { ...((currentUsage ?? {}) as Record<string, unknown>) };
+  if (!fallbackStart) return saved;
+
+  const periodStart = fallbackStart.toISOString();
+  const earlierMonth = typeof saved.updatedAt === "string" && saved.updatedAt < periodStart;
+  for (const meter of ["ai", "rca", "detector", "loop"]) {
+    const baseline = saved[meter] as MeterBaseline | undefined;
+    if (!baseline || baseline.lastReportedPeriodStart != null) continue;
+    saved[meter] = earlierMonth
+      ? { ...baseline, lastReportedUnits: 0 }
+      : { ...baseline, lastReportedPeriodStart: periodStart };
+  }
+  return saved;
 }
 
 type MessageKind = "chat" | "rca" | "detector" | "loop";
