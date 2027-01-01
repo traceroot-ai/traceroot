@@ -272,10 +272,10 @@ export function readScore(score: ComparisonScore | undefined | null): TypedValue
  * differs between callers), so the same data classifies the same way everywhere. Highest
  * scorerVersion wins.
  */
-export function latestScoreByName(
-  scores: readonly ComparisonScore[] | undefined,
-): Map<string, ComparisonScore> {
-  const m = new Map<string, ComparisonScore>();
+export function latestScoreByName<T extends ComparisonScore>(
+  scores: readonly T[] | undefined,
+): Map<string, T> {
+  const m = new Map<string, T>();
   for (const s of scores ?? []) {
     const existing = m.get(s.scorerName);
     if (!existing || s.scorerVersion > existing.scorerVersion) m.set(s.scorerName, s);

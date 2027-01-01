@@ -12,6 +12,8 @@ import { Table, TBody, THead, TR, TRHead, Td, Th } from "@/components/ui/table";
 import { ProjectBreadcrumb } from "@/features/projects/components";
 import { TraceViewerPanel } from "@/features/traces/components";
 import { useTrace } from "@/features/traces/hooks";
+import { parseScorers } from "@/lib/eval/comparison-db";
+import { pickRunScoreRows } from "@/lib/eval/run-summary";
 import { useListReturnHref } from "@/lib/hooks/use-list-return";
 import { runLoadError, useEvaluationRun } from "../hooks";
 import { oldestFirst } from "../compare/run-order";
@@ -170,6 +172,7 @@ export function RunDetailView({ projectId, runId }: { projectId: string; runId: 
           <div className="flex min-h-0 flex-1 flex-col">
             <ResultsSection
               results={results}
+              scorers={run?.scorers ?? null}
               onOpen={setOpenResultId}
               openResultId={openResultId}
             />
@@ -255,36 +258,40 @@ export function RunDetailView({ projectId, runId }: { projectId: string; runId: 
 
 function ResultsSection({
   results,
+  scorers,
   onOpen,
   openResultId,
 }: {
   results: ResultRow[];
+  scorers: RunRow["scorers"];
   onOpen: (id: string) => void;
   openResultId: string | null;
 }) {
   const [keyword, setKeyword] = React.useState("");
 
+  // Pick the same row per scorer as the run summary. Keep columns stable across searches.
+  const { rows, scorerNames } = React.useMemo(() => {
+    const metaByName = new Map(parseScorers(scorers).map((s) => [s.name, s]));
+    const names = new Set<string>();
+    const rows = results.map((result) => {
+      const scores = pickRunScoreRows(result.scores, metaByName);
+      for (const name of scores.keys()) names.add(name);
+      return { result, scores };
+    });
+    return { rows, scorerNames: [...names].sort() };
+  }, [results, scorers]);
+
   const visible = React.useMemo(() => {
     const q = keyword.trim().toLowerCase();
-    if (!q) return results;
-    return results.filter(
-      (r) =>
+    if (!q) return rows;
+    return rows.filter(
+      ({ result: r }) =>
         r.input.toLowerCase().includes(q) ||
         (r.candidateOutput ?? "").toLowerCase().includes(q) ||
         (r.expectedOutput ?? "").toLowerCase().includes(q),
     );
-  }, [results, keyword]);
+  }, [rows, keyword]);
 
-  // One column per scorer that appears in the results (union, stable order). A run
-  // can carry many scorers, so the table below scrolls horizontally rather than
-  // squeezing them. Each cell shows that scorer's value for the case, or "—".
-  const scorerNames = React.useMemo(() => {
-    const names = new Set<string>();
-    for (const r of results) for (const s of r.scores) names.add(s.scorerName);
-    return [...names].sort();
-  }, [results]);
-  const scoreFor = (result: ResultRow, name: string) =>
-    result.scores.find((s) => s.scorerName === name) ?? null;
   // Input, Output, Expected, Duration, Cost + one per scorer.
   const columnCount = 5 + scorerNames.length;
 
@@ -336,7 +343,7 @@ function ResultsSection({
                 </td>
               </tr>
             ) : (
-              visible.map((result) => (
+              visible.map(({ result, scores }) => (
                 <TR
                   key={result.id}
                   interactive
@@ -355,7 +362,7 @@ function ResultsSection({
                     {result.expectedOutput ?? "—"}
                   </Td>
                   {scorerNames.map((name) => {
-                    const s = scoreFor(result, name);
+                    const s = scores.get(name);
                     return (
                       <Td
                         key={name}

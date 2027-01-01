@@ -115,10 +115,10 @@ export interface RunSummary {
  * name (a scorer version bump, a delayed re-score), the version the run DECLARED is the one
  * it ran with. Only when no row carries that version does the engine's own tie-break apply.
  */
-function pickRows(
-  scores: readonly ComparisonScore[],
-  metaByName: Map<string, ComparisonScorerMeta>,
-): Map<string, ComparisonScore> {
+export function pickRunScoreRows<T extends ComparisonScore>(
+  scores: readonly T[],
+  metaByName: ReadonlyMap<string, ComparisonScorerMeta>,
+): ReadonlyMap<string, T> {
   const picked = latestScoreByName(scores);
   for (const s of scores) {
     const declared = metaByName.get(s.scorerName)?.version;
@@ -148,7 +148,7 @@ export class ScoreSummarizer {
 
   /** Add one result's score rows. */
   add(scores: readonly ComparisonScore[]): void {
-    for (const [name, score] of pickRows(scores, this.metaByName)) {
+    for (const [name, score] of pickRunScoreRows(scores, this.metaByName)) {
       const a = this.acc.get(name) ?? { sum: 0, numeric: 0, booleans: 0, labels: 0 };
       this.acc.set(name, a);
       const v = readScore(score);
