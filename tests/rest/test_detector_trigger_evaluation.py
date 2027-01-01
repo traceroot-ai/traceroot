@@ -224,6 +224,24 @@ def test_a_key_set_at_both_scopes_carries_each_distinct_value_once():
     }
 
 
+def test_distinct_span_values_do_not_scan_all_previous_values():
+    # Count comparisons instead of relying on a wall-clock threshold.
+    class Value(str):
+        comparisons = 0
+        __hash__ = str.__hash__
+
+        def __eq__(self, other):
+            Value.comparisons += 1
+            return super().__eq__(other)
+
+    values = [Value(str(i)) for i in range(256)]
+    spans = [{"request_id": value} for value in values]
+    merged = _merge_metadata_values({"request_id": values[0]}, spans + spans)
+
+    assert merged["request_id"] == values
+    assert Value.comparisons < 4 * len(values)
+
+
 def test_a_trace_with_no_trace_scope_row_merges_its_span_scope_keys_anyway():
     """The trace-scope read is skipped entirely for most batches and can miss a
     trace even when it runs, so span-scope keys have to answer on their own."""
