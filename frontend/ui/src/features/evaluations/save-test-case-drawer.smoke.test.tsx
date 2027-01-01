@@ -77,6 +77,8 @@ vi.mock("@/components/ui/select", () => ({
 }));
 
 import { SaveTestCaseDrawer } from "./components/trace-integration";
+import { getTrace } from "@/lib/api/traces";
+import { traceQueryKey } from "@/features/traces";
 
 function stubFetch() {
   const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
@@ -172,5 +174,88 @@ describe("Save as test case drawer — submit", () => {
     const body = JSON.parse(init!.body as string);
     expect(body.expected).toBe("billing");
     expect(body.recorded_output).toBeUndefined();
+  });
+
+  it("forwards source to getTrace and reuses the traceQueryKey cache", async () => {
+    const mockedGetTrace = vi.mocked(getTrace);
+    mockedGetTrace.mockClear();
+
+    mount(
+      <SaveTestCaseDrawer
+        projectId="p1"
+        traceId="t-agent"
+        source="agent"
+        open
+        onOpenChange={() => {}}
+      />,
+    );
+    await waitFor(() => {
+      expect(mockedGetTrace).toHaveBeenCalledWith("p1", "t-agent", "", undefined, "agent");
+    });
+
+    cleanup();
+    mockedGetTrace.mockClear();
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    qc.setQueryData(traceQueryKey("p1", "t-cached", "agent"), {
+      trace_id: "t-cached",
+      spans: [{ span_id: "root", parent_span_id: null, name: "cached", span_kind: "AGENT" }],
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <SaveTestCaseDrawer
+          projectId="p1"
+          traceId="t-cached"
+          source="agent"
+          open
+          onOpenChange={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+    await screen.findByDisplayValue("I was charged twice");
+    expect(mockedGetTrace).not.toHaveBeenCalled();
+  });
+
+  it("cancels the auto-close timer if the drawer closes and reopens within 700ms", async () => {
+    const onOpenChange = vi.fn();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { rerender } = render(
+      <QueryClientProvider client={qc}>
+        <SaveTestCaseDrawer projectId="p1" traceId="t1" open onOpenChange={onOpenChange} />
+      </QueryClientProvider>,
+    );
+    await screen.findByDisplayValue("I was charged twice");
+
+    vi.useFakeTimers();
+    try {
+      fireEvent.change(screen.getByLabelText("Dataset"), { target: { value: "ds1" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await vi.waitFor(() => {
+        expect(screen.getByText(/Saved — published/)).toBeDefined();
+      });
+
+      // Close and immediately reopen before the 700ms auto-close timer fires.
+      rerender(
+        <QueryClientProvider client={qc}>
+          <SaveTestCaseDrawer
+            projectId="p1"
+            traceId="t1"
+            open={false}
+            onOpenChange={onOpenChange}
+          />
+        </QueryClientProvider>,
+      );
+      rerender(
+        <QueryClientProvider client={qc}>
+          <SaveTestCaseDrawer projectId="p1" traceId="t1" open onOpenChange={onOpenChange} />
+        </QueryClientProvider>,
+      );
+
+      vi.advanceTimersByTime(800);
+      expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

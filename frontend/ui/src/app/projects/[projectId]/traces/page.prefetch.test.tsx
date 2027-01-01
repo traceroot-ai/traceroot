@@ -9,7 +9,8 @@ const prefetch = vi.fn();
 let searchParamsValue = "";
 let autoRefresh = false;
 let traceListError: ApiError | null = null;
-vi.mock("@/features/traces/hooks", () => ({
+vi.mock("@/features/traces/hooks", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/traces/hooks")>()),
   useTraces: () => ({
     data: {
       data: [{ trace_id: "a", name: "n", trace_start_time: 0, error_count: 0, span_count: 1 }],

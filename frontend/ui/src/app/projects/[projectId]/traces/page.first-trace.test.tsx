@@ -20,7 +20,8 @@ const listState = vi.hoisted(() => ({
   updateCustomRange: vi.fn(),
 }));
 
-vi.mock("@/features/traces/hooks", () => ({
+vi.mock("@/features/traces/hooks", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/traces/hooks")>()),
   useTraces: () => ({
     data: {
       data: store.traces.map((t) => ({

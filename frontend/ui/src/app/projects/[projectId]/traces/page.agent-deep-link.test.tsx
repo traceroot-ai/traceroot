@@ -10,7 +10,8 @@ import { mockRetention } from "@/test/retention-mock";
 const AGENT_TRACE_ID = "f1f1";
 let search = `traceId=${AGENT_TRACE_ID}&source=agent&fullscreen=1`;
 
-vi.mock("@/features/traces/hooks", () => ({
+vi.mock("@/features/traces/hooks", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/traces/hooks")>()),
   useTraces: () => ({
     data: {
       data: [
