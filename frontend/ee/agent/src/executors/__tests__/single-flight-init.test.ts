@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   clearSessionDeleted,
   DELETED_SESSION_SANDBOX_ERROR,
+  DESTROYED_SANDBOX_ERROR,
   fenceExecutorToSession,
   markSessionDeleted,
 } from "../deleted-session-fence.js";
@@ -12,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   daytonaCreate: vi.fn(),
   smolCreate: vi.fn(),
   dockerRun: vi.fn(),
+  dockerOther: vi.fn(),
+  spawned: vi.fn(),
 }));
 vi.mock("@daytonaio/sdk", () => ({
   Daytona: class {
@@ -24,10 +27,12 @@ vi.mock("child_process", () => ({
     if (args[0] === "run") {
       mocks.dockerRun().then((stdout: string) => callback(null, { stdout, stderr: "" }));
     } else {
+      mocks.dockerOther(args);
       callback(null, { stdout: "", stderr: "" });
     }
   },
-  spawn: () => {
+  spawn: (_command: string, args: string[]) => {
+    mocks.spawned(args);
     const child = Object.assign(new EventEmitter(), {
       stdout: new EventEmitter(),
       stderr: new EventEmitter(),
@@ -111,6 +116,73 @@ describe("concurrent sandbox tools", () => {
         expect((provider === "daytona" ? sandbox : machine).delete).toHaveBeenCalledTimes(1);
     },
   );
+});
+
+describe("teardown while the provider is still creating", () => {
+  // The delete route marks the session, waits a bounded time for the run, then
+  // releases the executor. Docker and smol have no handle until create returns.
+  it.each(["docker", "smol"])(
+    "deletes the late %s sandbox and fails both waiting tools",
+    async (provider) => {
+      const created = deferred<never>();
+      const machine = {
+        name: "late-machine",
+        exec: vi.fn().mockResolvedValue({ exitCode: 0, stdout: "ready", stderr: "" }),
+        delete: vi.fn(),
+      };
+      (provider === "smol" ? mocks.smolCreate : mocks.dockerRun).mockReturnValue(created.promise);
+      const executor = fenceExecutorToSession(
+        provider === "smol" ? new SmolExecutor() : new DockerExecutor(),
+        sessionId,
+      );
+      const calls = Promise.allSettled([useSandbox(executor), useSandbox(executor)]);
+
+      markSessionDeleted(sessionId);
+      await executor.destroy();
+      created.resolve((provider === "smol" ? machine : "late-container") as never);
+      const results = await calls;
+
+      expect(results.map((result) => result.status)).toEqual(["rejected", "rejected"]);
+      for (const result of results) {
+        expect((result as PromiseRejectedResult).reason.message).toBe(
+          DELETED_SESSION_SANDBOX_ERROR,
+        );
+      }
+      expect(executor.isReady()).toBe(false);
+      if (provider === "smol") {
+        expect(machine.delete).toHaveBeenCalledTimes(1);
+        expect(machine.exec).not.toHaveBeenCalledWith(
+          ["sh", "-c", "echo ready"],
+          expect.anything(),
+        );
+      } else {
+        expect(mocks.dockerOther).toHaveBeenCalledWith(["rm", "-f", "late-container"]);
+        const userCommands = mocks.spawned.mock.calls.filter(([args]) =>
+          args.join(" ").includes("echo ready"),
+        );
+        expect(userCommands).toHaveLength(0);
+      }
+    },
+  );
+
+  it("refuses a sandbox that finishes after shutdown, and any later start", async () => {
+    const create = deferred();
+    const raw = stubExecutor(() => create.promise);
+    const executor = fenceExecutorToSession(raw, sessionId);
+    const calls = Promise.allSettled([useSandbox(executor), useSandbox(executor)]);
+
+    await executor.destroy();
+    create.resolve();
+    const results = await calls;
+
+    expect(results.map((result) => result.status)).toEqual(["rejected", "rejected"]);
+    expect((results[0] as PromiseRejectedResult).reason.message).toBe(DESTROYED_SANDBOX_ERROR);
+    // Once by the teardown, once for the sandbox that arrived after it.
+    expect(raw.destroy).toHaveBeenCalledTimes(2);
+    expect(raw.exec).not.toHaveBeenCalled();
+    await expect(executor.init()).rejects.toThrow(DESTROYED_SANDBOX_ERROR);
+    expect(raw.init).toHaveBeenCalledTimes(1);
+  });
 });
 
 function stubExecutor(init: () => Promise<void>): Executor {
