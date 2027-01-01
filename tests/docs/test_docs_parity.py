@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -266,3 +267,32 @@ def test_snippets_drift_parity() -> None:
     assert result.returncode == 0, (
         f"Doc snippets are out of sync with examples/:\nstdout: {result.stdout}\nstderr: {result.stderr}"
     )
+
+
+def test_snippet_regeneration_reports_unresolved_errors(tmp_path, monkeypatch, capsys):
+    from scripts import sync_doc_snippets as sync
+
+    snippets = sync.extract_snippets_from_examples()
+    monkeypatch.setattr(sync, "extract_snippets_from_examples", lambda: snippets)
+    monkeypatch.setattr(sync, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(sync, "DOCS_DIR", tmp_path / "docs")
+    monkeypatch.setattr(sys, "argv", ["sync_doc_snippets.py"])
+    for section in ("tracing", "getting-started"):
+        shutil.copytree(DOCS_DIR / section, sync.DOCS_DIR / section)
+
+    # Ordinary drift can be repaired by regeneration.
+    page = sync.DOCS_DIR / "tracing" / "get-started.mdx"
+    snippets["tracing-get-started-python"]["code"] = "print('new snippet')"
+    assert sync.main() == 0
+    assert "print('new snippet')" in page.read_text()
+    capsys.readouterr()
+
+    # A valid edit must not cause a partial write when another snippet is missing.
+    before = page.read_bytes()
+    snippets["tracing-get-started-python"]["code"] = "print('partial update')"
+    del snippets["tracing-get-started-typescript"]
+    assert sync.main() == 1
+    assert page.read_bytes() == before
+    result = capsys.readouterr()
+    assert "unknown snippet ID 'tracing-get-started-typescript'" in result.err
+    assert "Successfully synced" not in result.out
