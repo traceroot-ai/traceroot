@@ -466,6 +466,42 @@ describe("buildJudgeInput", () => {
     });
   });
 
+  it.each(["approved", "declined"])(
+    "preserves a %s decision alongside role and content",
+    (decision) => {
+      const record = { role: "reviewer", content: "Review completed", decision };
+      const { text } = buildJudgeInput(
+        "t1",
+        row({
+          span_id: "t1",
+          name: "review",
+          span_kind: "TOOL",
+          output: JSON.stringify(record),
+        }),
+      );
+      expect(text).toContain(JSON.stringify(record));
+    },
+  );
+
+  it("keeps separate decisions in a list without exposing inline blobs", () => {
+    const record = {
+      role: "reviewer",
+      content: "Done",
+      parts: [{ type: "blob", content: "RAW_BYTES" }],
+    };
+    const output = JSON.stringify([
+      { ...record, decision: false },
+      { ...record, decision: true },
+    ]);
+    const { text } = buildJudgeInput(
+      "t1",
+      row({ span_id: "t1", name: "review", span_kind: "TOOL", output }),
+    );
+    expect(text).toContain('"decision":false');
+    expect(text).toContain('"decision":true');
+    expect(text).not.toContain("RAW_BYTES");
+  });
+
   it("shows a record that has a role field whole, not as an empty message", () => {
     const user = { id: 42, name: "Ann Lee", role: "admin", plan: "enterprise" };
     const jsonl = row({
