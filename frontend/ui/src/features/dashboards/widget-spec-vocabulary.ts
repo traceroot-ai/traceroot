@@ -33,11 +33,11 @@ function lookup<T>(record: Record<string, T>, name: string): T | undefined {
 
 export type VocabularyResult = { ok: true } | { ok: false; error: string };
 
-// The SQL compiler coerces number-field filter values with Python's float():
-// numeric strings are accepted — including inf/infinity/nan spellings,
-// underscore digit grouping, exponents, and surrounding whitespace — and
-// anything else raises. Mirror that acceptance, so create-time validation is
-// neither stricter nor looser than the query engine.
+// The SQL compiler coerces number-field filter values with Python's float()
+// and refuses a non-finite result: numeric strings are accepted, including
+// underscore digit grouping, exponents and surrounding whitespace; inf/nan
+// spellings and overflow (1e309) are not. Mirror that, so create-time
+// validation is not looser than the query engine.
 const DIGITS = String.raw`\d(?:_?\d)*`;
 // Surrounding whitespace as Python strips it, NOT as JS trim() does. JS also
 // strips the zero-width no-break space (U+FEFF) and other format characters
@@ -46,8 +46,7 @@ const DIGITS = String.raw`\d(?:_?\d)*`;
 // stricter than the compiler, which fails at create rather than at query.
 const PY_SPACE = " \t\n\r\f\v";
 const COMPILER_FLOAT_RE = new RegExp(
-  `^[+-]?(?:inf(?:inity)?|nan|(?:${DIGITS}(?:\\.(?:${DIGITS})?)?|\\.${DIGITS})(?:[eE][+-]?${DIGITS})?)$`,
-  "i",
+  `^[+-]?(?:${DIGITS}(?:\\.(?:${DIGITS})?)?|\\.${DIGITS})(?:[eE][+-]?${DIGITS})?$`,
 );
 
 // An index scan from each end, linear in the value's length. A regex for the
@@ -59,6 +58,12 @@ function stripPySpace(value: string): string {
   while (start < end && PY_SPACE.includes(value[start])) start++;
   while (end > start && PY_SPACE.includes(value[end - 1])) end--;
   return value.slice(start, end);
+}
+
+function isCompilerNumber(value: string): boolean {
+  const text = stripPySpace(value);
+  // Number() does not read underscore grouping.
+  return COMPILER_FLOAT_RE.test(text) && Number.isFinite(Number(text.replaceAll("_", "")));
 }
 
 const BREAKDOWN_DISPLAYS = DISPLAY_TYPES.filter(
@@ -150,13 +155,13 @@ export function validateWidgetSpecVocabulary(spec: WidgetSpec): VocabularyResult
     if (
       field.type === "number" &&
       typeof filter.value === "string" &&
-      !COMPILER_FLOAT_RE.test(stripPySpace(filter.value))
+      !isCompilerNumber(filter.value)
     ) {
       return {
         ok: false,
         error:
           `filter value "${filter.value}" for field "${filter.field}" on view ` +
-          `"${spec.view}" must be numeric`,
+          `"${spec.view}" must be a finite number`,
       };
     }
   }

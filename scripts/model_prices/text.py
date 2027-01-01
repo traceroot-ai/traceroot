@@ -20,6 +20,7 @@ PROVIDER_NAMES = {
     "deepseek": "DeepSeek",
     "zai": "Z.ai",
     "moonshot": "Moonshot",
+    "mistral": "Mistral",
     "typesafe": "TypeSafe",
 }
 CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")

@@ -932,3 +932,49 @@ WINDOW_FUNCTION_CASES = [
 @pytest.mark.parametrize("sql", WINDOW_FUNCTION_CASES)
 def test_window_functions_are_allowed(sql: str) -> None:
     assert isinstance(validate(sql), exp.Query)
+
+
+# ---------------------------------------------------------------------------
+# SAMPLE / TABLESAMPLE clauses are rejected at any nesting level.
+# ---------------------------------------------------------------------------
+SAMPLE_REJECTED_CASES = [
+    pytest.param("SELECT count() FROM spans SAMPLE 0.1", id="top-level-ratio"),
+    pytest.param("SELECT count() FROM spans SAMPLE 10000", id="top-level-rows"),
+    pytest.param(
+        "SELECT count() FROM spans SAMPLE 1/10 OFFSET 1/2",
+        id="sample-with-offset",
+    ),
+    pytest.param("SELECT count() FROM spans AS s SAMPLE 0.1", id="aliased-table"),
+    pytest.param(
+        "SELECT count() FROM spans TABLESAMPLE (10 PERCENT)",
+        id="tablesample-syntax",
+    ),
+    pytest.param("SELECT count() FROM traces SAMPLE 0.1", id="traces-table"),
+    pytest.param(
+        "SELECT count() FROM spans AS s JOIN traces AS t SAMPLE 0.1 ON s.trace_id = t.trace_id",
+        id="join-table",
+    ),
+    pytest.param(
+        "WITH c AS (SELECT span_id FROM spans SAMPLE 0.1) SELECT * FROM c",
+        id="inside-cte",
+    ),
+    pytest.param(
+        "WITH c AS (SELECT span_id FROM spans) SELECT * FROM c SAMPLE 0.1",
+        id="on-cte-ref",
+    ),
+    pytest.param(
+        "SELECT * FROM (SELECT span_id FROM spans) SAMPLE 0.1",
+        id="on-subquery",
+    ),
+    pytest.param(
+        "SELECT span_id FROM spans UNION ALL SELECT span_id FROM spans SAMPLE 0.1",
+        id="union-arm",
+    ),
+]
+
+
+@pytest.mark.parametrize("sql", SAMPLE_REJECTED_CASES)
+def test_sample_clause_rejected(sql: str) -> None:
+    with pytest.raises(SqlValidationError) as exc_info:
+        validate(sql)
+    assert str(exc_info.value) == "SAMPLE clause is not allowed"
