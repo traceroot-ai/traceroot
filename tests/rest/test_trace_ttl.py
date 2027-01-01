@@ -90,6 +90,7 @@ class TestExpiryGroups:
         assert group.cutoff == NOW - timedelta(days=30)
         assert group.cutoff.tzinfo is UTC
 
+    @pytest.mark.skipif(not hasattr(time, "tzset"), reason="time.tzset is POSIX-only")
     def test_a_cutoff_binds_as_utc_on_a_host_that_is_not_on_utc(self, monkeypatch):
         """clickhouse-connect binds a naive datetime as local time; an aware one doesn't move."""
         monkeypatch.setenv("TZ", "America/Toronto")

@@ -232,7 +232,7 @@ def test_every_spans_or_traces_reader_is_classified():
     unclassified = []
     for path in _py_files():
         text = prose_blanked(path.read_text())
-        rel = str(path.relative_to(BACKEND))
+        rel = path.relative_to(BACKEND).as_posix()
         if rel in ALLOW_UNFILTERED:
             continue
         for match in SCAN.finditer(text):
@@ -306,7 +306,7 @@ def test_built_where_is_only_a_guard_when_the_method_calls_customer_traffic_only
 
 def test_no_reader_uses_the_fail_open_inequality():
     offenders = [
-        str(p.relative_to(BACKEND))
+        p.relative_to(BACKEND).as_posix()
         for p in _py_files()
         if "!= 'detector'" in p.read_text() or '!= "detector"' in p.read_text()
     ]
