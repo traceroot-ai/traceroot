@@ -3196,25 +3196,6 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
-      "IngestResponse": {
-        "description": "Response for trace ingestion.",
-        "properties": {
-          "file_key": {
-            "title": "File Key",
-            "type": "string"
-          },
-          "status": {
-            "title": "Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "status",
-          "file_key"
-        ],
-        "title": "IngestResponse",
-        "type": "object"
-      },
       "ListDatasetVersionsResponse": {
         "properties": {
           "next_cursor": {
@@ -17605,7 +17586,7 @@
         }
       },
       "post": {
-        "description": "Ingest OTLP trace data.\n\nAccepts OTLP protobuf format only (optionally gzip compressed).\nThe body is stored in S3 exactly as received and decoded asynchronously,\nso a 200 means the batch was stored and queued, not that it decoded.\n\nS3 path: events/ingest/{project_id}/{yyyy}/{mm}/{dd}/{hh}/{uuid}.pb.gz\n(``.pb`` when the body is not gzip-compressed)\n\nSize limits: by default the body may be at most 16 MiB as sent and 32 MiB\nonce unzipped. A larger request gets 413.\n\nHeaders:\n    Authorization: Bearer <api_key>\n    Content-Encoding: gzip (optional; any other coding gets 400)\n    Content-Type: application/x-protobuf\n\nBody:\n    OTLP trace data in protobuf format",
+        "description": "Ingest OTLP trace data.\n\nAccepts OTLP protobuf format only (optionally gzip compressed).\nThe body is stored in S3 exactly as received and decoded asynchronously,\nso a 200 means the batch was stored and queued, not that it decoded. The\n200 body is an empty OTLP ``ExportTraceServiceResponse`` protobuf, as the\nOTLP/HTTP spec requires the response to match the request content type;\nthe staged object's key is in the ``X-TraceRoot-File-Key`` header.\n\nS3 path: events/ingest/{project_id}/{yyyy}/{mm}/{dd}/{hh}/{uuid}.pb.gz\n(``.pb`` when the body is not gzip-compressed)\n\nSize limits: by default the body may be at most 16 MiB as sent and 32 MiB\nonce unzipped. A larger request gets 413.\n\nHeaders:\n    Authorization: Bearer <api_key>\n    Content-Encoding: gzip (optional; any other coding gets 400)\n    Content-Type: application/x-protobuf\n\nBody:\n    OTLP trace data in protobuf format",
         "operationId": "ingest_traces",
         "requestBody": {
           "content": {
@@ -17621,13 +17602,22 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
+              "application/x-protobuf": {
                 "schema": {
-                  "$ref": "#/components/schemas/IngestResponse"
+                  "format": "binary",
+                  "type": "string"
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "Batch stored and queued. The body is an empty OTLP ExportTraceServiceResponse protobuf (full success).",
+            "headers": {
+              "X-TraceRoot-File-Key": {
+                "description": "Key of the staged batch object in object storage.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {

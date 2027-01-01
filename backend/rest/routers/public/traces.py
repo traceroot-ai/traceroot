@@ -16,7 +16,9 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
-from pydantic import BaseModel
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
+    ExportTraceServiceResponse,
+)
 
 from ee.license import is_billing_enabled
 from rest.rate_limit import key_ingest, limiter, resolve_limit
@@ -88,14 +90,12 @@ def _is_gzipped(content_encoding: str) -> bool:
     )
 
 
-class IngestResponse(BaseModel):
-    """Response for trace ingestion."""
-
-    status: str
-    file_key: str
+# The staged object's key used to ride in a JSON body; it now rides in this
+# header, because the body itself is the OTLP protobuf response (see below).
+FILE_KEY_HEADER = "X-TraceRoot-File-Key"
 
 
-@router.post("", response_model=IngestResponse, operation_id="ingest_traces")
+@router.post("", operation_id="ingest_traces")
 @limiter.limit(resolve_limit, key_func=key_ingest)
 async def ingest_traces(
     request: Request,
@@ -106,7 +106,10 @@ async def ingest_traces(
 
     Accepts OTLP protobuf format only (optionally gzip compressed).
     The body is stored in S3 exactly as received and decoded asynchronously,
-    so a 200 means the batch was stored and queued, not that it decoded.
+    so a 200 means the batch was stored and queued, not that it decoded. The
+    200 body is an empty OTLP ``ExportTraceServiceResponse`` protobuf, as the
+    OTLP/HTTP spec requires the response to match the request content type;
+    the staged object's key is in the ``X-TraceRoot-File-Key`` header.
 
     S3 path: events/ingest/{project_id}/{yyyy}/{mm}/{dd}/{hh}/{uuid}.pb.gz
     (``.pb`` when the body is not gzip-compressed)
@@ -230,5 +233,15 @@ async def ingest_traces(
             headers={"Retry-After": str(_RETRY_AFTER_SECONDS)},
         ) from e
 
-    # 6. Return success (async processing happens in background)
-    return IngestResponse(status="ok", file_key=s3_key)
+    # 6. Return success (async processing happens in background). The OTLP/HTTP
+    # spec requires the response to use the request's content type, and
+    # exporters decode the body as an ExportTraceServiceResponse: a JSON body
+    # here logs a deserialization warning in strict exporters and reads as a
+    # failed delivery in stricter clients (#4586). An empty message is a full
+    # success (no partial_success), which is the truth at this point: the
+    # batch is stored and queued, and decode failures surface in the worker.
+    return Response(
+        content=ExportTraceServiceResponse().SerializeToString(),
+        media_type="application/x-protobuf",
+        headers={FILE_KEY_HEADER: s3_key},
+    )
