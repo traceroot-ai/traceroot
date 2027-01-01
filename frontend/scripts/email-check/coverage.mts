@@ -23,6 +23,7 @@ const cases = {
   setup_help: "resend",
   connect_slack_github: "resend",
   first_eval: "resend",
+  first_loop: "resend",
   last_note: "resend",
   invite: "smtp",
   reset: "smtp",

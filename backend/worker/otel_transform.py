@@ -246,6 +246,9 @@ _KNOWN_ATTRIBUTE_EXACT = frozenset(
         # -> cost column (OpenInference caller-reported total). Consumed on any
         # non-wrapper span, with or without a model name.
         "llm.cost.total",
+        # -> usage_details (1-hour cache write). Exact, so the compaction counts
+        # under anthropic.usage.*, which nothing extracts, still reach metadata.
+        "anthropic.usage.cache_creation.ephemeral_1h_input_tokens",
     }
 )
 
@@ -1155,6 +1158,9 @@ def transform_otel_to_clickhouse(
                             "llm.token_count.prompt_details.cache_write_1h",
                             "gen_ai.usage.cache_creation.ephemeral_1h_input_tokens",
                             "gen_ai.usage.cache_creation_ephemeral_1h_input_tokens",
+                            # The Anthropic SDKs' own tracing (anthropic>=1.14 in Python,
+                            # @anthropic-ai/sdk in TS) uses its own namespace for the split.
+                            "anthropic.usage.cache_creation.ephemeral_1h_input_tokens",
                         ],
                     )
                     # Reasoning tokens (o-series / GPT-5): a SUBSET of output

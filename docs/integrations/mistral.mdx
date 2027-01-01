@@ -73,7 +73,7 @@ Every span also records its start and end time, so the latency of each step show
 
 ## Limitations
 
-None known.
+- **Cached input is priced as ordinary input.** When you set `prompt_cache_key` and Mistral serves part of the prompt from its cache, the instrumentation records the full prompt count but not the cached part. traceroot then prices the whole prompt at the ordinary input rate, so the calculated cost of a call with a cache hit is higher than what Mistral bills. Token totals are correct, and calls without a cache hit are not affected.
 
 ## Troubleshooting
 
@@ -104,7 +104,7 @@ Clone the repo and run a complete agent end-to-end.
     Yes. `traceroot.initialize()` creates an OpenTelemetry tracer provider and turns on the OpenInference Mistral AI instrumentation, so each step becomes an OpenTelemetry span. The SDK batches spans and sends them over OTLP, by default every 5 seconds or every 100 spans. If your application already installed an OpenTelemetry SDK tracer provider, traceroot adds its span processor to that provider. Each chat or agent call becomes an LLM span.
   </Accordion>
   <Accordion title="Does traceroot calculate the cost of Mistral calls?">
-    Not by itself. traceroot calculates cost by matching a span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage), and that table has no Mistral models. Mistral spans still record prompt, completion and total token counts. To see spend, compute the cost of each call yourself and report it with `update_current_span(cost=...)`; a reported cost counts toward the trace total.
+    Yes, for the Mistral models in the [pricing table](/tracing/cost-tracking#pricing-coverage). traceroot matches the span's model ID against that table and prices its prompt and completion tokens. Calls that hit Mistral's prompt cache are overstated, as described in [Limitations](#limitations). Models that aren't in the table record token counts without a cost.
   </Accordion>
   <Accordion title="Can I trace Mistral on the free plan or self-host traceroot?">
     Yes. The traceroot Cloud free plan includes 50k events in total for the workspace and 2 seats, and the allowance does not reset each month. Usage is checked hourly, and once the 50k is used ingestion returns HTTP 402 `Free plan limit exceeded`. After that, [upgrade](https://traceroot.ai/pricing) or [self-host](/developer/self-hosting) traceroot and set `TRACEROOT_HOST_URL` to your deployment.
