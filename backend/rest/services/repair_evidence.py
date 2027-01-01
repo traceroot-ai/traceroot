@@ -112,11 +112,11 @@ def evidence_expires_at(
 ) -> datetime:
     """When an attempt's evidence expires.
 
-    90 days after its last state change, or when the trace it was copied from expires
-    under the project's raw ``trace_ttl_days`` (the trace's start time plus that many
-    days), whichever is first. No floor: the evidence holds payloads copied from that
-    trace, so it never outlives it. The web app (``repairEvidenceExpiresAt``) and the
-    sweep's SQL compute the same instant; a shared test vector pins all three.
+    90 days after its last state change, or the project's raw ``trace_ttl_days`` after
+    the source trace's start, whichever is first. No floor: the evidence holds payloads
+    copied from that trace, so it ages from the same start. The web app
+    (``repairEvidenceExpiresAt``) and the sweep's SQL compute the same instant; a
+    shared test vector pins all three.
     """
     by_change = last_state_change_at + timedelta(days=RETENTION_DAYS)
     if trace_ttl_days is None or trace_ttl_days <= 0:

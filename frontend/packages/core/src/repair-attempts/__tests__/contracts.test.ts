@@ -166,6 +166,15 @@ describe("shared field schemas", () => {
     }
   });
 
+  it("follows semver's grammar for an exact version", () => {
+    for (const version of ["0.0.0", "1.2.3-0", "1.2.3-x-y.7.z", "1.2.3-0a"]) {
+      expect(ExactVersionSchema.safeParse(version).success, version).toBe(true);
+    }
+    for (const version of ["01.2.3", "1.02.3", "1.2.3-", "1.2.3-rc..1", "1.2.3-rc.01", "1.2.3+b"]) {
+      expect(ExactVersionSchema.safeParse(version).success, version).toBe(false);
+    }
+  });
+
   it("bounds a row version to what Postgres stores", () => {
     expect(RowVersionSchema.safeParse(0).success).toBe(true);
     expect(RowVersionSchema.safeParse(-1).success).toBe(false);
