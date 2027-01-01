@@ -1,0 +1,402 @@
+/**
+ * Reproduction: the first stage of a repair attempt, before any edit exists.
+ *
+ * A member supplies the original failing case and confirms the reviewed baseline
+ * pair; the agent service checks the repository's recipe and gate workflow at the
+ * pinned base commit; and the worker, holding the attempt's lease, asks the agent
+ * service to run only that case through the TraceRoot harness. The shapes here are
+ * what those three services send each other. Every object is `.strict()` except the
+ * capability answer, which a newer agent may extend.
+ */
+import { createHash } from "node:crypto";
+import { z } from "zod";
+import {
+  jsonBytes,
+  RepairAttemptInputV1Schema,
+  RepairIdempotencyKeySchema,
+  RepairReasonCodeSchema,
+  type RepairAttemptInputV1,
+} from "./contracts.ts";
+import { canonicalJson } from "./digest.ts";
+
+// ---------------------------------------------------------------------------
+// Agent capability
+// ---------------------------------------------------------------------------
+
+/** The repair protocol this build speaks with the agent service. */
+export const REPAIR_AGENT_PROTOCOL = 1;
+/** Where the agent service answers which repair operations it supports. */
+export const REPAIR_CAPABILITIES_PATH = "/api/v1/repair/capabilities";
+export const REPAIR_REPRODUCE_OPERATION = "reproduce";
+export const REPAIR_CHECK_OPERATION = "check";
+
+const ExactVersionSchema = z.string().regex(/^\d+\.\d+\.\d+$/, "must be an exact version");
+
+/**
+ * What an agent service says it can do. An agent built before repairs has no such
+ * route (404); one that answers must name this protocol and the operation asked for,
+ * or the caller treats it as unavailable. Unknown fields are ignored.
+ */
+export const RepairAgentCapabilitiesSchema = z.object({
+  repair: z.object({
+    protocol: z.number().int(),
+    operations: z.array(z.string().max(32)).max(16),
+    harnessVersions: z.array(z.string().max(32)).max(16),
+    toolchain: z.object({
+      cli: ExactVersionSchema,
+      sdk: ExactVersionSchema,
+      tsx: ExactVersionSchema,
+    }),
+    sandboxNode: ExactVersionSchema,
+  }),
+});
+export type RepairAgentCapabilities = z.infer<typeof RepairAgentCapabilitiesSchema>;
+
+/** Whether a capability answer covers `operation` at this build's protocol. */
+export function agentSupportsRepair(answer: unknown, operation: string): boolean {
+  const parsed = RepairAgentCapabilitiesSchema.safeParse(answer);
+  return (
+    parsed.success &&
+    parsed.data.repair.protocol === REPAIR_AGENT_PROTOCOL &&
+    parsed.data.repair.operations.includes(operation)
+  );
+}
+
+// ---------------------------------------------------------------------------
+// The supplied original case
+// ---------------------------------------------------------------------------
+
+/** Most UTF-8 bytes of the original case, as canonical JSONL. */
+export const REPAIR_ORIGINAL_CASE_MAX_BYTES = 1024 * 1024;
+/** The harness refuses an expected value nested deeper than this. */
+export const REPAIR_CASE_MAX_DEPTH = 32;
+
+const CaseIdSchema = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/, "must be an identifier");
+
+/** True for a value JSON can carry exactly: finite numbers, plain objects and arrays. */
+export function isJsonValue(value: unknown, depth = 0): boolean {
+  if (depth > REPAIR_CASE_MAX_DEPTH + 1) return false;
+  if (value === null || typeof value === "string" || typeof value === "boolean") return true;
+  if (typeof value === "number") return Number.isFinite(value);
+  if (Array.isArray(value)) return value.every((item) => isJsonValue(item, depth + 1));
+  if (typeof value === "object") {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    return Object.values(value).every((item) => isJsonValue(item, depth + 1));
+  }
+  return false;
+}
+
+function depthOf(value: unknown): number {
+  if (Array.isArray(value)) return 1 + Math.max(0, ...value.map(depthOf));
+  if (value !== null && typeof value === "object") {
+    return 1 + Math.max(0, ...Object.values(value).map(depthOf));
+  }
+  return 0;
+}
+
+function isEmptyContainer(value: unknown): boolean {
+  if (Array.isArray(value)) return value.length === 0;
+  return value !== null && typeof value === "object" && Object.keys(value).length === 0;
+}
+
+const JsonValueSchema = z.unknown().refine((v) => v !== undefined && isJsonValue(v), {
+  message: "must be a JSON value",
+});
+
+/**
+ * The original failing case a member supplies: the adapter's input and the value
+ * the fixed subset-match scorer must find in its output. The expected value is the
+ * member's assertion, never a copy of what the failing run produced. An empty
+ * object or array would match anything, so it is refused, as the harness does.
+ */
+export const RepairOriginalCaseSchema = z
+  .object({
+    id: CaseIdSchema,
+    input: JsonValueSchema,
+    expected: JsonValueSchema.refine((v) => !isEmptyContainer(v), {
+      message: "must not be an empty object or array",
+    }).refine((v) => depthOf(v) <= REPAIR_CASE_MAX_DEPTH, {
+      message: `must nest at most ${REPAIR_CASE_MAX_DEPTH} levels`,
+    }),
+  })
+  .strict()
+  .refine((c) => jsonBytes(c) <= REPAIR_ORIGINAL_CASE_MAX_BYTES, {
+    message: `the case must serialize to at most ${REPAIR_ORIGINAL_CASE_MAX_BYTES} bytes`,
+  });
+export type RepairOriginalCase = z.infer<typeof RepairOriginalCaseSchema>;
+
+/**
+ * The original case as the harness reads it and as it is retained: one canonical
+ * JSONL line (keys sorted at every level) and a newline. The same case always gives
+ * the same bytes, so its digest identifies it.
+ */
+export function originalCaseJsonl(originalCase: RepairOriginalCase): Uint8Array {
+  const line = canonicalJson({
+    id: originalCase.id,
+    input: originalCase.input,
+    expected: originalCase.expected,
+  });
+  return new TextEncoder().encode(`${line}\n`);
+}
+
+export function originalCaseSha256(originalCase: RepairOriginalCase): string {
+  return createHash("sha256").update(originalCaseJsonl(originalCase)).digest("hex");
+}
+
+/**
+ * Read retained original-case bytes back. Null unless they are exactly one valid
+ * case in canonical form, so a stored object that was not written by
+ * {@link originalCaseJsonl} is never run.
+ */
+export function parseOriginalCaseJsonl(bytes: Uint8Array): RepairOriginalCase | null {
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+  if (!text.endsWith("\n") || text.slice(0, -1).includes("\n")) return null;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const parsed = RepairOriginalCaseSchema.safeParse(raw);
+  if (!parsed.success) return null;
+  const again = new TextDecoder().decode(originalCaseJsonl(parsed.data));
+  return again === text ? parsed.data : null;
+}
+
+// ---------------------------------------------------------------------------
+// Prepare and start (web app routes)
+// ---------------------------------------------------------------------------
+
+const InputShape = RepairAttemptInputV1Schema.shape;
+const GitShaSchema = z.string().regex(/^[0-9a-f]{40}$/, "must be a full lowercase commit SHA");
+const Sha256Schema = z.string().regex(/^[0-9a-f]{64}$/, "must be a lowercase hex SHA-256");
+
+/** The repository a member names: the GitHub App installation and ids are resolved on the host. */
+export const RepairRepositoryRequestSchema = InputShape.repository.pick({
+  owner: true,
+  name: true,
+  baseRef: true,
+});
+export type RepairRepositoryRequest = z.infer<typeof RepairRepositoryRequestSchema>;
+
+/** Most UTF-8 bytes of a prepare or start body. */
+export const REPAIR_START_BODY_MAX_BYTES = REPAIR_ORIGINAL_CASE_MAX_BYTES + 16 * 1024;
+
+const prepareFields = {
+  source: InputShape.source,
+  repository: RepairRepositoryRequestSchema,
+  originalCase: RepairOriginalCaseSchema,
+};
+
+function boundedBody<T extends z.ZodType>(schema: T) {
+  return z
+    .unknown()
+    .refine((v) => jsonBytes(v) <= REPAIR_START_BODY_MAX_BYTES, {
+      message: `body must serialize to at most ${REPAIR_START_BODY_MAX_BYTES} bytes`,
+    })
+    .pipe(schema);
+}
+
+/** POST …/repair-attempts/prepare: check a start without creating anything. */
+export const PrepareRepairAttemptRequestSchema = boundedBody(z.object(prepareFields).strict());
+export type PrepareRepairAttemptRequest = z.infer<typeof PrepareRepairAttemptRequestSchema>;
+
+/**
+ * What the member confirmed after prepare: the base commit and the reviewed
+ * baseline pair it showed. Start refuses to go on if the check at that commit no
+ * longer gives exactly these.
+ */
+export const RepairStartConfirmationSchema = z
+  .object({
+    baseSha: GitShaSchema,
+    baselineRunSha256: Sha256Schema,
+    baselineCasesSha256: Sha256Schema,
+    lastChangedCommit: GitShaSchema,
+  })
+  .strict();
+export type RepairStartConfirmation = z.infer<typeof RepairStartConfirmationSchema>;
+
+/** POST …/repair-attempts: start, with the member's confirmation. */
+export const StartRepairAttemptRequestSchema = boundedBody(
+  z
+    .object({
+      ...prepareFields,
+      idempotencyKey: RepairIdempotencyKeySchema,
+      sessionId: InputShape.source.shape.traceId.nullable(),
+      confirm: RepairStartConfirmationSchema,
+    })
+    .strict(),
+);
+export type StartRepairAttemptRequest = z.infer<typeof StartRepairAttemptRequestSchema>;
+
+// ---------------------------------------------------------------------------
+// The start check (agent service)
+// ---------------------------------------------------------------------------
+
+/** What the start check is asked: a repository, and either a commit or its branch's head. */
+export const RepairStartCheckRequestSchema = z
+  .object({
+    repository: RepairRepositoryRequestSchema,
+    /** The commit to check. Null checks the branch's current head. */
+    baseSha: GitShaSchema.nullable(),
+    /** Ids already pinned (by an attempt); the check refuses a repository that differs. */
+    expect: InputShape.repository.pick({ installationId: true, repositoryId: true }).nullable(),
+  })
+  .strict();
+export type RepairStartCheckRequest = z.infer<typeof RepairStartCheckRequestSchema>;
+
+export const RepairReviewedBaselinePinsSchema = InputShape.reviewedBaseline.omit({
+  confirmed: true,
+});
+export type RepairReviewedBaselinePins = z.infer<typeof RepairReviewedBaselinePinsSchema>;
+
+const DetailSchema = z.string().max(2000);
+
+/** The start check's answer: every pin at the base commit, or why the start is blocked. */
+export const RepairStartCheckSchema = z.discriminatedUnion("status", [
+  z
+    .object({
+      status: z.literal("ready"),
+      repository: InputShape.repository,
+      recipe: InputShape.recipe,
+      reviewedBaseline: RepairReviewedBaselinePinsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      status: z.literal("blocked"),
+      reason: RepairReasonCodeSchema,
+      detail: DetailSchema,
+    })
+    .strict(),
+]);
+export type RepairStartCheck = z.infer<typeof RepairStartCheckSchema>;
+export type RepairStartCheckReady = Extract<RepairStartCheck, { status: "ready" }>;
+
+/** Whether the check at the confirmed commit still shows what the member confirmed. */
+export function confirmationMatches(
+  check: RepairStartCheckReady,
+  confirm: RepairStartConfirmation,
+): boolean {
+  return (
+    check.repository.baseSha === confirm.baseSha &&
+    check.reviewedBaseline.runSha256 === confirm.baselineRunSha256 &&
+    check.reviewedBaseline.casesSha256 === confirm.baselineCasesSha256 &&
+    check.reviewedBaseline.lastChangedCommit === confirm.lastChangedCommit
+  );
+}
+
+/** The pinned input of a new attempt, from a ready check and the confirmed start. */
+export function repairInputFromCheck(params: {
+  source: RepairAttemptInputV1["source"];
+  check: RepairStartCheckReady;
+  originalCase: RepairOriginalCase;
+}): RepairAttemptInputV1 {
+  return {
+    version: 1,
+    source: params.source,
+    repository: params.check.repository,
+    recipe: params.check.recipe,
+    originalAssertion: {
+      caseId: params.originalCase.id,
+      casesSha256: originalCaseSha256(params.originalCase),
+    },
+    reviewedBaseline: { ...params.check.reviewedBaseline, confirmed: true },
+  };
+}
+
+/**
+ * Whether a fresh check gives exactly the pins an attempt holds. A commit cannot
+ * change, so a difference means the host's allowlist, pins or sandbox image
+ * changed since the start, and an active attempt never silently follows them.
+ */
+export function checkMatchesInput(
+  check: RepairStartCheckReady,
+  input: RepairAttemptInputV1,
+): boolean {
+  const { confirmed: _confirmed, ...baseline } = input.reviewedBaseline;
+  return (
+    canonicalJson(check.repository) === canonicalJson(input.repository) &&
+    canonicalJson(check.recipe) === canonicalJson(input.recipe) &&
+    canonicalJson(check.reviewedBaseline) === canonicalJson(baseline)
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Reproduction (worker → agent service)
+// ---------------------------------------------------------------------------
+
+/** The longest reproduction the agent service runs, whatever the worker asks. */
+export const REPAIR_REPRODUCE_MAX_DEADLINE_MS = 30 * 60 * 1000;
+
+const LeaseOwnerSchema = z.string().min(1).max(128);
+const RowVersionSchema = z.number().int().min(0).max(2_147_483_647);
+const AttemptIdSchema = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
+
+/**
+ * The worker's request: it holds the attempt's lease as `leaseOwner`, claimed at
+ * `rowVersion`. The agent service runs only while the stored attempt says exactly
+ * that.
+ */
+export const RepairReproduceRequestSchema = z
+  .object({
+    protocol: z.literal(REPAIR_AGENT_PROTOCOL),
+    leaseOwner: LeaseOwnerSchema,
+    rowVersion: RowVersionSchema,
+    deadlineMs: z.number().int().positive().max(REPAIR_REPRODUCE_MAX_DEADLINE_MS),
+  })
+  .strict();
+export type RepairReproduceRequest = z.infer<typeof RepairReproduceRequestSchema>;
+
+export const REPRODUCTION_OUTCOMES = ["reproduced", "not_reproduced", "blocked"] as const;
+export type ReproductionOutcome = (typeof REPRODUCTION_OUTCOMES)[number];
+
+const EvidenceRefSchema = z
+  .object({ sha256: Sha256Schema, sizeBytes: z.number().int().min(0) })
+  .strict();
+export type RepairEvidenceRef = z.infer<typeof EvidenceRefSchema>;
+
+/**
+ * The agent service's answer. It names the attempt, project, lease owner and row
+ * version it ran for, and the digests of the run files it retained; the worker
+ * refuses an answer for anything else and re-derives the outcome from those files.
+ */
+export const RepairReproduceAnswerSchema = z
+  .object({
+    protocol: z.literal(REPAIR_AGENT_PROTOCOL),
+    attemptId: AttemptIdSchema,
+    projectId: AttemptIdSchema,
+    leaseOwner: LeaseOwnerSchema,
+    rowVersion: RowVersionSchema,
+    outcome: z.enum(REPRODUCTION_OUTCOMES),
+    reason: RepairReasonCodeSchema.nullable(),
+    detail: DetailSchema,
+    evidence: z
+      .object({
+        reproduction_run: EvidenceRefSchema.nullable(),
+        reproduction_cases: EvidenceRefSchema.nullable(),
+        reproduction_output: EvidenceRefSchema.nullable(),
+      })
+      .strict(),
+  })
+  .strict();
+export type RepairReproduceAnswer = z.infer<typeof RepairReproduceAnswerSchema>;
+
+/** Most characters of a blocked detail kept anywhere; details never carry payloads. */
+export function boundedDetail(detail: string): string {
+  return detail.length > 2000 ? `${detail.slice(0, 1997)}...` : detail;
+}

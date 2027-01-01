@@ -5,3 +5,6 @@ export * from "./digest.ts";
 export * from "./writes.ts";
 export * from "./queries.ts";
 export * from "./evidence-client.ts";
+export * from "./proof.ts";
+export * from "./reproduction.ts";
+export * from "./cancel.ts";

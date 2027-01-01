@@ -3,3 +3,4 @@
 export * from "./contracts.ts";
 export * from "./rules.ts";
 export * from "./flag.ts";
+export * from "./proof.ts";
