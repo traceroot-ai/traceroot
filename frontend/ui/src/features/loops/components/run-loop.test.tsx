@@ -76,6 +76,12 @@ describe("RunLoop", () => {
     expect(button.parentElement?.hasAttribute("title")).toBe(false);
   });
 
+  it("uses the accessible primary-ink label", () => {
+    render(<RunLoop {...base} active={false} />);
+    const button = screen.getByRole("button", { name: "Run now" });
+    expect(button.className).toContain("text-primary-ink");
+  });
+
   it("is disabled while the request is in flight", () => {
     render(<RunLoop {...base} isPending active={false} />);
     expect((screen.getByRole("button", { name: "Run queued" }) as HTMLButtonElement).disabled).toBe(
