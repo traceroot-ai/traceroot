@@ -117,6 +117,17 @@ class TestNanosToDatetime:
         result = nanos_to_datetime("1705320000000000000")
         assert result == datetime(2024, 1, 15, 12, 0, 0)
 
+    @pytest.mark.parametrize(
+        ("nanos", "expected"),
+        [
+            ("1706745599999999999", datetime(2024, 1, 31, 23, 59, 59, 999999)),
+            (1706745600000999999, datetime(2024, 2, 1, 0, 0, 0, 999)),
+            (1706745600001000000, datetime(2024, 2, 1, 0, 0, 0, 1000)),
+        ],
+    )
+    def test_submicrosecond_remainder_stays_in_its_time_bucket(self, nanos, expected):
+        assert nanos_to_datetime(nanos) == expected
+
     def test_none_returns_none(self):
         assert nanos_to_datetime(None) is None
 
