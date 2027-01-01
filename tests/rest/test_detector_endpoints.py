@@ -7,6 +7,7 @@ the {data, meta} response envelope.
 
 import gzip
 import inspect
+import json
 import logging
 import typing
 from datetime import datetime
@@ -354,6 +355,23 @@ class TestWriteDetectorFinding:
         # A detector's row unless the writer says otherwise.
         assert "{source:String}" in sql
         assert mock_ch.query.call_args.kwargs["parameters"]["source"] == "detector"
+
+    def test_redacts_credentials_in_summary_and_payload(self, client, mock_ch, secret):
+        key = "sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE0000"
+        payload = json.dumps([{"detectorId": "d1", "summary": f"trace leaked {key}"}])
+        resp = client.post(
+            "/api/v1/internal/detector-findings",
+            json={**self._body(), "summary": f"leaked {key}", "payload": payload},
+            headers={"X-Internal-Secret": secret},
+        )
+        assert resp.status_code == 200
+        params = mock_ch.query.call_args.kwargs["parameters"]
+        assert params["summary"] == "leaked sk-ant-[REDACTED]"
+        assert json.loads(params["payload"]) == [
+            {"detectorId": "d1", "summary": "trace leaked sk-ant-[REDACTED]"}
+        ]
+        assert params["finding_id"] == "f1"
+        assert params["trace_id"] == "trace-aaa"
 
     def test_writes_a_loops_finding_row_as_such(self, client, mock_ch, secret):
         resp = client.post(
@@ -1349,6 +1367,108 @@ class TestPerSpanProjectAttribution:
         assert resp.status_code == 400
         mock_ch.insert_spans_batch.assert_not_called()
         mock_ch.insert_traces_batch.assert_not_called()
+
+
+class TestInternalTraceIngestRedaction:
+    """Self-traces quote what the detector or agent read, so the internal route
+    must store them with the same credential redaction as customer traffic."""
+
+    CH_FAMILY = "ingest"
+    URL = "/api/v1/internal/traces?project_id=proj-1"
+
+    # Built at runtime so no literal here is a credential to a secret scanner.
+    API_KEY = "sk-" + "ant-" + "x" * 40
+    DB_PASSWORD = "hunter2" + "pass"
+    DB_URL = "postgres://u:" + DB_PASSWORD + "@db/app"
+    BEARER_TOKEN = "abcDEF123" * 4
+
+    def _body(self) -> bytes:
+        """A root span and a child, with credentials in every redacted field."""
+        request = ExportTraceServiceRequest()
+        scope_spans = request.resource_spans.add().scope_spans.add()
+        scope_spans.scope.name = "test-internal-ingest"
+
+        def add_span(span_id: bytes, name: str, attrs: dict[str, str]):
+            span = scope_spans.spans.add()
+            span.trace_id = b"\xab" * 16
+            span.span_id = span_id
+            span.name = name
+            span.start_time_unix_nano = 1700000000000000000
+            span.end_time_unix_nano = 1700000001000000000
+            for key, value in attrs.items():
+                attr = span.attributes.add()
+                attr.key = key
+                attr.value.string_value = value
+            return span
+
+        add_span(
+            b"\x01" * 8,
+            "detector-run",
+            {
+                "traceroot.span.input": json.dumps({"prompt": f"use {self.API_KEY}"}),
+                "traceroot.span.output": f"connected to {self.DB_URL}",
+                "traceroot.trace.metadata": json.dumps({"dsn": self.DB_URL}),
+            },
+        )
+        child = add_span(
+            b"\x02" * 8,
+            "llm-call",
+            {"http.request.header.authorization": f"Bearer {self.BEARER_TOKEN}"},
+        )
+        child.parent_span_id = b"\x01" * 8
+        child.status.code = 2  # STATUS_CODE_ERROR
+        child.status.message = f"401 for key {self.API_KEY}"
+        return request.SerializeToString()
+
+    def test_rows_inserted_into_clickhouse_are_redacted(self, client, secret, mock_ch):
+        resp = client.post(self.URL, content=self._body(), headers={"X-Internal-Secret": secret})
+        assert resp.status_code == 200
+
+        spans = mock_ch.insert_spans_batch.call_args.args[0]
+        traces = mock_ch.insert_traces_batch.call_args.args[0]
+        stored = json.dumps([*spans, *traces], default=str)
+        for raw in (self.API_KEY, self.DB_PASSWORD, self.BEARER_TOKEN, "x" * 40):
+            assert raw not in stored
+
+        root, child = sorted(spans, key=lambda s: s["span_id"])
+        (trace,) = traces
+        assert json.loads(root["input"]) == {"prompt": "use sk-ant-[REDACTED]"}
+        assert root["output"] == "connected to postgres://u:[REDACTED]@db/app"
+        assert json.loads(child["metadata"]) == {
+            "http.request.header.authorization": "Bearer [REDACTED]"
+        }
+        assert child["status_message"] == "401 for key sk-ant-[REDACTED]"
+        assert json.loads(trace["input"]) == {"prompt": "use sk-ant-[REDACTED]"}
+        assert trace["output"] == "connected to postgres://u:[REDACTED]@db/app"
+        assert json.loads(trace["metadata"]) == {"dsn": "postgres://u:[REDACTED]@db/app"}
+
+    def test_redaction_leaves_ids_names_and_timestamps_alone(self, client, secret, mock_ch):
+        resp = client.post(self.URL, content=self._body(), headers={"X-Internal-Secret": secret})
+        assert resp.status_code == 200
+
+        spans = mock_ch.insert_spans_batch.call_args.args[0]
+        (trace,) = mock_ch.insert_traces_batch.call_args.args[0]
+        start, end = datetime(2023, 11, 14, 22, 13, 20), datetime(2023, 11, 14, 22, 13, 21)
+        assert sorted(
+            (
+                s["trace_id"],
+                s["span_id"],
+                s["parent_span_id"],
+                s["name"],
+                s["span_start_time"],
+                s["span_end_time"],
+            )
+            for s in spans
+        ) == [
+            ("ab" * 16, "01" * 8, None, "detector-run", start, end),
+            ("ab" * 16, "02" * 8, "01" * 8, "llm-call", start, end),
+        ]
+        assert (trace["trace_id"], trace["name"], trace["trace_start_time"]) == (
+            "ab" * 16,
+            "detector-run",
+            start,
+        )
+        assert all(r["project_id"] == "proj-1" for r in (*spans, trace))
 
 
 # =============================================================================

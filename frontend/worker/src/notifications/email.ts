@@ -1,4 +1,4 @@
-import { createTransport, sendEmail, SMTP_FROM } from "@traceroot/core/smtp";
+import { createTransport, prepareEmailHeader, sendEmail, SMTP_FROM } from "@traceroot/core/smtp";
 export { sendEmail };
 import {
   detectorFindingsUrl,
@@ -13,6 +13,7 @@ import {
   escapeHtml,
   renderEmailCard,
   type UsageMeter,
+  type EmailHeader,
 } from "@traceroot/core";
 
 const APP_BASE_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
@@ -110,12 +111,13 @@ export async function sendDigestAlertEmail(params: {
     .join("\n");
 
   const safeProjectName = escapeHtml(projectName);
+  const header = emailHeaderLines.detector(
+    total,
+    entries.length,
+    windowEnd.getTime() - windowStart.getTime(),
+  );
   const html = renderEmailCard({
-    header: emailHeaderLines.detector(
-      total,
-      entries.length,
-      windowEnd.getTime() - windowStart.getTime(),
-    ),
+    header,
     title: "New detector findings",
     bodyHtml: `
       <!-- Body -->
@@ -168,7 +170,7 @@ ${htmlRows}
     to: params.to.join(", "),
     subject: `[traceroot Alert] ${total} ${noun} — ${projectName}`,
     text: textParts.join("\n"),
-    html,
+    ...(await prepareEmailHeader({ html, header })),
   });
 }
 
@@ -251,9 +253,10 @@ export async function sendUsageQuotaEmail(params: {
   const consequence = kind === "warning" ? copy.willPauseCopy : copy.pausedCopy;
   const text = [lead, consequence, cta, billingUrl].join("\n");
 
+  const header = emailHeaderLines.usage(kind, meter, pctStr);
   const html = buildUsageQuotaHtml({
     kind,
-    meter,
+    header,
     workspaceName,
     meterLabel: copy.label,
     consequence,
@@ -271,7 +274,7 @@ export async function sendUsageQuotaEmail(params: {
       to: params.to.join(", "),
       subject,
       text,
-      html,
+      ...(await prepareEmailHeader({ html, header })),
     });
     if (info?.rejected?.length) {
       console.warn(
@@ -293,7 +296,7 @@ export async function sendUsageQuotaEmail(params: {
 
 function buildUsageQuotaHtml(params: {
   kind: "warning" | "blocked";
-  meter: UsageMeter;
+  header: EmailHeader;
   workspaceName: string;
   meterLabel: string;
   consequence: string;
@@ -306,7 +309,7 @@ function buildUsageQuotaHtml(params: {
 }): string {
   const {
     kind,
-    meter,
+    header,
     workspaceName,
     meterLabel,
     consequence,
@@ -321,7 +324,7 @@ function buildUsageQuotaHtml(params: {
 
   const title = kind === "warning" ? "Approaching your free plan limit" : "Free plan limit reached";
   return renderEmailCard({
-    header: emailHeaderLines.usage(kind, meter, pctStr),
+    header,
     title,
     bodyHtml: `
       <!-- Body -->

@@ -14,7 +14,7 @@ import {
   type ProviderModelConfig,
 } from "@traceroot/core/model-resolver";
 import { REGISTRY } from "@traceroot-ai/tools";
-import { SessionManager, type TurnAttribution } from "./session.js";
+import { SessionManager, type Persist, type TurnAttribution } from "./session.js";
 import { automatedRcaMessage, messagesToLlm } from "./automated-rca.js";
 import { createWritePolicyHook } from "./tools/write-policy.js";
 import { captureLlmContent, TRUNCATED_ATTRIBUTE } from "./llm-content.js";
@@ -107,6 +107,7 @@ export interface AgentRunnerConfig {
   projectId: string;
   workspaceId: string;
   userId: string;
+  persist?: Persist;
   systemPrompt: string;
   tools: AgentTool<any>[];
   model?: string;
@@ -202,7 +203,7 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
   const streamFn = agent.streamFn;
   agent.streamFn = (...args) => withProviderNetworkPolicy(() => streamFn(...args));
 
-  const sessionManager = new SessionManager(config.sessionId);
+  const sessionManager = new SessionManager(config.sessionId, config.persist);
 
   // Load existing conversation history
   const agentMessages = await sessionManager.buildContext();

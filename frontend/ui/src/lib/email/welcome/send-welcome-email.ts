@@ -46,7 +46,7 @@ export async function sendWelcomeEmail(
       const token = signUnsubscribeToken(email);
       const unsubscribeUrl = `${env.NEXT_PUBLIC_APP_URL}${UNSUBSCRIBE_PATH}?t=${token}`;
       const firstName = displayFirstName(input.name);
-      const { subject, text, html } = cloud
+      const message = cloud
         ? renderFounderEmail(
             founderWelcomeCopy({
               variant: input.variant ?? "generic",
@@ -67,9 +67,7 @@ export async function sendWelcomeEmail(
         : renderWelcome({ firstName, appUrl: env.NEXT_PUBLIC_APP_URL, unsubscribeUrl });
       return {
         to: email,
-        subject,
-        text,
-        html,
+        ...message,
         kind: "product",
         replyTo,
         idempotencyKey: `welcome/${userId}`,
