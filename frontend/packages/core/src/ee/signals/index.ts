@@ -13,6 +13,8 @@ export {
   listSignals,
   getSignal,
   recentSignalHits,
+  lastReopen,
+  signalVersions,
   readSignalSource,
   signalSources,
   type SourceFields,

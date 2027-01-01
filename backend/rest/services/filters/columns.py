@@ -155,6 +155,19 @@ FILTER_COLUMNS: tuple[FilterColumn, ...] = (
         # trace id is not a meaningful trigger.
         detector_trigger=False,
     ),
+    # Code version: the commit, tag or branch the SDK reported (traceroot.git.ref),
+    # stored on the traces row. Multi-select, so two versions can be compared.
+    FilterColumn(
+        name="git_ref",
+        label="Git ref",
+        ch_type="String",
+        level=FilterLevel.TRACE,
+        type=FilterType.CATEGORICAL,
+        operators=(FilterOperator.IN,),
+        value_source=ValueSource.DISTINCT_QUERY,
+        # The detector evaluator's trace summary does not carry git_ref.
+        detector_trigger=False,
+    ),
     # Signal tier — the traces holding a hit of one signal (a signal semi-join), so a
     # signal can link to its traces in the list. Exact match only: a signal id is
     # copied, never typed in part.

@@ -374,6 +374,16 @@ describe("runAssignmentRound", () => {
     expect(mockApply.mock.calls[1][1].traceStartTime).toBeNull();
   });
 
+  it("carries the trace's git ref, treating a missing one as none", async () => {
+    const { backend } = fakeBackend([
+      row(1, { git_ref: "a1b2c3d" }),
+      row(2, { git_ref: null }),
+      row(3),
+    ]);
+    await runAssignmentRound(deps(fakeDb().db, backend), "p", "d");
+    expect(mockApply.mock.calls.map((c) => c[1].gitRef)).toEqual(["a1b2c3d", null, null]);
+  });
+
   it("rewrites the copy of a hit already recorded in Postgres without asking a model", async () => {
     const { backend, written } = fakeBackend([row(1)]);
     const models = vi.fn(async (usage: ModelUsage[]) => chatModels(usage));

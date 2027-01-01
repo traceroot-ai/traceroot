@@ -75,6 +75,8 @@ export interface SignalDetail {
     findingId: string;
     seenAt: string;
     traceStartTime: string;
+    /** The code version of the trace; null when it reported none. */
+    gitRef: string | null;
   }[];
   window: { from: string; to: string; granularity: "hour" | "day" };
   /**
@@ -90,8 +92,22 @@ export interface SignalDetail {
     toStatus: string;
     reason: string | null;
     note: string | null;
+    /** On a reopening: the version whose hit reopened the signal. */
+    gitRef: string | null;
     createTime: string;
   }[];
+  /** Hits per code version over the signal's life, the most recently hit first. */
+  versions: SignalVersion[];
+  /** The most recent automatic reopen and the code version of the hit behind it. */
+  lastReopen: { gitRef: string | null; reopenedAt: string } | null;
+}
+
+/** One code version's hits on a signal; `gitRef` is null for traces that reported none. */
+export interface SignalVersion {
+  gitRef: string | null;
+  hits: number;
+  firstSeenAt: string | null;
+  lastSeenAt: string | null;
 }
 
 /** A status change as the status route takes it. */

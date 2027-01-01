@@ -139,4 +139,30 @@ describe("signal digest rendering", () => {
     expect(email.html).toContain(`href="${manage}"`);
     expect(email.text).toContain(`Manage notifications: ${manage}`);
   });
+
+  it("names the version that reopened a signal in Slack and email, shortening a full SHA", () => {
+    const sha = "9c1e4f2a7b3d5e6f8091a2b3c4d5e6f708192a3b";
+    const reopened = [
+      item({ kind: "reopened", reopenedRef: sha }),
+      item({ signalId: "s2", kind: "reopened", reopenedRef: "v1.4.3" }),
+    ];
+    const blocks = JSON.stringify(
+      buildSignalDigestBlocks({ projectId: "p1", projectName: "Shop", items: reopened }),
+    );
+    expect(blocks).toContain("3 hits · in 9c1e4f2");
+    expect(blocks).not.toContain(sha);
+    const email = buildSignalDigestEmail({ projectId: "p1", projectName: "Shop", items: reopened });
+    expect(email.text).toContain("· 3 hits · in 9c1e4f2");
+    expect(email.text).toContain("· 3 hits · in v1.4.3");
+    expect(email.html).toContain("3 hits · in v1.4.3");
+  });
+
+  it("adds nothing for a signal reopened without a version", () => {
+    const email = buildSignalDigestEmail({
+      projectId: "p1",
+      projectName: "Shop",
+      items: [item({ kind: "reopened" })],
+    });
+    expect(email.text).not.toContain(" · in ");
+  });
 });

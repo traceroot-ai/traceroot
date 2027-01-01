@@ -105,7 +105,14 @@ const signalDetail = vi.hoisted(() => ({
   ],
   window: { from: "2026-01-01T00:00:00Z", to: "2026-01-02T00:00:00Z", granularity: "day" },
   hitSeries: [] as { bucket: string; hits: number; unaffected: number | null }[],
-  statusEvents: [],
+  statusEvents: [] as { reason: string | null; gitRef: string | null; createTime: string }[],
+  versions: [] as {
+    gitRef: string | null;
+    hits: number;
+    firstSeenAt: string | null;
+    lastSeenAt: string | null;
+  }[],
+  lastReopen: null as { gitRef: string | null; reopenedAt: string } | null,
 }));
 
 /** Set per test: true while the previous window's answer stands in for a new one. */
@@ -126,7 +133,7 @@ vi.mock("../hooks", () => ({
 
 import { SignalDetailPanel } from "./signal-detail-panel";
 
-function renderPanel(onOpenTrace = vi.fn()) {
+function renderPanel(onOpenTrace = vi.fn(), versionTracesHref?: (gitRef: string) => string) {
   render(
     <SignalDetailPanel
       projectId="proj-1"
@@ -139,6 +146,7 @@ function renderPanel(onOpenTrace = vi.fn()) {
       range={{}}
       rangePicker={null}
       tracesHref="/projects/proj-1/traces"
+      versionTracesHref={versionTracesHref}
       fullscreen={false}
       onToggleFullscreen={vi.fn()}
     />,
@@ -158,6 +166,10 @@ afterEach(() => {
   signalDetail.signal.detectorName = "Det";
   signalDetail.signal.source = { kind: "detector" };
   signalDetail.hitSeries = [];
+  signalDetail.versions = [];
+  signalDetail.statusEvents = [];
+  signalDetail.lastReopen = null;
+  signalDetail.signal.status = "open";
   chart.rows = [];
   useLoopRuns.mockClear();
   layoutMocks.loopsEnabled = true;
@@ -506,5 +518,121 @@ describe("SignalDetailPanel for a Loop's signal", () => {
       ["2026-01-01", "Affected", 1],
       ["2026-01-01", "Unaffected", 3],
     ]);
+  });
+});
+
+describe("SignalDetailPanel versions", () => {
+  const SHA = "c58b0e4a1f2e3d4c5b6a79880f1e2d3c4b5a6978";
+  const OLD = "a3f9c21e8b7d6054f1e2d3c4b5a69788f0e1d2c3";
+  const reopenedBy = (gitRef: string | null) => {
+    signalDetail.signal.status = "open";
+    signalDetail.statusEvents = [{ reason: "new_hit", gitRef, createTime: "2026-01-02T00:00:00Z" }];
+    signalDetail.lastReopen = { gitRef, reopenedAt: "2026-01-02T00:00:00Z" };
+  };
+
+  it("shows no Versions block when no trace reported a git ref", () => {
+    signalDetail.versions = [
+      { gitRef: null, hits: 4, firstSeenAt: "2026-01-01T00:00:00Z", lastSeenAt: null },
+    ];
+    renderPanel();
+    expect(screen.queryByRole("region", { name: "Versions" })).toBeNull();
+  });
+
+  it("lists each version's hits, newest first, linking each to its traces", () => {
+    signalDetail.versions = [
+      {
+        gitRef: SHA,
+        hits: 2,
+        firstSeenAt: "2026-01-02T00:00:00Z",
+        lastSeenAt: "2026-01-02T01:00:00Z",
+      },
+      {
+        gitRef: "v1.4.2",
+        hits: 1200,
+        firstSeenAt: "2026-01-01T00:00:00Z",
+        lastSeenAt: "2026-01-01T09:00:00Z",
+      },
+      {
+        gitRef: null,
+        hits: 1,
+        firstSeenAt: "2026-01-01T00:00:00Z",
+        lastSeenAt: "2026-01-01T00:00:00Z",
+      },
+    ];
+    renderPanel(vi.fn(), (ref) => `/traces?git_ref=${ref}`);
+
+    const block = screen.getByRole("region", { name: "Versions" });
+    const rows = within(block).getAllByRole("row").slice(1);
+    expect(rows.map((r) => within(r).getAllByRole("cell")[0].textContent)).toEqual([
+      "c58b0e4latest hit",
+      "v1.4.2",
+    ]);
+    expect(within(rows[1]).getAllByRole("cell")[1].textContent).toBe((1200).toLocaleString());
+    // A full SHA shows short, links to its traces and keeps the full ref in its title.
+    const link = within(rows[0]).getByRole("link", { name: "c58b0e4" });
+    expect(link.getAttribute("href")).toBe(`/traces?git_ref=${SHA}`);
+    expect(link.getAttribute("title")).toContain(SHA);
+    expect(block.textContent).toContain("1 hit came from traces that reported no git ref.");
+  });
+
+  it("does not link versions when the page gives no link for them", () => {
+    signalDetail.versions = [{ gitRef: "v2.0.0", hits: 1, firstSeenAt: null, lastSeenAt: null }];
+    renderPanel();
+    const block = screen.getByRole("region", { name: "Versions" });
+    expect(within(block).queryByRole("link")).toBeNull();
+    expect(block.textContent).toContain("v2.0.0");
+  });
+
+  it("names the build behind the reopen in Status and marks it in Versions", () => {
+    signalDetail.versions = [
+      {
+        gitRef: OLD,
+        hits: 7,
+        firstSeenAt: "2026-01-01T00:00:00Z",
+        lastSeenAt: "2026-01-02T03:00:00Z",
+      },
+      {
+        gitRef: SHA,
+        hits: 1,
+        firstSeenAt: "2026-01-02T00:00:00Z",
+        lastSeenAt: "2026-01-02T00:00:00Z",
+      },
+    ];
+    reopenedBy(SHA);
+    renderPanel(vi.fn(), (ref) => `/traces?git_ref=${ref}`);
+
+    const status = screen.getByRole("region", { name: "Status" });
+    expect(status.textContent).toMatch(/Reopened .* by a finding from c58b0e4\./);
+    const link = within(status).getByRole("link", { name: "c58b0e4" });
+    expect(link.getAttribute("href")).toBe(`/traces?git_ref=${SHA}`);
+    // A later hit from another build is the latest hit, but the reopen stays with SHA.
+    const rows = within(screen.getByRole("region", { name: "Versions" })).getAllByRole("row");
+    expect(rows.slice(1).map((r) => within(r).getAllByRole("cell")[0].textContent)).toEqual([
+      "a3f9c21latest hit",
+      "c58b0e4reopened the signal",
+    ]);
+  });
+
+  it("says so when the reopening trace reported no git ref", () => {
+    reopenedBy(null);
+    renderPanel();
+    expect(screen.getByRole("region", { name: "Status" }).textContent).toMatch(
+      /Reopened .* by a new finding; its trace reported no git ref\./,
+    );
+  });
+
+  it("names no build once the signal is resolved again or was reopened by a person", () => {
+    reopenedBy(SHA);
+    signalDetail.signal.status = "resolved";
+    renderPanel();
+    expect(screen.getByRole("region", { name: "Status" }).textContent).not.toContain("Reopened");
+    cleanup();
+
+    reopenedBy(SHA);
+    signalDetail.statusEvents = [
+      { reason: null, gitRef: null, createTime: "2026-01-03T00:00:00Z" },
+    ];
+    renderPanel();
+    expect(screen.getByRole("region", { name: "Status" }).textContent).not.toContain("Reopened");
   });
 });

@@ -13,6 +13,8 @@ import {
   listSignals,
   readSignalSource,
   recentSignalHits,
+  lastReopen,
+  signalVersions,
 } from "@traceroot/core/signals";
 import { verifyInternalSecret } from "@/lib/auth-helpers";
 import { clampStartAfter } from "@/lib/server/retention";
@@ -76,6 +78,7 @@ async function recentHits(projectId: string, signalId: string) {
     traceId: hit.traceId,
     findingId: hit.findingId,
     traceStartTime: hit.traceStartTime.toISOString(),
+    gitRef: hit.gitRef,
   }));
 }
 
@@ -98,9 +101,11 @@ async function readOne(projectId: string, signalId: string) {
     },
   });
   if (!signal) return null;
-  const [sourceFields, hits] = await Promise.all([
+  const [sourceFields, hits, versions, reopen] = await Promise.all([
     readSignalSource(prisma, signal.detectorId),
     recentHits(projectId, signal.id),
+    signalVersions(prisma, signal.id),
+    lastReopen(prisma, signal.id),
   ]);
   return {
     id: signal.id,
@@ -120,6 +125,15 @@ async function readOne(projectId: string, signalId: string) {
     rcaState:
       signal.rcas.find((opening) => opening.reopenSeq === signal.reopenSeq)?.rca.status ?? null,
     recentHits: hits,
+    versions: versions.map((v) => ({
+      gitRef: v.gitRef,
+      hits: v.hits,
+      firstSeenAt: v.firstSeenAt?.toISOString() ?? null,
+      lastSeenAt: v.lastSeenAt?.toISOString() ?? null,
+    })),
+    lastReopen: reopen
+      ? { gitRef: reopen.gitRef, reopenedAt: reopen.reopenedAt.toISOString() }
+      : null,
   };
 }
 

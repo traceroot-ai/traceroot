@@ -125,6 +125,7 @@ function toWaitingHit(row: WaitingHitRow, projectId: string, detectorId: string)
     findingId: row.finding_id,
     seenAt,
     traceStartTime: row.trace_start_ms === null ? null : new Date(row.trace_start_ms),
+    gitRef: row.git_ref ?? null,
     summary: row.summary,
     data: row.data,
     groupKey: jevGroupKey(row.data),

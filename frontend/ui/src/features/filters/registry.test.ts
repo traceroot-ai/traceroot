@@ -13,6 +13,7 @@ describe("STATIC_FILTER_FIELDS fallback", () => {
         "environment",
         "error_type",
         "errors",
+        "git_ref",
         "metadata",
         "model_name",
         "name",

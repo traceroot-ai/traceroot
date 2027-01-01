@@ -108,6 +108,14 @@ describe("planSignalDigest", () => {
     });
   });
 
+  it("names the version that reopened a signal, and never one on a new signal", () => {
+    const reopened = sig({ reopenSeq: 1, notifiedReopenSeq: 0, reopenedRef: "f9e8d7c" });
+    expect(plan([reopened]).items[0]).toMatchObject({ kind: "reopened", reopenedRef: "f9e8d7c" });
+    expect(plan([sig({ reopenedRef: "f9e8d7c" })]).items[0]).not.toHaveProperty("reopenedRef");
+    const unversioned = sig({ reopenSeq: 1, notifiedReopenSeq: 0, reopenedRef: null });
+    expect(plan([unversioned]).items[0]).not.toHaveProperty("reopenedRef");
+  });
+
   it("counts more hits on an announced signal silently", () => {
     const p = plan([
       sig(),
@@ -202,6 +210,10 @@ describe("loadDigestInput", () => {
     const input = await loadDigestInput(db as never, "p1");
     expect(queries[0]).toContain("notified_reopen_seq IS DISTINCT FROM reopen_seq");
     expect(queries[0]).toContain('criteria_covers AS "criteriaCovers"');
+    // The version on the latest automatic reopening, read in the same snapshot.
+    expect(queries[0]).toMatch(
+      /e\.reason = 'new_hit'\s+ORDER BY e\.create_time DESC LIMIT 1\) AS "reopenedRef"/,
+    );
     expect([...input.groupingDetectors]).toEqual([["d1", "Failure"]]);
     expect(Object.keys(input)).toEqual(["signals", "groupingDetectors"]);
   });

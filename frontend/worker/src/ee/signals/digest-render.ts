@@ -36,6 +36,13 @@ function hitsText(item: DigestItem): string {
   return `${item.hitCount} ${item.hitCount === 1 ? "hit" : "hits"}`;
 }
 
+/** " · in 9c1e4f2" for a signal a new version reopened, shortening a full SHA as git does. */
+function reopenedRefText(item: DigestItem): string {
+  const ref = item.reopenedRef;
+  if (!ref) return "";
+  return ` · in ${/^[0-9a-f]{40,64}$/i.test(ref) ? ref.slice(0, 7) : truncate(ref, 64)}`;
+}
+
 /** The summary for an email line, bounded with an ellipsis; null when there is none. */
 function summaryText(item: DigestItem): string | null {
   const summary = item.summary.trim();
@@ -83,6 +90,7 @@ export function buildSignalDigestBlocks(params: {
       const summary = item.summary.trim();
       const text =
         `*<${signalUrl(params.projectId, item)}|${title}>* · ${detector} · ${hitsText(item)}` +
+        escapeMrkdwn(reopenedRefText(item)) +
         (summary ? `\n>${truncateEscaped(escapeMrkdwn(summary), SUMMARY_CAP)}` : "");
       blocks.push({ type: "section", text: { type: "mrkdwn", text: truncate(text) } });
     }
@@ -118,13 +126,13 @@ export function buildSignalDigestEmail(params: {
     const rows = section.map((item) => {
       const summary = summaryText(item);
       const title = item.title.slice(0, TITLE_CAP);
-      text.push(`- ${title} · ${item.detectorName} · ${hitsText(item)}`);
+      text.push(`- ${title} · ${item.detectorName} · ${hitsText(item)}${reopenedRefText(item)}`);
       if (summary) text.push(`  ${summary}`);
       text.push(`  ${signalUrl(params.projectId, item)}`);
       return (
         `<p style="margin: 6px 0; color: ${C.ink}; font-size: 14px; line-height: 1.6;">` +
         `<a href="${signalUrl(params.projectId, item)}" style="color: ${C.ink}; font-weight: 600; text-decoration: none;">${escapeHtml(title)}</a>` +
-        ` <span style="color: ${C.muted};">· ${escapeHtml(item.detectorName)} · ${escapeHtml(hitsText(item))}</span>` +
+        ` <span style="color: ${C.muted};">· ${escapeHtml(item.detectorName)} · ${escapeHtml(hitsText(item) + reopenedRefText(item))}</span>` +
         (summary ? `<br/><span style="color: ${C.muted};">${escapeHtml(summary)}</span>` : "") +
         `</p>`
       );

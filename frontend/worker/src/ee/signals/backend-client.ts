@@ -13,6 +13,8 @@ export interface WaitingHitRow {
   timestamp_ms: number;
   /** Null when the trace row is gone. */
   trace_start_ms: number | null;
+  /** The trace's git ref; null when it has none or the row is gone (absent from an older backend). */
+  git_ref?: string | null;
   summary: string;
   data: unknown;
 }
