@@ -18,6 +18,34 @@ describe("createDownloadSessionTool", () => {
     vi.unstubAllGlobals();
   });
 
+  it("writes both complete and partial branches in the session trace tree", async () => {
+    const session = { traces: [{ trace_id: "tid-1" }] };
+    const spans = [
+      { span_id: "s1", parent_span_id: null, name: "root" },
+      { span_id: "s2", parent_span_id: "s1", name: "step" },
+      { span_id: "s3", parent_span_id: "missing", name: "agent" },
+      { span_id: "s4", parent_span_id: "s3", name: "chat" },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(Response.json(session))
+        .mockResolvedValueOnce(Response.json({ name: "demo", spans })),
+    );
+
+    const tool = createDownloadSessionTool("proj-1", "user-1", executor);
+    await tool.execute("call-1", { label: "session", sessionId: "sess-1" });
+
+    const files = Object.fromEntries(vi.mocked(executor.writeFile).mock.calls);
+    const dir = "/workspace/sessions/sess-1";
+    expect(JSON.parse(files[`${dir}/session.json`])).toEqual(session);
+    expect(JSON.parse(files[`${dir}/traces/tid-1_demo/tree.json`])).toEqual({
+      s1_root: { s2_step: {} },
+      s3_agent: { s4_chat: {} },
+    });
+  });
+
   it.each([
     "normal-session",
     "victim-session?x=1#",

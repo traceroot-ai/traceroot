@@ -73,7 +73,9 @@ export async function downloadOneTrace(
   const spanLookup = new Map(spans.map((s: any) => [s.span_id, s]));
   const childrenMap = new Map<string | null, string[]>();
   for (const span of spans) {
-    const parentId = span.parent_span_id || null;
+    // Keep a partial branch visible as a root until its parent arrives.
+    const parent = span.parent_span_id;
+    const parentId = parent && spanLookup.has(parent) ? parent : null;
     if (!childrenMap.has(parentId)) childrenMap.set(parentId, []);
     childrenMap.get(parentId)!.push(span.span_id);
   }
