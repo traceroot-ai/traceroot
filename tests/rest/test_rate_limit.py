@@ -616,7 +616,7 @@ def test_limit_for_export_uses_its_own_table():
 
 
 def _build_read_and_export_app() -> FastAPI:
-    """App with a `read` shared-limit route and an `export` `.limit` route.
+    """App with a `read` route and an `export` route, each on its own shared limit.
 
     Same workspace + plan, so the read and export keys differ ONLY in the bucket
     segment (rl:read:... vs rl:export:...) — the case a shared-counter bug would
@@ -645,7 +645,9 @@ def _build_read_and_export_app() -> FastAPI:
         return {"bucket": "read"}
 
     @app.get("/export")
-    @limiter.limit("2/minute", key_func=rate_limit.key_export)
+    @limiter.shared_limit(
+        "2/minute", scope=rate_limit.BUCKET_EXPORT, key_func=rate_limit.key_export
+    )
     async def export(request: Request, response: Response, _=Depends(stamp)):
         return {"bucket": "export"}
 

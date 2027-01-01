@@ -23,6 +23,7 @@ from rest.projection import (
     resolve_span_fields,
 )
 from rest.rate_limit import (
+    BUCKET_EXPORT,
     BUCKET_READ,
     is_request_rate_limit_exempt,
     key_export,
@@ -248,7 +249,14 @@ async def get_trace(
 @router.get(
     "/{trace_id}/export", response_model=PublicTraceExportResponse, operation_id="export_trace"
 )
-@limiter.limit(resolve_limit, key_func=key_export, exempt_when=is_request_rate_limit_exempt)
+# `limiter.limit` counts per URL. This one holds the trace ID, so every trace would get its
+# own budget. The shared scope gives them all the same one.
+@limiter.shared_limit(
+    resolve_limit,
+    scope=BUCKET_EXPORT,
+    key_func=key_export,
+    exempt_when=is_request_rate_limit_exempt,
+)
 async def export_trace(
     request: Request,
     response: Response,

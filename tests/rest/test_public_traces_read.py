@@ -535,8 +535,7 @@ class TestPublicReadRateLimiting:
         }
         mock_reader.get_trace.return_value = TRACE_DETAIL
 
-        # list + get share the `read` bucket; export uses its own `.limit` bucket —
-        # covers both decorator forms through the success/header-injection path.
+        # list + get share the `read` bucket; export has its own.
         responses = {
             "list": client.get("/api/v1/public/traces", headers=AUTH_HEADER),
             "get": client.get("/api/v1/public/traces/abc123", headers=AUTH_HEADER),
@@ -545,6 +544,26 @@ class TestPublicReadRateLimiting:
         for name, resp in responses.items():
             assert resp.status_code == 200, f"{name}: {resp.text}"
             assert "X-RateLimit-Limit" in resp.headers, name
+
+    def test_export_limit_is_shared_across_traces(self, client, mock_reader, monkeypatch):
+        """The export budget belongs to the workspace, so exporting different traces
+        must spend the same one. A limit counted per URL gives each trace its own."""
+        import rest.rate_limit as rate_limit
+        from shared.config import _PLAN_LIMITS_EXPORT
+
+        monkeypatch.setattr(rate_limit.limiter, "enabled", True)
+        monkeypatch.setitem(_PLAN_LIMITS_EXPORT, "enterprise", "2/minute")
+        auth = make_auth()
+        auth.workspace_id = "ws-export-limit"
+        app.dependency_overrides[authenticate_public_caller] = lambda: auth
+        mock_reader.get_trace.return_value = TRACE_DETAIL
+
+        statuses = [
+            client.get(f"/api/v1/public/traces/{trace_id}/export", headers=AUTH_HEADER).status_code
+            for trace_id in ("trace-1", "trace-2", "trace-3")
+        ]
+
+        assert statuses == [200, 200, 429]
 
 
 class TestPublicTracesRetentionGate:
