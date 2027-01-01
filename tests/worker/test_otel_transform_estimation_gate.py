@@ -788,3 +788,37 @@ def test_a_base64_image_block_adds_no_estimated_tokens():
 def test_an_image_data_url_adds_no_estimated_tokens():
     with_image = _estimated_input_tokens([_openai_image(data_url(PNG, "image/png"))])
     assert with_image == _estimated_input_tokens([_openai_image("")])
+
+
+PDF = b"%PDF-1.7\n" + b"\x00" * 40_000
+
+
+@pytest.mark.parametrize(
+    "part",
+    [
+        lambda data: {
+            "type": "document",
+            "source": {"type": "base64", "media_type": "application/pdf", "data": data},
+        },
+        lambda data: {"inline_data": {"mime_type": "application/pdf", "data": data}},
+        lambda data: {
+            "type": "file",
+            "file": {"file_data": data and f"data:application/pdf;base64,{data}"},
+        },
+        lambda data: {"inline_data": {"mime_type": "Application/PDF", "data": data}},
+        lambda data: {
+            "type": "document",
+            "source": {"type": "base64", "media_type": "application/pdf ", "data": data},
+        },
+    ],
+    ids=[
+        "anthropic-document",
+        "gemini-inline-data",
+        "openai-file-data-url",
+        "mixed-case-type",
+        "trailing-space-type",
+    ],
+)
+def test_an_inline_pdf_adds_no_estimated_tokens(part):
+    with_pdf = _estimated_input_tokens([part(b64(PDF))])
+    assert with_pdf == _estimated_input_tokens([part("")])
