@@ -8,12 +8,15 @@ migrations 001 to 013 applied as written and asserts the projection is used.
 
 from __future__ import annotations
 
+import json
 from collections import Counter
 from datetime import datetime, timedelta
 
 import pytest
 
+from db.clickhouse.client import ClickHouseClient
 from rest.schemas.dashboards import WidgetSpec
+from rest.services import trace_discovery, trace_reader
 from rest.services.widget_query import MAX_GROUPS, compile_widget_query
 
 from .conftest import DATABASE, T0, _insert, _span, _trace
@@ -58,6 +61,34 @@ def test_breakdown_ties_keep_the_same_models_and_order(gateway):
         for _ in range(5):
             result = gateway.admin.query(sql, parameters=params, settings=settings)
             assert result.result_rows == expected
+
+
+@pytest.mark.parametrize("settings", [{}, {"group_by_two_level_threshold": 1}])
+def test_filter_option_ties_keep_the_same_values_and_order(gateway, monkeypatch, settings):
+    project = f"proj_tied_options_{len(settings)}"
+    limit = trace_discovery.DISCOVERY_LIMIT
+    values = [f"value-{i:03}" for i in range(limit + 2)]
+    # The last value wins by count and the rest tie, so two of them miss the cap.
+    names = values * 3 + [values[-1]]
+    _insert(
+        gateway.admin,
+        "spans",
+        [
+            _span(project, f"s{i}", f"t{i}", T0, model=name, metadata=json.dumps({name: "x"}))
+            for i, name in enumerate(names)
+        ],
+    )
+    client = ClickHouseClient(gateway.admin, settings)
+    for module in (trace_discovery, trace_reader):
+        monkeypatch.setattr(module, "get_clickhouse_client", lambda: client)
+    discovery = trace_discovery.TraceDiscoveryService()
+    reader = trace_reader.TraceReaderService()
+    window = (T0 - timedelta(days=1), T0 + timedelta(days=1))
+    expected = [{"value": values[-1], "count": 4}]
+    expected += [{"value": v, "count": 3} for v in values[: limit - 1]]
+    assert discovery.get_distinct_span_values(project, "model_name", *window) == expected
+    assert discovery.get_distinct_metadata_keys(project, *window) == expected
+    assert reader.get_distinct_span_values(project, "model_name", *window) == expected
 
 
 @pytest.mark.parametrize("display", ["bar", "line"])
