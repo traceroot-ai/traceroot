@@ -129,6 +129,7 @@ export function lcsAlign<T>(
   const m = a.length;
   const n = b.length;
   if (m * n > maxCells) return null;
+  if (m === 0 || n === 0) return [];
   // LCS lengths of every suffix pair, so the walk below can go front to back.
   const w = n + 1;
   const dp = new Uint32Array((m + 1) * w);
@@ -157,8 +158,11 @@ export function lcsAlign<T>(
  * and `truncated`.
  */
 export function diffLinesDetailed(before: string, after: string): DetailedDiff {
-  const a = before.split(/\r?\n/);
-  const b = after.split(/\r?\n/);
+  // An empty value has no lines. Splitting it would invent an empty line
+  // and show a phantom removal or addition when the other value has content.
+  const splitLines = (text: string) => (text === "" ? [] : text.split(/\r?\n/));
+  const a = splitLines(before);
+  const b = splitLines(after);
   const pairs = lcsAlign(a, b, LCS_CELL_CAP);
 
   if (pairs === null) {
