@@ -102,10 +102,12 @@ async def find_labeled_trace_ids(
     after_trace_id: str | None = None,
 ) -> LabeledTraceIds:
     """Look up a page of distinct label assignments in the Postgres control plane."""
+    if trace_ids is not None and not trace_ids:
+        return LabeledTraceIds(traceIds=[], overflow=False)
     params: dict[str, str | list[str]] = {"projectId": project_id, "value": value}
     if after_trace_id is not None:
         params["afterTraceId"] = after_trace_id
-    if trace_ids:
+    if trace_ids is not None:
         params["traceId"] = trace_ids
     return await _get_label_service(
         "/api/internal/labels",
@@ -124,6 +126,8 @@ async def resolve_labeled_trace_ids(
     match_batch: Callable[[list[str]], list[str]],
 ) -> list[str]:
     """Resolve a bounded label filter against the live trace scope when it could exceed the cap."""
+    if trace_ids is not None and not trace_ids:
+        return []
     requested_ids = set(trace_ids) if trace_ids is not None else None
     after_trace_id = None
     seen_cursors: set[str] = set()
@@ -188,8 +192,10 @@ async def fetch_label_feed_page(
     after: tuple[str, str] | None = None,
 ) -> LabelFeedPage:
     """Read one keyset page of label assignments."""
+    if trace_ids is not None and not trace_ids:
+        return LabelFeedPage(labels=[], hasMore=False)
     params: dict[str, str | list[str]] = {"projectId": project_id, "limit": str(limit)}
-    if trace_ids:
+    if trace_ids is not None:
         params["traceId"] = trace_ids
     if value is not None:
         params["value"] = value
