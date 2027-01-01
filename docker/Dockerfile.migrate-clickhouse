@@ -14,7 +14,7 @@ RUN go mod download \
       -tags 'no_postgres no_mysql no_sqlite3 no_mssql no_azuresql no_vertica no_ydb no_libsql' \
       -o /go/bin/goose github.com/pressly/goose/v3/cmd/goose
 
-FROM alpine:3.24
+FROM alpine:3.25
 RUN apk upgrade --no-cache
 COPY --from=build /go/bin/goose /usr/local/bin/goose
 COPY backend/db/clickhouse/migrations /migrations
