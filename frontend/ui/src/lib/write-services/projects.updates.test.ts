@@ -420,24 +420,18 @@ describe("updateProject", () => {
 
   it("maps a rename collision on the live-name index to 409 and rethrows a P2002 on any other target", async () => {
     mockAccess();
-    for (const target of [
-      "uq_project_workspace_live_name",
-      ["workspace_id", "name"],
-      ["workspaceId", "name"],
-    ]) {
-      tx.project.update.mockRejectedValueOnce(prismaError("P2002", target));
-      expect(await runUpdate({ name: "Taken" })).toEqual({
-        ok: false,
-        status: 409,
-        error: "A project with this name already exists",
-      });
-    }
-    tx.project.update.mockRejectedValueOnce(prismaError("P2002", ["projectId"]));
+    tx.project.update.mockRejectedValueOnce(prismaError("P2002", ["workspace_id", "name"]));
+    expect(await runUpdate({ name: "Taken" })).toEqual({
+      ok: false,
+      status: 409,
+      error: "A project with this name already exists",
+    });
+    tx.project.update.mockRejectedValueOnce(prismaError("P2002", ["project_id"]));
     await expect(
       runUpdate({ name: "Taken", alertEmails: ["a@example.com"] }),
     ).rejects.toMatchObject({ code: "P2002" });
-    // A target that merely mentions "name" may belong to another constraint.
-    for (const target of [["otherId", "name"], "uq_project_workspace_hostname", undefined]) {
+    // A target that merely mentions "name" is some other constraint, not the rename.
+    for (const target of [["project_id", "name"], "uq_project_workspace_hostname", undefined]) {
       tx.project.update.mockRejectedValueOnce(prismaError("P2002", target));
       await expect(runUpdate({ name: "Taken" })).rejects.toMatchObject({ code: "P2002" });
     }
