@@ -66,3 +66,77 @@ describe("DateRangePicker retention clamp", () => {
     expect(appliedStart).toBe(recentStart);
   });
 });
+
+describe("DateRangePicker sanitized input parsing", () => {
+  it.each([
+    {
+      field: "year",
+      placeholder: "yyyy",
+      raw: "202512",
+      displayed: "2025",
+      expectedIso: "2025-03-10T04:15:00.000Z",
+    },
+    {
+      field: "month",
+      placeholder: "mm",
+      raw: "0102",
+      displayed: "01",
+      expectedIso: "2026-01-10T04:15:00.000Z",
+    },
+    {
+      field: "day",
+      placeholder: "dd",
+      raw: "159",
+      displayed: "15",
+      expectedIso: "2026-03-15T04:15:00.000Z",
+    },
+    {
+      field: "hour",
+      placeholder: "12",
+      raw: "059",
+      displayed: "05",
+      expectedIso: "2026-03-10T05:15:00.000Z",
+    },
+    {
+      field: "minute",
+      placeholder: "00",
+      raw: "209",
+      displayed: "20",
+      expectedIso: "2026-03-10T04:20:00.000Z",
+    },
+  ])(
+    "applies the sanitized $field value when extra digits are pasted",
+    ({ placeholder, raw, displayed, expectedIso }) => {
+      const onApply = vi.fn();
+      const start = new Date("2026-03-10T04:15:00Z");
+      const end = new Date("2026-03-11T04:15:00Z");
+      render(<DateRangePicker startDate={start} endDate={end} onApply={onApply} />);
+
+      const [input] = screen.getAllByPlaceholderText(placeholder);
+      fireEvent.change(input, { target: { value: raw } });
+      expect((input as HTMLInputElement).value).toBe(displayed);
+
+      fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+      const [appliedStart] = onApply.mock.calls[0];
+      expect(appliedStart.toISOString()).toBe(expectedIso);
+    },
+  );
+
+  it("strips leading non-digits before parsing and clears on non-digits only", () => {
+    const onApply = vi.fn();
+    const start = new Date("2026-03-10T04:15:00Z");
+    const end = new Date("2026-03-11T04:15:00Z");
+    render(<DateRangePicker startDate={start} endDate={end} onApply={onApply} />);
+
+    const [startMonth] = screen.getAllByPlaceholderText("mm");
+    fireEvent.change(startMonth, { target: { value: "abc01" } });
+    expect((startMonth as HTMLInputElement).value).toBe("01");
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(onApply.mock.calls[0][0].toISOString()).toBe("2026-01-10T04:15:00.000Z");
+
+    fireEvent.change(startMonth, { target: { value: "abc" } });
+    expect((startMonth as HTMLInputElement).value).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(onApply.mock.calls[1][0]).toBeNull();
+  });
+});

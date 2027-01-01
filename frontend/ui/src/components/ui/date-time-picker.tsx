@@ -80,8 +80,10 @@ function TimeInput({ label, date, onChange }: TimeInputProps) {
     [onChange],
   );
 
-  const handleNum = (setter: (v: string) => void, value: string, max: number) => {
-    setter(value.replace(/\D/g, "").slice(0, max));
+  const handleNum = (setter: (v: string) => void, value: string, max: number): string => {
+    const sanitized = value.replace(/\D/g, "").slice(0, max);
+    setter(sanitized);
+    return sanitized;
   };
 
   // Auto-correct handlers
@@ -151,8 +153,8 @@ function TimeInput({ label, date, onChange }: TimeInputProps) {
           type="text"
           value={year}
           onChange={(e) => {
-            handleNum(setYear, e.target.value, 4);
-            updateDate(e.target.value, month, day, hour, minute, period);
+            const sanitized = handleNum(setYear, e.target.value, 4);
+            updateDate(sanitized, month, day, hour, minute, period);
           }}
           onBlur={correctYear}
           placeholder="yyyy"
@@ -163,8 +165,8 @@ function TimeInput({ label, date, onChange }: TimeInputProps) {
           type="text"
           value={month}
           onChange={(e) => {
-            handleNum(setMonth, e.target.value, 2);
-            updateDate(year, e.target.value, day, hour, minute, period);
+            const sanitized = handleNum(setMonth, e.target.value, 2);
+            updateDate(year, sanitized, day, hour, minute, period);
           }}
           onBlur={correctMonth}
           placeholder="mm"
@@ -175,8 +177,8 @@ function TimeInput({ label, date, onChange }: TimeInputProps) {
           type="text"
           value={day}
           onChange={(e) => {
-            handleNum(setDay, e.target.value, 2);
-            updateDate(year, month, e.target.value, hour, minute, period);
+            const sanitized = handleNum(setDay, e.target.value, 2);
+            updateDate(year, month, sanitized, hour, minute, period);
           }}
           onBlur={correctDay}
           placeholder="dd"
@@ -187,8 +189,8 @@ function TimeInput({ label, date, onChange }: TimeInputProps) {
           type="text"
           value={hour}
           onChange={(e) => {
-            handleNum(setHour, e.target.value, 2);
-            updateDate(year, month, day, e.target.value, minute, period);
+            const sanitized = handleNum(setHour, e.target.value, 2);
+            updateDate(year, month, day, sanitized, minute, period);
           }}
           onBlur={correctHour}
           placeholder="12"
@@ -199,8 +201,8 @@ function TimeInput({ label, date, onChange }: TimeInputProps) {
           type="text"
           value={minute}
           onChange={(e) => {
-            handleNum(setMinute, e.target.value, 2);
-            updateDate(year, month, day, hour, e.target.value, period);
+            const sanitized = handleNum(setMinute, e.target.value, 2);
+            updateDate(year, month, day, hour, sanitized, period);
           }}
           onBlur={correctMinute}
           placeholder="00"
