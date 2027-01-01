@@ -11,8 +11,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RepairExecutor } from "../../executors/interface.js";
+import { DEFAULT_SOURCE_LIMITS } from "../source.js";
 import { prepareRepairRuntime, withRepairRuntime, type RepairRuntimeDeps } from "../runtime.js";
-import { fixtureFiles, githubArchive, HEALTHY_MARKER, RECIPE } from "./fixture-repo.js";
+import { fixtureFiles, githubArchive, HEALTHY_MARKER, RECIPE, TOP } from "./fixture-repo.js";
 import { LocalTestExecutor } from "./local-executor.js";
 import {
   fakeToolchain,
@@ -298,6 +299,77 @@ describe("preparing an attempt runtime", () => {
     expect(executor.destroyCalls).toBe(1);
   });
 
+  it.each([
+    [
+      "wrong_repository",
+      "an archive of another repository",
+      () =>
+        githubArchive(
+          fixtureFiles().map((e) => ({
+            ...e,
+            path: e.path.replace(TOP, "evil-agent-app-0123456"),
+          })),
+        ),
+    ],
+    [
+      "unsafe_entry",
+      "an archive with a traversal entry",
+      () =>
+        githubArchive([
+          ...fixtureFiles(),
+          { path: `${TOP}/src/../../escape`, type: "file" as const, data: Buffer.from("x") },
+        ]),
+    ],
+    [
+      "recipe_invalid",
+      "a base without a recipe config",
+      () => recipeArchive(hostNpmMajor, { ".traceroot/repair.json": null }),
+    ],
+    [
+      "lockfile_unsupported",
+      "a base with a yarn lockfile",
+      () => recipeArchive(hostNpmMajor, { "yarn.lock": "# yarn lockfile v1\n" }),
+    ],
+  ])("blocks with %s for %s, before starting a sandbox", async (reason, _label, archive) => {
+    const init = vi.spyOn(executor, "init");
+    const outcome = await prepareRepairRuntime(request(), deps({ source: mockGithub(archive()) }));
+    expect(outcome).toMatchObject({ status: "blocked", reason });
+    expect(init).not.toHaveBeenCalled();
+  });
+
+  it("blocks with too_large for an archive over the size limit, before starting a sandbox", async () => {
+    const init = vi.spyOn(executor, "init");
+    const outcome = await prepareRepairRuntime(
+      request(),
+      deps({ sourceLimits: { ...DEFAULT_SOURCE_LIMITS, maxArchiveBytes: 1024 } }),
+    );
+    expect(outcome).toMatchObject({ status: "blocked", reason: "too_large" });
+    expect(init).not.toHaveBeenCalled();
+  });
+
+  it("blocks with transfer_failed and cleans up when the uploaded tree does not read back intact", async () => {
+    executor.corruptReads = true;
+    expect(await prepareRepairRuntime(request(), deps())).toMatchObject({
+      status: "blocked",
+      reason: "transfer_failed",
+    });
+    expect(executor.destroyCalls).toBe(1);
+  });
+
+  it("blocks with digest_failed and cleans up when the installed packages cannot be digested", async () => {
+    const exec = executor.exec.bind(executor);
+    // The install digest is the only command given an npm cache path.
+    executor.exec = (command, options) =>
+      options?.env?.TR_CACHE
+        ? Promise.resolve({ stdout: "", stderr: "out of memory", code: 1 })
+        : exec(command, options);
+    expect(await prepareRepairRuntime(request(), deps())).toMatchObject({
+      status: "blocked",
+      reason: "digest_failed",
+    });
+    expect(executor.destroyCalls).toBe(1);
+  });
+
   it("blocks when the recipe's npm major is not the image's", async () => {
     const d = deps({ source: mockGithub(recipeArchive(hostNpmMajor + 1)) });
     expect(await prepareRepairRuntime(request(), d)).toMatchObject({
@@ -357,17 +429,66 @@ describe("attempt deadline and teardown", () => {
     expect(executor.destroyCalls).toBe(1);
   });
 
-  it("stops preparation when cancelled before it finishes, destroying what it created", async () => {
+  it("blocks a preparation cancelled before it starts, creating no sandbox", async () => {
     const controller = new AbortController();
     controller.abort();
-    const outcome = await withRepairRuntime(
-      request(),
-      deps(),
-      async () => "never",
-      controller.signal,
-    );
+    const init = vi.spyOn(executor, "init");
+    const work = vi.fn();
+    const outcome = await withRepairRuntime(request(), deps(), work, controller.signal);
     expect(outcome).toMatchObject({ status: "blocked", reason: "cancelled" });
+    expect(init).not.toHaveBeenCalled();
+    expect(work).not.toHaveBeenCalled();
   });
+
+  /**
+   * Hold the command matching `pattern` until the sandbox is destroyed, as a
+   * long install would; destroying the sandbox ends it as a killed process.
+   */
+  function stallUntilDestroyed(pattern: RegExp) {
+    const state = { stalled: false, endedByDestroy: false };
+    let end: (() => void) | null = null;
+    const exec = executor.exec.bind(executor);
+    executor.exec = (command, options) => {
+      if (!pattern.test(command)) return exec(command, options);
+      state.stalled = true;
+      return new Promise((resolve) => {
+        end = () => resolve({ stdout: "", stderr: "killed", code: 137 });
+      });
+    };
+    const destroy = executor.destroy.bind(executor);
+    executor.destroy = async () => {
+      if (end) {
+        state.endedByDestroy = true;
+        end();
+        end = null;
+      }
+      await destroy();
+    };
+    return state;
+  }
+
+  it("destroys the sandbox at once when cancelled during preparation", async () => {
+    const install = stallUntilDestroyed(/npm ci/);
+    const controller = new AbortController();
+    const work = vi.fn();
+    const outcome = withRepairRuntime(request(), deps(), work, controller.signal);
+    await vi.waitFor(() => expect(install.stalled).toBe(true), { timeout: 10_000 });
+    controller.abort();
+    expect(await outcome).toMatchObject({ status: "blocked", reason: "cancelled" });
+    expect(install.endedByDestroy).toBe(true);
+    expect(executor.destroyCalls).toBeGreaterThanOrEqual(1);
+    expect(work).not.toHaveBeenCalled();
+  });
+
+  it("destroys the sandbox at once when the deadline passes during preparation", async () => {
+    const install = stallUntilDestroyed(/npm ci/);
+    const work = vi.fn();
+    const outcome = await withRepairRuntime(request({ deadlineMs: 5_000 }), deps(), work);
+    expect(install.stalled).toBe(true);
+    expect(outcome).toMatchObject({ status: "blocked", reason: "deadline" });
+    expect(install.endedByDestroy).toBe(true);
+    expect(work).not.toHaveBeenCalled();
+  }, 20_000);
 });
 
 const toolchainInstalled = existsSync(

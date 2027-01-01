@@ -112,6 +112,12 @@ describe("install policy (host, before any sandbox)", () => {
     ["another default registry", "registry=https://npm.example.com/\n"],
     ["basic auth", "_auth=dXNlcjpwYXNz\n"],
     ["an env-var value", "init-author-name=${USER}\n"],
+    ["an HTTPS proxy", "https-proxy=http://proxy.internal:3128\n"],
+    ["a proxy", "proxy=http://proxy.internal:3128\n"],
+    ["a CA file", "cafile=/etc/ssl/private-registry.pem\n"],
+    ["an inline CA", 'ca="-----BEGIN CERTIFICATE-----"\n'],
+    ["a client certificate", "cert=/etc/ssl/client.pem\n"],
+    ["a client key", "key=/etc/ssl/client.key\n"],
   ])("blocks an .npmrc with %s", (_label, npmrc) => {
     expect(blockedReason(() => checkInstallPolicy(treeWith({ ".npmrc": npmrc })))).toBe(
       "private_dependency",
@@ -254,6 +260,30 @@ describe("npm ci in the sandbox", () => {
     lockfileSha256: createHash("sha256").update(lock).digest("hex"),
     registryPackages: [],
   };
+
+  it("runs npm ci with its cache, home and user config inside the sandbox, not the host's", async () => {
+    // A lifecycle script sees npm's own configuration in its environment.
+    const dir = workdir({
+      preinstall:
+        "node -e \"require('fs').writeFileSync('npm-env.json', JSON.stringify({cache: process.env.npm_config_cache, userconfig: process.env.npm_config_userconfig, home: process.env.HOME, ci: process.env.CI}))\"",
+    });
+    const scratch = join(root, "scratch");
+    await installDependencies(new LocalTestExecutor(), {
+      workdir: dir,
+      install: { npmMajor: hostNpmMajor, flags: [], lifecycleScripts: "run" },
+      policy,
+      scratchDir: scratch,
+    });
+    const seen = JSON.parse(readFileSync(join(dir, "npm-env.json"), "utf8"));
+    expect(seen).toEqual({
+      cache: join(scratch, "npm-cache"),
+      userconfig: join(scratch, "home", ".npmrc-none"),
+      home: join(scratch, "home"),
+      ci: "true",
+    });
+    // npm wrote its logs into that cache, so it really used it.
+    expect(existsSync(join(scratch, "npm-cache", "_logs"))).toBe(true);
+  });
 
   it("runs npm ci with the recipe's scripts policy: ignore", async () => {
     const dir = workdir({ preinstall: "node -e \"require('fs').writeFileSync('ran','1')\"" });
