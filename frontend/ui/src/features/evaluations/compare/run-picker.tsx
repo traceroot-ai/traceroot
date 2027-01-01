@@ -7,6 +7,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useKeywordSearch } from "@/lib/hooks/use-keyword-search";
 import { useEvaluationRuns } from "../hooks";
 import { EVAL_RUN_STATUS_LABEL, type RunRow } from "../types";
+import { FULL_COMPARISON_TEXT, MAX_COMPARED_RUNS } from "./run-limit";
 import { previousRun } from "./run-order";
 
 // How many of the project's runs the list shows at once; search narrows it.
@@ -47,7 +48,9 @@ export function RunPicker({ label, children, open, onOpenChange, ...props }: Run
 }
 
 /** The picker's search and list, for a panel of its own (`RunPicker`) or one it shares
- *  (the comparison's Runs menu). Its search takes focus when it mounts. */
+ *  (the comparison's Runs menu). Its search takes focus when it mounts. Once the runs
+ *  selected are as many as a comparison holds, it says so in place of the list, and keeps
+ *  the search, so focus stays in the picker as the last run joins. */
 export function RunPickerList({
   projectId,
   selectedIds,
@@ -60,6 +63,7 @@ export function RunPickerList({
   // Opened in a panel that was showing something else, focus would stay on what left.
   React.useEffect(() => searchRef.current?.focus(), []);
   const selected = new Set(selectedIds);
+  const full = selectedIds.length >= MAX_COMPARED_RUNS;
   // The window before the anchor holds at most the other selected runs and the anchor
   // itself, so one more is enough to find a run that isn't selected.
   const before = useEvaluationRuns(projectId, {
@@ -127,15 +131,16 @@ export function RunPickerList({
         />
       </div>
       <div className="max-h-[320px] overflow-y-auto p-1">
-        {!loading && suggested && (
+        {full && <p className="px-2 py-1.5 text-muted-foreground">{FULL_COMPARISON_TEXT}</p>}
+        {!full && !loading && suggested && (
           <>
             <p className="px-2 pb-0.5 pt-1 text-muted-foreground">Suggested · previous run</p>
             {option(suggested)}
             {others.length > 0 && <div className="-mx-1 my-1 h-px bg-border" />}
           </>
         )}
-        {!loading && others.map(option)}
-        {(loading || (!suggested && others.length === 0)) && (
+        {!full && !loading && others.map(option)}
+        {!full && (loading || (!suggested && others.length === 0)) && (
           <p className="px-2 py-1.5 text-muted-foreground">
             {loading
               ? "Loading runs…"

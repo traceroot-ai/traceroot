@@ -3,6 +3,7 @@
 import * as React from "react";
 import { caseUrlToken, findCaseByToken } from "../case-token";
 import type { CaseRow, CompareModel } from "../model";
+import type { ComparisonBodyHandle } from "../table-body";
 import { openingCandidate, resolvePair } from "./pair";
 
 /** The case open in the trace panel, by its URL token (`caseUrlToken`), and the two runs
@@ -34,6 +35,8 @@ export function useCaseInspector({
 }) {
   /** The table's scroll container, where the rows are looked up to take focus back. */
   const tableRef = React.useRef<HTMLDivElement>(null);
+  /** The table's body, which draws only the cases near the screen. */
+  const bodyRef = React.useRef<ComparisonBodyHandle>(null);
   const token = inspected?.caseToken ?? null;
   // A token no case has (a stale link, a run since removed) leaves the panel closed.
   const openRow = React.useMemo(
@@ -63,7 +66,11 @@ export function useCaseInspector({
     if (!opening) return;
     onInspect({ caseToken: caseUrlToken(row.key), pair: [model.baselineRunId, opening] });
   }, []);
-  const move = (row: CaseRow) => onInspect({ caseToken: caseUrlToken(row.key), pair });
+  // The table draws only the cases near the screen: previous/next brings the case into view.
+  const move = (row: CaseRow) => {
+    onInspect({ caseToken: caseUrlToken(row.key), pair });
+    bodyRef.current?.scrollToCase(row);
+  };
   const setPair = (next: [string, string]) => token && onInspect({ caseToken: token, pair: next });
   const close = () => onInspect(null);
   /** The id of the text telling a screen reader how to open a row. */
@@ -86,6 +93,7 @@ export function useCaseInspector({
     model,
     rows,
     tableRef,
+    bodyRef,
     hintId,
     rowProps,
     openRow,

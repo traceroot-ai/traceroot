@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { fixtureResult, fixtureRun, fixtureScore } from "./compare/__tests__/paired-fixture";
 import { caseGroup, cellAt } from "./compare/__tests__/table-grid";
+import { withTableLayout } from "./compare/__tests__/table-layout";
 import type { RunBundle } from "./compare/model";
 
 vi.mock("@/features/projects/components", () => ({ ProjectBreadcrumb: () => null }));
@@ -36,6 +37,9 @@ const RUNS: RunBundle[] = [
   },
 ];
 const STORAGE_KEY = "traceroot:compare-display:p1";
+
+// The table draws only the cases near the screen, and jsdom lays nothing out.
+withTableLayout();
 
 beforeEach(() => {
   hooks.useEvaluationRunDetails.mockImplementation((_p: string, ids: string[]) =>
