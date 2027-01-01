@@ -57,7 +57,7 @@ export function formatWindowRange(start: Date, end: Date): string {
     new Intl.DateTimeFormat("en-US", {
       hour: "2-digit",
       minute: "2-digit",
-      hour12: false,
+      hourCycle: "h23",
       timeZone: "UTC",
     }).format(d);
   return day(start) === day(end)
