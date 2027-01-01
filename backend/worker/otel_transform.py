@@ -1154,6 +1154,8 @@ def transform_otel_to_clickhouse(
                             # pydantic-ai provider field names (Gemini, Anthropic):
                             "gen_ai.usage.details.thoughts_tokens",
                             "gen_ai.usage.details.thinking_tokens",
+                            # AG2's name:
+                            "gen_ai.usage.thinking_tokens",
                         ],
                     )
 

@@ -346,6 +346,57 @@ def test_canonical_reasoning_key_wins_over_pydantic_ai_alias(alias_key):
     assert spans[0]["usage_details"]["reasoning_tokens"] == 120
 
 
+def test_ag2_thinking_tokens_stored_with_usage_and_cost(monkeypatch):
+    """AG2's gen_ai.usage.thinking_tokens lands in reasoning_tokens; the input,
+    cache, output and cost come out the same as without it."""
+    monkeypatch.setattr(
+        "worker.tokens.pricing.get_model_price",
+        lambda model: {"input": 0.00000015, "output": 0.0000006, "cacheRead": 0.000000075},
+    )
+    base_attrs = [
+        _attr("gen_ai.operation.name", "chat"),
+        _attr("gen_ai.request.model", "gpt-4o-mini"),
+        _attr("gen_ai.usage.input_tokens", 1000),
+        _attr("gen_ai.usage.output_tokens", 100),
+        _attr("gen_ai.usage.cache_read_input_tokens", 400),
+    ]
+
+    _t1, spans_without = transform_otel_to_clickhouse(
+        _otel_payload(base_attrs), project_id="proj-1"
+    )
+    _t2, spans_with = transform_otel_to_clickhouse(
+        _otel_payload(base_attrs + [_attr("gen_ai.usage.thinking_tokens", 40)]),
+        project_id="proj-1",
+    )
+
+    assert spans_with[0]["usage_details"]["reasoning_tokens"] == 40
+    for field in ("input_tokens", "output_tokens", "total_tokens", "cost"):
+        assert spans_with[0][field] == spans_without[0][field]
+    assert spans_with[0]["input_tokens"] == 1000
+    assert spans_with[0]["output_tokens"] == 100
+    assert spans_with[0]["usage_details"]["cache_read_tokens"] == 400
+    assert spans_with[0]["cost"] is not None
+
+
+def test_canonical_reasoning_key_wins_over_ag2_thinking_tokens():
+    """When gen_ai.usage.reasoning.output_tokens is also present, it wins over
+    gen_ai.usage.thinking_tokens."""
+    payload = _otel_payload(
+        [
+            _attr("gen_ai.operation.name", "chat"),
+            _attr("gen_ai.request.model", "gpt-4o-mini"),
+            _attr("gen_ai.usage.input_tokens", 1000),
+            _attr("gen_ai.usage.output_tokens", 100),
+            _attr("gen_ai.usage.reasoning.output_tokens", 60),
+            _attr("gen_ai.usage.thinking_tokens", 40),
+        ]
+    )
+
+    _traces, spans = transform_otel_to_clickhouse(payload, project_id="proj-1")
+
+    assert spans[0]["usage_details"]["reasoning_tokens"] == 60
+
+
 def test_cache_columns_are_stored_uncapped():
     """Cache is an additive bucket stored uncapped — even when it exceeds the
     reported input. Net/exclusive emitters (e.g. claude-agent-sdk) report a small
