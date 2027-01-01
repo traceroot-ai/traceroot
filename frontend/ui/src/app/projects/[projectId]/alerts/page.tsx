@@ -44,7 +44,7 @@ export default function AlertsPage() {
   const searchParams = useSearchParams();
   useRememberListQuery(`alerts:${projectId}`, searchParams.toString());
 
-  const { data, isLoading, error } = useAlertList(projectId, {
+  const { data, isLoading, error, isPlaceholderData } = useAlertList(projectId, {
     page: queryOptions.page,
     limit: queryOptions.limit,
     search_query: queryOptions.search_query,
@@ -71,8 +71,15 @@ export default function AlertsPage() {
   const alerts = data?.data ?? [];
   const meta = data?.meta;
 
-  const isEmptyProject = !isLoading && !error && (meta?.total ?? 0) === 0 && !state.keyword;
-  const isEmptySearch = !isLoading && !error && alerts.length === 0 && !!state.keyword;
+  const isEmptyProject =
+    !isLoading &&
+    !error &&
+    !isPlaceholderData &&
+    (meta?.total ?? 0) === 0 &&
+    !state.keyword &&
+    !queryOptions.search_query;
+  const isEmptySearch =
+    !isLoading && !error && !isPlaceholderData && alerts.length === 0 && !!state.keyword;
   // The onboarding splash is the whole page for a project with no alerts, so
   // the search bar and the header action stay out of its way.
   const showListChrome = !isLoading && !error && !isEmptyProject;
@@ -161,6 +168,10 @@ export default function AlertsPage() {
               >
                 Clear search
               </Button>
+            </div>
+          ) : alerts.length === 0 && (!!queryOptions.search_query || isPlaceholderData) ? (
+            <div className="flex h-64 items-center justify-center">
+              <LoadingState label="Loading alerts..." />
             </div>
           ) : (
             <>
