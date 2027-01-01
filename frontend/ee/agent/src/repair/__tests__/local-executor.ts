@@ -22,6 +22,7 @@ export const TEST_PROFILE: RepairSandboxProfile = {
   deadlineMs: 60_000,
   network: "none",
   networkTier: "unknown",
+  deploymentId: "dep-test",
 };
 
 export class LocalTestExecutor implements RepairExecutor {

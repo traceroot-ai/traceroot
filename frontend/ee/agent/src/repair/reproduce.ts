@@ -3,7 +3,8 @@
  * before anything can edit the code.
  *
  * The caller (the agent's reproduce route) has already checked that the worker
- * holds the attempt's lease. In order:
+ * holds the attempt's lease. The deadline covers every step, and the deadline or a
+ * cancel ends the GitHub reads, the preparation and the harness at once. In order:
  *   1. re-check the start at the pinned base; the pins must equal the attempt's,
  *      so a host whose allowlist, toolchain or sandbox image changed never runs it;
  *   2. retain a copy of the reviewed baseline pair;
@@ -28,6 +29,7 @@ import {
   type RepairEvidenceRef,
   type ReproductionOutcome,
 } from "@traceroot/core/repair-attempts";
+import { TOOLCHAIN_LOCKFILE_SHA256 } from "./harness-allowlist.js";
 import type { HostHarnessRun } from "./host-runner.js";
 import {
   withRepairRuntime,
@@ -102,6 +104,15 @@ export async function reproduceRepairAttempt(
 ): Promise<ReproduceResult> {
   const { input } = attempt;
   const { repository } = input;
+  const deadlineAt = Date.now() + options.deadlineMs;
+  const deadline = AbortSignal.timeout(options.deadlineMs);
+  const stop = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
+  const stopped = (): ReproduceResult | null =>
+    options.signal?.aborted
+      ? blocked("cancelled", "The reproduction was stopped")
+      : deadline.aborted
+        ? blocked("deadline", "The reproduction did not finish in time")
+        : null;
 
   // 1. The pins at the base, again.
   const check = await checkRepairStart(
@@ -110,8 +121,10 @@ export async function reproduceRepairAttempt(
       baseSha: repository.baseSha,
       expect: { installationId: repository.installationId, repositoryId: repository.repositoryId },
     },
-    deps.check,
+    { ...deps.check, signal: stop },
   );
+  const stoppedEarly = stopped();
+  if (stoppedEarly) return stoppedEarly;
   if (check.status === "blocked") return blocked(check.reason, check.detail);
   if (!checkMatchesInput(check, input)) {
     return blocked(
@@ -119,7 +132,6 @@ export async function reproduceRepairAttempt(
       "The base commit no longer checks out to the attempt's pins; the host's allowlist, toolchain or sandbox image changed",
     );
   }
-  if (options.signal?.aborted) return blocked("cancelled", "The reproduction was stopped");
 
   // 2 and 3. The baseline copy, and the supplied case by its digest.
   let caseBytes: Uint8Array;
@@ -158,23 +170,18 @@ export async function reproduceRepairAttempt(
         kind: "reproduction",
         repository: { owner: repository.owner, name: repository.name, id: repository.repositoryId },
         baseSha: repository.baseSha,
-        pinned: {
-          projectId: attempt.projectId,
-          repository: {
-            owner: repository.owner,
-            name: repository.name,
-            id: repository.repositoryId,
-          },
-          baseSha: repository.baseSha,
-        },
-        deadlineMs: options.deadlineMs,
+        // What is left of the reproduction's deadline after the re-check.
+        deadlineMs: Math.max(1, deadlineAt - Date.now()),
       },
       deps.runtime,
       (runtime, receipts, signal) => {
         setup = receipts;
         return runtime.runHarness({
           casesJsonl: Buffer.from(caseBytes),
-          timeoutMs: Math.min(deps.harnessTimeoutMs ?? options.deadlineMs, options.deadlineMs),
+          timeoutMs: Math.max(
+            1,
+            Math.min(deps.harnessTimeoutMs ?? options.deadlineMs, deadlineAt - Date.now()),
+          ),
           signal,
         });
       },
@@ -266,11 +273,12 @@ export async function reproduceRepairAttempt(
   if (
     versions["traceroot-cli"] !== input.recipe.toolchain.cli ||
     versions["@traceroot-ai/traceroot"] !== input.recipe.toolchain.sdk ||
-    versions.tsx !== input.recipe.toolchain.tsx
+    versions.tsx !== input.recipe.toolchain.tsx ||
+    run.toolchain.lockfileSha256 !== TOOLCHAIN_LOCKFILE_SHA256
   ) {
     return blocked(
       "toolchain_changed",
-      "The host toolchain is not the pinned CLI, SDK and tsx",
+      "The host toolchain is not the pinned CLI, SDK and tsx, installed from the pinned lockfile",
       evidence,
     );
   }

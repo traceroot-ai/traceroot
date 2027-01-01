@@ -17,7 +17,11 @@ import {
   type RepairOriginalCase,
 } from "@traceroot/core/repair-attempts";
 import type { HostHarnessRun } from "../host-runner.js";
-import { HARNESS_ALLOWLIST, TOOLCHAIN_PINS } from "../harness-allowlist.js";
+import {
+  HARNESS_ALLOWLIST,
+  TOOLCHAIN_LOCKFILE_SHA256,
+  TOOLCHAIN_PINS,
+} from "../harness-allowlist.js";
 import { reproduceRepairAttempt, type EvidenceStore } from "../reproduce.js";
 import { checkRepairStart } from "../start-check.js";
 import { BRANCH, fakeGithub, ORIGINAL_CASE_FILE, OWNER, REPO, TOKEN } from "./fake-github.js";
@@ -85,15 +89,15 @@ function harnessRun(overrides: Partial<HostHarnessRun> = {}): HostHarnessRun {
     timedOut: false,
     cancelled: false,
     cliJson: Buffer.from('{"schema_version":1,"outcome":"ok"}'),
-    stderrTail: "",
     runJson: files.runJson,
     casesJsonl: files.casesJsonl,
-    runJsonSha256: sha256(files.runJson!),
-    casesJsonlSha256: sha256(files.casesJsonl!),
     inputCasesSha256: sha256(CASE_BYTES),
     harness: { version: "1", sha256: HARNESS_ALLOWLIST["1"].sha256 },
-    toolchain: { lockfileSha256: "0".repeat(64), versions: { ...TOOLCHAIN_PINS }, node: "24.23.0" },
-    bridgeAnswers: 1,
+    toolchain: {
+      lockfileSha256: TOOLCHAIN_LOCKFILE_SHA256,
+      versions: { ...TOOLCHAIN_PINS },
+      node: "24.23.0",
+    },
     ...overrides,
   };
 }
@@ -121,16 +125,30 @@ async function started(): Promise<RepairAttemptInputV1> {
   });
 }
 
-function reproduce(input: RepairAttemptInputV1, signal?: AbortSignal) {
+function reproduce(
+  input: RepairAttemptInputV1,
+  signal?: AbortSignal,
+  options: { deadlineMs?: number; fetch?: typeof fetch } = {},
+) {
   return reproduceRepairAttempt(
     { projectId: "proj_1", attemptId: "att_1", input },
     {
-      check: { tokens: github.tokens, fetch: github.fetch },
+      check: { tokens: github.tokens, fetch: options.fetch ?? github.fetch },
       runtime: { source: { fetch: github.fetch, token: async () => TOKEN } },
       evidence,
     },
-    { deadlineMs: 60_000, signal },
+    { deadlineMs: options.deadlineMs ?? 60_000, signal },
   );
+}
+
+/** The fake GitHub, except that blob reads hang until their request is aborted. */
+function stallingBlobs(): typeof fetch {
+  return (async (input: string | URL, init?: RequestInit) => {
+    if (!String(input).includes("/git/blobs/")) return github.fetch(input, init);
+    return new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal!.reason), { once: true });
+    });
+  }) as typeof fetch;
 }
 
 describe("the reproduction's guards on a finished harness run", () => {
@@ -161,7 +179,7 @@ describe("the reproduction's guards on a finished harness run", () => {
       "the host's CLI is not the pinned one",
       {
         toolchain: {
-          lockfileSha256: "0".repeat(64),
+          lockfileSha256: TOOLCHAIN_LOCKFILE_SHA256,
           versions: { ...TOOLCHAIN_PINS, "traceroot-cli": "0.9.0" },
           node: "24.23.0",
         },
@@ -172,8 +190,19 @@ describe("the reproduction's guards on a finished harness run", () => {
       "the host's SDK is not the pinned one",
       {
         toolchain: {
-          lockfileSha256: "0".repeat(64),
+          lockfileSha256: TOOLCHAIN_LOCKFILE_SHA256,
           versions: { ...TOOLCHAIN_PINS, "@traceroot-ai/traceroot": "0.8.4" },
+          node: "24.23.0",
+        },
+      },
+      "toolchain_changed",
+    ],
+    [
+      "the host's toolchain was installed from another lockfile",
+      {
+        toolchain: {
+          lockfileSha256: "0".repeat(64),
+          versions: { ...TOOLCHAIN_PINS },
           node: "24.23.0",
         },
       },
@@ -217,5 +246,42 @@ describe("a cancel that arrives before any sandbox exists", () => {
     });
     expect(runtime.withRepairRuntime).not.toHaveBeenCalled();
     expect([...evidence.objects.keys()]).toEqual(["original_case"]);
+  });
+});
+
+describe("the deadline and a cancel during the re-check at the base", () => {
+  it("ends a stalled GitHub read at once on a cancel", async () => {
+    const input = await started();
+    const stop = new AbortController();
+    setTimeout(() => stop.abort("cancelled"), 50);
+    const began = Date.now();
+    expect(await reproduce(input, stop.signal, { fetch: stallingBlobs() })).toMatchObject({
+      outcome: "blocked",
+      reason: "cancelled",
+    });
+    expect(Date.now() - began).toBeLessThan(5_000);
+    expect(runtime.withRepairRuntime).not.toHaveBeenCalled();
+  });
+
+  it("counts the re-check against the deadline", async () => {
+    const input = await started();
+    const began = Date.now();
+    expect(
+      await reproduce(input, undefined, { deadlineMs: 200, fetch: stallingBlobs() }),
+    ).toMatchObject({ outcome: "blocked", reason: "deadline" });
+    expect(Date.now() - began).toBeLessThan(5_000);
+    expect(runtime.withRepairRuntime).not.toHaveBeenCalled();
+  });
+
+  it("gives the runtime only what is left of the deadline", async () => {
+    runtime.withRepairRuntime.mockResolvedValue({
+      status: "done",
+      value: harnessRun(),
+      receipts: {},
+    });
+    await reproduce(await started(), undefined, { deadlineMs: 60_000 });
+    const request = runtime.withRepairRuntime.mock.calls[0][0] as { deadlineMs: number };
+    expect(request.deadlineMs).toBeGreaterThan(0);
+    expect(request.deadlineMs).toBeLessThanOrEqual(60_000);
   });
 });

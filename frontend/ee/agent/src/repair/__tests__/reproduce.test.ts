@@ -213,7 +213,7 @@ function deps(github: FakeGithub, overrides: Partial<ReproduceDeps> = {}): Repro
     },
     runtime: {
       source: { fetch: github.fetch, token: async () => TOKEN },
-      env: { SANDBOX_PROVIDER: "docker" },
+      env: { SANDBOX_PROVIDER: "docker", REPAIR_DEPLOYMENT_ID: "repair-reproduce-test" },
       toolchainDir: TOOLCHAIN,
       scratchDir: scratch,
       profile: { nodeVersion: HOST_NODE, npmMajor: hostNpmMajor },

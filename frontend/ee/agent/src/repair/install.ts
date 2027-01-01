@@ -12,26 +12,30 @@
  * tarball.
  */
 import type { RepairExecutor } from "../executors/interface.js";
+import { RepairBlocked } from "./blocked.js";
 import { sha256Hex } from "./manifest.js";
 import { ALLOWED_NPM_CI_FLAGS, npmCiArgs, type RepairInstallRecipe } from "./recipe.js";
 import { INSTALL_DIGEST_SCRIPT } from "./sandbox-scripts.js";
 import type { SourceTree } from "./source.js";
-import {
-  readVerified,
-  SANDBOX_SCRATCH,
-  TransferError,
-  writeVerified,
-} from "./verified-transfer.js";
+import { readVerified, SANDBOX_SCRATCH, writeVerified } from "./verified-transfer.js";
 
 export const NPM_REGISTRY = "https://registry.npmjs.org/";
 /** Lockfiles of other package managers. Any of them, anywhere in the tree, blocks the attempt. */
-export const OTHER_LOCKFILES = [
+export const OTHER_LOCKFILES: readonly string[] = [
   "yarn.lock",
   "pnpm-lock.yaml",
   "bun.lockb",
   "bun.lock",
   "npm-shrinkwrap.json",
 ];
+
+/** The first path in `paths` that is another package manager's lockfile, at any depth. */
+export function otherLockfile(paths: Iterable<string>): string | undefined {
+  for (const path of paths) {
+    if (OTHER_LOCKFILES.includes(path.split("/").pop() ?? "")) return path;
+  }
+  return undefined;
+}
 
 export type InstallBlockedReason =
   | "lockfile_unsupported"
@@ -40,15 +44,7 @@ export type InstallBlockedReason =
   | "install_failed"
   | "digest_failed";
 
-export class InstallBlockedError extends Error {
-  constructor(
-    readonly reason: InstallBlockedReason,
-    message: string,
-  ) {
-    super(message);
-    this.name = "InstallBlockedError";
-  }
-}
+export class InstallBlockedError extends RepairBlocked<InstallBlockedReason> {}
 
 /** What the host checked in the base before any install. */
 export interface InstallPolicy {
@@ -57,11 +53,44 @@ export interface InstallPolicy {
   registryPackages: string[];
 }
 
-interface LockPackage {
+export interface LockPackage {
   resolved?: unknown;
   integrity?: unknown;
   link?: unknown;
   inBundle?: unknown;
+  version?: unknown;
+}
+
+export interface NpmLockfile {
+  lockfileVersion: 2 | 3;
+  packages: Record<string, LockPackage>;
+}
+
+/** Parse a package-lock.json: JSON, version 2 or 3, with a `packages` object. */
+export function parseNpmLockfile(bytes: Buffer): NpmLockfile {
+  let lock: { lockfileVersion?: unknown; packages?: unknown };
+  try {
+    lock = JSON.parse(bytes.toString("utf8"));
+  } catch {
+    throw new InstallBlockedError("lockfile_unsupported", "package-lock.json is not valid JSON");
+  }
+  if (
+    typeof lock !== "object" ||
+    lock === null ||
+    (lock.lockfileVersion !== 2 && lock.lockfileVersion !== 3) ||
+    typeof lock.packages !== "object" ||
+    lock.packages === null ||
+    Array.isArray(lock.packages)
+  ) {
+    throw new InstallBlockedError(
+      "lockfile_unsupported",
+      `package-lock.json version ${String(lock?.lockfileVersion)} is not supported (2 or 3 is)`,
+    );
+  }
+  return {
+    lockfileVersion: lock.lockfileVersion,
+    packages: lock.packages as Record<string, LockPackage>,
+  };
 }
 
 /**
@@ -70,8 +99,7 @@ interface LockPackage {
  * the host over the base tree, before a sandbox exists.
  */
 export function checkInstallPolicy(tree: SourceTree): InstallPolicy {
-  const paths = tree.entries.map((e) => e.path);
-  const other = paths.find((p) => OTHER_LOCKFILES.includes(p.split("/").pop() ?? ""));
+  const other = otherLockfile(tree.entries.map((e) => e.path));
   if (other) {
     throw new InstallBlockedError(
       "lockfile_unsupported",
@@ -88,24 +116,10 @@ export function checkInstallPolicy(tree: SourceTree): InstallPolicy {
       "The base has no package-lock.json at its root",
     );
   }
-  let lock: { lockfileVersion?: unknown; packages?: Record<string, LockPackage> };
-  try {
-    lock = JSON.parse(lockBytes.toString("utf8"));
-  } catch {
-    throw new InstallBlockedError("lockfile_unsupported", "package-lock.json is not valid JSON");
-  }
-  if (
-    (lock.lockfileVersion !== 2 && lock.lockfileVersion !== 3) ||
-    typeof lock.packages !== "object"
-  ) {
-    throw new InstallBlockedError(
-      "lockfile_unsupported",
-      `package-lock.json version ${String(lock.lockfileVersion)} is not supported (2 or 3 is)`,
-    );
-  }
+  const lock = parseNpmLockfile(lockBytes);
 
   const registryPackages: string[] = [];
-  for (const [key, meta] of Object.entries(lock.packages ?? {})) {
+  for (const [key, meta] of Object.entries(lock.packages)) {
     if (key === "" || !meta || meta.link === true) continue;
     if (!/(^|\/)node_modules\//.test(key)) continue; // a workspace member's own folder
     if (meta.inBundle === true && meta.resolved === undefined) continue; // shipped inside its parent
@@ -132,27 +146,93 @@ export function checkInstallPolicy(tree: SourceTree): InstallPolicy {
   return { lockfileSha256: sha256Hex(lockBytes), registryPackages };
 }
 
-/** Keys that point npm at another registry or give it a credential. */
-const NPMRC_FORBIDDEN =
-  /(^|:)(registry|_auth|_authtoken|_password|username|email|always-auth|certfile|keyfile|cafile|ca|cert|key|https-proxy|proxy)$/i;
+/**
+ * Settings that point npm at another registry, proxy, certificate or config
+ * file, or give it a credential. Matched after the key is read the way npm's
+ * config loader reads it (quotes removed, `[]` dropped) and lower-cased.
+ */
+const NPMRC_FORBIDDEN = new Set([
+  "registry",
+  "_auth",
+  "_authtoken",
+  "_password",
+  "username",
+  "email",
+  "always-auth",
+  "certfile",
+  "keyfile",
+  "cafile",
+  "ca",
+  "cert",
+  "key",
+  "https-proxy",
+  "proxy",
+  "globalconfig",
+  "userconfig",
+  "strict-ssl",
+  "replace-registry-host",
+]);
 
-function npmrcProblem(text: string): string | null {
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (line === "" || line.startsWith("#") || line.startsWith(";")) continue;
+/**
+ * Why a `.npmrc` is refused, or null. Each line is read the way npm's `ini`
+ * parser reads it: the key is everything before the first `=`, a quoted key or
+ * value is unquoted, and an unquoted one ends at the first unescaped `;` or
+ * `#`. Exported so the start check applies the same rule.
+ */
+export function npmrcProblem(text: string): string | null {
+  for (const line of text.split(/[\r\n]+/)) {
+    if (/^\s*([;#]|$)/.test(line)) continue;
+    if (/^\s*\[/.test(line)) return "sections are not supported";
     const eq = line.indexOf("=");
-    const key = (eq === -1 ? line : line.slice(0, eq)).trim();
-    const value = eq === -1 ? "" : line.slice(eq + 1).trim();
-    if (key.startsWith("//"))
-      return "a per-registry setting (credential or scope) is not supported";
-    if (NPMRC_FORBIDDEN.test(key)) {
-      if (/^registry$/i.test(key) && value.replace(/\/?$/, "/") === NPM_REGISTRY) continue;
-      return `"${key}" is not supported: private or authenticated registries are not`;
+    const rawKey = iniUnquote(eq === -1 ? line : line.slice(0, eq));
+    const value = eq === -1 ? "" : iniUnquote(line.slice(eq + 1));
+    const key = (rawKey.endsWith("[]") ? rawKey.slice(0, -2) : rawKey).toLowerCase();
+    if (key.includes("${") || value.includes("${")) {
+      return `"${rawKey}" reads an environment variable, which the sandbox does not provide`;
     }
-    if (value.includes("${"))
-      return `"${key}" reads an environment variable, which the sandbox does not provide`;
+    if (key.startsWith("//")) {
+      return "a per-registry setting (credential or scope) is not supported";
+    }
+    const name = key.slice(key.lastIndexOf(":") + 1);
+    if (!NPMRC_FORBIDDEN.has(name)) continue;
+    if (key === "registry" && value.replace(/\/?$/, "/") === NPM_REGISTRY) continue;
+    if (key === "strict-ssl" && value === "true") continue;
+    return `"${rawKey}" is not supported: only the public registry, without credentials, proxies or other config files, is`;
   }
   return null;
+}
+
+/** One side of an `ini` line, as npm's config loader reads it. */
+function iniUnquote(text: string): string {
+  const value = text.trim();
+  const quoted =
+    value.length >= 2 &&
+    ((value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'")));
+  if (quoted) {
+    const inner = value.startsWith("'") ? value.slice(1, -1) : value;
+    try {
+      const parsed: unknown = JSON.parse(inner);
+      return typeof parsed === "string" ? parsed : String(parsed);
+    } catch {
+      return inner;
+    }
+  }
+  let out = "";
+  let escaped = false;
+  for (const ch of value) {
+    if (escaped) {
+      out += "\\;#".includes(ch) ? ch : `\\${ch}`;
+      escaped = false;
+    } else if (ch === ";" || ch === "#") {
+      break;
+    } else if (ch === "\\") {
+      escaped = true;
+    } else {
+      out += ch;
+    }
+  }
+  return (escaped ? `${out}\\` : out).trim();
 }
 
 function redactUrl(url: string): string {
@@ -190,6 +270,8 @@ export interface InstallOptions {
   workdir: string;
   install: RepairInstallRecipe;
   policy: InstallPolicy;
+  /** The sandbox's tool versions, as {@link sandboxToolVersions} read them. */
+  versions: SandboxToolVersions;
   /** Bound for `npm ci` itself, in seconds. */
   timeoutSec?: number;
   scratchDir?: string;
@@ -197,10 +279,14 @@ export interface InstallOptions {
 
 const VERSION = /^v?(\d+)\.(\d+)\.(\d+)$/;
 
+export interface SandboxToolVersions {
+  node: string;
+  npm: string;
+  arch: string;
+}
+
 /** The sandbox's Node and npm versions and CPU architecture, strictly parsed. */
-export async function sandboxToolVersions(
-  executor: RepairExecutor,
-): Promise<{ node: string; npm: string; arch: string }> {
+export async function sandboxToolVersions(executor: RepairExecutor): Promise<SandboxToolVersions> {
   const result = await executor.exec(
     "node --version 2>/dev/null && npm --version 2>/dev/null && node -p process.arch 2>/dev/null",
     { timeout: 60 },
@@ -239,7 +325,7 @@ export async function installDependencies(
       throw new InstallBlockedError("install_failed", `npm ci flag ${arg} is not supported`);
     }
   }
-  const versions = await sandboxToolVersions(executor);
+  const { versions } = options;
   if (Number(versions.npm.split(".")[0]) !== options.install.npmMajor) {
     throw new InstallBlockedError(
       "npm_mismatch",
@@ -262,12 +348,18 @@ export async function installDependencies(
   }
 
   const cache = `${scratch}/npm-cache`;
+  // npm's environment layer outranks the project's .npmrc, so the registry, TLS
+  // check and config files hold even for a setting the policy did not recognise.
+  // The user and global config files do not exist (npm refuses one file as both).
   const env = {
     TR_WORKDIR: options.workdir,
     TR_LOG: `${scratch}/npm-ci.log`,
     HOME: `${scratch}/home`,
     npm_config_cache: cache,
     npm_config_userconfig: `${scratch}/home/.npmrc-none`,
+    npm_config_globalconfig: `${scratch}/home/.npmrc-global-none`,
+    npm_config_registry: NPM_REGISTRY,
+    npm_config_strict_ssl: "true",
     npm_config_update_notifier: "false",
     CI: "true",
   };
@@ -303,8 +395,7 @@ export async function installDependencies(
     if (run.code !== 0) throw new Error(`digest script exited with ${run.code}`);
     digest = JSON.parse((await readVerified(executor, outPath, 64 * 1024 * 1024)).toString("utf8"));
   } catch (error) {
-    const message =
-      error instanceof TransferError || error instanceof Error ? error.message : String(error);
+    const message = error instanceof Error ? error.message : String(error);
     throw new InstallBlockedError(
       "digest_failed",
       `Could not digest the installed packages: ${message}`,

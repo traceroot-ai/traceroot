@@ -3,6 +3,7 @@ import type { Sandbox } from "@daytonaio/sdk";
 import type { ByteTransfer, Executor, ExecResult, ExecOptions } from "./interface.js";
 import {
   REPAIR_ATTEMPT_LABEL,
+  REPAIR_DEPLOYMENT_LABEL,
   REPAIR_KIND_LABEL,
   REPAIR_LABEL,
   repairAutoStopMinutes,
@@ -18,6 +19,9 @@ export function daytonaClient(): Daytona {
     target: "us",
   });
 }
+
+/** Bytes per command when reading a file out of a repair sandbox; a multiple of 3, so chunks encode without padding. */
+const READ_CHUNK_BYTES = 192 * 1024;
 
 export interface DaytonaExecutorOptions {
   /**
@@ -150,20 +154,39 @@ export class DaytonaExecutor implements Executor, ByteTransfer {
   /** Upload raw bytes as a Buffer; nothing is encoded or decoded on the way. */
   async writeBytes(path: string, data: Buffer): Promise<void> {
     if (!this.sandbox) throw new Error("Sandbox not initialized");
-    await this.sandbox.fs.uploadFile(Buffer.from(data), path);
+    await this.sandbox.fs.uploadFile(data, path);
   }
 
   /**
-   * Download raw bytes. Daytona returns the whole file, so the size is checked
-   * after the download; callers stat the file inside the sandbox first
-   * (repair/verified-transfer.ts) so an oversized file is refused before it is
-   * fetched.
+   * Read raw bytes, never more than `maxBytes + 1` of them. The SDK's file
+   * download returns the whole file whatever its size, and a process in the
+   * sandbox can grow a file after it was measured, so the bytes come through
+   * the sandbox's own `head -c` instead: base64 chunks of a fixed size, each
+   * strictly decoded. Past `maxBytes` the read fails; it is never truncated.
    */
   async readBytes(path: string, maxBytes: number): Promise<Buffer> {
     if (!this.sandbox) throw new Error("Sandbox not initialized");
-    const data = await this.sandbox.fs.downloadFile(path);
-    if (data.length > maxBytes) throw new Error(`${path} is larger than ${maxBytes} bytes`);
-    return data;
+    const parts: Buffer[] = [];
+    let read = 0;
+    while (read <= maxBytes) {
+      const want = Math.min(READ_CHUNK_BYTES, maxBytes + 1 - read);
+      const result = await this.sandbox.process.executeCommand(
+        `tail -c +"$TR_FROM" -- "$TR_PATH" 2>/dev/null | head -c "$TR_LEN" | base64 | tr -d '\\n'`,
+        undefined,
+        { TR_PATH: path, TR_FROM: String(read + 1), TR_LEN: String(want) },
+        120,
+      );
+      const text = (result.result ?? "").trim();
+      const chunk = Buffer.from(text, "base64");
+      if (result.exitCode !== 0 || chunk.toString("base64") !== text || chunk.length > want) {
+        throw new Error(`Read of ${path} failed: the sandbox returned an invalid chunk`);
+      }
+      parts.push(chunk);
+      read += chunk.length;
+      if (chunk.length < want) break;
+    }
+    if (read > maxBytes) throw new Error(`${path} is larger than ${maxBytes} bytes`);
+    return Buffer.concat(parts);
   }
 
   /**
@@ -291,14 +314,26 @@ export interface RepairSandboxRef {
   sandbox: Sandbox;
 }
 
-/** Every repair sandbox, found by the repair label (all pages). */
-export async function listRepairSandboxes(daytona: Daytona): Promise<RepairSandboxRef[]> {
+/**
+ * This deployment's repair sandboxes in the organisation, found by the repair
+ * and deployment labels (all pages) and re-checked, so another deployment's
+ * sandboxes in a shared organisation are never listed.
+ */
+export async function listRepairSandboxes(
+  daytona: Daytona,
+  deploymentId: string,
+): Promise<RepairSandboxRef[]> {
   const found: RepairSandboxRef[] = [];
   for (let page = 1; ; page += 1) {
-    const result = await daytona.list({ [REPAIR_LABEL]: "1" }, page, 100);
+    const result = await daytona.list(
+      { [REPAIR_LABEL]: "1", [REPAIR_DEPLOYMENT_LABEL]: deploymentId },
+      page,
+      100,
+    );
     for (const sandbox of result.items) {
       const labels = sandbox.labels ?? {};
-      if (labels[REPAIR_LABEL] !== "1") continue;
+      if (labels[REPAIR_LABEL] !== "1" || labels[REPAIR_DEPLOYMENT_LABEL] !== deploymentId)
+        continue;
       found.push({
         id: sandbox.id,
         attemptId: labels[REPAIR_ATTEMPT_LABEL] ?? null,
