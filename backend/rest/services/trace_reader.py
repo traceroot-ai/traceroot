@@ -1465,6 +1465,14 @@ class TraceReaderService:
 
         # Backfill input/output from spans for sessions with empty trace-level I/O
         if session_ids_needing_span_io:
+            span_io_time_conditions = []
+            if start_after is not None:
+                span_io_time_conditions.append("t.trace_start_time >= {start_after:DateTime64(3)}")
+            if end_before is not None:
+                span_io_time_conditions.append("t.trace_start_time < {end_before:DateTime64(3)}")
+            span_io_time_clause = "".join(
+                f"\n                      AND {condition}" for condition in span_io_time_conditions
+            )
             # Dedup both sides without FINAL: resolve the sessions' traces first
             # (latest per trace), then dedup only the spans in those traces
             # (scoped via the trace_id IN subquery so we never dedup the whole
@@ -1475,7 +1483,7 @@ class TraceReaderService:
                     FROM traces AS t
                     WHERE t.project_id = {{project_id:String}}
                       AND {customer_traffic_only("t")}
-                      AND t.session_id IN ({{session_ids:Array(String)}})
+                      AND t.session_id IN ({{session_ids:Array(String)}}){span_io_time_clause}
                       {f"AND {eval_exclusion}" if eval_exclusion else ""}
                     ORDER BY t.ch_update_time DESC
                     LIMIT 1 BY t.project_id, t.trace_id
@@ -1484,9 +1492,10 @@ class TraceReaderService:
                     SELECT trace_id, project_id, input, output, span_start_time, span_end_time
                     FROM spans
                     WHERE project_id = {{project_id:String}}
+                      AND {customer_traffic_only()}
                       AND trace_id IN (SELECT trace_id FROM session_traces)
                     ORDER BY ch_update_time DESC
-                    LIMIT 1 BY span_id
+                    LIMIT 1 BY project_id, trace_id, span_id
                 )
                 SELECT
                     st.session_id,
