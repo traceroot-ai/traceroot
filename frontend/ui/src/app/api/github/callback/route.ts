@@ -210,13 +210,23 @@ async function handlePOST(request: NextRequest) {
     if (parsedOrigin !== new URL(env.BETTER_AUTH_URL).origin) {
       return NextResponse.json({ error: "Invalid origin" }, { status: 403 });
     }
-    const body = await request.json();
-    const { code, installationId } = body;
+    const rawBody: unknown = await request.json().catch(() => null);
+    if (rawBody === null || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+      return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+    }
+    const { code, installationId } = rawBody as Record<string, unknown>;
 
-    if (!code) {
+    if (typeof code !== "string" || !code) {
       return NextResponse.json({ error: "Missing code parameter" }, { status: 400 });
     }
-    return await processGitHubCallback(request, code, installationId);
+    if (
+      installationId !== undefined &&
+      installationId !== null &&
+      typeof installationId !== "string"
+    ) {
+      return NextResponse.json({ error: "Invalid installationId parameter" }, { status: 400 });
+    }
+    return await processGitHubCallback(request, code, installationId ?? null);
   } catch (error) {
     console.error("GitHub callback error:", error);
     return NextResponse.json(
