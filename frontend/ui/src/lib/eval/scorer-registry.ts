@@ -10,6 +10,7 @@
  * capabilities, prompt, code refs, scope, description and lifecycle are simply absent.
  */
 import { parseScorers } from "./comparison-db";
+import type { ComparisonScorerMeta } from "./comparison";
 
 /** Inferred value type from which value column populated (vs the SDK's *declared* type). */
 export type InferredValueType = "numeric" | "boolean" | "categorical" | "mixed" | "unknown";
@@ -159,27 +160,6 @@ function inferValueType(a: Agg): InferredValueType {
   return "unknown";
 }
 
-/** Most-recent declared value_type/direction/threshold per (name, version), from the
- *  ordered run manifests (later runs win). */
-function declaredByKey(runManifests: Array<{ scorers: unknown }>) {
-  const declared = new Map<
-    string,
-    { valueType: string | null; direction: string | null; threshold: number | null }
-  >();
-  for (const run of runManifests) {
-    for (const s of parseScorers(run.scorers)) {
-      if (s.valueType || s.direction || s.threshold !== null) {
-        declared.set(scorerVersionKey(s.name, s.version), {
-          valueType: s.valueType ?? null,
-          direction: s.direction ?? null,
-          threshold: s.threshold ?? null,
-        });
-      }
-    }
-  }
-  return declared;
-}
-
 /** Cheap, non-cryptographic fingerprint of a definition payload — good enough to
  *  detect "two manifests disagree", not to dedupe against an adversary. */
 function hashDefinition(def: ScorerDefinition): string {
@@ -286,21 +266,6 @@ function definitionByKey(runManifests: Array<{ scorers: unknown }>): {
   return { map, hashesByKey };
 }
 
-/** Every (name, version) pair any run manifest referenced, regardless of whether it
- *  carried rich fields — used to seed a catalog row for a scorer that has been
- *  declared but never yet scored (or a version whose first result hasn't landed). */
-function allManifestKeys(
-  runManifests: Array<{ scorers: unknown }>,
-): Map<string, { name: string; version: string }> {
-  const keys = new Map<string, { name: string; version: string }>();
-  for (const run of runManifests) {
-    for (const s of parseScorers(run.scorers)) {
-      keys.set(scorerVersionKey(s.name, s.version), { name: s.name, version: s.version });
-    }
-  }
-  return keys;
-}
-
 /**
  * Aggregate raw scores + run manifests into per-(name, version) registry rows, sorted
  * by name then version. `runManifests` must be ordered oldest-first so the newest
@@ -310,7 +275,8 @@ export function aggregateScorers(
   scores: RawScore[],
   runManifests: Array<{ scorers: unknown }>,
 ): ScorerRow[] {
-  const declared = declaredByKey(runManifests);
+  const byKey = new Map<string, Agg>();
+  const declared = new Map<string, ComparisonScorerMeta>();
   const { map: definitions, hashesByKey } = definitionByKey(runManifests);
   // The manifest's stable semantic key per (name, version), defaulting to the name when the
   // SDK omitted it. Exposed on every row so the UI can group cross-language implementations
@@ -318,18 +284,32 @@ export function aggregateScorers(
   const semanticKeyByRow = new Map<string, string>();
   for (const run of runManifests) {
     if (!Array.isArray(run.scorers)) continue;
+    const byVersion = new Map<string, unknown[]>();
     for (const raw of run.scorers) {
       if (!raw || typeof raw !== "object") continue;
       const o = raw as Record<string, unknown>;
       if (typeof o.name !== "string") continue;
       const version = typeof o.version === "string" ? o.version : "";
+      const group = byVersion.get(version);
+      if (group) group.push(o);
+      else byVersion.set(version, [o]);
       semanticKeyByRow.set(
         scorerVersionKey(o.name, version),
         typeof o.key === "string" && o.key ? o.key : o.name,
       );
     }
+    // parseScorers resolves conflicts by metric name. Only declarations of the
+    // same version can conflict in the catalog, which lists each version separately.
+    for (const group of byVersion.values()) {
+      for (const metric of parseScorers(group)) {
+        const key = scorerVersionKey(metric.name, metric.version);
+        if (!byKey.has(key)) byKey.set(key, newAgg(metric.name, metric.version));
+        if (metric.valueType || metric.direction || metric.threshold != null) {
+          declared.set(key, metric);
+        }
+      }
+    }
   }
-  const byKey = new Map<string, Agg>();
 
   for (const s of scores) {
     const key = scorerVersionKey(s.scorerName, s.scorerVersion);
@@ -365,13 +345,6 @@ export function aggregateScorers(
       a.passedTotal += 1;
       if (s.passed) a.passedTrue += 1;
     }
-  }
-
-  // Seed a zero-count row for every (name, version) a manifest declared but that
-  // never produced a Score row — a version declared and not yet scored (or whose
-  // first result hasn't landed) should still resolve.
-  for (const [key, { name, version }] of allManifestKeys(runManifests)) {
-    if (!byKey.has(key)) byKey.set(key, newAgg(name, version));
   }
 
   return [...byKey.values()]
