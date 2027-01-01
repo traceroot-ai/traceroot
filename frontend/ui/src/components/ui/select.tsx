@@ -11,17 +11,31 @@ const SelectGroup = SelectPrimitive.Group;
 
 const SelectValue = SelectPrimitive.Value;
 
+// A disabled <fieldset> disables the trigger, but Radix only knows its own `disabled`
+// prop and would still open. It skips events that are already prevented.
+function keepClosedWhenDisabled(event: React.SyntheticEvent<HTMLButtonElement>) {
+  if (event.currentTarget.matches(":disabled")) event.preventDefault();
+}
+
 const SelectTrigger = React.forwardRef<
   React.ElementRef<typeof SelectPrimitive.Trigger>,
   React.ComponentPropsWithoutRef<typeof SelectPrimitive.Trigger>
->(({ className, children, ...props }, ref) => (
+>(({ className, children, onPointerDown, onClick, ...props }, ref) => (
   <SelectPrimitive.Trigger
     ref={ref}
     className={cn(
-      "flex h-8 w-full items-center justify-between rounded-[2px] border border-input bg-transparent px-3 text-[13px] ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1",
+      "flex h-8 w-full items-center justify-between rounded-[2px] border border-input bg-transparent px-3 text-[13px] ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1",
       className,
     )}
     {...props}
+    onPointerDown={(event) => {
+      onPointerDown?.(event);
+      keepClosedWhenDisabled(event);
+    }}
+    onClick={(event) => {
+      onClick?.(event);
+      keepClosedWhenDisabled(event);
+    }}
   >
     {children}
     <SelectPrimitive.Icon asChild>
