@@ -26,7 +26,7 @@ import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@/componen
 import { AiAssistantPanel } from "@/features/ai-assistant/components/ai-assistant-panel";
 import { SearchFilterBar } from "@/components/search-filter-bar";
 import { ProjectBreadcrumb } from "@/features/projects/components";
-import { cn } from "@/lib/utils";
+import { cn, formatCost } from "@/lib/utils";
 import { useListReturnHref } from "@/lib/hooks/use-list-return";
 import {
   DatasetActionsMenu,
@@ -36,7 +36,7 @@ import {
   Timestamp,
 } from "@/features/offline-eval/components";
 import { TraceIOSection } from "@/features/traces/components/TraceIOValue";
-import { formatCost, formatElapsed } from "./evaluations-view";
+import { formatElapsed } from "./evaluations-view";
 import { truncate } from "@/features/offline-eval/utils";
 import { useDataset, useTestCaseRuns, useDeleteTestCase } from "../hooks";
 import { TestCaseEditorModal, type TestCaseEditorMode } from "../components/test-case-editor-modal";
