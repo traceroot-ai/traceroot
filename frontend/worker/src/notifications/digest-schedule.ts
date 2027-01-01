@@ -54,6 +54,10 @@ export async function scheduleFindingDigest(
     {
       jobId: `digest:${projectId}:${windowStart}`,
       delay,
+      // The flush only throws before it sends (channel failures are caught), so a
+      // retry cannot send twice; without one a brief backend outage drops the window.
+      attempts: 5,
+      backoff: { type: "exponential", delay: 5000 },
       removeOnComplete: { age: 6 * 3600 },
       removeOnFail: 50,
     },
