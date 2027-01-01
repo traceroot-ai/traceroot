@@ -18,6 +18,15 @@ import { encodeJsonValue } from "@/lib/eval/json-value";
 
 type RouteParams = { params: Promise<{ projectId: string; datasetId: string }> };
 
+class SpanAlreadyCaptured extends Error {
+  constructor(
+    readonly testCaseId: string,
+    readonly versionId: string,
+  ) {
+    super("Span already captured");
+  }
+}
+
 // POST — save a trace/span (or a manual case) as a test case. Publishes a NEW
 // dataset version so any run that pinned an earlier snapshot is untouched. If the
 // same source span already exists in the current version, returns that case
@@ -49,20 +58,21 @@ async function handlePOST(req: NextRequest, { params }: RouteParams) {
   const datasetKey = resolveDatasetKey(dataset);
 
   // Explicit duplicate handling: same source span already in the current version.
-  if (dataset.currentVersionId && c.source_trace_id && c.source_span_id) {
+  const checkedVersionId = dataset.currentVersionId;
+  const source =
+    c.source_trace_id && c.source_span_id
+      ? { sourceTraceId: c.source_trace_id, sourceSpanId: c.source_span_id }
+      : null;
+  if (checkedVersionId && source) {
     const dup = await prisma.testCase.findFirst({
-      where: {
-        datasetVersionId: dataset.currentVersionId,
-        sourceTraceId: c.source_trace_id,
-        sourceSpanId: c.source_span_id,
-      },
+      where: { datasetVersionId: checkedVersionId, ...source },
       select: { testCaseId: true },
     });
     if (dup) {
       return successResponse({
         duplicate: true,
         testCaseId: dup.testCaseId,
-        versionId: dataset.currentVersionId,
+        versionId: checkedVersionId,
       });
     }
   }
@@ -92,7 +102,18 @@ async function handlePOST(req: NextRequest, { params }: RouteParams) {
       projectId,
       createdBy: authResult.user.email ?? null,
       note: "Added a test case from a trace",
-      transform: (current) => {
+      transform: (current, versionId) => {
+        // A save can land between the duplicate lookup and this transaction,
+        // including the first save to a dataset that had no version yet.
+        if (source && versionId && versionId !== checkedVersionId) {
+          const captured = current.find(
+            (seed) =>
+              seed.sourceTraceId === source.sourceTraceId &&
+              seed.sourceSpanId === source.sourceSpanId,
+          );
+          if (captured) throw new SpanAlreadyCaptured(captured.testCaseId, versionId);
+        }
+
         // CONTENT-addressed id (parity with the SDK's `stableCaseId`): the same input
         // authored in the UI and pushed from the SDK under the same dataset key converge
         // on one `tc_` id, so re-publishing matches (upsert on id) instead of duplicating.
@@ -125,6 +146,13 @@ async function handlePOST(req: NextRequest, { params }: RouteParams) {
     });
     return successResponse({ duplicate: false, ...result }, 201);
   } catch (err) {
+    if (err instanceof SpanAlreadyCaptured) {
+      return successResponse({
+        duplicate: true,
+        testCaseId: err.testCaseId,
+        versionId: err.versionId,
+      });
+    }
     if (err instanceof DatasetNotFound) return errorResponse("Dataset not found", 404);
     // Another publish kept winning the pointer swap; ask the caller to retry
     // rather than surfacing the conflict as a 500.

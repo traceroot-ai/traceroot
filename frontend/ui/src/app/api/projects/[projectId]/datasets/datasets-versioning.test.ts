@@ -122,6 +122,66 @@ describe("saving a test case publishes a new immutable version", () => {
     expect(added.createTime).not.toEqual(original);
   });
 
+  it.each(["dv1", null])(
+    "returns the winning capture if the same span was saved after checking version %s",
+    async (initialVersionId) => {
+      if (!initialVersionId) {
+        fakePrisma.reset();
+        fakePrisma.dataset.rows.push({ id: "ds1", projectId: PROJECT_ID, currentVersionId: null });
+      }
+      const save = (input: string) =>
+        saveTestCase(req({ input, source_trace_id: "tr_1", source_span_id: "sp_1" }), p());
+      const transaction = fakePrisma.$transaction.bind(fakePrisma);
+      const publish = vi.spyOn(fakePrisma, "$transaction").mockImplementationOnce(async (fn) => {
+        const first = await save("original");
+        expect(first.status).toBe(201);
+        return transaction(fn);
+      });
+
+      try {
+        const res = await save("edited");
+        expect(res.status).toBe(200);
+        expect(fakePrisma.datasetVersion.rows).toHaveLength(initialVersionId ? 2 : 1);
+        const captures = fakePrisma.testCase.rows.filter((row) => row.sourceSpanId === "sp_1");
+        expect(captures).toHaveLength(1);
+        expect(captures[0].input).toBe(encodeJsonValue("original"));
+        expect(await res.json()).toEqual({
+          duplicate: true,
+          testCaseId: captures[0].testCaseId,
+          versionId: captures[0].datasetVersionId,
+        });
+      } finally {
+        publish.mockRestore();
+      }
+    },
+  );
+
+  it.each([
+    ["tr_1", "sp_2"],
+    ["tr_2", "sp_1"],
+  ])("still adds a distinct span after a concurrent capture of %s/%s", async (traceId, spanId) => {
+    const transaction = fakePrisma.$transaction.bind(fakePrisma);
+    const publish = vi.spyOn(fakePrisma, "$transaction").mockImplementationOnce(async (fn) => {
+      const first = await saveTestCase(
+        req({ input: "same", source_trace_id: traceId, source_span_id: spanId }),
+        p(),
+      );
+      expect(first.status).toBe(201);
+      return transaction(fn);
+    });
+
+    try {
+      const res = await saveTestCase(
+        req({ input: "same", source_trace_id: "tr_1", source_span_id: "sp_1" }),
+        p(),
+      );
+      expect(res.status).toBe(201);
+      expect(await res.json()).toMatchObject({ duplicate: false, caseCount: 3 });
+    } finally {
+      publish.mockRestore();
+    }
+  });
+
   it("returns the existing case instead of duplicating the same source span", async () => {
     fakePrisma.testCase.rows.push({
       id: "row2",

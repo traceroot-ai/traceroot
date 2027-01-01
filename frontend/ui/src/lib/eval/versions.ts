@@ -116,7 +116,7 @@ function signatureField(decoded: unknown, rawStored: string | null): string {
 
 /**
  * Publish a new version by transforming the current version's cases. `transform`
- * receives the current seeds and returns the full set for the new version, plus
+ * receives the current seeds and their version ID, and returns the full set for the new version, plus
  * which testCaseId to report back as the focus of the change.
  *
  * Runs in one interactive transaction so a version + its cases + the current
@@ -144,7 +144,10 @@ export async function publishDatasetVersion(opts: {
    * published for it instead of creating a duplicate. Stored on the version.
    */
   idempotencyKey?: string | null;
-  transform: (current: TestCaseSeed[]) => { cases: TestCaseSeed[]; focusTestCaseId: string };
+  transform: (
+    current: TestCaseSeed[],
+    currentVersionId: string | null,
+  ) => { cases: TestCaseSeed[]; focusTestCaseId: string };
 }): Promise<{
   datasetId: string;
   versionId: string;
@@ -205,7 +208,7 @@ export async function publishDatasetVersion(opts: {
       : [];
 
     const currentSeeds = current.map(toSeed);
-    const { cases, focusTestCaseId } = opts.transform(currentSeeds);
+    const { cases, focusTestCaseId } = opts.transform(currentSeeds, dataset.currentVersionId);
 
     // Content-addressed upsert (SDK, base === null): a re-publish with byte-identical content
     // resolves to the SAME version instead of forking one — so repeated runs of a dataset stay
