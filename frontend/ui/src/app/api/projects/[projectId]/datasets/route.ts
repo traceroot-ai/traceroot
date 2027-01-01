@@ -40,7 +40,8 @@ async function handleGET(req: NextRequest, { params }: RouteParams) {
   const [datasets, total] = await prisma.$transaction([
     prisma.dataset.findMany({
       where,
-      orderBy: { updateTime: "desc" },
+      // Tied timestamps can otherwise repeat or skip a dataset across pages.
+      orderBy: [{ updateTime: "desc" }, { id: "desc" }],
       skip: page * limit,
       take: limit,
       include: { _count: { select: { versions: true } } },
