@@ -4,6 +4,10 @@ import { decryptKey } from "./encryption.ts";
 /** Cache: `${workspaceId}:${provider}` → { key, expiresAt } */
 const keyCache = new Map<string, { key: string; expiresAt: number }>();
 const CACHE_TTL_MS = 60_000;
+// Bumped on every invalidation so a lookup already in flight does not cache the
+// key it read before the change. Global rather than per key: the only cost of
+// the extra skip is one more DB read.
+let generation = 0;
 // Sweep expired entries when the cache grows past this size — bounds memory
 // without paying a sweep cost on every lookup.
 const CACHE_SWEEP_AT = 256;
@@ -11,6 +15,19 @@ const CACHE_SWEEP_AT = 256;
 function evictExpired(now: number): void {
   for (const [k, v] of keyCache) {
     if (v.expiresAt <= now) keyCache.delete(k);
+  }
+}
+
+/** Evict cached BYOK API key(s) for a workspace (all providers if omitted). */
+export function invalidateWorkspaceApiKeyCache(workspaceId: string, provider?: string): void {
+  generation++;
+  if (provider !== undefined) {
+    keyCache.delete(`${workspaceId}:${provider}`);
+    return;
+  }
+  const prefix = `${workspaceId}:`;
+  for (const key of keyCache.keys()) {
+    if (key.startsWith(prefix)) keyCache.delete(key);
   }
 }
 
@@ -40,6 +57,7 @@ export async function resolveWorkspaceApiKey(
   if (keyCache.size >= CACHE_SWEEP_AT) evictExpired(now);
 
   if (workspaceId) {
+    const startGeneration = generation;
     try {
       const row = await prisma.modelProvider.findFirst({
         where: { workspaceId, provider, enabled: true },
@@ -47,8 +65,12 @@ export async function resolveWorkspaceApiKey(
       });
       if (row?.keyCipher) {
         const key = decryptKey(row.keyCipher);
-        keyCache.set(cacheKey, { key, expiresAt: now + CACHE_TTL_MS });
-        return key;
+        if (key.trim()) {
+          if (startGeneration === generation) {
+            keyCache.set(cacheKey, { key, expiresAt: now + CACHE_TTL_MS });
+          }
+          return key;
+        }
       }
     } catch (err) {
       console.warn(`[resolveWorkspaceApiKey] DB lookup failed for ${provider}:`, err);
