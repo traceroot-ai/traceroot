@@ -1,16 +1,10 @@
+import type { AlertDeliveryTargets, AlertSeverity } from "@traceroot/core";
 import {
   ALERT_PARTIAL_SMTP_NOT_CONFIGURED,
-  type AlertDeliveryTargets,
-  type AlertSeverity,
-} from "@traceroot/core";
+  RETRIES_EXHAUSTED,
+  SLACK_CONFIGURATION_FAILURES,
+} from "@traceroot/core/alert-delivery";
 import type { AlertRule } from "./rule.js";
-
-export const SLACK_CONFIGURATION_FAILURES: ReadonlySet<string> = new Set([
-  "no-channel",
-  "no-bot-token",
-  "bot-token-undecryptable",
-]);
-export const RETRIES_EXHAUSTED = "retries-exhausted";
 
 /** Only retry a standing emission, and only the routes it still owes. */
 export function redeliveryTargets(
