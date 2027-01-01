@@ -53,12 +53,11 @@ def trace_reader(monkeypatch):
 
 
 @respx.mock
-def test_write_only_gateway_forwards_validated_target_from_key(client, trace_reader):
+def test_gateway_forwards_validated_target_from_key(client, trace_reader):
     route = respx.post(f"{settings.traceroot_ui_url}/api/internal/labels").mock(
         return_value=Response(200, json={"id": "label"})
     )
     assert client.post(_PUBLIC, json=_PAYLOAD).json() == {"id": "label"}
-    assert client.get(_PUBLIC).status_code == 405
     trace_reader.get_label_target_start_time.assert_called_once_with("project", "trace", None)
     sent = route.calls.last.request
     assert sent.headers["X-Internal-Secret"] == "test-secret"

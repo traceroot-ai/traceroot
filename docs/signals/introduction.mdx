@@ -66,7 +66,7 @@ A project API key can read signals but cannot change them. A status change needs
 
 ## Root cause analysis
 
-The [traceroot Agent](/ai-agent/root-cause-analysis) reads one of the signal's traces and explains the cause. With [GitHub](/ai-agent/github-integration) connected, it also reads the related code and recent commits. The detector's **Root cause analysis** setting decides when it runs:
+The [traceroot Agent](/ai-agent/root-cause-analysis) reads one of the signal's traces and explains the cause. With [GitHub](/ai-agent/github-integration) connected, it also reads the related code and recent commits. The **Root cause analysis** setting of the detector or loop that found the signal decides when it runs:
 
 - **Automatic**: on each new signal, and on a reopened signal when the last analysis is more than 24 hours old.
 - **Manual**: only when you click **Run root cause analysis** on the signal's panel.

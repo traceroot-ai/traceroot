@@ -197,7 +197,10 @@ export function ModelProvidersTab({ workspaceId }: ModelProvidersTabProps) {
     const base: Record<string, unknown> = {
       adapter,
       provider: providerName,
-      ...getBaseUrlPayload(baseUrl, !!editProvider),
+      // Bedrock has no Base URL field; leave it out so an edit keeps the stored value.
+      ...(adapterConfig?.credentialType === "aws"
+        ? {}
+        : getBaseUrlPayload(baseUrl, !!editProvider)),
       customModels: trimmedModels,
       withDefaultModels: true,
       ...(Object.keys(config).length > 0 ? { config } : {}),
@@ -242,7 +245,9 @@ export function ModelProvidersTab({ workspaceId }: ModelProvidersTabProps) {
       testData.providerId = editProvider.id;
     }
     const trimmedBaseUrl = baseUrl.trim();
-    if (trimmedBaseUrl) testData.baseUrl = trimmedBaseUrl;
+    if (adapterConfig?.credentialType !== "aws" && trimmedBaseUrl) {
+      testData.baseUrl = trimmedBaseUrl;
+    }
     setTestResult(null);
     testMutation.mutate(testData as any);
   }

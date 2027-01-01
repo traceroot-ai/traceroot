@@ -65,7 +65,7 @@ def test_whoami_publishes_the_key_scope_field():
     model = schema["components"]["schemas"]["WhoamiResponse"]
     scope = model["properties"]["key_scope"]
     assert scope["type"] == "string"
-    assert scope["enum"] == ["ingest", "admin"]
+    assert scope["enum"] == ["read", "ingest", "admin"]
     assert "key_scope" in model["required"]
     # Alongside the identity fields it belongs with, not in place of them.
     for field in ("key_name", "key_hint"):
@@ -529,7 +529,7 @@ EXPECTED_OPERATION_IDS = {
     "/api/v1/public/sessions": {"get": "list_sessions"},
     "/api/v1/public/sessions/{session_id}": {"get": "get_session"},
     "/api/v1/public/traces": {"get": "list_traces", "post": "ingest_traces"},
-    "/api/v1/public/labels": {"post": "write_label"},
+    "/api/v1/public/labels": {"get": "list_labels", "post": "write_label"},
     "/api/v1/public/trace-deletions": {"post": "request_trace_deletion"},
     "/api/v1/public/trace-deletions/{deletion_id}": {"get": "get_trace_deletion"},
     "/api/v1/public/traces/filter-values/{field}": {"get": "list_trace_filter_values"},
@@ -611,6 +611,7 @@ def test_x_tool_enabled_set_and_shape():
         "export_trace",
         "list_sessions",
         "get_session",
+        "list_labels",
         "list_detectors",
         "get_detector",
         "list_findings",

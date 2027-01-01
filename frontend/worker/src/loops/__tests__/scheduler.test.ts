@@ -35,6 +35,7 @@ import {
   closeLoopRunQueue,
   enqueuePendingRuns,
   reclaimStaleRuns,
+  reconcileDurableRuns,
   runLoopTick,
   startLoopScheduler,
 } from "../scheduler.js";
@@ -116,6 +117,7 @@ describe("runLoopTick", () => {
     await runLoopTick(NOW, { add: vi.fn() });
     expect(loggedErrors()).toEqual([
       "[Loops] claim read failed",
+      "[Loops] durable reconciliation read failed",
       "[Loops] reclaim read failed",
       "[Loops] pending read failed",
       "[Loops] pending findings read failed",
@@ -124,7 +126,10 @@ describe("runLoopTick", () => {
 
   it("enqueues on the worker's own queue when given none, and closes it once", async () => {
     db.loop.findMany.mockResolvedValue([]);
-    db.loopRun.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: "r1" }]);
+    db.loopRun.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: "r1" }]);
     db.$queryRaw.mockResolvedValue([]);
     queue.add.mockResolvedValue({});
     await runLoopTick(NOW);
@@ -155,5 +160,37 @@ describe("startLoopScheduler", () => {
     db.loopRun.findMany.mockResolvedValue([]);
     await options.tick(NOW);
     expect(db.loop.findMany).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("reconcileDurableRuns", () => {
+  it("distinguishes lost ownership from an absolute deadline", async () => {
+    const base = { loopId: "l1", trigger: "manual", attempts: 1, metadata: null, startedAt: NOW };
+    const attempt = { result: null, model: null, provider: null, source: null };
+    db.loopRun.findMany.mockResolvedValue([
+      {
+        ...base,
+        id: "lost",
+        durableAttempt: { ...attempt, deadline: new Date(NOW.getTime() + 1) },
+      },
+      {
+        ...base,
+        id: "timeout",
+        durableAttempt: { ...attempt, deadline: new Date(NOW.getTime() - 1) },
+      },
+    ]);
+    await reconcileDurableRuns(NOW);
+    expect(finishLoopRun).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "lost" }),
+      expect.objectContaining({ status: "failed" }),
+      NOW,
+      expect.any(Function),
+    );
+    expect(finishLoopRun).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "timeout" }),
+      expect.objectContaining({ status: "timed_out" }),
+      NOW,
+      expect.any(Function),
+    );
   });
 });
