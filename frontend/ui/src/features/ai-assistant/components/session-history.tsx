@@ -4,6 +4,7 @@ import { useState } from "react";
 import { MessageSquare, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { AISession } from "../types";
+import { getTimeGroup } from "./session-history-time";
 
 interface SessionHistoryProps {
   sessions: AISession[];
@@ -12,22 +13,6 @@ interface SessionHistoryProps {
   onSelect: (session: AISession) => void;
   onDelete: (sessionId: string) => void;
   readOnly?: boolean;
-}
-
-function getTimeGroup(dateStr: string): string {
-  const now = new Date();
-  const date = new Date(dateStr);
-  const diffMs = now.getTime() - date.getTime();
-  const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
-
-  if (diffDays === 0) return "Today";
-  if (diffDays === 1) return "Yesterday";
-  if (diffDays < 7) return `${diffDays}d ago`;
-  const weeks = Math.floor(diffDays / 7);
-  if (weeks < 5) return `${weeks}w ago`;
-  const months = Math.floor(diffDays / 30);
-  if (months < 12) return `${months}mo ago`;
-  return `${Math.floor(diffDays / 365)}y ago`;
 }
 
 export function SessionHistory({
