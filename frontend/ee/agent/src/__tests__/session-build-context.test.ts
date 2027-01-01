@@ -546,6 +546,9 @@ describe("SessionManager.buildContext", () => {
     expect(call.content[0].arguments).toEqual({ title: "p95 latency", dashboard_id: "d1" });
   });
 
+  const SEEN_NOTE =
+    "you saw this output when the call ran, before you answered; it was removed from this history afterwards, so the call did not come back empty. To confirm a value, read it again; do not repeat a call that changes something";
+
   /** Stores one tool call as a run does, then rebuilds it: the outcome a rebuilt agent reads. */
   async function rebuiltOutcome(
     call: { toolName: string; args: unknown; result: unknown; isError: boolean },
@@ -586,20 +589,24 @@ describe("SessionManager.buildContext", () => {
       expect(outcome).toEqual({
         status: "returned",
         outputBytes: stored.outputBytes,
-        note: "the output, a result or an error, was available in that turn but is not kept after a run; call the tool again if exact values are needed",
+        note: SEEN_NOTE,
       });
     }
   });
 
   it("restores a failed call whose output is never stored as failed", async () => {
-    const { outcome } = await rebuiltOutcome({
+    const { outcome, stored } = await rebuiltOutcome({
       toolName: "bash",
       args: { command: "exit 1" },
       result: { content: [{ type: "text", text: "Command exited with code 1" }] },
       isError: true,
     });
 
-    expect(outcome).toEqual({ status: "failed", note: "the result was not persisted" });
+    expect(outcome).toEqual({
+      status: "failed",
+      outputBytes: stored.outputBytes,
+      note: SEEN_NOTE,
+    });
   });
 
   it("claims no outcome for a write whose result the run's budget dropped", async () => {
