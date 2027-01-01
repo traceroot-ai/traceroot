@@ -144,6 +144,17 @@ export function DetectorPanel({
   }, [detectorId]);
 
   const updateMutation = useUpdateDetector(projectId, detectorId);
+  const { reset: resetUpdate } = updateMutation;
+  const prevTargetRef = useRef({ projectId, detectorId });
+  useEffect(() => {
+    if (
+      prevTargetRef.current.projectId !== projectId ||
+      prevTargetRef.current.detectorId !== detectorId
+    ) {
+      prevTargetRef.current = { projectId, detectorId };
+      resetUpdate();
+    }
+  }, [projectId, detectorId, resetUpdate]);
 
   // Block Save while a filter row is incomplete (missing value or metadata
   // key) — the write path rejects such payloads, and the fetch layer would
@@ -319,7 +330,14 @@ export function DetectorPanel({
         />
 
         {/* Save / Cancel */}
-        <div className="flex items-center justify-end gap-2 pt-1">
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+          {updateMutation.isError && (
+            <span role="alert" className="mr-auto min-w-0 text-[12px] text-destructive">
+              {updateMutation.error instanceof Error
+                ? updateMutation.error.message
+                : "Failed to save detector"}
+            </span>
+          )}
           {conditionsError && (
             <span className="text-[12px] text-destructive">{conditionsError}</span>
           )}

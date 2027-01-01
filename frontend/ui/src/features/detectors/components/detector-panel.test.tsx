@@ -7,13 +7,22 @@ import type { Detector } from "../hooks/use-detectors";
 const mocks = vi.hoisted(() => ({
   detector: undefined as Detector | undefined,
   mutate: vi.fn(),
+  reset: vi.fn(),
+  isError: false,
+  error: null as unknown,
   selectorProps: null as Record<string, unknown> | null,
   editedConditions: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("../hooks/use-detectors", () => ({
   useDetector: () => ({ data: mocks.detector }),
-  useUpdateDetector: () => ({ mutate: mocks.mutate, isPending: false }),
+  useUpdateDetector: () => ({
+    mutate: mocks.mutate,
+    reset: mocks.reset,
+    isPending: false,
+    isError: mocks.isError,
+    error: mocks.error,
+  }),
 }));
 vi.mock("@/features/projects/hooks", () => ({
   useProject: () => ({ data: undefined }),
@@ -256,5 +265,56 @@ describe("DetectorPanel — the conditions it sends", () => {
     expect(mocks.mutate.mock.calls[0][0]).toEqual({
       triggerConditions: [{ field: "duration_ms", op: ">", value: 4500 }],
     });
+  });
+});
+
+describe("DetectorPanel — save error display", () => {
+  afterEach(() => {
+    mocks.isError = false;
+    mocks.error = null;
+    mocks.reset.mockClear();
+  });
+
+  it("renders the mutation error inline when saving fails", () => {
+    mocks.detector = baseDetector;
+    mocks.isError = true;
+    mocks.error = new Error("Detector name already exists");
+    renderPanel();
+
+    expect(screen.getByRole("alert").textContent).toBe("Detector name already exists");
+  });
+
+  it("falls back to a generic message for non-Error rejections", () => {
+    mocks.detector = baseDetector;
+    mocks.isError = true;
+    mocks.error = "unexpected string rejection";
+    renderPanel();
+
+    expect(screen.getByRole("alert").textContent).toBe("Failed to save detector");
+  });
+
+  it("resets the mutation error and clears the alert when switching detectors or projects", () => {
+    mocks.detector = baseDetector;
+    mocks.isError = true;
+    mocks.error = new Error("Save failed");
+    mocks.reset.mockImplementation(() => {
+      mocks.isError = false;
+      mocks.error = null;
+    });
+    const onClose = vi.fn();
+    const view = render(<DetectorPanel detectorId="det-1" projectId="proj-1" onClose={onClose} />);
+    expect(screen.getByRole("alert").textContent).toBe("Save failed");
+
+    view.rerender(<DetectorPanel detectorId="det-2" projectId="proj-1" onClose={onClose} />);
+    expect(mocks.reset).toHaveBeenCalledTimes(1);
+    view.rerender(<DetectorPanel detectorId="det-2" projectId="proj-1" onClose={onClose} />);
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    mocks.isError = true;
+    mocks.error = new Error("Project save failed");
+    view.rerender(<DetectorPanel detectorId="det-2" projectId="proj-2" onClose={onClose} />);
+    expect(mocks.reset).toHaveBeenCalledTimes(2);
+    view.rerender(<DetectorPanel detectorId="det-2" projectId="proj-2" onClose={onClose} />);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
