@@ -384,7 +384,7 @@ def test_jwt_write_with_live_session_succeeds(monkeypatch):
     assert resp.status_code == 200
     assert resp.json() == {"id": "ws-new", "name": "Alpha", "role": "ADMIN", "created": True}
     assert live.call_count == 1
-    assert json.loads(live.calls.last.request.content) == {"sessionId": "sess-1"}
+    assert json.loads(live.calls.last.request.content) == {"sessionId": "sess-1", "userId": "u1"}
     assert json.loads(write.calls.last.request.content) == {
         "actorUserId": "u1",
         "name": "Alpha",
@@ -537,16 +537,54 @@ def _mock_internal(method, url, body):
 
 
 @respx.mock
-@pytest.mark.parametrize(("method", "path", "body", "write_url"), _OTHER_WRITE_ROUTES)
+@pytest.mark.parametrize(
+    ("method", "path", "body", "write_url"),
+    _OTHER_WRITE_ROUTES
+    + [
+        (
+            "POST",
+            "/api/v1/public/loops",
+            {
+                "project_id": "proj-1",
+                "name": "Triage",
+                "instructions": "Find failures",
+                "schedule": {"kind": "interval", "interval_hours": 6},
+            },
+            f"{INTERNAL}/loops",
+        ),
+        (
+            "PATCH",
+            "/api/v1/public/loops/loop-1",
+            {"project_id": "proj-1", "name": "Updated"},
+            f"{INTERNAL}/loops/loop-1",
+        ),
+        (
+            "PATCH",
+            "/api/v1/public/loops/loop-1/status",
+            {"project_id": "proj-1", "status": "paused"},
+            f"{INTERNAL}/loops/loop-1/status",
+        ),
+        (
+            "POST",
+            "/api/v1/public/loops/loop-1/runs",
+            {"project_id": "proj-1"},
+            f"{INTERNAL}/loops/loop-1/runs",
+        ),
+        (
+            "DELETE",
+            f"/api/v1/public/loops/loop-1?{DELETE_QUERY}",
+            None,
+            f"{INTERNAL}/loops/loop-1",
+        ),
+    ],
+)
 def test_jwt_write_with_revoked_session_is_401_on_every_write_route(
     monkeypatch, method, path, body, write_url
 ):
     """Every write route blocks a JWT whose minting session was revoked.
 
-    The liveness dependency is wired per route, so create_workspace passing
-    proves nothing about the others — without this, deleting ``_live`` from
-    any of them would let a revoked CLI session keep writing until its JWT
-    expired, with CI green.
+    Shared JWT authentication must reject the token before any write handler
+    reaches the control plane.
     """
     priv = _install_jwt_signer(monkeypatch)
     respx.post(LIVE_URL).mock(return_value=Response(200, json={"live": False}))

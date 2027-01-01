@@ -271,6 +271,10 @@ class ClickHouseClient:
                 "environment",
                 "is_evaluation",
             ],
+            # usage_log_mv (migration 019) copies each span's ids into the usage log. If
+            # that view ever fails, ClickHouse logs a warning and the span still lands:
+            # a lost log row is caught by the ledger's checks, a failed insert is lost ingest.
+            settings={"materialized_views_ignore_errors": 1},
         )
 
     def query(
