@@ -333,6 +333,50 @@ describe("buildJudgeInput", () => {
       expect(text.match(/Where is order O-5521/g)).toHaveLength(1);
     });
 
+    it.each(["input", "output"] as const)(
+      "preserves amount changes in either direction on %s",
+      (side) => {
+        const prefix = "Please refund the customer for order 4119 exactly $";
+        for (const [a, b] of [
+          ["100", "1000"],
+          ["1000", "100"],
+          ["100", "100.50"],
+        ]) {
+          const spans = [
+            agent({ input: null, [side]: JSON.stringify(prefix + a) }),
+            llm({ input: null, [side]: JSON.stringify(prefix + b) }),
+          ];
+          const { text, stats } = buildJudgeInput("t1", spans.join("\n"));
+          expect(stats.collapsed_fields).toBe(0);
+          expect(text.split("\n")).toContain(`${side}: ${prefix}${a}`);
+          expect(text.split("\n")).toContain(`${side}: ${prefix}${b}`);
+        }
+      },
+    );
+
+    it("compares roles even when the message bodies are identical", () => {
+      const messages = (role: string) => JSON.stringify([{ role, content: question }]);
+      const child = llm({ input: messages("user") });
+      const render = (role: string) =>
+        buildJudgeInput("t1", [agent({ input: messages(role) }), child].join("\n"));
+      expect(render("user").stats.collapsed_fields).toBe(1);
+      const { text, stats } = render("assistant");
+      expect(stats.collapsed_fields).toBe(0);
+      expect(text).toContain(`input assistant: ${question}`);
+      expect(text).toContain(`input user: ${question}`);
+    });
+
+    it("retains message boundaries and significant whitespace", () => {
+      const message = (content: string) => ({ role: "user", content });
+      for (const parent of [[message(question), message("OK")], [message(question + "  OK")]]) {
+        const spans = [
+          agent({ input: JSON.stringify(parent) }),
+          llm({ input: JSON.stringify([message(question + " OK")]) }),
+        ];
+        expect(buildJudgeInput("t1", spans.join("\n")).stats.collapsed_fields).toBe(0);
+      }
+    });
+
     it("keeps both when the texts differ", () => {
       const other = "Cancel order O-5521 and refund the card it was paid with.";
       const jsonl = [

@@ -47,7 +47,7 @@ const SDK_COPY_KEYS = new Map<string, "input" | "output">([
 const INPUT_COPY_PREFERENCE = ["ai.prompt.messages", "ai.toolCall.args", "ai.prompt"];
 /** Keys of the Vercel AI SDK prompt object (ai.generateText's input), in reading order. */
 const PROMPT_KEYS = ["system", "prompt", "messages"];
-/** A parent's text and its child's count as the same when the shorter is this share of the longer. */
+/** Minimum repeated prefix for keeping a parent's extra text after a marker. */
 const SAME_TEXT_MIN_RATIO = 0.9;
 
 /** Explains the text format and its markers; appended to the judge's system prompt. */
@@ -76,7 +76,8 @@ interface SpanBlock {
 }
 
 /** Plain text of a span's input and output, whitespace-normalized, for spotting repeats. */
-type SideTexts = Partial<Record<Side, string>>;
+type Part = { role?: string; text: string };
+type SideTexts = Partial<Record<Side, Part[]>>;
 
 export interface JudgeInput {
   text: string;
@@ -190,18 +191,18 @@ function valueFields(label: string, value: JsonValue, llmOutput: boolean): Field
   return [{ label, text: compact(value), llmOutput }];
 }
 
-/** The text a value shows, without JSON shape, so a prompt object and a messages array compare. */
-function plainText(value: JsonValue): string {
+/** Compare message boundaries and speakers, including SDK prompt wrappers. */
+function comparisonParts(value: JsonValue, role?: string): Part[] {
   if (Array.isArray(value) && value.length > 0 && value.every(isMessage))
-    return value.map(messageText).join("\n");
-  if (isMessage(value)) return messageText(value);
+    return value.map((m) => ({ role: compact(m.role), text: messageText(m) }));
+  if (isMessage(value)) return [{ role: compact(value.role), text: messageText(value) }];
   const keys = isObject(value) ? Object.keys(value) : [];
   if (isObject(value) && keys.length > 0 && keys.every((k) => PROMPT_KEYS.includes(k))) {
-    return PROMPT_KEYS.filter((k) => value[k] !== undefined && value[k] !== null)
-      .map((k) => plainText(value[k]))
-      .join("\n");
+    return PROMPT_KEYS.filter((k) => value[k] !== undefined && value[k] !== null).flatMap((k) =>
+      comparisonParts(value[k], k === "system" ? "system" : "user"),
+    );
   }
-  return compact(value);
+  return [{ role, text: compact(value) }];
 }
 
 function canonical(value: JsonValue): string {
@@ -306,28 +307,33 @@ function buildBlock(
   }
   const texts: SideTexts = {};
   for (const of of ["input", "output"] as const) {
-    const text = sides[of].map(plainText).join("\n").replace(/\s+/g, " ").trim();
-    if (text) texts[of] = text;
+    const parts = sides[of].flatMap((value) => comparisonParts(value));
+    if (parts.length) texts[of] = parts;
   }
   return { block: { header: parts.join(" · "), fields, parent }, texts };
 }
 
-/**
- * What of `text` is not in `other` when the two count as the same text (one
- * contains the other and the shorter is SAME_TEXT_MIN_RATIO of the longer);
- * null when they do not.
- */
-function leftover(text: string, other: string | undefined): string | null {
-  if (!other) return null;
-  const [short, long] = text.length <= other.length ? [text, other] : [other, text];
-  if (short.length < SAME_TEXT_MIN_RATIO * long.length) return null;
-  const at = long.indexOf(short);
-  if (at < 0) return null;
-  if (long === other) return "";
-  return [text.slice(0, at), text.slice(at + short.length)]
-    .map((piece) => piece.trim())
-    .filter(Boolean)
-    .join("\n");
+/** A marker must account for the entire child. A partial token is never a repeat. */
+function leftover(parent: Part[], child: Part[] | undefined): string | null {
+  if (!child || parent.length !== child.length) return null;
+  for (const [i, part] of parent.entries()) {
+    const other = child[i];
+    // A plain parent can defer to a more descriptive child, never the reverse.
+    if (part.role !== undefined && part.role !== other.role) return null;
+    if (part.text === other.text) continue;
+    // Only compact an unlabelled parent's complete prefix plus a separate suffix.
+    if (
+      parent.length !== 1 ||
+      part.role !== undefined ||
+      other.role !== undefined ||
+      other.text.length < SAME_TEXT_MIN_RATIO * part.text.length ||
+      !part.text.startsWith(other.text)
+    )
+      return null;
+    const suffix = part.text.slice(other.text.length);
+    return /^\s/.test(suffix) && suffix.trim() ? suffix.trim() : null;
+  }
+  return "";
 }
 
 /**
@@ -353,7 +359,7 @@ function collapseRepeats(blocks: SpanBlock[], texts: SideTexts[]): number {
         if (rest === null) continue;
         const marker = `(same as ${of} of [${child}])${rest ? ` plus:\n${rest}` : ""}`;
         // A marker no shorter than the text it replaces saves nothing.
-        if (marker.length >= text.length) break;
+        if (marker.length >= text.reduce((size, part) => size + part.text.length, 0)) continue;
         const at = block.fields.findIndex((f) => f.of === of);
         const kept = block.fields.filter((f) => f.of !== of);
         // The marker keeps the replaced field's LLM-output flag, so pass 2 keeps its "plus:" text whole.
