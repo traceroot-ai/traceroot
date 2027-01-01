@@ -693,9 +693,11 @@ def _span(
     cost=None,
     failed=False,
     model="claude-sonnet-4",
+    provider=None,
 ):
     """One span as an instrumentor sends it. An LLM span always records its model and its
-    prompt, and ``output``, ``usage`` (input, output) and ``cost`` only when given."""
+    prompt, and ``output``, ``usage`` (input, output), ``cost`` and ``provider`` only when
+    given."""
     attributes = [make_attr("openinference.span.kind", kind)]
     if kind in ("EVALUATION", "TASK", "SCORER"):
         attributes = [make_attr("traceroot.span.type", kind.lower())]
@@ -713,6 +715,8 @@ def _span(
         ]
     if cost is not None:
         attributes.append(make_attr("llm.cost.total", cost))
+    if provider is not None:
+        attributes.append(make_attr("llm.provider", provider))
     return make_span(
         TRACE_HEX,
         f"{number:016x}",
@@ -724,6 +728,12 @@ def _span(
 
 
 PRICES = {"claude-sonnet-4": {"input": 0.000001, "output": 0.00001}}
+
+
+def _catalog(prices):
+    """get_model_price over ``prices``, where a host's own row is keyed "<host>/<model ID>",
+    as the price file names it."""
+    return lambda model, host=None: prices.get(f"{host}/{model}" if host else model)
 
 
 def _ingested_result(*spans, prices=PRICES, prices_later=None):
@@ -746,7 +756,7 @@ def _ingested_result(*spans, prices=PRICES, prices_later=None):
     driver, ch = MagicMock(), MagicMock()
     driver.insert.side_effect = insert
     payload = make_otel_payload([_span(1, None, "EVALUATION"), _span(2, 1, "TASK"), *spans])
-    with patch("worker.tokens.pricing.get_model_price", side_effect=prices.get):
+    with patch("worker.tokens.pricing.get_model_price", side_effect=_catalog(prices)):
         ClickHouseClient(driver).insert_spans_batch(
             transform_otel_to_clickhouse(payload, "proj-1")[1]
         )
@@ -760,7 +770,7 @@ def _ingested_result(*spans, prices=PRICES, prices_later=None):
     cur.fetchall.return_value = [(TRACE_HEX,)]
     conn.cursor.return_value.__enter__.return_value = cur
     catalog = patch(
-        "worker.tokens.pricing.get_model_price", side_effect=(prices_later or prices).get
+        "worker.tokens.pricing.get_model_price", side_effect=_catalog(prices_later or prices)
     )
     with catalog, patch("psycopg2.connect", return_value=conn):
         _update_eval_result_costs("proj-1", {TRACE_HEX}, ch)
@@ -902,6 +912,46 @@ class TestAnEstimateGivesWayToReportedUsage:
         result = _ingested_result(_span(3, 2, output="{}", failed=True), _span(4, 3, failed=True))
         assert (result["llm_calls"], _tokens(result)) == (1, (0, 0, 0))
         assert result["priced_llm_calls"] == 0
+
+
+GROQ_MODEL = "openai/gpt-oss-120b"
+# Groq's own row is the only one that prices this model ID.
+GROQ_PRICES = {f"groq/{GROQ_MODEL}": {"input": 1.5e-7, "output": 6e-7}}
+
+
+def _groq_span(number, parent, **fields):
+    return _span(number, parent, model=GROQ_MODEL, provider="groq", **fields)
+
+
+class TestAGroqEstimateGivesWayToo:
+    """Ingest prices a call Groq served with Groq's own row, an estimate's price included.
+    The columns the worker reads don't say who served the call, so a Groq estimate must
+    still be told from a reported cost."""
+
+    def test_a_streamed_call_takes_what_its_wrapper_reported(self):
+        result = _ingested_result(
+            _groq_span(3, 2, output=ANSWER, usage=(2054, 500)),
+            _groq_span(4, 3),
+            prices=GROQ_PRICES,
+        )
+        assert _tokens(result) == (2054, 500, 2554)
+        wrapper_cost = 2054 * 1.5e-7 + 500 * 6e-7
+        assert (result["cost"], result["priced_llm_calls"]) == (pytest.approx(wrapper_cost), 1)
+
+    def test_an_estimated_price_gives_way_to_a_cost_its_wrapper_reported(self):
+        result = _ingested_result(
+            _groq_span(3, 2, output=ANSWER, cost=0.5),
+            _groq_span(4, 3, output=ANSWER),
+            prices=GROQ_PRICES,
+        )
+        assert (result["cost"], result["priced_llm_calls"]) == (pytest.approx(0.5), 1)
+
+    def test_a_call_with_no_wrapper_keeps_its_estimate(self):
+        result = _ingested_result(_groq_span(3, 2, output=ANSWER), prices=GROQ_PRICES)
+        assert result["priced_llm_calls"] == 1
+        assert result["cost"] == pytest.approx(
+            result["prompt_tokens"] * 1.5e-7 + result["completion_tokens"] * 6e-7, abs=1e-8
+        )
 
 
 class TestDecisionSpansAreModelCalls:
