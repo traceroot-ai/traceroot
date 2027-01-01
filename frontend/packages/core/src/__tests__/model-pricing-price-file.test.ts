@@ -92,6 +92,20 @@ describe("priceReportedCall — the table copy is older than the price file", ()
     );
   });
 
+  it("reprices a long call named by inference profile ARN like its profile ID", async () => {
+    const { priceReportedCall } = await processReading(vi.fn().mockResolvedValue([]));
+    const long = haiku.longContext!;
+    // The caller's total is on the short card, so the long card must replace it.
+    const call = { input: long.thresholdTokens + 1, output: 500, cost: 0.01 };
+    const expected =
+      (call.input * long.prices.input! + call.output * long.prices.output!) *
+      haiku.regionalPremium!;
+    const id = "us.anthropic.claude-haiku-5-5";
+    const arn = `arn:aws:bedrock:us-east-1:123456789012:inference-profile/${id}`;
+    expect(await priceReportedCall(id, call)).toBeCloseTo(expected, 12);
+    expect(await priceReportedCall(arn, call)).toBeCloseTo(expected, 12);
+  });
+
   it("prices a file row when the table read fails", async () => {
     // Callers keep only a positive streamed total when the lookup throws: 0 here.
     const findMany = vi.fn().mockRejectedValue(new Error("connection refused"));
