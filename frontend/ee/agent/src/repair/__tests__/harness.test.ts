@@ -46,6 +46,14 @@ const sdk = vi.hoisted(() => {
           constructed.push(options);
         }
       },
+      // Records what the harness adds; the real class is checked in host-runner.test.ts.
+      Dataset: class {
+        readonly added: Array<{ input: unknown; opts: Record<string, unknown> }> = [];
+        constructor(readonly name: string) {}
+        add(input: unknown, opts: Record<string, unknown>) {
+          this.added.push({ input, opts });
+        }
+      },
       scorer: (fn: unknown, meta: unknown) => Object.assign(fn as object, { meta }),
     }),
   };
@@ -150,7 +158,12 @@ describe("one evaluation with one fixed scorer", () => {
       version: "1",
       valueType: "boolean",
     });
-    expect(options.dataset).toEqual([{ id: "c1", input: { q: 1 }, expected: { tool: "a" } }]);
+    // A local dataset with a fixed name, and nothing on a case but its id, input and expected value.
+    const dataset = options.dataset as { name: string; added: unknown[] };
+    expect(dataset.name).toBe("traceroot-repair-cases");
+    expect(dataset.added).toEqual([
+      { input: { q: 1 }, opts: { expected: { tool: "a" }, id: "c1" } },
+    ]);
   });
 
   it("sends only the case input over the bridge and returns the host's output", async () => {
@@ -214,6 +227,37 @@ describe("one evaluation with one fixed scorer", () => {
     expect(out.got).toEqual({ q: 2 });
     expect(out.env.filter((k) => !k.startsWith("__CF"))).toEqual(["HOME", "PATH", "TMPDIR"]);
   });
+
+  it("stops an adapter that never stops writing in local mode, long before its time limit", async () => {
+    const adapter = join(root, "endless.cjs");
+    writeFileSync(
+      adapter,
+      'const fs = require("node:fs"); const b = Buffer.alloc(65536, 120); for (;;) fs.writeSync(1, b);',
+    );
+    await loadHarness({
+      TRACEROOT_REPAIR_MODE: "local",
+      TRACEROOT_REPAIR_ENTRY: adapter,
+      TRACEROOT_REPAIR_CASES: casesPath,
+      TRACEROOT_REPAIR_CASE_TIMEOUT_MS: "60000",
+    });
+    const task = constructed[0].task as (input: unknown) => Promise<unknown>;
+    await expect(task({})).rejects.toThrow(/wrote more than 1048576 bytes/);
+  }, 20_000);
+
+  it("makes an adapter that removes its own output file a failed case, not a failed run", async () => {
+    const adapter = join(root, "tidy.cjs");
+    writeFileSync(
+      adapter,
+      'const fs = require("node:fs"); fs.writeSync(1, "{}"); fs.rmSync(process.env.TMPDIR + "/output.json"); setTimeout(() => {}, 500);',
+    );
+    await loadHarness({
+      TRACEROOT_REPAIR_MODE: "local",
+      TRACEROOT_REPAIR_ENTRY: adapter,
+      TRACEROOT_REPAIR_CASES: casesPath,
+    });
+    const task = constructed[0].task as (input: unknown) => Promise<unknown>;
+    await expect(task({})).rejects.toThrow(/ENOENT/);
+  }, 20_000);
 });
 
 describe("subset-match scorer", () => {
@@ -290,6 +334,8 @@ describe("adapter output and cases", () => {
     ["a negative integer beyond 2^53", "[-9007199254740993]"],
     ["a number that parses to Infinity", '{"v":1e400}'],
     ["one that parses to -Infinity", '{"v":-1e400}'],
+    ["one too small for a double", '{"v":1e-400}'],
+    ["a small fraction that parses to zero", `{"v":-0.${"0".repeat(330)}1}`],
     ["a large exponent form", "[1e16]"],
   ])("refuses output with %s, which would compare equal to another number", (_label, text) => {
     expect(() => mod.parseAdapterOutput(Buffer.from(text))).toThrow(/cannot carry exactly/);
@@ -297,7 +343,7 @@ describe("adapter output and cases", () => {
 
   it("keeps numbers JSON carries exactly, and digits inside strings", () => {
     const text =
-      '{"max":9007199254740991,"min":-9007199254740991,"f":1.5,"e":1e3,"s":"9007199254740993 \\" 1e400"}';
+      '{"max":9007199254740991,"min":-9007199254740991,"f":1.5,"e":1e3,"z":[0,-0,0.0,0e5,0.0e-400],"tiny":5e-324,"s":"9007199254740993 \\" 1e400 1e-400"}';
     expect(mod.parseAdapterOutput(Buffer.from(text))).toEqual(JSON.parse(text));
   });
 

@@ -3,39 +3,31 @@
  * start is ready only with a baseline the gate can compare a new run against.
  *
  * The gate reads a saved run as its run file (`<run>.json`) and the case lines
- * beside it (`<run>.cases.jsonl`), and compares two runs only when both ran every
- * case to the end, record a dataset revision, repeat no case id (nor a scorer name
- * on one case), record the same revision, and hold the same case ids with the same
- * stored input and expected value. Its new run is the harness over the healthy
- * dataset, so this checks the pair against that dataset:
+ * beside it (`<run>.cases.jsonl`). It refuses a baseline in which anything raised or
+ * any check fails, and compares two runs only when both ran every case to the end
+ * over the same dataset revision. Its new run is the harness over the healthy
+ * dataset, so this checks the pair against the harness and that dataset:
  *
- * - both files parse, and the run file is the harness's evaluation, run in full;
- * - the run file's cases and the case lines are the same cases with the same scores,
- *   so the two files come from one run;
+ * - both files hold the fields the gate reads, and the run file is the harness's
+ *   evaluation, run in full, with complete payloads and counts that match its cases;
+ * - every case, in both files, has the harness's one score, at the harness's version,
+ *   and passes; the two files list the same cases, each once;
  * - the case lines hold exactly the dataset's cases, each with the dataset's input
- *   and expected value, and the run records a revision of the form the harness's
- *   runs record: a content revision (`rev_<16 hex>`) from a dataset object, or,
- *   while the harness passes cases inline, `local-<case count>` for this dataset.
- *   A content revision is not recomputed here; the paired ids, inputs and expected
- *   values are what the host can check.
+ *   and expected value, and the run records a content revision (`rev_<16 hex>`). The
+ *   revision is not recomputed here; the paired ids, inputs and expected values are
+ *   what the host can check.
+ *
+ * One gate rule is not applied: the gate also needs the scorer's policy
+ * (`scorer_specs`, `emitted_metrics`), which the pinned SDK does not record. Moving
+ * the pins to an SDK that does is what adds it here.
  *
  * Pure: the caller reads the files.
  */
-import { jsonEqual } from "@traceroot/core/repair-attempts";
+import { jsonEqual, REPAIR_HARNESS_SCORER } from "@traceroot/core/repair-attempts";
+import { jsonTextProblem } from "./bridge.js";
 
 /** A dataset object's content revision, as the SDK records it. Not recomputed here. */
 const CONTENT_REVISION = /^rev_[0-9a-f]{16}$/;
-
-/**
- * The revision a run records when the harness passes its cases inline:
- * `local-<case count>`. Accepted only while the harness does so. The gate-capable
- * CLI refuses this form, so a harness that loads a dataset object removes it here
- * (and its test, "accepts an inline-case revision only while the harness passes
- * cases inline").
- */
-function inlineRevision(caseCount: number): string {
-  return `local-${caseCount}`;
-}
 
 /** The evaluation name the TraceRoot repair harness runs under. */
 export const REPAIR_HARNESS_EVALUATION = "traceroot-repair-harness";
@@ -45,12 +37,15 @@ export interface BaselinePairFiles {
   cases: Uint8Array;
   /** The recipe's healthy dataset, which the gate's new run evaluates. */
   dataset: Uint8Array;
+  /** The committed harness's version, which its scorer records. */
+  harnessVersion: string;
 }
 
 export interface BaselineProblem {
   reason:
     | "baseline_unreadable"
     | "baseline_not_comparable"
+    | "baseline_not_passing"
     | "baseline_pair_mismatch"
     | "baseline_dataset_mismatch"
     | "dataset_invalid";
@@ -75,9 +70,10 @@ function fail(reason: BaselineProblem["reason"], detail: string): never {
 const isObj = (value: unknown): value is Obj =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** UTF-8 text, or null. A byte order mark stays in it, so parsing refuses it as the gate does. */
 function decode(bytes: Uint8Array): string | null {
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch {
     return null;
   }
@@ -101,44 +97,109 @@ function parseObject(text: string): Obj | null {
   }
 }
 
-interface CaseScores {
-  id: string;
-  scores: unknown[];
-  scorerErrors: unknown[];
-}
+/** Whether a field is absent, null, or of this type. */
+const optional = (value: unknown, type: "string" | "number" | "boolean") =>
+  value === undefined || value === null || typeof value === type;
 
-function scoresOf(item: Obj): CaseScores | null {
-  if (typeof item.case_id !== "string" || !Array.isArray(item.scores)) return null;
-  const errors = item.scorer_errors ?? [];
-  if (!Array.isArray(errors)) return null;
-  return { id: item.case_id, scores: item.scores, scorerErrors: errors };
-}
-
-function scorerName(item: unknown): string | null {
-  return isObj(item) && typeof item.scorer_name === "string" ? item.scorer_name : null;
-}
-
-/** Why the gate would refuse to compare with this run on its own, or null. */
-function incomparable(run: Obj, cases: CaseScores[]): string | null {
-  if (run.run_mode === "sample" || run.run_mode === "first") {
-    return `it ran only some of its cases (run_mode "${run.run_mode}")`;
+/**
+ * The id of a case of either file, once it is shown to be a case the gate can read
+ * and the harness passed. Neither message quotes an error: one can hold the payload.
+ */
+function passingCase(item: unknown, harnessVersion: string): string {
+  if (
+    !isObj(item) ||
+    typeof item.case_id !== "string" ||
+    (item.status !== "not_scored" && item.status !== "errored") ||
+    !optional(item.task_error, "string") ||
+    !optional(item.duration_ms, "number") ||
+    !Array.isArray(item.scorer_errors) ||
+    !Array.isArray(item.scores) ||
+    !item.scores.every((score) => isObj(score) && optional(score.passed, "boolean"))
+  ) {
+    fail("baseline_unreadable", "The baseline has a case the gate cannot read");
   }
-  if (run.status === "incomplete") return 'it was interrupted (status "incomplete")';
+  const name = JSON.stringify(item.case_id);
+  if (typeof item.task_error === "string" || item.scorer_errors.length > 0) {
+    const what = typeof item.task_error === "string" ? "adapter" : "scorer";
+    fail("baseline_not_passing", `The ${what} failed on case ${name} of the baseline`);
+  }
+  const [score] = item.scores as Obj[];
+  if (
+    item.status !== "not_scored" ||
+    item.scores.length !== 1 ||
+    score.scorer_name !== REPAIR_HARNESS_SCORER ||
+    score.scorer_version !== harnessVersion
+  ) {
+    fail(
+      "baseline_not_comparable",
+      `Case ${name} of the baseline does not hold exactly the score of harness version ${harnessVersion}`,
+    );
+  }
+  if (score.value !== true || score.passed !== true) {
+    fail(
+      "baseline_not_passing",
+      `Case ${name} of the baseline fails; a baseline passes every case`,
+    );
+  }
+  return item.case_id;
+}
+
+/** The ids of one file's cases, each listed once. */
+function passingCases(items: unknown[], harnessVersion: string): Set<string> {
+  const ids = new Set<string>();
+  for (const item of items) {
+    const id = passingCase(item, harnessVersion);
+    if (ids.has(id)) {
+      fail("baseline_not_comparable", `The baseline lists case ${JSON.stringify(id)} twice`);
+    }
+    ids.add(id);
+  }
+  return ids;
+}
+
+/** A field for a message: its text, or only its type, since writing out a deep value can overflow. */
+const shown = (value: unknown) =>
+  typeof value === "string" ? JSON.stringify(value) : `a ${typeof value}`;
+
+/** Why the gate would refuse this run file beside `cases` passing cases, or null. */
+function incomparable(run: Obj, cases: number, harnessVersion: string): string | null {
+  if (run.schema_version !== "1" || run.kind !== "eval_run") {
+    return "it is not a schema 1 evaluation run";
+  }
+  if (run.evaluation_name !== REPAIR_HARNESS_EVALUATION) {
+    return `it is a run of ${shown(run.evaluation_name)}, not of the TraceRoot repair harness`;
+  }
+  if (run.run_mode !== "full") {
+    return `it ran only some of its cases (run_mode ${shown(run.run_mode)})`;
+  }
   if (run.is_final !== true) return "it is not final (is_final is not true)";
+  if (run.status !== "completed") return `its status is ${shown(run.status)}`;
+  if (typeof run.local_run_id !== "string" || run.local_run_id === "") {
+    return "it records no local_run_id";
+  }
+  if (!isObj(run.artifact) || run.artifact.payloads !== "complete") {
+    return "its stored payloads are not complete";
+  }
+  const scorer = { name: REPAIR_HARNESS_SCORER, version: harnessVersion };
+  if (!jsonEqual(run.scorers, [scorer])) return "its scorer is not exactly the harness's";
   if (!isObj(run.dataset) || typeof run.dataset.revision !== "string") {
     return "it records no dataset revision";
   }
-  const ids = new Set<string>();
-  for (const item of cases) {
-    if (ids.has(item.id)) return `it lists case ${JSON.stringify(item.id)} twice`;
-    ids.add(item.id);
-    const names = [...item.scores, ...item.scorerErrors].map(scorerName);
-    if (names.some((name) => name === null)) {
-      return `case ${JSON.stringify(item.id)} has a score without a scorer name`;
-    }
-    if (new Set(names).size !== names.length) {
-      return `case ${JSON.stringify(item.id)} lists one scorer name twice`;
-    }
+  const counts = isObj(run.counts) ? run.counts : {};
+  const scores = isObj(run.scores) ? run.scores : {};
+  const summary = scores[REPAIR_HARNESS_SCORER];
+  if (
+    run.dataset.case_count !== cases ||
+    counts.cases !== cases ||
+    counts.not_scored !== cases ||
+    counts.errored !== 0 ||
+    counts.task_errors !== 0 ||
+    counts.scorer_errors !== 0 ||
+    Object.keys(scores).length !== 1 ||
+    !isObj(summary) ||
+    summary.count !== cases
+  ) {
+    return `its counts do not describe its ${cases} case lines`;
   }
   return null;
 }
@@ -150,33 +211,9 @@ interface DatasetCase {
 }
 
 /**
- * Whether every number in valid JSON text survives a parse exactly, as the harness
- * requires: no integer beyond ±2^53 and nothing outside the double range. A plain
- * scan, as the harness's own, so a long string cannot exhaust the stack.
- */
-function exactNumbers(text: string): boolean {
-  let i = 0;
-  while (i < text.length) {
-    const c = text[i];
-    if (c === '"') {
-      i += 1;
-      while (i < text.length && text[i] !== '"') i += text[i] === "\\" ? 2 : 1;
-      i += 1;
-    } else if (c === "-" || (c >= "0" && c <= "9")) {
-      const start = i;
-      while (i < text.length && "-+.eE0123456789".includes(text[i])) i += 1;
-      const number = Number(text.slice(start, i));
-      if (!Number.isFinite(number) || Math.abs(number) > Number.MAX_SAFE_INTEGER) return false;
-    } else {
-      i += 1;
-    }
-  }
-  return true;
-}
-
-/**
  * The healthy dataset as the harness reads it: one case per line, unique string
- * ids, input and expected present, and no number JSON cannot carry exactly.
+ * ids, input and expected present, and no number JSON cannot carry exactly. Nesting
+ * is limited as an adapter's output is, so comparing two cases cannot overflow.
  */
 function readDataset(bytes: Uint8Array): DatasetCase[] {
   const lines = textLines(bytes);
@@ -186,12 +223,8 @@ function readDataset(bytes: Uint8Array): DatasetCase[] {
     const value = parseObject(line);
     if (!value)
       fail("dataset_invalid", `Case ${i + 1} of the healthy dataset is not a JSON object`);
-    if (!exactNumbers(line)) {
-      fail(
-        "dataset_invalid",
-        `Case ${i + 1} of the healthy dataset has a number JSON cannot carry exactly (beyond ±2^53 or not finite)`,
-      );
-    }
+    const problem = jsonTextProblem(line);
+    if (problem) fail("dataset_invalid", `Case ${i + 1} of the healthy dataset ${problem}`);
     if (typeof value.id !== "string" || value.id === "" || ids.has(value.id)) {
       fail("dataset_invalid", `Case ${i + 1} of the healthy dataset needs a unique string id`);
     }
@@ -211,55 +244,37 @@ function listed(ids: string[]): string {
 }
 
 function check(files: BaselinePairFiles): void {
-  const runText = decode(files.run);
-  const run = runText === null ? null : parseObject(runText);
-  const runCases = Array.isArray(run?.cases)
-    ? run.cases.map((c) => (isObj(c) ? scoresOf(c) : null))
-    : null;
-  if (!run || !runCases || runCases.some((c) => c === null)) {
+  const { harnessVersion } = files;
+  const run = parseObject(decode(files.run) ?? "");
+  const upload = run?.upload ?? {};
+  if (
+    !run ||
+    !Array.isArray(run.cases) ||
+    !Array.isArray(run.scorers) ||
+    !isObj(upload) ||
+    !optional(upload.dashboard_url, "string")
+  ) {
     fail("baseline_unreadable", "The baseline run file is not a run the gate can read");
   }
-  const lines = textLines(files.cases);
-  const caseLines = (lines ?? []).map(parseObject);
-  const caseScores = caseLines.map((line) => (line ? scoresOf(line) : null));
-  if (
-    lines === null ||
-    caseLines.some((line) => line === null || !("input" in line) || !("expected" in line)) ||
-    caseScores.some((c) => c === null)
-  ) {
+  const lines = (textLines(files.cases) ?? [""]).map(parseObject);
+  if (lines.some((line) => line === null || !("input" in line) || !("expected" in line))) {
     fail("baseline_unreadable", "The baseline case lines are not lines the gate can read");
   }
-  const byId = new Map((caseLines as Obj[]).map((line) => [line.case_id as string, line]));
+  const byId = new Map((lines as Obj[]).map((line) => [line.case_id as string, line]));
 
-  if (run.evaluation_name !== REPAIR_HARNESS_EVALUATION) {
-    fail(
-      "baseline_not_comparable",
-      `The baseline is a run of ${JSON.stringify(run.evaluation_name)}, not of the TraceRoot repair harness`,
-    );
-  }
-  const why = incomparable(run, caseScores as CaseScores[]);
-  if (why) fail("baseline_not_comparable", `The gate cannot compare with the baseline: ${why}`);
-
-  // The run file's cases and the case lines are one run's.
-  const fromRun = new Map((runCases as CaseScores[]).map((c) => [c.id, c]));
-  const fromLines = new Map((caseScores as CaseScores[]).map((c) => [c.id, c]));
-  if (fromRun.size !== runCases.length) {
-    fail("baseline_not_comparable", "The baseline run file lists a case twice");
-  }
-  const pairedIds = [...fromLines.keys()].filter((id) => fromRun.has(id));
-  const differing = [...fromLines.keys()].filter((id) => {
-    const a = fromRun.get(id);
-    const b = fromLines.get(id)!;
-    return !a || !jsonEqual(a.scores, b.scores) || !jsonEqual(a.scorerErrors, b.scorerErrors);
-  });
-  if (fromRun.size !== pairedIds.length || differing.length > 0) {
+  const fromLines = passingCases(lines, harnessVersion);
+  const fromRun = passingCases(run.cases, harnessVersion);
+  const unpaired = [...fromLines].filter((id) => !fromRun.has(id));
+  if (unpaired.length > 0 || fromRun.size !== fromLines.size) {
     fail(
       "baseline_pair_mismatch",
-      differing.length > 0
-        ? `The baseline run file and case lines disagree on case ${listed(differing)}; they are not one run's files`
+      unpaired.length > 0
+        ? `The baseline run file lacks case ${listed(unpaired)} of its case lines; they are not one run's files`
         : "The baseline run file lists cases its case lines lack; they are not one run's files",
     );
   }
+  const why = incomparable(run, fromLines.size, harnessVersion);
+  if (why) fail("baseline_not_comparable", `The gate cannot compare with the baseline: ${why}`);
 
   // The case lines are the dataset's cases, as the gate's new run will store them.
   const dataset = readDataset(files.dataset);
@@ -287,10 +302,10 @@ function check(files: BaselinePairFiles): void {
     );
   }
   const revision = (run.dataset as Obj).revision as string;
-  if (!CONTENT_REVISION.test(revision) && revision !== inlineRevision(dataset.length)) {
+  if (!CONTENT_REVISION.test(revision)) {
     fail(
       "baseline_dataset_mismatch",
-      `The baseline records dataset revision ${JSON.stringify(revision)}, which a run of the healthy dataset would not record`,
+      `The baseline records dataset revision ${JSON.stringify(revision)}, not one that identifies the dataset's content`,
     );
   }
 }

@@ -8,7 +8,8 @@
  *        answers 404, and callers then treat repairs as unavailable rather than
  *        falling back to a chat session.
  *   POST /api/v1/projects/:projectId/repair/check
- *        The start check at a base commit (the web app's prepare and start).
+ *        The start check at a base commit (the web app's prepare and start), blocked
+ *        at once when this agent's configuration allows no repair sandbox.
  *   POST /api/v1/projects/:projectId/repair-attempts/:attemptId/reproduce
  *        One reproduction, for the worker holding the attempt's lease. The stored
  *        attempt must be this project's, in `reproducing`, at the row version and
@@ -33,9 +34,15 @@ import {
   boundedDetail,
   type RepairAgentCapabilities,
   type RepairReproduceAnswer,
+  type RepairStartCheck,
 } from "@traceroot/core/repair-attempts";
 import { callerIdentity } from "./internal-auth.js";
-import { REPAIR_NODE_VERSION } from "./executors/repair-profile.js";
+import { repairSandboxProvider } from "./executors/index.js";
+import {
+  REPAIR_NODE_VERSION,
+  repairDeploymentId,
+  RepairUnsupportedError,
+} from "./executors/repair-profile.js";
 import { webAppInstallationTokens, type InstallationTokenSource } from "./repair/github-reader.js";
 import { HARNESS_ALLOWLIST, TOOLCHAIN_PINS } from "./repair/harness-allowlist.js";
 import {
@@ -81,6 +88,21 @@ export function repairCapabilities(): RepairAgentCapabilities {
   };
 }
 
+/**
+ * A blocked start when this agent's configuration allows no repair sandbox, or null.
+ * The runtime checks the same two settings, but only once an attempt exists.
+ */
+function withoutSandboxes(env: NodeJS.ProcessEnv): RepairStartCheck | null {
+  try {
+    repairSandboxProvider(env);
+    repairDeploymentId(env);
+    return null;
+  } catch (error) {
+    if (!(error instanceof RepairUnsupportedError)) throw error;
+    return { status: "blocked", reason: "unsupported", detail: error.message };
+  }
+}
+
 const INSTANCE = `agent-repair:${randomUUID()}`;
 
 /** Attempts this process is reproducing now; a second request for one is refused. */
@@ -120,6 +142,8 @@ export function createRepairRoute(deps: RepairRouteDeps): Hono {
     if (!parsed.success) return c.json({ error: "invalid check request" }, 400);
     const workspaceId = await liveWorkspaceId(deps.db, projectId);
     if (!workspaceId) return c.json({ error: "project not found" }, 404);
+    const unsupported = withoutSandboxes(env());
+    if (unsupported) return c.json(unsupported);
     const check = await checkRepairStart(parsed.data, {
       tokens: deps.tokens(workspaceId),
       fetch: deps.fetch,

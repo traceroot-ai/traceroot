@@ -456,6 +456,17 @@ def test_a_write_that_raced_the_expiry_is_removed_by_the_next_sweep(seed, store)
     assert _receipts_expired(seed, attempt) == [True]
 
 
+def test_receipts_are_marked_only_for_the_attempt_in_the_named_project(seed, store):
+    workspace = seed.workspace()
+    project, other = seed.project(workspace), seed.project(workspace)
+    attempt = seed.attempt(project)
+    write_evidence(store, FakeS3(), project, attempt, "original_case", b"{}", None, utc_now())
+    assert store.mark_receipts_expired([(other, attempt)], utc_now()) == 0
+    assert _receipts_expired(seed, attempt) == [False]
+    assert store.mark_receipts_expired([(other, attempt), (project, attempt)], utc_now()) == 1
+    assert _receipts_expired(seed, attempt) == [True]
+
+
 def _utc(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(UTC).replace(tzinfo=None)
 

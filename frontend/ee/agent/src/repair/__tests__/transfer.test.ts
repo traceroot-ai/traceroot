@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { manifestDigest, sha256Hex, type ManifestItem } from "../manifest.js";
-import { gunzipBounded, packTar, parseTar, TarFormatError, type PackEntry } from "../tar.js";
+import { packTar, packTarParts, TarFormatError, TarTooLargeError, type PackEntry } from "../tar.js";
 import {
   readVerified,
   statInSandbox,
@@ -12,8 +12,8 @@ import {
   uploadTreeVerified,
   writeVerified,
 } from "../verified-transfer.js";
+import { parseTar } from "./fixture-repo.js";
 import { LocalTestExecutor } from "./local-executor.js";
-import { gzipSync } from "node:zlib";
 
 let root: string;
 beforeEach(() => {
@@ -107,6 +107,8 @@ describe("tar writer and reader", () => {
       /runs past the end/,
     );
     expect(() => parseTar(good, { maxEntries: 3 })).toThrow(/more than 3 entries/);
+    // Cut between two entries, the rest of the tree is missing but every entry is whole.
+    expect(() => parseTar(good.subarray(0, good.length - 1024))).toThrow(/cut short/);
   });
 
   /** One raw ustar header block with a correct checksum, as other tar writers produce. */
@@ -157,6 +159,14 @@ describe("tar writer and reader", () => {
     expect(entries[1].linkpath).toBe(longTarget);
   });
 
+  it("does not read a GNU header's timestamps as part of the path", () => {
+    const header = rawHeader({ name: "pkg/file.txt", typeflag: "0", size: 0 });
+    header.write("ustar  \0", 257, "latin1");
+    header.write("14712345670\0", 345, "latin1");
+    const archive = Buffer.concat([withChecksum(header), Buffer.alloc(1024)]);
+    expect(parseTar(archive).entries.map((e) => e.path)).toEqual(["pkg/file.txt"]);
+  });
+
   it("refuses a base-256 size instead of guessing it", () => {
     const header = rawHeader({ name: "big.bin", typeflag: "0", size: 0 });
     header.fill(0, 124, 136);
@@ -166,11 +176,36 @@ describe("tar writer and reader", () => {
     expect(() => parseTar(archive, { maxEntries: 10 })).toThrow(/Unsupported base-256 size/);
   });
 
-  it("caps gzip expansion", () => {
-    const bomb = gzipSync(Buffer.alloc(5 * 1024 * 1024));
-    expect(() => gunzipBounded(bomb, 1024 * 1024)).toThrow(/more than 1048576 bytes/);
-    expect(gunzipBounded(gzipSync(Buffer.from("ok")), 10).toString()).toBe("ok");
-    expect(() => gunzipBounded(Buffer.from("not gzip"), 10)).toThrow(/not valid gzip/);
+  it.each([1, 7, 511, 512, 513, 65_536])(
+    "reads an archive that arrives %i bytes at a time",
+    (n) => {
+      const archive = packTar(tree, { comment: "c0ffee" });
+      expect(parseTar(archive, {}, n)).toEqual(parseTar(archive));
+      expect(parseTar(archive, {}, n).globalHeaders).toEqual({ comment: "c0ffee" });
+    },
+  );
+
+  it("refuses an archive over the size limit, and an entry that claims more, before holding it", () => {
+    const archive = packTar(tree);
+    expect(parseTar(archive, { maxBytes: archive.length }).entries).toHaveLength(tree.length);
+    expect(() => parseTar(archive, { maxBytes: archive.length - 1 }, 4096)).toThrow(
+      TarTooLargeError,
+    );
+    // Zeroes after the end of the archive count too.
+    const trailing = Buffer.concat([archive, Buffer.alloc(8192)]);
+    expect(() => parseTar(trailing, { maxBytes: archive.length }, 4096)).toThrow(TarTooLargeError);
+    const claims = rawHeader({ name: "big", typeflag: "0", size: 0o77777777777 });
+    expect(() => parseTar(claims, { maxBytes: 1 << 20 })).toThrow(TarTooLargeError);
+  });
+
+  it("packs a tree into parts under the size asked for, in order, with large files on their own", () => {
+    const parts = [...packTarParts(tree, 64 * 1024)].map((part) => parseTar(part).entries);
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts.flat().map((e) => [e.path, e.data])).toEqual(
+      parseTar(packTar(tree)).entries.map((e) => [e.path, e.data]),
+    );
+    expect(parts.find((part) => part.some((e) => e.path === "data/large.bin"))).toHaveLength(1);
+    expect([...packTarParts(tree, 1 << 30)]).toEqual([packTar(tree)]);
   });
 });
 
@@ -249,21 +284,31 @@ describe("verified transfer", () => {
     const executor = new LocalTestExecutor();
     const dest = join(root, "workspace");
     const expected = manifestDigest(manifestOf(asciiTree));
-    await uploadTreeVerified(executor, packTar(asciiTree), dest, expected, join(root, "scratch"));
+    await uploadTreeVerified(executor, asciiTree, dest, expected, join(root, "scratch"));
     expect(readFileSync(join(dest, "data/nul.bin")).equals(binary)).toBe(true);
+  });
+
+  it("uploads a larger tree in parts that extract into one folder", async () => {
+    const executor = new LocalTestExecutor();
+    const dest = join(root, "workspace");
+    const large = [1, 2].map((n) => ({
+      path: `src/large-${n}.bin`,
+      type: "file" as const,
+      data: Buffer.alloc(9 * 1024 * 1024, n),
+    }));
+    const entries = [...asciiTree, ...large];
+    const expected = manifestDigest(manifestOf(entries));
+    await uploadTreeVerified(executor, entries, dest, expected, join(root, "scratch"));
+    expect(executor.commands.filter((c) => c.includes("tar -xf"))).toHaveLength(2);
+    expect(readFileSync(join(dest, "src/index.js"), "utf8")).toBe("console.log(1)\n");
+    expect(readFileSync(join(dest, "src/large-2.bin")).equals(large[1].data)).toBe(true);
   });
 
   it("fails the upload when the extracted tree differs", async () => {
     const executor = new LocalTestExecutor();
     const wrong = manifestDigest(manifestOf(asciiTree.slice(0, 3)));
     await expect(
-      uploadTreeVerified(
-        executor,
-        packTar(asciiTree),
-        join(root, "w2"),
-        wrong,
-        join(root, "scratch"),
-      ),
+      uploadTreeVerified(executor, asciiTree, join(root, "w2"), wrong, join(root, "scratch")),
     ).rejects.toMatchObject({ reason: "mismatch" });
   });
 });

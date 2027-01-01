@@ -13,8 +13,10 @@
  *   - the recipe config (`.traceroot/repair.json`) is present, valid, and declares
  *     no environment of its own (no provider key can be configured through it);
  *   - the root lockfile is npm's `package-lock.json`, with `traceroot-cli`,
- *     `@traceroot-ai/traceroot` and `tsx` resolved to exactly the host's pins, and
- *     no other package manager's lockfile anywhere in the tree;
+ *     `@traceroot-ai/traceroot` and `tsx` resolved to exactly the host's pins, every
+ *     package taken from the public registry with an integrity hash, and no other
+ *     package manager's lockfile anywhere in the tree;
+ *   - the commit's tree is within the attempt runtime's size, entry and path limits;
  *   - no `.gitattributes` makes GitHub's archive differ from the commit, and no
  *     `.npmrc` names a registry, credential or other config, read from the
  *     commit's own tree with the same rules the attempt runtime applies;
@@ -27,8 +29,8 @@
  * The baseline pair's digests and the latest commit that changed either file are
  * recorded.
  */
-import { createHash } from "node:crypto";
 import {
+  boundedDetail,
   RepairStartCheckSchema,
   type RepairStartCheck,
   type RepairStartCheckReady,
@@ -37,10 +39,11 @@ import {
 import { REPAIR_NODE_VERSION } from "../executors/repair-profile.js";
 import { checkBaselinePair } from "./baseline-check.js";
 import { RepairBlocked } from "./blocked.js";
-import { RepoReader, type InstallationTokenSource } from "./github-reader.js";
+import { RepoReader, type InstallationTokenSource, type TreeEntry } from "./github-reader.js";
 import { harnessVersionForDigest, TOOLCHAIN_PINS } from "./harness-allowlist.js";
-import { npmrcProblem, otherLockfile, parseNpmLockfile } from "./install.js";
-import { exportAttributeProblem } from "./source.js";
+import { npmrcProblem, otherLockfile, parseNpmLockfile, registryPackages } from "./install.js";
+import { sha256Hex } from "./manifest.js";
+import { DEFAULT_SOURCE_LIMITS, exportAttributeProblem } from "./source.js";
 import {
   parseRecipeConfig,
   RECIPE_CONFIG_PATH,
@@ -91,8 +94,6 @@ function block(reason: string, detail: string): never {
   throw new RepairBlocked(reason, detail);
 }
 
-const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
-
 async function requireFile(
   reader: RepoReader,
   path: string,
@@ -136,9 +137,13 @@ function parseRecipe(bytes: Buffer): RepairRecipeConfig {
   }
 }
 
-/** The toolchain versions the lockfile resolves at top level; each must equal the host pin. */
-function checkLockfilePins(bytes: Buffer): Record<string, string> {
+/**
+ * The toolchain versions the lockfile resolves at top level; each must equal the host
+ * pin, and every package must come from where the attempt runtime installs from.
+ */
+function checkLockfile(bytes: Buffer): Record<string, string> {
   const lock = parseNpmLockfile(bytes);
+  registryPackages(lock);
   const resolved: Record<string, string> = {};
   for (const [name, pinned] of Object.entries(TOOLCHAIN_PINS)) {
     const version = lock.packages[`node_modules/${name}`]?.version;
@@ -191,14 +196,54 @@ async function readWorkflows(
 }
 
 /**
- * The rules the attempt runtime applies to the base's files, applied here to the
- * commit's own tree, so a start is never ready for a base the runtime refuses: no
- * other package manager's lockfile at any depth, no `.gitattributes` that makes
- * GitHub's archive differ from the commit (the tree shows even one that hides
- * itself from the archive), and no `.npmrc` with a registry, credential or config.
+ * The runtime's limits on the base's archive, applied to the commit's tree. The size is
+ * the least the archive unpacks to (each file in whole 512-byte blocks, and one more
+ * block for every entry), so a base the runtime accepts is not refused here. Only a
+ * `working-tree-encoding` attribute can make a file smaller in the archive.
  */
-async function checkTree(reader: RepoReader, commit: string) {
+function checkTreeLimits(tree: TreeEntry[]) {
+  const { maxEntries, maxExpandedBytes, maxPathBytes } = DEFAULT_SOURCE_LIMITS;
+  const long = tree.find((entry) => Buffer.byteLength(entry.path) > maxPathBytes);
+  if (long) {
+    const start = JSON.stringify(long.path.slice(0, 100));
+    block("unsafe_entry", `A path at the base commit is over ${maxPathBytes} bytes: ${start}...`);
+  }
+  // The archive also holds the folder it unpacks into.
+  if (tree.length + 1 > maxEntries) {
+    block("repository_too_large", `The base commit has more than ${maxEntries} files and folders`);
+  }
+  const blocks = tree.reduce((sum, entry) => sum + 1 + Math.ceil(entry.size / 512), 1);
+  if (blocks * 512 > maxExpandedBytes) {
+    block(
+      "repository_too_large",
+      `The base commit unpacks to more than ${maxExpandedBytes / 1024 ** 2} MiB`,
+    );
+  }
+}
+
+/**
+ * The rules the attempt runtime applies to the base's files, applied here to the
+ * commit's own tree, so a start is not ready for a base the runtime would refuse: its
+ * size, entry and path limits; no other package manager's lockfile at any depth; no
+ * `.gitattributes` that makes GitHub's archive differ from the commit (the tree shows
+ * even one that hides itself from the archive); no `.npmrc` with a registry,
+ * credential or config; and the recipe's own files as regular files. What only the
+ * download shows, such as the archive's compressed size, can still block later.
+ */
+async function checkTree(reader: RepoReader, commit: string, recipe: RepairRecipeConfig) {
   const tree = await reader.tree(commit);
+  checkTreeLimits(tree);
+  // GitHub answers a link to a file with the file, which the archive does not hold.
+  const regular = [
+    RECIPE_CONFIG_PATH,
+    recipe.harness,
+    recipe.healthyDataset,
+    recipe.baseline.run,
+    recipe.baseline.cases,
+    "package-lock.json",
+  ];
+  const link = tree.find((entry) => entry.type === "other" && regular.includes(entry.path));
+  if (link) block("unsafe_entry", `${link.path} must be a regular file`);
   const other = otherLockfile(tree.map((e) => e.path));
   if (other)
     block("lockfile_unsupported", `${other} is not supported; only npm's package-lock.json is`);
@@ -226,7 +271,7 @@ export async function checkRepairStart(
     return await runCheck(request, deps);
   } catch (error) {
     if (error instanceof RepairBlocked) {
-      return { status: "blocked", reason: error.reason, detail: error.message };
+      return { status: "blocked", reason: error.reason, detail: boundedDetail(error.message) };
     }
     throw error;
   }
@@ -240,7 +285,7 @@ async function runCheck(
   const npmMajor = deps.npmMajor ?? REPAIR_NPM_MAJOR;
   const { owner, name, baseRef } = request.repository;
 
-  const { token, installationId } = await deps.tokens({ owner, name });
+  const { token, installationId } = await deps.tokens({ owner, name }, deps.signal);
   if (request.expect && installationId !== request.expect.installationId) {
     block(
       "wrong_installation",
@@ -273,7 +318,7 @@ async function runCheck(
     );
   }
 
-  await checkTree(reader, baseSha);
+  await checkTree(reader, baseSha, recipe);
   const lockfile = await requireFile(
     reader,
     "package-lock.json",
@@ -281,7 +326,7 @@ async function runCheck(
     LIMITS.lockfile,
     "lockfile_unsupported",
   );
-  const toolchain = checkLockfilePins(lockfile);
+  const toolchain = checkLockfile(lockfile);
 
   const harnessBytes = await requireFile(
     reader,
@@ -290,7 +335,7 @@ async function runCheck(
     LIMITS.harness,
     "harness_missing",
   );
-  const harnessSha256 = sha256(harnessBytes);
+  const harnessSha256 = sha256Hex(harnessBytes);
   const harnessVersion = harnessVersionForDigest(harnessSha256);
   if (harnessVersion === null) {
     block(
@@ -335,6 +380,7 @@ async function runCheck(
     run: baselineRun,
     cases: baselineCases,
     dataset,
+    harnessVersion,
   });
   if (baselineProblem) block(baselineProblem.reason, baselineProblem.detail);
   const [runCommit, casesCommit] = await Promise.all([
@@ -383,12 +429,12 @@ async function runCheck(
     },
     recipe: {
       configPath: RECIPE_CONFIG_PATH,
-      configSha256: sha256(recipeBytes),
+      configSha256: sha256Hex(recipeBytes),
       harness: { version: harnessVersion, path: recipe.harness, sha256: harnessSha256 },
       entry: recipe.entry,
       sourceRoots: recipe.sourceRoots,
-      healthyDataset: { path: recipe.healthyDataset, sha256: sha256(dataset) },
-      lockfile: { path: "package-lock.json", sha256: sha256(lockfile) },
+      healthyDataset: { path: recipe.healthyDataset, sha256: sha256Hex(dataset) },
+      lockfile: { path: "package-lock.json", sha256: sha256Hex(lockfile) },
       toolchain: {
         cli: toolchain["traceroot-cli"],
         sdk: toolchain["@traceroot-ai/traceroot"],
@@ -405,9 +451,9 @@ async function runCheck(
     },
     reviewedBaseline: {
       runPath: recipe.baseline.run,
-      runSha256: sha256(baselineRun),
+      runSha256: sha256Hex(baselineRun),
       casesPath: recipe.baseline.cases,
-      casesSha256: sha256(baselineCases),
+      casesSha256: sha256Hex(baselineCases),
       lastChangedCommit,
     },
   };

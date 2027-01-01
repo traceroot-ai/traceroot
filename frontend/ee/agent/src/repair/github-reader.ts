@@ -24,7 +24,18 @@ export interface InstallationToken {
 }
 
 /** Gives the installation token for a repository; the host's own credential, never a sandbox's. */
-export type InstallationTokenSource = (repository: RepoRef) => Promise<InstallationToken>;
+export type InstallationTokenSource = (
+  repository: RepoRef,
+  signal?: AbortSignal,
+) => Promise<InstallationToken>;
+
+/** One path of a commit's tree. A file's `size` is its committed bytes; `other` is a link or submodule. */
+export interface TreeEntry {
+  path: string;
+  type: "file" | "dir" | "other";
+  blobSha: string;
+  size: number;
+}
 
 /** A read that failed; `reason` is the code the start is blocked with. */
 export class GithubReadError extends RepairBlocked {}
@@ -39,6 +50,12 @@ const MAX_JSON_BYTES = 8 * 1024 * 1024;
 const MAX_TREE_BYTES = 32 * 1024 * 1024;
 const OID = /^[0-9a-f]{40}$/;
 
+/** Ends a request after `ms`, or at once when `signal` (the attempt's deadline or a cancel) fires. */
+function within(ms: number, signal?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(ms);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
 /**
  * The installation token the web app issues for a repository of this workspace,
  * through its internal route (the same one the chat agent's GitHub tools use).
@@ -47,7 +64,7 @@ export function webAppInstallationTokens(
   workspaceId: string,
   fetchImpl: typeof fetch = fetch,
 ): InstallationTokenSource {
-  return async (repository) => {
+  return async (repository, signal) => {
     const url = `${internalUiUrl()}/api/github/token?repo=${encodeURIComponent(
       `${repository.owner}/${repository.name}`,
     )}`;
@@ -55,7 +72,7 @@ export function webAppInstallationTokens(
     try {
       res = await fetchImpl(url, {
         headers: { "x-workspace-id": workspaceId, "X-Internal-Secret": agentInternalSecret() },
-        signal: AbortSignal.timeout(30_000),
+        signal: within(30_000, signal),
       });
     } catch (error) {
       throw new GithubReadError(
@@ -114,9 +131,13 @@ export function gitBlobOid(bytes: Uint8Array): string {
 }
 
 /** A body, at most `maxBytes`; a body that breaks off or stalls is GitHub being unavailable. */
-async function readBounded(res: Response, maxBytes: number, what: string): Promise<Buffer> {
-  const tooLarge = () =>
-    new GithubReadError("file_too_large", `${what} is larger than ${maxBytes} bytes`);
+async function readBounded(
+  res: Response,
+  maxBytes: number,
+  what: string,
+  reason = "file_too_large",
+): Promise<Buffer> {
+  const tooLarge = () => new GithubReadError(reason, `${what} is larger than ${maxBytes} bytes`);
   const declared = Number(res.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > maxBytes) throw tooLarge();
   if (!res.body) return Buffer.alloc(0);
@@ -153,9 +174,7 @@ export class RepoReader {
       return await this.fetchImpl(`${this.api}/repos/${this.repoPath}${path}`, {
         headers: githubHeaders(this.token, accept),
         redirect: "follow",
-        signal: this.signal
-          ? AbortSignal.any([this.signal, AbortSignal.timeout(60_000)])
-          : AbortSignal.timeout(60_000),
+        signal: within(60_000, this.signal),
       });
     } catch (error) {
       throw new GithubReadError(
@@ -169,6 +188,7 @@ export class RepoReader {
     path: string,
     what: string,
     maxBytes = MAX_JSON_BYTES,
+    tooLarge?: string,
   ): Promise<unknown | null> {
     const res = await this.get(path);
     if (res.status === 404) return null;
@@ -178,7 +198,7 @@ export class RepoReader {
         `GitHub answered HTTP ${res.status} for ${what}`,
       );
     }
-    const bytes = await readBounded(res, maxBytes, what);
+    const bytes = await readBounded(res, maxBytes, what, tooLarge);
     try {
       return JSON.parse(bytes.toString("utf8"));
     } catch {
@@ -259,13 +279,19 @@ export class RepoReader {
     if (!Array.isArray(body)) {
       throw new GithubReadError("github_unavailable", `${path} is not a folder`);
     }
-    return body.flatMap((item: { name?: unknown; path?: unknown; type?: unknown }) =>
-      typeof item.name === "string" &&
-      typeof item.path === "string" &&
-      typeof item.type === "string"
-        ? [{ name: item.name, path: item.path, type: item.type }]
-        : [],
-    );
+    return body.map((item: { name?: unknown; path?: unknown; type?: unknown } | null) => {
+      if (
+        typeof item?.name !== "string" ||
+        typeof item.path !== "string" ||
+        typeof item.type !== "string"
+      ) {
+        throw new GithubReadError(
+          "github_unavailable",
+          `GitHub's answer for ${path || "the root"} folder is not understood`,
+        );
+      }
+      return { name: item.name, path: item.path, type: item.type };
+    });
   }
 
   /** A blob's committed bytes, checked against its git object id. */
@@ -303,35 +329,42 @@ export class RepoReader {
    * Every path in the commit's tree, read once: GitHub's recursive tree of the
    * commit, which shows what the commit holds whatever `.gitattributes` says.
    */
-  async tree(
-    commit: string,
-  ): Promise<Array<{ path: string; type: "file" | "other"; blobSha: string }>> {
+  async tree(commit: string): Promise<TreeEntry[]> {
     const body = (await this.json(
       `/git/trees/${commit}?recursive=1`,
       `the tree at ${commit.slice(0, 7)}`,
       MAX_TREE_BYTES,
+      "repository_too_large",
     )) as { tree?: unknown; truncated?: unknown } | null;
-    if (!body || !Array.isArray(body.tree)) {
-      throw new GithubReadError("github_unavailable", "GitHub's tree answer is not understood");
-    }
+    const notUnderstood = () =>
+      new GithubReadError("github_unavailable", "GitHub's tree answer is not understood");
+    if (!body || !Array.isArray(body.tree)) throw notUnderstood();
     if (body.truncated !== false) {
       throw new GithubReadError(
         "repository_too_large",
         "The repository's tree is larger than GitHub lists in one answer",
       );
     }
-    return body.tree.flatMap(
-      (item: { path?: unknown; type?: unknown; mode?: unknown; sha?: unknown }) => {
-        if (typeof item.path !== "string" || item.type === "tree") return [];
-        const regular = item.type === "blob" && (item.mode === "100644" || item.mode === "100755");
-        const blobSha = typeof item.sha === "string" && OID.test(item.sha) ? item.sha : "";
-        return [
-          {
-            path: item.path,
-            type: regular && blobSha ? ("file" as const) : ("other" as const),
-            blobSha,
-          },
-        ];
+    return body.tree.map(
+      (
+        item: {
+          path?: unknown;
+          type?: unknown;
+          mode?: unknown;
+          sha?: unknown;
+          size?: unknown;
+        } | null,
+      ) => {
+        if (typeof item?.path !== "string") throw notUnderstood();
+        const { path, type, mode, sha, size } = item;
+        if (type === "tree") return { path, type: "dir" as const, blobSha: "", size: 0 };
+        if (type !== "blob" || mode === "120000") {
+          return { path, type: "other" as const, blobSha: "", size: 0 };
+        }
+        if (typeof sha !== "string" || !OID.test(sha) || typeof size !== "number") {
+          throw notUnderstood();
+        }
+        return { path, type: "file" as const, blobSha: sha, size };
       },
     );
   }

@@ -286,36 +286,43 @@ describe("the gate workflow static check", () => {
     [
       "no --gate",
       "node node_modules/traceroot-cli/bin/traceroot.mjs evals run evals/repair-harness-v1.eval.ts --baseline base/evals/baseline/run.json",
+      "workflow_gate_command",
     ],
     [
       "a global CLI",
       "traceroot evals run evals/repair-harness-v1.eval.ts --gate --baseline base/evals/baseline/run.json",
+      "workflow_gate_command",
     ],
     [
       "npx",
       "npx traceroot-cli evals run evals/repair-harness-v1.eval.ts --gate --baseline base/evals/baseline/run.json",
+      "workflow_gate_command",
     ],
     [
       "another eval file",
       "node node_modules/traceroot-cli/bin/traceroot.mjs evals run evals/own.eval.ts --gate --baseline base/evals/baseline/run.json",
+      "workflow_gate_command",
     ],
     [
       "--upload",
       "node node_modules/traceroot-cli/bin/traceroot.mjs evals run evals/repair-harness-v1.eval.ts --gate --baseline base/evals/baseline/run.json --upload",
+      "workflow_gate_command",
+    ],
+    [
+      "no baseline",
+      "node node_modules/traceroot-cli/bin/traceroot.mjs evals run evals/repair-harness-v1.eval.ts --gate --baseline",
+      "workflow_gate_command",
     ],
     [
       "a baseline id",
-      "node node_modules/traceroot-cli/bin/traceroot.mjs evals run evals/repair-harness-v1.eval.ts --gate --baseline",
+      "node node_modules/traceroot-cli/bin/traceroot.mjs evals run evals/repair-harness-v1.eval.ts --gate --baseline run_01M9FAJAZ819R1FV",
+      "workflow_baseline_not_from_base",
     ],
-  ])("blocks a gate step with %s", (_label, run) => {
+  ])("blocks a gate step with %s", (_label, run, reason) => {
     const text = edit((_wf, _job, steps) => {
       steps[stepIndex(steps, isGate)].run = run;
     });
-    const result = check(text);
-    expect(result.ok).toBe(false);
-    expect(["workflow_gate_command", "workflow_baseline_not_from_base"]).toContain(
-      (result as { reason: string }).reason,
-    );
+    expect(check(text)).toMatchObject({ ok: false, reason });
   });
 
   it("accepts the bin link and --baseline=", () => {
@@ -344,28 +351,6 @@ describe("the gate workflow static check", () => {
       steps[stepIndex(steps, isGate)].env = { TRACEROOT_REPAIR_MODE: env.TRACEROOT_REPAIR_MODE };
     });
     expect(check(text)).toMatchObject({ ok: true });
-  });
-
-  it.each([
-    [
-      "a secret in the job env",
-      (_wf: Obj, job: Obj) => (job.env.TOKEN_X = "${{ secrets.ANYTHING }}"),
-    ],
-    ["a provider key name", (_wf: Obj, job: Obj) => (job.env.OPENAI_API_KEY = "sk-test")],
-    [
-      "an Anthropic key on the gate step",
-      (_wf: Obj, _job: Obj, steps: Obj[]) =>
-        (steps[stepIndex(steps, isGate)].env = { ANTHROPIC_API_KEY: "x" }),
-    ],
-    ["a secret in the workflow env", (wf: Obj) => (wf.env = { X: "${{ secrets.KEY }}" })],
-    [
-      "a secret passed to an action",
-      (_wf: Obj, _job: Obj, steps: Obj[]) =>
-        (steps[stepIndex(steps, isPrCheckout)].with.token = "${{ secrets.PAT }}"),
-    ],
-  ])("blocks %s", (_label, mutate) => {
-    const text = edit((wf, job, steps) => mutate(wf, job, steps));
-    expect(check(text)).toMatchObject({ ok: false, reason: "workflow_provider_key" });
   });
 
   it.each([
@@ -403,76 +388,175 @@ function moveBefore(steps: Obj[], which: (s: Obj) => boolean, before: (s: Obj) =
   steps.splice(stepIndex(steps, before), 0, step);
 }
 
-describe("the gate job's model-provider keys", () => {
+describe("the gate job's environment", () => {
+  const onJob = (name: string, value: unknown) => (_wf: Obj, job: Obj) => (job.env[name] = value);
+  const onGate = (env: unknown) => (_wf: Obj, _job: Obj, steps: Obj[]) =>
+    (steps[stepIndex(steps, isGate)].env = env);
+
   it.each([
+    ["SHELLOPTS on the job", onJob("SHELLOPTS", "noexec")],
+    ["BASH_ENV on the job", onJob("BASH_ENV", "src/ci-env.sh")],
+    ["an exported shell function on the job", onJob("BASH_FUNC_node%%", "() { :; }")],
+    ["SHELLOPTS on the gate step", onGate({ SHELLOPTS: "noexec" })],
+    ["SHELLOPTS on the workflow", (wf: Obj) => (wf.env = { SHELLOPTS: "noexec" })],
+    ["LD_PRELOAD on the job", onJob("LD_PRELOAD", "./src/hook.so")],
+    ["a case timeout the host does not set", onJob("TRACEROOT_REPAIR_CASE_TIMEOUT_MS", "600000")],
+    ["the bridge folder on the gate step", onGate({ TRACEROOT_REPAIR_BRIDGE_DIR: "/tmp/bridge" })],
+    ["NODE_OPTIONS on the job", onJob("NODE_OPTIONS", "--require ./src/x.cjs")],
+    ["NODE_ENV on the workflow", (wf: Obj) => (wf.env = { NODE_ENV: "production" })],
+    [
+      "NPM_CONFIG_ on the install step",
+      (_wf: Obj, _job: Obj, steps: Obj[]) =>
+        (steps[stepIndex(steps, isInstall)].env = { NPM_CONFIG_LEGACY_PEER_DEPS: "true" }),
+    ],
+    ["a provider key typed in on the job", onJob("OPENAI_API_KEY", "sk-test")],
+    ["a secret under another name", onJob("TOKEN_X", "${{ secrets.ANYTHING }}")],
+    ["every secret as JSON", onJob("ALL", "${{ toJSON(secrets) }}")],
+    ["a repository variable", onJob("REGION", "${{ vars.DEPLOY_REGION }}")],
+    ["another job's output", onJob("K", "${{ needs.prep.outputs.k }}")],
+    ["a documented name in another case", onGate({ Traceroot_Repair_Mode: "local" })],
+  ] as Array<[string, (wf: Obj, job: Obj, steps: Obj[]) => void]>)(
+    "blocks %s",
+    (_label, mutate) => {
+      expect(check(edit(mutate))).toMatchObject({ ok: false, reason: "workflow_gate_env" });
+    },
+  );
+
+  it.each([
+    ["NODE_OPTIONS on the job", onJob("${{ 'NODE_OPTIONS' }}", "--require ./src/preload.cjs")],
+    [
+      "the adapter entry on the gate step",
+      onGate({ "${{ 'TRACEROOT_REPAIR_ENTRY' }}": "evals/golden-adapter.mjs" }),
+    ],
+    [
+      "the base commit, set twice",
+      onJob("${{ 'TRACEROOT_BASE_SHA' }}", "${{ github.event.pull_request.head.sha }}"),
+    ],
+    ["SHELLOPTS on the job", onJob("${{ 'SHELLOPTS' }}", "noexec")],
+    ["a secret", onJob("${{ secrets.OPENAI_API_KEY }}", "1")],
+  ])("blocks a name written as an expression: %s", (_label, mutate) => {
+    expect(check(edit(mutate))).toMatchObject({ ok: false, reason: "workflow_gate_env" });
+  });
+
+  it.each([
+    [
+      "the job",
+      (wf: Obj, job: Obj) => {
+        wf.env = job.env;
+        job.env = `\${{ fromJSON('{"NODE_OPTIONS":"--require ./src/preload.cjs"}') }}`;
+      },
+    ],
+    [
+      "the gate step",
+      onGate(`\${{ fromJSON('{"TRACEROOT_REPAIR_ENTRY":"evals/golden-adapter.mjs"}') }}`),
+    ],
+    [
+      "npm ci",
+      (_wf: Obj, _job: Obj, steps: Obj[]) =>
+        (steps[stepIndex(steps, isInstall)].env =
+          `\${{ fromJSON('{"npm_config_registry":"https://registry.example.test/"}') }}`),
+    ],
+    ["the workflow, empty", (wf: Obj) => (wf.env = null)],
+  ] as Array<[string, (wf: Obj, job: Obj, steps: Obj[]) => void]>)(
+    "blocks an env that is not a mapping on %s",
+    (_label, mutate) => {
+      expect(check(edit(mutate))).toMatchObject({ ok: false, reason: "workflow_gate_env" });
+    },
+  );
+
+  it("blocks a with that is not a mapping", () => {
+    const text = edit((_wf, _job, steps) => {
+      steps[stepIndex(steps, isSetupNode)].with = "${{ fromJSON('{}') }}";
+    });
+    expect(check(text)).toMatchObject({ ok: false, reason: "workflow_gate_steps" });
+  });
+
+  it("blocks a YAML merge key in an env", () => {
+    const text = gateText.replace(
+      "TRACEROOT_REPAIR_MODE: local",
+      "TRACEROOT_REPAIR_MODE: local\n      <<: { NODE_OPTIONS: --require ./src/preload.cjs }",
+    );
+    expect(text).not.toBe(gateText);
+    expect(check(text)).toMatchObject({ ok: false, reason: "workflow_gate_env" });
+  });
+
+  it("blocks keys that differ only in case, which GitHub reads as one key twice", () => {
+    const env = edit((_wf, job) => (job.env.traceroot_repair_mode = "local"));
+    expect(check(env)).toMatchObject({ ok: false, reason: "workflow_unreadable" });
+    const job = edit((wf) => (wf.jobs["Repair-Gate"] = { ...wf.jobs["repair-gate"], name: "x" }));
+    expect(check(job)).toMatchObject({ ok: false, reason: "workflow_unreadable" });
+  });
+
+  it("reads a workflow with one very long mapping without stalling", () => {
+    const keys = Array.from({ length: 40_000 }, (_, i) => `      k${i}: 1\n`).join("");
+    const other = `on: push\njobs:\n  long:\n    env:\n${keys}    steps: []\n`;
+    const started = performance.now();
+    expect(check(gateText, [{ path: ".github/workflows/long.yml", text: other }])).toMatchObject({
+      ok: true,
+    });
+    expect(performance.now() - started).toBeLessThan(4000);
+  });
+
+  it("blocks a documented variable with another value on any step, even one it does not change", () => {
+    const text = edit((_wf, _job, steps) => {
+      steps[stepIndex(steps, isInstall)].env = { TRACEROOT_REPAIR_MODE: "${{ secrets.KEY }}" };
+    });
+    expect(check(text)).toMatchObject({ ok: false, reason: "workflow_wiring" });
+  });
+
+  it("accepts the documented variables on the workflow, the job and a step", () => {
+    const text = edit((wf, job, steps) => {
+      const { TRACEROOT_BASE_SHA, TRACEROOT_REPAIR_MODE, ...rest } = job.env;
+      wf.env = { TRACEROOT_BASE_SHA };
+      job.env = rest;
+      steps[stepIndex(steps, isGate)].env = { TRACEROOT_REPAIR_MODE };
+    });
+    expect(check(text)).toMatchObject({ ok: true });
+  });
+});
+
+describe("expressions in the gate job", () => {
+  it.each([
+    [
+      "a secret passed to an action",
+      (steps: Obj[]) => (steps[stepIndex(steps, isPrCheckout)].with.token = "${{ secrets.PAT }}"),
+      "workflow_checkout_layout",
+    ],
     [
       "a secret in a run script",
       (steps: Obj[]) =>
         steps.splice(stepIndex(steps, isInstall), 0, {
           run: 'echo "${{ secrets.OPENAI_API_KEY }}" > .key',
         }),
+      "workflow_gate_steps",
     ],
     [
-      "a provider key variable under another env name",
-      (steps: Obj[]) =>
-        (steps[stepIndex(steps, isGate)].env = { MODEL_TOKEN: "${{ vars.OPENAI_API_KEY }}" }),
+      "a secret in a step's name",
+      (steps: Obj[]) => (steps[stepIndex(steps, isGate)].name = "Gate ${{ secrets.PAT }}"),
+      "workflow_gate_steps",
     ],
     [
-      "a provider key variable passed to an action",
+      "a step's timeout",
       (steps: Obj[]) =>
-        (steps[stepIndex(steps, isPrCheckout)].with.token = "${{ vars['GEMINI_API_KEY'] }}"),
+        (steps[stepIndex(steps, isGate)]["timeout-minutes"] = "${{ fromJSON(vars.T) }}"),
+      "workflow_gate_steps",
     ],
-  ])("blocks %s", (_label, mutate) => {
+  ])("blocks %s", (_label, mutate, reason) => {
     const text = edit((_wf, _job, steps) => {
       mutate(steps);
     });
-    expect(check(text)).toMatchObject({ ok: false, reason: "workflow_provider_key" });
+    expect(check(text)).toMatchObject({ ok: false, reason });
   });
 
-  it.each([
-    ["every secret as JSON", "${{ toJSON(secrets) }}"],
-    ["every secret, spaced and in another case", "${{ toJson( secrets ) }}"],
-    ["an upper-case secrets context", "${{ SECRETS.OPENAI_API_KEY }}"],
-    ["a mixed-case vars context", "${{ Vars.OPENAI_API_KEY }}"],
-    ["every repository variable as JSON", "${{ toJSON(vars) }}"],
-    ["a variable picked by an expression", "${{ vars[github.head_ref] }}"],
-  ])("blocks %s", (_label, value) => {
-    const text = edit((_wf, job) => {
-      job.env.CFG = value;
-    });
-    expect(check(text)).toMatchObject({ ok: false, reason: "workflow_provider_key" });
-  });
-
-  it("blocks another job's outputs passed into the gate job", () => {
-    const text = edit((wf, job) => {
-      wf.jobs.prep = {
-        "runs-on": "ubuntu-24.04",
-        outputs: { k: "${{ steps.k.outputs.k }}" },
-        steps: [{ id: "k", run: 'echo "k=${{ secrets.OPENAI_API_KEY }}" >> "$GITHUB_OUTPUT"' }],
-      };
-      job.env.K = "${{ needs.prep.outputs.k }}";
-    });
+  it("blocks an expression as the job's timeout", () => {
+    const text = edit((_wf, job) => (job["timeout-minutes"] = "${{ fromJSON(vars.T) }}"));
     expect(check(text)).toMatchObject({ ok: false, reason: "workflow_gate_job" });
   });
 
-  it("allows other named variables, a cache path among them, and a quoted word", () => {
-    const text = edit((_wf, job) => {
-      job.env.REGION = "${{ vars.DEPLOY_REGION }}";
-      job.env.HF_HOME = "${{ vars.HF_HOME }}";
-      job.env.LABEL = "${{ format('{0} secrets vars needs', github.head_ref) }}";
-    });
+  it("accepts a runner chosen by a repository variable", () => {
+    const text = edit((_wf, job) => (job["runs-on"] = "${{ vars.CI_RUNNER }}"));
     expect(check(text)).toMatchObject({ ok: true });
   });
-
-  it.each(["HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "hf_hub_token"])(
-    "still blocks the provider token %s",
-    (name) => {
-      const text = edit((_wf, job) => {
-        job.env[name] = "x";
-      });
-      expect(check(text)).toMatchObject({ ok: false, reason: "workflow_provider_key" });
-    },
-  );
 });
 
 describe("the gate job runs only its documented steps", () => {
@@ -531,10 +615,31 @@ describe("the gate job runs only its documented steps", () => {
     expect(check(text)).toMatchObject({ ok: false, reason: "workflow_gate_shell" });
   });
 
-  it("accepts bash, on a step or as the default", () => {
-    const text = edit((wf, _job, steps) => {
+  it("accepts bash, on a step or as the workflow's or the job's default", () => {
+    const text = edit((wf, job, steps) => {
       wf.defaults = { run: { shell: "bash" } };
+      job.defaults = { run: { shell: "bash" } };
       steps[stepIndex(steps, isGate)].shell = "bash";
+    });
+    expect(check(text)).toMatchObject({ ok: true });
+  });
+
+  it.each([
+    ["between the gate line's words", isGate, (run: string) => run.replace(" ", "\u00a0")],
+    ["before the gate line", isGate, (run: string) => `\u00a0${run}`],
+    ["between npm ci's words", isInstall, (run: string) => run.replace("npm ci", "npm\u00a0ci")],
+  ])("blocks a no-break space %s, which bash does not split on", (_label, which, change) => {
+    const text = edit((_wf, _job, steps) => {
+      const step = steps[stepIndex(steps, which)];
+      step.run = change(step.run);
+    });
+    expect(check(text)).toMatchObject({ ok: false });
+  });
+
+  it("accepts tabs and repeated spaces between the gate line's words", () => {
+    const text = edit((_wf, _job, steps) => {
+      const step = steps[stepIndex(steps, isGate)];
+      step.run = step.run.replace(" ", "\t").replace(" --gate", "   --gate");
     });
     expect(check(text)).toMatchObject({ ok: true });
   });
@@ -552,26 +657,6 @@ describe("the gate job runs only its documented steps", () => {
       job[key] = value;
     });
     expect(check(text)).toMatchObject({ ok: false, reason: "workflow_gate_job" });
-  });
-
-  it.each([
-    [
-      "NODE_OPTIONS on the job",
-      (_wf: Obj, job: Obj) => (job.env.NODE_OPTIONS = "--require ./src/x.cjs"),
-    ],
-    ["NODE_ENV on the workflow", (wf: Obj) => (wf.env = { NODE_ENV: "production" })],
-    [
-      "npm_config_ on the job",
-      (_wf: Obj, job: Obj) => (job.env.npm_config_ignore_scripts = "true"),
-    ],
-    [
-      "NPM_CONFIG_ on the install step",
-      (_wf: Obj, _job: Obj, steps: Obj[]) =>
-        (steps[stepIndex(steps, isInstall)].env = { NPM_CONFIG_LEGACY_PEER_DEPS: "true" }),
-    ],
-  ])("blocks %s", (_label, mutate) => {
-    const text = edit((wf, job, steps) => mutate(wf, job, steps));
-    expect(check(text)).toMatchObject({ ok: false, reason: "workflow_gate_env" });
   });
 
   it("recognises actions whatever their case, so a second checkout is refused", () => {
@@ -819,7 +904,7 @@ describe("the gate job's layout and order", () => {
     const onGuard = edit((_wf, _job, steps) => {
       steps[stepIndex(steps, isGuard)].env = { TRACEROOT_BASE_SHA: "x" };
     });
-    expect(check(onGuard)).toMatchObject({ ok: false, reason: "workflow_empty_base" });
+    expect(check(onGuard)).toMatchObject({ ok: false, reason: "workflow_base_ref" });
   });
 
   it("blocks a node-version-file", () => {
@@ -827,12 +912,5 @@ describe("the gate job's layout and order", () => {
       steps[stepIndex(steps, isSetupNode)].with["node-version-file"] = ".nvmrc";
     });
     expect(check(text)).toMatchObject({ ok: false, reason: "workflow_node_version" });
-  });
-
-  it("blocks TRACEROOT_REPAIR_BRIDGE_DIR on the gate step", () => {
-    const text = edit((_wf, _job, steps) => {
-      steps[stepIndex(steps, isGate)].env = { TRACEROOT_REPAIR_BRIDGE_DIR: "/tmp/bridge" };
-    });
-    expect(check(text)).toMatchObject({ ok: false, reason: "workflow_wiring" });
   });
 });
