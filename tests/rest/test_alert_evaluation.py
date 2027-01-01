@@ -162,8 +162,8 @@ def test_the_row_count_shares_the_measure_s_window_and_filters(fake_ch):
     assert len(ch.calls) == 1
     assert "count() AS row_count" in ch.sqls[0]
     params = ch.calls[0][1]
-    assert params["start_time"] == START
-    assert params["end_time"] == END
+    assert params["start_time_64"] == START.replace(tzinfo=UTC)
+    assert params["end_time_64"] == END.replace(tzinfo=UTC)
     assert params["f0"] == "LLM"
 
 
@@ -351,7 +351,7 @@ def test_a_window_at_the_ceiling_is_accepted(fake_ch):
 
     assert result.error is None
     assert result.value == 3.0
-    assert ch.calls[0][1]["end_time"] == END
+    assert ch.calls[0][1]["end_time_64"] == END.replace(tzinfo=UTC)
 
 
 def test_a_window_past_the_ceiling_raises_before_any_query_runs(fake_ch):
@@ -370,13 +370,17 @@ def test_a_window_past_the_ceiling_raises_before_any_query_runs(fake_ch):
 def test_a_window_ending_inside_the_lag_tolerance_is_accepted(fake_ch):
     """The anchor bound leaves room for the evaluation offset, clock skew and a slow claim."""
     # Anchored on a fresh clock read rather than END: the suite's runtime would eat the margin.
-    end = _utcnow_naive() - MAX_ALERT_WINDOW_END_LAG + timedelta(minutes=1)
+    end = (
+        _utcnow_naive().replace(microsecond=123000)
+        - MAX_ALERT_WINDOW_END_LAG
+        + timedelta(minutes=1)
+    )
     ch = fake_ch((2.0, 5))
     result = evaluate([make_alert()], start=end - timedelta(minutes=10), end=end)[0]
 
     assert result.error is None
     assert result.value == 2.0
-    assert ch.calls[0][1]["end_time"] == end
+    assert ch.calls[0][1]["end_time_64"] == end.replace(tzinfo=UTC)
 
 
 def test_a_window_anchored_further_back_than_the_lag_raises_before_any_query(fake_ch):
@@ -410,15 +414,13 @@ def test_empty_window_raises(fake_ch):
     assert ch.calls == []
 
 
-def test_aware_window_edges_reach_clickhouse_naive_in_utc(fake_ch):
-    """ClickHouse DateTime64 parameters take naive UTC; the tick sends offset-carrying stamps."""
+def test_aware_window_edges_reach_clickhouse_in_utc(fake_ch):
+    """The tick sends offset-carrying stamps and the driver needs their UTC instant."""
     ch = fake_ch((1.0, 1))
     evaluate([make_alert()], start=START.replace(tzinfo=UTC), end=END.replace(tzinfo=UTC))
     params = ch.calls[0][1]
-    assert params["start_time"] == START
-    assert params["end_time"] == END
-    assert params["start_time"].tzinfo is None
-    assert params["end_time"].tzinfo is None
+    assert params["start_time_64"] == START.replace(tzinfo=UTC)
+    assert params["end_time_64"] == END.replace(tzinfo=UTC)
 
 
 # --- Batch contract ---

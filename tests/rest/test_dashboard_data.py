@@ -238,6 +238,33 @@ def test_a_series_returns_every_bucket_uncapped():
 
 
 @respx.mock
+def test_breakdown_limit_counts_the_utc_buckets_touched_by_the_window():
+    """98 days fit (98 * 51 = 4998 rows), but a partial 99th day exceeds the cap."""
+    _mock_key_auth()
+    series_spec = {**QUERY_SPEC, "display": {"type": "line"}}
+    _mock_detail(_detail([_widget(1, spec=series_spec)]))
+    client = TestClient(app)
+    with patch(RUN, return_value=_rows(98)) as run:
+        for start, end, expected in [
+            ("01:00:00", "00:00:00", "ok"),
+            ("00:59:59.999999", "00:00:00", "ok"),
+            ("00:59:59.999000", "00:00:00", "error"),
+            ("01:00:00", "00:00:01", "error"),
+        ]:
+            resp = client.get(
+                PATH,
+                headers=KEY_HEADER,
+                params={
+                    "start_time": f"2026-01-01T{start}+01:00",
+                    "end_time": f"2026-04-09T{end}Z",
+                },
+            )
+            assert resp.status_code == 200, resp.text
+            assert resp.json()["widgets"][0]["status"] == expected
+    assert run.call_count == 2
+
+
+@respx.mock
 def test_a_series_over_a_window_with_too_many_buckets_is_an_inline_error():
     """Explicit bounds have no span ceiling; a multi-year breakdown series is refused, not shipped."""
     _mock_key_auth()
