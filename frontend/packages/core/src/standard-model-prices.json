@@ -1,5 +1,299 @@
 [
   {
+    "id": "tr-us-gov-anthropic-claude-fable-5-2",
+    "modelName": "us-gov.anthropic.claude-fable-5-2",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-fable-5-2$",
+    "provider": "anthropic",
+    "prices": {
+      "input": 0.0000096,
+      "output": 0.000048,
+      "cacheRead": 0.00000024,
+      "cacheWrite": 0.000012,
+      "cacheWrite1h": 0.0000192
+    }
+  },
+  {
+    "id": "tr-us-gov-anthropic-claude-mythos-5-2",
+    "modelName": "us-gov.anthropic.claude-mythos-5-2",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-mythos-5-2$",
+    "provider": "anthropic",
+    "prices": {
+      "input": 0.0000096,
+      "output": 0.000048,
+      "cacheRead": 0.00000024,
+      "cacheWrite": 0.000012,
+      "cacheWrite1h": 0.0000192
+    }
+  },
+  {
+    "id": "tr-us-gov-anthropic-claude-fable-5-1",
+    "modelName": "us-gov.anthropic.claude-fable-5-1",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-fable-5-1$",
+    "provider": "anthropic",
+    "prices": {
+      "input": 0.000012,
+      "output": 0.00006,
+      "cacheRead": 0.0000003,
+      "cacheWrite": 0.000015,
+      "cacheWrite1h": 0.000024
+    }
+  },
+  {
+    "id": "tr-us-gov-anthropic-claude-opus-5-6",
+    "modelName": "us-gov.anthropic.claude-opus-5-6",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-opus-5-6$",
+    "provider": "anthropic",
+    "prices": {
+      "input": 0.0000048,
+      "output": 0.000024,
+      "cacheRead": 0.00000024,
+      "cacheWrite": 0.000006,
+      "cacheWrite1h": 0.0000096
+    }
+  },
+  {
+    "id": "tr-us-gov-anthropic-claude-opus-5-5",
+    "modelName": "us-gov.anthropic.claude-opus-5-5",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-opus-5-5$",
+    "provider": "anthropic",
+    "prices": {
+      "input": 0.0000048,
+      "output": 0.000024,
+      "cacheRead": 0.00000024,
+      "cacheWrite": 0.000006,
+      "cacheWrite1h": 0.0000096
+    }
+  },
+  {
+    "id": "tr-us-gov-anthropic-claude-opus-5",
+    "modelName": "us-gov.anthropic.claude-opus-5",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-opus-5$",
+    "provider": "anthropic",
+    "prices": {
+      "input": 0.000006,
+      "output": 0.00003,
+      "cacheRead": 0.0000006,
+      "cacheWrite": 0.0000075,
+      "cacheWrite1h": 0.000012
+    }
+  },
+  {
+    "id": "tr-us-gov-anthropic-claude-opus-4-8",
+    "modelName": "us-gov.anthropic.claude-opus-4-8",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-opus-4-8$",
+    "provider": "anthropic",
+    "prices": {
+      "input": 0.000006,
+      "output": 0.00003,
+      "cacheRead": 0.0000006,
+      "cacheWrite": 0.0000075,
+      "cacheWrite1h": 0.000012
+    }
+  },
+  {
+    "id": "tr-us-gov-anthropic-claude-sonnet-5-6",
+    "modelName": "us-gov.anthropic.claude-sonnet-5-6",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-sonnet-5-6$",
+    "provider": "anthropic",
+    "prices": {
+      "input": 0.0000024,
+      "output": 0.000012,
+      "cacheRead": 0.00000012,
+      "cacheWrite": 0.000003,
+      "cacheWrite1h": 0.0000048
+    }
+  },
+  {
+    "id": "tr-us-gov-anthropic-claude-sonnet-5-5",
+    "modelName": "us-gov.anthropic.claude-sonnet-5-5",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-sonnet-5-5$",
+    "provider": "anthropic",
+    "prices": {
+      "input": 0.0000024,
+      "output": 0.000012,
+      "cacheRead": 0.00000012,
+      "cacheWrite": 0.000003,
+      "cacheWrite1h": 0.0000048
+    }
+  },
+  {
+    "id": "tr-us-gov-anthropic-claude-sonnet-5",
+    "modelName": "us-gov.anthropic.claude-sonnet-5",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-sonnet-5$",
+    "provider": "anthropic",
+    "prices": {
+      "input": 0.0000024,
+      "output": 0.000012,
+      "cacheRead": 0.00000024,
+      "cacheWrite": 0.000003,
+      "cacheWrite1h": 0.0000048
+    }
+  },
+  {
+    "id": "tr-us-gov-anthropic-claude-sonnet-4-5",
+    "modelName": "us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-sonnet-4-5-20250929-v1:0$",
+    "provider": "anthropic",
+    "prices": {
+      "input": 0.0000036,
+      "output": 0.000018,
+      "cacheRead": 0.00000036,
+      "cacheWrite": 0.0000045,
+      "cacheWrite1h": 0.0000072
+    }
+  },
+  {
+    "id": "tr-us-gov-anthropic-claude-haiku-5-5",
+    "modelName": "us-gov.anthropic.claude-haiku-5-5",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-haiku-5-5$",
+    "provider": "anthropic",
+    "longContext": {
+      "thresholdTokens": 100000,
+      "prices": {
+        "input": 0.0000006,
+        "output": 0.000003,
+        "cacheRead": 0.00000006,
+        "cacheWrite": 0.00000075,
+        "cacheWrite1h": 0.0000012
+      }
+    },
+    "prices": {
+      "input": 0.00000012,
+      "output": 0.0000006,
+      "cacheRead": 0.000000012,
+      "cacheWrite": 0.00000015,
+      "cacheWrite1h": 0.00000024
+    }
+  },
+  {
+    "id": "tr-us-gov-openai-gpt-5-6-terra",
+    "modelName": "us-gov.openai.gpt-5.6-terra",
+    "matchPattern": "(?i)^us-gov\\.openai\\.gpt-5\\.6-terra$",
+    "provider": "openai",
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.0000054,
+        "output": 0.0000243,
+        "cacheRead": 0.00000054,
+        "cacheWrite": 0.00000675
+      }
+    },
+    "prices": {
+      "input": 0.0000027,
+      "output": 0.0000162,
+      "cacheRead": 0.00000027,
+      "cacheWrite": 0.000003375
+    }
+  },
+  {
+    "id": "tr-us-gov-openai-gpt-5-6-luna",
+    "modelName": "us-gov.openai.gpt-5.6-luna",
+    "matchPattern": "(?i)^us-gov\\.openai\\.gpt-5\\.6-luna$",
+    "provider": "openai",
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.00000054,
+        "output": 0.00000243,
+        "cacheRead": 0.000000054,
+        "cacheWrite": 0.000000675
+      }
+    },
+    "prices": {
+      "input": 0.00000027,
+      "output": 0.00000162,
+      "cacheRead": 0.000000027,
+      "cacheWrite": 0.0000003375
+    }
+  },
+  {
+    "id": "tr-us-gov-openai-gpt-5-6-cyber",
+    "modelName": "us-gov.openai.gpt-5.6-cyber",
+    "matchPattern": "(?i)^us-gov\\.openai\\.gpt-5\\.6-cyber$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.000016875,
+      "output": 0.00010125,
+      "cacheRead": 0.0000016875,
+      "cacheWrite": 0.00002109375
+    }
+  },
+  {
+    "id": "tr-us-gov-openai-gpt-5-4",
+    "modelName": "us-gov.openai.gpt-5.4",
+    "matchPattern": "(?i)^us-gov\\.openai\\.gpt-5\\.4$",
+    "provider": "openai",
+    "prices": {
+      "input": 0.000003375,
+      "output": 0.00002025,
+      "cacheRead": 0.0000003375,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-us-gov-xai-grok-4-6",
+    "modelName": "us-gov.xai.grok-4.6",
+    "matchPattern": "(?i)^us-gov\\.xai\\.grok-4\\.6$",
+    "provider": "xai",
+    "prices": {
+      "input": 0.00000264,
+      "output": 0.00000792,
+      "cacheRead": 0.00000066,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-us-gov-xai-grok-4-7",
+    "modelName": "us-gov.xai.grok-4.7",
+    "matchPattern": "(?i)^us-gov\\.xai\\.grok-4\\.7$",
+    "provider": "xai",
+    "prices": {
+      "input": 0.00000264,
+      "output": 0.00000792,
+      "cacheRead": 0.00000066,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-global-moonshotai-kimi-k3",
+    "modelName": "global.moonshotai.kimi-k3",
+    "matchPattern": "(?i)^global\\.moonshotai\\.kimi-k3$",
+    "provider": "moonshot",
+    "prices": {
+      "input": 0.000003,
+      "output": 0.000015,
+      "cacheRead": 0.0000003,
+      "cacheWrite": 0.00000375
+    }
+  },
+  {
+    "id": "tr-us-moonshotai-kimi-k3",
+    "modelName": "us.moonshotai.kimi-k3",
+    "matchPattern": "(?i)^us\\.moonshotai\\.kimi-k3$",
+    "provider": "moonshot",
+    "regionalPremium": 1.1,
+    "prices": {
+      "input": 0.000003,
+      "output": 0.000015,
+      "cacheRead": 0.0000003,
+      "cacheWrite": 0.00000375
+    }
+  },
+  {
+    "id": "tr-in-moonshotai-kimi-k3",
+    "modelName": "in.moonshotai.kimi-k3",
+    "matchPattern": "(?i)^in\\.moonshotai\\.kimi-k3$",
+    "provider": "moonshot",
+    "regionalPremium": 1.1,
+    "prices": {
+      "input": 0.000003,
+      "output": 0.000015,
+      "cacheRead": 0.0000003,
+      "cacheWrite": 0.00000375
+    }
+  },
+  {
     "id": "tr-claude-fable-5-2",
     "modelName": "claude-fable-5-2",
     "matchPattern": "(?i)^(anthropic[/.]|(global\\.|us\\.|eu\\.)anthropic\\.)?claude-fable-5[.-]2(\\[1m\\])?$",
@@ -347,11 +641,36 @@
     "matchPattern": "(?i)^(openai\\/|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6\\.1-sol)(-[\\d-]+)?$",
     "provider": "openai",
     "regionalPremium": 1.1,
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.000004,
+        "output": 0.000015,
+        "cacheRead": 0.0000002,
+        "cacheWrite": 0.000005,
+        "inputPriority": 0.000008,
+        "outputPriority": 0.00003,
+        "cacheReadPriority": 0.0000004,
+        "cacheWritePriority": 0.00001,
+        "inputFlex": 0.000002,
+        "outputFlex": 0.0000075,
+        "cacheReadFlex": 0.0000001,
+        "cacheWriteFlex": 0.0000025
+      }
+    },
     "prices": {
       "input": 0.000002,
       "output": 0.00001,
       "cacheRead": 0.0000001,
-      "cacheWrite": 0.0000025
+      "cacheWrite": 0.0000025,
+      "inputPriority": 0.000004,
+      "outputPriority": 0.00002,
+      "cacheReadPriority": 0.0000002,
+      "cacheWritePriority": 0.000005,
+      "inputFlex": 0.000001,
+      "outputFlex": 0.000005,
+      "cacheReadFlex": 0.00000005,
+      "cacheWriteFlex": 0.00000125
     }
   },
   {
@@ -359,11 +678,25 @@
     "modelName": "gpt-6.1-sol-healthcare",
     "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6[.-]1-sol-healthcare)$",
     "provider": "openai",
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.000004,
+        "output": 0.000015,
+        "cacheRead": 0.0000002,
+        "inputPriority": 0.000008,
+        "outputPriority": 0.00003,
+        "cacheReadPriority": 0.0000004
+      }
+    },
     "prices": {
       "input": 0.000002,
       "output": 0.00001,
       "cacheRead": 0.0000001,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.000004,
+      "outputPriority": 0.00002,
+      "cacheReadPriority": 0.0000002
     }
   },
   {
@@ -372,11 +705,28 @@
     "matchPattern": "(?i)^(openai\\/|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6[.-]2-sol)(-[\\d-]+)?$",
     "provider": "openai",
     "regionalPremium": 1.1,
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.000004,
+        "output": 0.000015,
+        "cacheRead": 0.0000002,
+        "cacheWrite": 0.000005,
+        "inputPriority": 0.000008,
+        "outputPriority": 0.00003,
+        "cacheReadPriority": 0.0000004,
+        "cacheWritePriority": 0.00001
+      }
+    },
     "prices": {
       "input": 0.000002,
       "output": 0.00001,
       "cacheRead": 0.0000001,
-      "cacheWrite": 0.0000025
+      "cacheWrite": 0.0000025,
+      "inputPriority": 0.000004,
+      "outputPriority": 0.00002,
+      "cacheReadPriority": 0.0000002,
+      "cacheWritePriority": 0.000005
     }
   },
   {
@@ -384,11 +734,26 @@
     "modelName": "gpt-6.2-sol-healthcare",
     "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6[.-]2-sol-healthcare)$",
     "provider": "openai",
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.000004,
+        "output": 0.000015,
+        "cacheRead": 0.0000002,
+        "cacheWrite": 0.000005,
+        "inputPriority": 0.000008,
+        "outputPriority": 0.00003,
+        "cacheReadPriority": 0.0000004
+      }
+    },
     "prices": {
       "input": 0.000002,
       "output": 0.00001,
       "cacheRead": 0.0000001,
-      "cacheWrite": 0.0000025
+      "cacheWrite": 0.0000025,
+      "inputPriority": 0.000004,
+      "outputPriority": 0.00002,
+      "cacheReadPriority": 0.0000002
     }
   },
   {
@@ -397,11 +762,36 @@
     "matchPattern": "(?i)^(openai\\/|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6-sol)(-[\\d-]+)?$",
     "provider": "openai",
     "regionalPremium": 1.1,
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.000004,
+        "output": 0.000015,
+        "cacheRead": 0.0000004,
+        "cacheWrite": 0.000005,
+        "inputPriority": 0.000008,
+        "outputPriority": 0.00003,
+        "cacheReadPriority": 0.0000008,
+        "cacheWritePriority": 0.00001,
+        "inputFlex": 0.000002,
+        "outputFlex": 0.0000075,
+        "cacheReadFlex": 0.0000002,
+        "cacheWriteFlex": 0.0000025
+      }
+    },
     "prices": {
       "input": 0.000002,
       "output": 0.00001,
       "cacheRead": 0.0000002,
-      "cacheWrite": 0.0000025
+      "cacheWrite": 0.0000025,
+      "inputPriority": 0.000004,
+      "outputPriority": 0.00002,
+      "cacheReadPriority": 0.0000004,
+      "cacheWritePriority": 0.000005,
+      "inputFlex": 0.000001,
+      "outputFlex": 0.000005,
+      "cacheReadFlex": 0.0000001,
+      "cacheWriteFlex": 0.00000125
     }
   },
   {
@@ -410,11 +800,36 @@
     "matchPattern": "(?i)^(openai\\/|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6-luna)(-[\\d-]+)?$",
     "provider": "openai",
     "regionalPremium": 1.1,
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.0000002,
+        "output": 0.00000075,
+        "cacheRead": 0.00000002,
+        "cacheWrite": 0.00000025,
+        "inputPriority": 0.0000004,
+        "outputPriority": 0.0000015,
+        "cacheReadPriority": 0.00000004,
+        "cacheWritePriority": 0.0000005,
+        "inputFlex": 0.0000001,
+        "outputFlex": 0.000000375,
+        "cacheReadFlex": 0.00000001,
+        "cacheWriteFlex": 0.000000125
+      }
+    },
     "prices": {
       "input": 0.0000001,
       "output": 0.0000005,
       "cacheRead": 0.00000001,
-      "cacheWrite": 0.000000125
+      "cacheWrite": 0.000000125,
+      "inputPriority": 0.0000002,
+      "outputPriority": 0.000001,
+      "cacheReadPriority": 0.00000002,
+      "cacheWritePriority": 0.00000025,
+      "inputFlex": 0.00000005,
+      "outputFlex": 0.00000025,
+      "cacheReadFlex": 0.000000005,
+      "cacheWriteFlex": 0.0000000625
     }
   },
   {
@@ -422,11 +837,26 @@
     "modelName": "gpt-6-luna-healthcare",
     "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6-luna-healthcare)$",
     "provider": "openai",
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.0000002,
+        "output": 0.00000075,
+        "cacheRead": 0.00000002,
+        "cacheWrite": 0.00000025,
+        "inputPriority": 0.0000004,
+        "outputPriority": 0.0000015,
+        "cacheReadPriority": 0.00000004
+      }
+    },
     "prices": {
       "input": 0.0000001,
       "output": 0.0000005,
       "cacheRead": 0.00000001,
-      "cacheWrite": 0.000000125
+      "cacheWrite": 0.000000125,
+      "inputPriority": 0.0000002,
+      "outputPriority": 0.000001,
+      "cacheReadPriority": 0.00000002
     }
   },
   {
@@ -441,14 +871,30 @@
         "input": 0.00001,
         "output": 0.000045,
         "cacheRead": 0.000001,
-        "cacheWrite": 0.0000125
+        "cacheWrite": 0.0000125,
+        "inputPriority": 0.00002,
+        "outputPriority": 0.00009,
+        "cacheReadPriority": 0.000002,
+        "cacheWritePriority": 0.000025,
+        "inputFlex": 0.000005,
+        "outputFlex": 0.0000225,
+        "cacheReadFlex": 0.0000005,
+        "cacheWriteFlex": 0.00000625
       }
     },
     "prices": {
       "input": 0.000005,
       "output": 0.00003,
       "cacheRead": 0.0000005,
-      "cacheWrite": 0.00000625
+      "cacheWrite": 0.00000625,
+      "inputPriority": 0.00001,
+      "outputPriority": 0.00006,
+      "cacheReadPriority": 0.000001,
+      "cacheWritePriority": 0.0000125,
+      "inputFlex": 0.0000025,
+      "outputFlex": 0.000015,
+      "cacheReadFlex": 0.00000025,
+      "cacheWriteFlex": 0.000003125
     }
   },
   {
@@ -463,14 +909,30 @@
         "input": 0.000004,
         "output": 0.000018,
         "cacheRead": 0.0000004,
-        "cacheWrite": 0.000005
+        "cacheWrite": 0.000005,
+        "inputPriority": 0.000008,
+        "outputPriority": 0.000036,
+        "cacheReadPriority": 0.0000008,
+        "cacheWritePriority": 0.00001,
+        "inputFlex": 0.000002,
+        "outputFlex": 0.000009,
+        "cacheReadFlex": 0.0000002,
+        "cacheWriteFlex": 0.0000025
       }
     },
     "prices": {
       "input": 0.000002,
       "output": 0.000012,
       "cacheRead": 0.0000002,
-      "cacheWrite": 0.0000025
+      "cacheWrite": 0.0000025,
+      "inputPriority": 0.000004,
+      "outputPriority": 0.000024,
+      "cacheReadPriority": 0.0000004,
+      "cacheWritePriority": 0.000005,
+      "inputFlex": 0.000001,
+      "outputFlex": 0.000006,
+      "cacheReadFlex": 0.0000001,
+      "cacheWriteFlex": 0.00000125
     }
   },
   {
@@ -479,11 +941,36 @@
     "matchPattern": "(?i)^(openai\\/|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6[.-]1-terra)(-[\\d-]+)?$",
     "provider": "openai",
     "regionalPremium": 1.1,
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.000002,
+        "output": 0.0000075,
+        "cacheRead": 0.0000001,
+        "cacheWrite": 0.0000025,
+        "inputPriority": 0.000004,
+        "outputPriority": 0.000015,
+        "cacheReadPriority": 0.0000002,
+        "cacheWritePriority": 0.000005,
+        "inputFlex": 0.000001,
+        "outputFlex": 0.00000375,
+        "cacheReadFlex": 0.00000005,
+        "cacheWriteFlex": 0.00000125
+      }
+    },
     "prices": {
       "input": 0.000001,
       "output": 0.000005,
       "cacheRead": 0.00000005,
-      "cacheWrite": 0.00000125
+      "cacheWrite": 0.00000125,
+      "inputPriority": 0.000002,
+      "outputPriority": 0.00001,
+      "cacheReadPriority": 0.0000001,
+      "cacheWritePriority": 0.0000025,
+      "inputFlex": 0.0000005,
+      "outputFlex": 0.0000025,
+      "cacheReadFlex": 0.000000025,
+      "cacheWriteFlex": 0.000000625
     }
   },
   {
@@ -491,11 +978,26 @@
     "modelName": "gpt-6.1-terra-healthcare",
     "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6[.-]1-terra-healthcare)$",
     "provider": "openai",
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.000002,
+        "output": 0.0000075,
+        "cacheRead": 0.0000001,
+        "cacheWrite": 0.0000025,
+        "inputPriority": 0.000004,
+        "outputPriority": 0.000015,
+        "cacheReadPriority": 0.0000002
+      }
+    },
     "prices": {
       "input": 0.000001,
       "output": 0.000005,
       "cacheRead": 0.00000005,
-      "cacheWrite": 0.00000125
+      "cacheWrite": 0.00000125,
+      "inputPriority": 0.000002,
+      "outputPriority": 0.00001,
+      "cacheReadPriority": 0.0000001
     }
   },
   {
@@ -510,14 +1012,30 @@
         "input": 0.0000004,
         "output": 0.0000018,
         "cacheRead": 0.00000004,
-        "cacheWrite": 0.0000005
+        "cacheWrite": 0.0000005,
+        "inputPriority": 0.0000008,
+        "outputPriority": 0.0000036,
+        "cacheReadPriority": 0.00000008,
+        "cacheWritePriority": 0.000001,
+        "inputFlex": 0.0000002,
+        "outputFlex": 0.0000009,
+        "cacheReadFlex": 0.00000002,
+        "cacheWriteFlex": 0.00000025
       }
     },
     "prices": {
       "input": 0.0000002,
       "output": 0.0000012,
       "cacheRead": 0.00000002,
-      "cacheWrite": 0.00000025
+      "cacheWrite": 0.00000025,
+      "inputPriority": 0.0000004,
+      "outputPriority": 0.0000024,
+      "cacheReadPriority": 0.00000004,
+      "cacheWritePriority": 0.0000005,
+      "inputFlex": 0.0000001,
+      "outputFlex": 0.0000006,
+      "cacheReadFlex": 0.00000001,
+      "cacheWriteFlex": 0.000000125
     }
   },
   {
@@ -539,6 +1057,15 @@
     "matchPattern": "(?i)^(openai\\/|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6-cyber)$",
     "provider": "openai",
     "regionalPremium": 1.1,
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.00004,
+        "output": 0.00015,
+        "cacheRead": 0.000004,
+        "cacheWrite": 0.00005
+      }
+    },
     "prices": {
       "input": 0.00002,
       "output": 0.0001,
@@ -565,11 +1092,36 @@
     "matchPattern": "(?i)^(openai\\/|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6-astra)(-[\\d-]+)?$",
     "provider": "openai",
     "regionalPremium": 1.1,
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.00002,
+        "output": 0.000075,
+        "cacheRead": 0.000002,
+        "cacheWrite": 0.000025,
+        "inputPriority": 0.00004,
+        "outputPriority": 0.00015,
+        "cacheReadPriority": 0.000004,
+        "cacheWritePriority": 0.00005,
+        "inputFlex": 0.00001,
+        "outputFlex": 0.0000375,
+        "cacheReadFlex": 0.000001,
+        "cacheWriteFlex": 0.0000125
+      }
+    },
     "prices": {
       "input": 0.00001,
       "output": 0.00005,
       "cacheRead": 0.000001,
-      "cacheWrite": 0.0000125
+      "cacheWrite": 0.0000125,
+      "inputPriority": 0.00002,
+      "outputPriority": 0.0001,
+      "cacheReadPriority": 0.000002,
+      "cacheWritePriority": 0.000025,
+      "inputFlex": 0.000005,
+      "outputFlex": 0.000025,
+      "cacheReadFlex": 0.0000005,
+      "cacheWriteFlex": 0.00000625
     }
   },
   {
@@ -577,6 +1129,15 @@
     "modelName": "gpt-6-rosalind",
     "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6-rosalind)$",
     "provider": "openai",
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.00002,
+        "output": 0.000075,
+        "cacheRead": 0.000002,
+        "cacheWrite": 0.000025
+      }
+    },
     "prices": {
       "input": 0.00001,
       "output": 0.00005,
@@ -613,6 +1174,14 @@
     "modelName": "gpt-6-astra-law",
     "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6-astra-law)$",
     "provider": "openai",
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.00002,
+        "output": 0.000075,
+        "cacheRead": 0.000002
+      }
+    },
     "prices": {
       "input": 0.00001,
       "output": 0.00005,
@@ -625,11 +1194,25 @@
     "modelName": "gpt-6-astra-healthcare",
     "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6-astra-healthcare)$",
     "provider": "openai",
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.00002,
+        "output": 0.000075,
+        "cacheRead": 0.000002,
+        "inputPriority": 0.00004,
+        "outputPriority": 0.00015,
+        "cacheReadPriority": 0.000004
+      }
+    },
     "prices": {
       "input": 0.00001,
       "output": 0.00005,
       "cacheRead": 0.000001,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.00002,
+      "outputPriority": 0.0001,
+      "cacheReadPriority": 0.000002
     }
   },
   {
@@ -638,11 +1221,28 @@
     "matchPattern": "(?i)^(openai\\/|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6[.-]3-astra)(-[\\d-]+)?$",
     "provider": "openai",
     "regionalPremium": 1.1,
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.000016,
+        "output": 0.00006,
+        "cacheRead": 0.0000008,
+        "cacheWrite": 0.00002,
+        "inputPriority": 0.000032,
+        "outputPriority": 0.00012,
+        "cacheReadPriority": 0.0000016,
+        "cacheWritePriority": 0.00004
+      }
+    },
     "prices": {
       "input": 0.000008,
       "output": 0.00004,
       "cacheRead": 0.0000004,
-      "cacheWrite": 0.00001
+      "cacheWrite": 0.00001,
+      "inputPriority": 0.000016,
+      "outputPriority": 0.00008,
+      "cacheReadPriority": 0.0000008,
+      "cacheWritePriority": 0.00002
     }
   },
   {
@@ -651,11 +1251,28 @@
     "matchPattern": "(?i)^(openai\\/|azure\\/|(global\\.|us\\.)openai\\.)?(gpt-6[.-]2-astra)(-[\\d-]+)?$",
     "provider": "openai",
     "regionalPremium": 1.1,
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.000016,
+        "output": 0.00006,
+        "cacheRead": 0.0000008,
+        "cacheWrite": 0.00002,
+        "inputPriority": 0.000032,
+        "outputPriority": 0.00012,
+        "cacheReadPriority": 0.0000016,
+        "cacheWritePriority": 0.00004
+      }
+    },
     "prices": {
       "input": 0.000008,
       "output": 0.00004,
       "cacheRead": 0.0000004,
-      "cacheWrite": 0.00001
+      "cacheWrite": 0.00001,
+      "inputPriority": 0.000016,
+      "outputPriority": 0.00008,
+      "cacheReadPriority": 0.0000008,
+      "cacheWritePriority": 0.00002
     }
   },
   {
@@ -663,6 +1280,15 @@
     "modelName": "gpt-6.2-astra-law",
     "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6[.-]2-astra-law)$",
     "provider": "openai",
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.000016,
+        "output": 0.00006,
+        "cacheRead": 0.0000008,
+        "cacheWrite": 0.00002
+      }
+    },
     "prices": {
       "input": 0.000008,
       "output": 0.00004,
@@ -687,11 +1313,26 @@
     "modelName": "gpt-6.2-astra-healthcare",
     "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6[.-]2-astra-healthcare)$",
     "provider": "openai",
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.000016,
+        "output": 0.00006,
+        "cacheRead": 0.0000008,
+        "cacheWrite": 0.00002,
+        "inputPriority": 0.000032,
+        "outputPriority": 0.00012,
+        "cacheReadPriority": 0.0000016
+      }
+    },
     "prices": {
       "input": 0.000008,
       "output": 0.00004,
       "cacheRead": 0.0000004,
-      "cacheWrite": 0.00001
+      "cacheWrite": 0.00001,
+      "inputPriority": 0.000016,
+      "outputPriority": 0.00008,
+      "cacheReadPriority": 0.0000008
     }
   },
   {
@@ -699,11 +1340,26 @@
     "modelName": "gpt-6.3-astra-healthcare",
     "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-6[.-]3-astra-healthcare)$",
     "provider": "openai",
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.000016,
+        "output": 0.00006,
+        "cacheRead": 0.0000008,
+        "cacheWrite": 0.00002,
+        "inputPriority": 0.000032,
+        "outputPriority": 0.00012,
+        "cacheReadPriority": 0.0000016
+      }
+    },
     "prices": {
       "input": 0.000008,
       "output": 0.00004,
       "cacheRead": 0.0000004,
-      "cacheWrite": 0.00001
+      "cacheWrite": 0.00001,
+      "inputPriority": 0.000016,
+      "outputPriority": 0.00008,
+      "cacheReadPriority": 0.0000008
     }
   },
   {
@@ -712,11 +1368,28 @@
     "matchPattern": "(?i)^(openai\\/|azure\\/|us\\.openai\\.)?(gpt-5[.-]5)(-[\\d-]+)?$",
     "provider": "openai",
     "regionalPremium": 1.1,
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.00001,
+        "output": 0.000045,
+        "cacheRead": 0.000001,
+        "inputFlex": 0.000005,
+        "outputFlex": 0.0000225,
+        "cacheReadFlex": 0.0000005
+      }
+    },
     "prices": {
       "input": 0.000005,
       "output": 0.00003,
       "cacheRead": 0.0000005,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.0000125,
+      "outputPriority": 0.000075,
+      "cacheReadPriority": 0.00000125,
+      "inputFlex": 0.0000025,
+      "outputFlex": 0.000015,
+      "cacheReadFlex": 0.00000025
     }
   },
   {
@@ -724,11 +1397,20 @@
     "modelName": "gpt-5.5-pro",
     "matchPattern": "(?i)^(openai\\/|azure\\/)?(gpt-5\\.5-pro)(-[\\d-]+)?$",
     "provider": "openai",
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.00006,
+        "output": 0.00027
+      }
+    },
     "prices": {
       "input": 0.00003,
       "output": 0.00018,
       "cacheRead": null,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputFlex": 0.000015,
+      "outputFlex": 0.00009
     }
   },
   {
@@ -749,11 +1431,28 @@
     "matchPattern": "(?i)^(openai\\/|us\\.openai\\.)?(gpt-5[.-]4)(-[\\d-]+)?$",
     "provider": "openai",
     "regionalPremium": 1.1,
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.000005,
+        "output": 0.0000225,
+        "cacheRead": 0.0000005,
+        "inputFlex": 0.0000025,
+        "outputFlex": 0.00001125,
+        "cacheReadFlex": 0.00000025
+      }
+    },
     "prices": {
       "input": 0.0000025,
       "output": 0.000015,
       "cacheRead": 0.00000025,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.000005,
+      "outputPriority": 0.00003,
+      "cacheReadPriority": 0.0000005,
+      "inputFlex": 0.00000125,
+      "outputFlex": 0.0000075,
+      "cacheReadFlex": 0.00000013
     }
   },
   {
@@ -765,7 +1464,13 @@
       "input": 0.00000075,
       "output": 0.0000045,
       "cacheRead": 0.000000075,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.0000015,
+      "outputPriority": 0.000009,
+      "cacheReadPriority": 0.00000015,
+      "inputFlex": 0.000000375,
+      "outputFlex": 0.00000225,
+      "cacheReadFlex": 0.0000000375
     }
   },
   {
@@ -777,7 +1482,10 @@
       "input": 0.0000002,
       "output": 0.00000125,
       "cacheRead": 0.00000002,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputFlex": 0.0000001,
+      "outputFlex": 0.000000625,
+      "cacheReadFlex": 0.00000001
     }
   },
   {
@@ -785,11 +1493,22 @@
     "modelName": "gpt-5.4-pro",
     "matchPattern": "(?i)^(openai\\/)?(gpt-5\\.4-pro)(-[\\d-]+)?$",
     "provider": "openai",
+    "longContext": {
+      "thresholdTokens": 272000,
+      "prices": {
+        "input": 0.00006,
+        "output": 0.00027,
+        "inputFlex": 0.00003,
+        "outputFlex": 0.000135
+      }
+    },
     "prices": {
       "input": 0.00003,
       "output": 0.00018,
       "cacheRead": null,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputFlex": 0.000015,
+      "outputFlex": 0.00009
     }
   },
   {
@@ -801,7 +1520,13 @@
       "input": 0.00000175,
       "output": 0.000014,
       "cacheRead": 0.000000175,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.0000035,
+      "outputPriority": 0.000028,
+      "cacheReadPriority": 0.00000035,
+      "inputFlex": 0.000000875,
+      "outputFlex": 0.000007,
+      "cacheReadFlex": 0.0000000875
     }
   },
   {
@@ -825,7 +1550,13 @@
       "input": 0.00000125,
       "output": 0.00001,
       "cacheRead": 0.000000125,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.0000025,
+      "outputPriority": 0.00002,
+      "cacheReadPriority": 0.00000025,
+      "inputFlex": 0.000000625,
+      "outputFlex": 0.000005,
+      "cacheReadFlex": 0.0000000625
     }
   },
   {
@@ -849,7 +1580,10 @@
       "input": 0.00000125,
       "output": 0.00001,
       "cacheRead": 0.000000125,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.0000025,
+      "outputPriority": 0.00002,
+      "cacheReadPriority": 0.00000025
     }
   },
   {
@@ -873,7 +1607,10 @@
       "input": 0.00000025,
       "output": 0.000002,
       "cacheRead": 0.000000025,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.00000045,
+      "outputPriority": 0.0000036,
+      "cacheReadPriority": 0.000000045
     }
   },
   {
@@ -921,7 +1658,10 @@
       "input": 0.000002,
       "output": 0.000008,
       "cacheRead": 0.0000005,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.0000035,
+      "outputPriority": 0.000014,
+      "cacheReadPriority": 0.000000875
     }
   },
   {
@@ -933,7 +1673,10 @@
       "input": 0.0000011,
       "output": 0.0000044,
       "cacheRead": 0.000000275,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.000002,
+      "outputPriority": 0.000008,
+      "cacheReadPriority": 0.0000005
     }
   },
   {
@@ -945,7 +1688,10 @@
       "input": 0.0000025,
       "output": 0.00001,
       "cacheRead": 0.00000125,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.00000425,
+      "outputPriority": 0.000017,
+      "cacheReadPriority": 0.000002125
     }
   },
   {
@@ -957,7 +1703,9 @@
       "input": 0.000005,
       "output": 0.000015,
       "cacheRead": null,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.00000875,
+      "outputPriority": 0.00002625
     }
   },
   {
@@ -969,7 +1717,10 @@
       "input": 0.00000015,
       "output": 0.0000006,
       "cacheRead": 0.000000075,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.00000025,
+      "outputPriority": 0.000001,
+      "cacheReadPriority": 0.000000125
     }
   },
   {
@@ -993,7 +1744,10 @@
       "input": 0.000002,
       "output": 0.000008,
       "cacheRead": 0.0000005,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.0000035,
+      "outputPriority": 0.000014,
+      "cacheReadPriority": 0.000000875
     }
   },
   {
@@ -1005,7 +1759,10 @@
       "input": 0.0000004,
       "output": 0.0000016,
       "cacheRead": 0.0000001,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.0000007,
+      "outputPriority": 0.0000028,
+      "cacheReadPriority": 0.000000175
     }
   },
   {
@@ -1017,7 +1774,10 @@
       "input": 0.0000001,
       "output": 0.0000004,
       "cacheRead": 0.000000025,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.0000002,
+      "outputPriority": 0.0000008,
+      "cacheReadPriority": 0.00000005
     }
   },
   {
@@ -1336,7 +2096,10 @@
       "input": 0.00000125,
       "output": 0.00001,
       "cacheRead": 0.000000125,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.0000025,
+      "outputPriority": 0.00002,
+      "cacheReadPriority": 0.00000025
     }
   },
   {
@@ -1348,7 +2111,10 @@
       "input": 0.00000125,
       "output": 0.00001,
       "cacheRead": 0.000000125,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.0000025,
+      "outputPriority": 0.00002,
+      "cacheReadPriority": 0.00000025
     }
   },
   {
@@ -1396,7 +2162,10 @@
       "input": 0.00000175,
       "output": 0.000014,
       "cacheRead": 0.000000175,
-      "cacheWrite": null
+      "cacheWrite": null,
+      "inputPriority": 0.0000035,
+      "outputPriority": 0.000028,
+      "cacheReadPriority": 0.00000035
     }
   },
   {
@@ -1405,9 +2174,9 @@
     "matchPattern": "(?i)^(google\\/|models\\/)?gemini-3\\.8-flash(-[\\d-]+)?$",
     "provider": "google",
     "prices": {
-      "input": 0.00000075,
-      "output": 0.00000375,
-      "cacheRead": 0.000000075,
+      "input": 0.0000015,
+      "output": 0.0000075,
+      "cacheRead": 0.00000015,
       "cacheWrite": null
     }
   },
@@ -1415,6 +2184,18 @@
     "id": "tr-gemini-4-hydrogen",
     "modelName": "gemini-4-hydrogen",
     "matchPattern": "(?i)^(google\\/|models\\/)?gemini-4-hydrogen$",
+    "provider": "google",
+    "prices": {
+      "input": 0.0000015,
+      "output": 0.0000075,
+      "cacheRead": 0.000000075,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-gemini-helium",
+    "modelName": "gemini-helium",
+    "matchPattern": "(?i)^(google\\/|models\\/)?gemini-helium$",
     "provider": "google",
     "prices": {
       "input": 0.0000015,
@@ -1465,9 +2246,9 @@
     "matchPattern": "(?i)^(google\\/|models\\/)?gemini-3\\.6-flash(-[\\d-]+)?$",
     "provider": "google",
     "prices": {
-      "input": 0.00000075,
-      "output": 0.00000375,
-      "cacheRead": 0.000000075,
+      "input": 0.0000015,
+      "output": 0.0000075,
+      "cacheRead": 0.00000015,
       "cacheWrite": null
     }
   },
@@ -1524,6 +2305,14 @@
     "modelName": "gemini-3.1-pro-preview",
     "matchPattern": "(?i)^(google\\/|models\\/)?gemini-3\\.1-pro-preview(-customtools)?(-[\\d-]+)?$",
     "provider": "google",
+    "longContext": {
+      "thresholdTokens": 200000,
+      "prices": {
+        "input": 0.000004,
+        "output": 0.000018,
+        "cacheRead": 0.0000004
+      }
+    },
     "prices": {
       "input": 0.000002,
       "output": 0.000012,
@@ -1633,9 +2422,9 @@
     "matchPattern": "(?i)^(google\\/|models\\/)?gemini-robotics-er-2-preview$",
     "provider": "google",
     "prices": {
-      "input": 0.000001,
-      "output": 0.000005,
-      "cacheRead": 0.0000001,
+      "input": 0.000002,
+      "output": 0.00001,
+      "cacheRead": 0.0000002,
       "cacheWrite": null
     }
   },
@@ -1645,8 +2434,8 @@
     "matchPattern": "(?i)^(google\\/|models\\/)?gemini-robotics-er-2-streaming-preview$",
     "provider": "google",
     "prices": {
-      "input": 0.000001,
-      "output": 0.000005,
+      "input": 0.000002,
+      "output": 0.00001,
       "cacheRead": null,
       "cacheWrite": null
     }
@@ -1708,6 +2497,30 @@
       "input": 0.00000125,
       "output": 0.000005,
       "cacheRead": 0.0000003125,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-gemma-4-26b-a4b-it",
+    "modelName": "gemma-4-26b-a4b-it",
+    "matchPattern": "(?i)^(models\\/)?gemma-4-26b-a4b-it$",
+    "provider": "google",
+    "prices": {
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-gemma-4-31b-it",
+    "modelName": "gemma-4-31b-it",
+    "matchPattern": "(?i)^(models\\/)?gemma-4-31b-it$",
+    "provider": "google",
+    "prices": {
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
       "cacheWrite": null
     }
   },
@@ -2042,6 +2855,14 @@
     "modelName": "grok-4.3",
     "matchPattern": "(?i)^(xai\\/|x-ai\\/)?grok-4[.-]3(-latest)?$",
     "provider": "xai",
+    "longContext": {
+      "thresholdTokens": 199999,
+      "prices": {
+        "input": 0.0000025,
+        "output": 0.000005,
+        "cacheRead": 0.0000004
+      }
+    },
     "prices": {
       "input": 0.00000125,
       "output": 0.0000025,
@@ -2054,6 +2875,14 @@
     "modelName": "grok-4.5",
     "matchPattern": "(?i)^(xai\\/|x-ai\\/)?grok-4[.-]5(-latest)?$",
     "provider": "xai",
+    "longContext": {
+      "thresholdTokens": 199999,
+      "prices": {
+        "input": 0.000004,
+        "output": 0.000012,
+        "cacheRead": 0.0000006
+      }
+    },
     "prices": {
       "input": 0.000002,
       "output": 0.000006,
@@ -2064,7 +2893,28 @@
   {
     "id": "tr-grok-4-6",
     "modelName": "grok-4.6",
-    "matchPattern": "(?i)^(xai\\/|x-ai\\/|(global\\.|us\\.)xai\\.)?grok-4[.-]6(-[\\d-]+|-latest)?$",
+    "matchPattern": "(?i)^(xai\\/|x-ai\\/)?grok-4[.-]6(-[\\d-]+|-latest)?$",
+    "provider": "xai",
+    "regionalPremium": 1.1,
+    "longContext": {
+      "thresholdTokens": 199999,
+      "prices": {
+        "input": 0.000004,
+        "output": 0.000012,
+        "cacheRead": 0.000001
+      }
+    },
+    "prices": {
+      "input": 0.000002,
+      "output": 0.000006,
+      "cacheRead": 0.0000005,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-global-xai-grok-4-6",
+    "modelName": "global.xai.grok-4.6",
+    "matchPattern": "(?i)^(global\\.|us\\.)xai\\.grok-4[.-]6(-[\\d-]+|-latest)?$",
     "provider": "xai",
     "regionalPremium": 1.1,
     "prices": {
@@ -2077,7 +2927,28 @@
   {
     "id": "tr-grok-4-7",
     "modelName": "grok-4.7",
-    "matchPattern": "(?i)^(xai\\/|x-ai\\/|(global\\.|us\\.)xai\\.)?grok-4[.-]7(-[\\d-]+|-latest)?$",
+    "matchPattern": "(?i)^(xai\\/|x-ai\\/)?grok-4[.-]7(-[\\d-]+|-latest)?$",
+    "provider": "xai",
+    "regionalPremium": 1.1,
+    "longContext": {
+      "thresholdTokens": 199999,
+      "prices": {
+        "input": 0.000004,
+        "output": 0.000012,
+        "cacheRead": 0.000001
+      }
+    },
+    "prices": {
+      "input": 0.000002,
+      "output": 0.000006,
+      "cacheRead": 0.0000005,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-global-xai-grok-4-7",
+    "modelName": "global.xai.grok-4.7",
+    "matchPattern": "(?i)^(global\\.|us\\.)xai\\.grok-4[.-]7(-[\\d-]+|-latest)?$",
     "provider": "xai",
     "regionalPremium": 1.1,
     "prices": {
@@ -2117,6 +2988,14 @@
     "modelName": "grok-4.20",
     "matchPattern": "(?i)^((xai\\/)?grok-4[.-]20(-[a-z0-9-]+)?|x-ai\\/grok-4\\.20)$",
     "provider": "xai",
+    "longContext": {
+      "thresholdTokens": 199999,
+      "prices": {
+        "input": 0.0000025,
+        "output": 0.000005,
+        "cacheRead": 0.0000004
+      }
+    },
     "prices": {
       "input": 0.00000125,
       "output": 0.0000025,
@@ -2163,7 +3042,7 @@
   {
     "id": "tr-mistral-large-2512",
     "modelName": "mistral-large-2512",
-    "matchPattern": "(?i)^(mistral\\/)?mistral-large-2512(-[\\d-]+)?$",
+    "matchPattern": "(?i)^(mistral\\/|mistralai\\/)?mistral-large-2512(-[\\d-]+)?$",
     "provider": "mistral",
     "prices": {
       "input": 0.0000005,
@@ -2181,6 +3060,30 @@
       "input": 0.00000015,
       "output": 0.0000006,
       "cacheRead": 0.000000015,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-mistral-5-flash",
+    "modelName": "mistral-5-flash",
+    "matchPattern": "(?i)^(mistral\\/)?mistral-5(-0)?-flash$",
+    "provider": "mistral",
+    "prices": {
+      "input": 0.00000021,
+      "output": 0.0000006,
+      "cacheRead": 0.000000025,
+      "cacheWrite": null
+    }
+  },
+  {
+    "id": "tr-mistral-5-nano",
+    "modelName": "mistral-5-nano",
+    "matchPattern": "(?i)^(mistral\\/)?mistral-5(-0)?-nano$",
+    "provider": "mistral",
+    "prices": {
+      "input": 0.000000105,
+      "output": 0.0000003,
+      "cacheRead": 0.0000000125,
       "cacheWrite": null
     }
   },

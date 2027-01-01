@@ -24,8 +24,12 @@ import {
   type ProviderModelConfig,
 } from "../model-resolver.ts";
 import { SYSTEM_MODELS, DETECTOR_SYSTEM_DEFAULT_MODEL_ID } from "../llm-providers.ts";
+import standardModels from "../standard-model-prices.json" with { type: "json" };
 import { prisma } from "../lib/prisma.ts";
 import { decryptKey } from "../lib/encryption.ts";
+
+// Pin the serialized value that older releases already wrote to the database.
+const storedBedrockMarker = "__BEDROCK_DEFAULT_CREDENTIALS__";
 
 describe("resolvePiModel", () => {
   it("rejects a historical private endpoint before building a BYOK model", () => {
@@ -37,6 +41,20 @@ describe("resolvePiModel", () => {
         config: null,
       }),
     ).toThrow(/local or private/);
+  });
+
+  it("only uses the hosted default when no BYOK configuration is selected", () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "");
+    vi.stubEnv("OPENAI_API_KEY", "hosted-key");
+    try {
+      expect(resolvePiModel(undefined, null).provider).toBe("openai");
+      const byok = { adapter: "anthropic", key: "workspace-key", baseUrl: null, config: null };
+      expect(resolvePiModel(undefined, byok).provider).toBe("anthropic");
+      vi.stubEnv("OPENAI_API_KEY", "");
+      expect(resolvePiModel(undefined, null).id).toBe("claude-sonnet-4-5");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("uses anthropic-messages for system Claude", () => {
@@ -100,29 +118,92 @@ describe("resolvePiModel", () => {
     expect(m.provider).toBe("openai");
   });
 
-  it("zeros flat rates for catalogue rows with a long-context tier", async () => {
-    // Hosted replacements copy the short card into pi-ai's cost. That makes
-    // usage.cost.total positive, so callers never ask the price file.
-    // Deleting cost throws inside pi-ai's calculateCost; zeros report total 0.
-    const { calculateCost } = await import("@earendil-works/pi-ai");
-    const zeros = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-    for (const id of ["gpt-5.6-sol", "gpt-5.6-terra", "claude-haiku-5-5"]) {
-      const m = resolvePiModel(id, null);
-      expect(m.cost, id).toEqual(zeros);
-      const usage = {
-        input: 300_000,
-        output: 0,
-        cacheRead: 0,
-        cacheWrite: 0,
-        totalTokens: 300_000,
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-      };
-      expect(calculateCost(m, usage).total, id).toBe(0);
+  it("gives catalogue rows with a long-context tier their short Standard card", async () => {
+    // priceReportedCall prices every call of these rows from the price file; the
+    // short card only carries pi-ai's OpenAI service-tier factor back to it.
+    const standardModels = (await import("../standard-model-prices.json")).default as Array<{
+      modelName: string;
+      prices: Record<string, number | null | undefined>;
+    }>;
+    for (const id of ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-6-sol", "gpt-5.4", "claude-haiku-5-5"]) {
+      const p = standardModels.find((row) => row.modelName === id)!.prices;
+      expect(resolvePiModel(id, null).cost, id).toEqual({
+        input: (p.input ?? 0) * 1_000_000,
+        output: (p.output ?? 0) * 1_000_000,
+        cacheRead: (p.cacheRead ?? 0) * 1_000_000,
+        cacheWrite: (p.cacheWrite ?? 0) * 1_000_000,
+      });
     }
   });
 
+  // priceReportedCall reads the served OpenAI tier back as the streamed total over the
+  // row's short Standard card, so a call on a row with tier rates must stream that card.
+  describe("streams the row's short Standard card where the served tier is read back", () => {
+    type Row = { modelName: string; prices: Record<string, number | null | undefined> };
+    const rows = standardModels as Row[];
+    const row = (name: string) => rows.find((r) => r.modelName === name)!;
+    const flat = (name: string) => {
+      const p = row(name).prices;
+      return {
+        input: (p.input ?? 0) * 1_000_000,
+        output: (p.output ?? 0) * 1_000_000,
+        cacheRead: (p.cacheRead ?? 0) * 1_000_000,
+        cacheWrite: (p.cacheWrite ?? 0) * 1_000_000,
+      };
+    };
+    const tiered = rows.filter((r) =>
+      Object.keys(r.prices).some((key) => /(Priority|Flex)$/.test(key)),
+    );
+    const openai: ProviderModelConfig = {
+      adapter: "openai",
+      key: "k",
+      baseUrl: null,
+      config: null,
+    };
+    const sameCard = (id: string, cost: Record<string, number>, card: Record<string, number>) => {
+      for (const key of ["input", "output", "cacheRead", "cacheWrite"]) {
+        expect(cost[key], `${id} ${key}`).toBeCloseTo(card[key], 9);
+      }
+    };
+
+    // Hosted models keep the model library's registry rates, which must be the row's.
+    it("for every hosted OpenAI system model with tier rates", () => {
+      const hosted = SYSTEM_MODELS.find((s) => s.piAIProvider === "openai")!.models.filter((m) =>
+        tiered.some((r) => r.modelName === m.id),
+      );
+      expect(hosted.map((m) => m.id)).toEqual(
+        expect.arrayContaining(["gpt-5-mini", "gpt-5.4-mini"]),
+      );
+      for (const { id } of hosted) {
+        sameCard(id, resolvePiModel(id, null).cost, flat(id));
+      }
+    });
+
+    it("for a bring-your-own-key dated snapshot of a row with tier rates or a long card", () => {
+      for (const [id, name] of [
+        ["gpt-5.4-2026-03-05", "gpt-5.4"],
+        ["gpt-5.5-2026-04-23", "gpt-5.5"],
+        ["gpt-4o-2024-08-06", "gpt-4o"],
+        ["gpt-5-mini-2025-08-07", "gpt-5-mini"],
+        ["gpt-6-luna-2026-09-01", "gpt-6-luna"],
+      ]) {
+        expect(resolvePiModel(id, openai).cost, id).toEqual(flat(name));
+      }
+    });
+
+    it("but not for an id whose row has neither, nor on another adapter", () => {
+      // Ids the model library doesn't know, so the resolver builds them with zero rates.
+      const zeros = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+      // gpt-5-nano has no tier rates and no long card: the exact-name rule stands.
+      expect(resolvePiModel("gpt-5-nano-2099-01-01", openai).cost).toEqual(zeros);
+      // Only the OpenAI transport scales the total by the served tier.
+      const openrouter: ProviderModelConfig = { ...openai, adapter: "openrouter" };
+      expect(resolvePiModel("openai/gpt-5.4-2099-01-01", openrouter).cost).toEqual(zeros);
+    });
+  });
+
   it("keeps the short card for hosted models without a long-context tier", () => {
-    for (const id of ["gpt-6-sol", "claude-sonnet-5-5"]) {
+    for (const id of ["claude-opus-5-5", "claude-sonnet-5-5"]) {
       const m = resolvePiModel(id, null);
       expect(m.cost.input + m.cost.output, id).toBeGreaterThan(0);
     }
@@ -185,6 +266,26 @@ describe("resolvePiModel", () => {
       const cfg: ProviderModelConfig = { adapter, key: "sk-test", baseUrl: null, config: null };
       expect(() => resolvePiModel(undefined, cfg)).toThrow(/no curated model catalog/i);
     }
+  });
+
+  it("never substitutes a system model for an unknown BYOK adapter", () => {
+    expect(() =>
+      resolvePiModel("gpt-5", { adapter: "unknown", key: "key", baseUrl: null, config: null }),
+    ).toThrow(/unknown BYOK adapter/i);
+  });
+
+  it.each([
+    ["amazon-bedrock", "openai-completions"],
+    ["openai", "bedrock-converse-stream"],
+  ])("rejects a Bedrock protocol mismatch for %s", (adapter, protocol) => {
+    expect(() =>
+      resolvePiModel("custom", {
+        adapter,
+        key: adapter === "amazon-bedrock" ? storedBedrockMarker : "key",
+        baseUrl: null,
+        config: { modelProtocols: { custom: protocol } },
+      }),
+    ).toThrow(/Bedrock/);
   });
 
   it("throws (instead of substituting a system model) for a decision adapter", () => {
@@ -312,11 +413,37 @@ describe("fetchProviderConfig", () => {
     expect(cfg).toBeNull();
   });
 
-  it.each([" ", "\t\n ", "\u00a0"])(
-    "returns null for a stored key that is blank (%j), so it never reaches pi-ai",
-    async (blank) => {
+  it.each(["openai", "anthropic", "deepseek"])(
+    "ignores a legacy Bedrock marker on %s without caching the row",
+    async (adapter) => {
+      const row = { adapter, keyCipher: "cipher", enabled: true, baseUrl: null, config: null };
+      vi.mocked(prisma.modelProvider.findUnique).mockResolvedValueOnce(row as never);
+      vi.mocked(decryptKey).mockReturnValueOnce(storedBedrockMarker);
+      expect(await fetchProviderConfig("ws-legacy", adapter)).toBeNull();
+
+      vi.mocked(prisma.modelProvider.findUnique).mockResolvedValueOnce(row as never);
+      vi.mocked(decryptKey).mockReturnValueOnce("replacement-key");
+      expect((await fetchProviderConfig("ws-legacy", adapter))?.key).toBe("replacement-key");
+    },
+  );
+
+  it("preserves the internal default credential for Bedrock", async () => {
+    vi.mocked(decryptKey).mockReturnValueOnce(storedBedrockMarker);
+    vi.mocked(prisma.modelProvider.findUnique).mockResolvedValueOnce({
+      adapter: "amazon-bedrock",
+      keyCipher: "cipher",
+      enabled: true,
+      baseUrl: null,
+      config: null,
+    } as never);
+    expect((await fetchProviderConfig("ws-legacy", "bedrock"))?.key).toBe(storedBedrockMarker);
+  });
+
+  it.each([" ", "\t\n ", "\u00a0", " " + storedBedrockMarker + " "])(
+    "returns null for a stored key that is blank or reserved (%j), so it never reaches pi-ai",
+    async (key) => {
       invalidateProviderConfigCache("ws-blank", "collector");
-      vi.mocked(decryptKey).mockReturnValueOnce(blank);
+      vi.mocked(decryptKey).mockReturnValueOnce(key);
       (prisma.modelProvider.findUnique as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
         adapter: "anthropic",
         keyCipher: "cipher",

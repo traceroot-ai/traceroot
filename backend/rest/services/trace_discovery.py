@@ -317,7 +317,7 @@ class TraceDiscoveryService:
             )
             WHERE value IS NOT NULL AND value != ''
             GROUP BY value
-            ORDER BY n DESC
+            ORDER BY n DESC, value ASC
             LIMIT {DISCOVERY_LIMIT}
         """
         result = self._client.query(query, parameters=params, settings=READ_QUERY_SETTINGS)
@@ -412,7 +412,7 @@ class TraceDiscoveryService:
             )
             WHERE value != ''
             GROUP BY value
-            ORDER BY n DESC
+            ORDER BY n DESC, value ASC
             LIMIT {DISCOVERY_LIMIT}
         """
         result = self._client.query(query, parameters=params, settings=READ_QUERY_SETTINGS)

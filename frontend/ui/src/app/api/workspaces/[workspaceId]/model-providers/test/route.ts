@@ -15,6 +15,7 @@ import {
   successResponse,
 } from "@/lib/auth-helpers";
 import { withTimeout } from "./timeout";
+import { apiKeySchema } from "../api-key";
 import { baseUrlSchema } from "../base-url";
 import { withWorkspaceRateLimit } from "@/lib/workspace-rate-limit";
 
@@ -35,7 +36,7 @@ const ADAPTER_VALUES = [
 
 const testSchema = z.object({
   adapter: z.enum(ADAPTER_VALUES),
-  apiKey: z.string().trim().optional(),
+  apiKey: apiKeySchema.optional(),
   baseUrl: baseUrlSchema.optional(),
   config: z.record(z.string(), z.unknown()).optional(),
   // Bedrock-specific

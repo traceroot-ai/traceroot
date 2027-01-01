@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AgentEvent } from "@earendil-works/pi-agent-core";
+import { publicErrorMessage } from "@traceroot/core/public-error";
 import { StreamPersister } from "../stream-persister.js";
 import type { TokenUsageData } from "../session.js";
 
@@ -307,6 +308,29 @@ describe("StreamPersister", () => {
     });
   });
 
+  it("persists a model error as the same public message the run's error frame carries", async () => {
+    // A reload shows the stored text verbatim, so it must be the sanitised
+    // first line, not the multi-line provider text the model call returned.
+    const raw = "401 invalid x-api-key\n    at fetchAnthropic (anthropic.js:558:15)";
+    const { persister, calls } = makePersister();
+    persister.onEvent({
+      type: "message_end",
+      message: { stopReason: "error", errorMessage: raw },
+    } as unknown as AgentEvent);
+    await persister.finish();
+
+    expect(calls[0].metadata).toEqual({ runError: publicErrorMessage(new Error(raw)) });
+    expect(calls[0].metadata).toEqual({ runError: "401 invalid x-api-key" });
+  });
+
+  it("persists a run-level error recorded via recordError as its public message", async () => {
+    const { persister, calls } = makePersister();
+    persister.recordError("connect ECONNREFUSED 10.0.0.5:5432\n    at TCPConnectWrap");
+    await persister.finish();
+
+    expect(calls[0].metadata).toEqual({ runError: "connect ECONNREFUSED 10.0.0.5:5432" });
+  });
+
   it("persists a run-level error recorded via recordError even with no other output", async () => {
     const { persister, calls } = makePersister();
     persister.recordError("model exploded");
@@ -494,6 +518,54 @@ describe("StreamPersister", () => {
 
     expect(calls).toEqual(["tool_step"]);
     expect(errorSpy).toHaveBeenCalled();
+    errorSpy.mockRestore();
+  });
+
+  it("resolves with no usage when the final row's insert fails, after the earlier rows land", async () => {
+    // finish's usage is what the final row stores; a row that never landed stores none.
+    const landed: string[] = [];
+    const append = vi.fn(
+      async (
+        role: string,
+        _content: string,
+        _metadata?: Record<string, unknown>,
+        tokenUsage?: TokenUsageData,
+      ) => {
+        if (tokenUsage) throw new Error("db down");
+        landed.push(role);
+      },
+    );
+    const persister = new StreamPersister(append);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    persister.onEvent(toolStart("t1"));
+    persister.onEvent(toolEnd("t1"));
+    const stored = await persister.finish(USAGE);
+
+    expect(stored).toBeUndefined();
+    expect(landed).toEqual(["tool_step"]);
+    errorSpy.mockRestore();
+  });
+
+  it("resolves with the stored usage when only an earlier insert failed", async () => {
+    const landed: string[] = [];
+    let call = 0;
+    const append = vi.fn(async (role: string) => {
+      call += 1;
+      if (call === 1) throw new Error("db down");
+      landed.push(role);
+    });
+    const persister = new StreamPersister(append);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    persister.onEvent(toolStart("t1"));
+    persister.onEvent(toolEnd("t1"));
+    persister.onEvent(textDelta("Done."));
+    const stored = await persister.finish(USAGE);
+
+    expect(landed).toEqual(["assistant"]);
+    expect(stored).toEqual(USAGE);
+    expect(append).toHaveBeenLastCalledWith("assistant", "Done.", undefined, stored);
     errorSpy.mockRestore();
   });
 

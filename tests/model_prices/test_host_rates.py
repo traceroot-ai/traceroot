@@ -4,7 +4,15 @@ Bedrock's GovCloud and regional profiles at the model's own rates: what --baseli
 
 import pytest
 
-from tests.model_prices.samples import _track_one_pr, compare, ll_entry, md_catalog, md_model, row
+from tests.model_prices.samples import (
+    _track_one_pr,
+    compare,
+    ll_entry,
+    md_catalog,
+    md_model,
+    report_for,
+    row,
+)
 
 
 def test_a_host_id_newly_priced_below_the_hosts_rates_is_added():
@@ -224,3 +232,43 @@ def test_a_rate_change_on_a_row_no_catalog_compares_is_checked_against_the_host(
         "fixes": [],
         "adds": ["claude-k-6 output rate (ours 0.00)"],
     }
+
+
+def _grok_q_with_host_row(host_row_name):
+    """grok-q bills more above 200K prompt tokens on its own host and one rate on
+    Bedrock, so Bedrock's IDs are priced by a row of their own, named host_row_name."""
+    model = row("grok-q", "xai", input_=2e-6, output=6e-6, pattern=r"(?i)^(xai\/)?grok-q$")
+    long = {"input": 4e-6, "output": 1.2e-5}
+    model["longContext"] = {"thresholdTokens": 199_999, "prices": long}
+    bedrock = row(
+        host_row_name,
+        "xai",
+        input_=2e-6,
+        output=6e-6,
+        pattern=r"(?i)^(global\.|us\.)xai\.grok-q$",
+    )
+    bedrock["regionalPremium"] = 1.1
+    return [model, bedrock]
+
+
+@pytest.mark.parametrize(
+    ("host_row_name", "priced_as"),
+    [
+        ("global.xai.grok-q", []),
+        ("global.xai.grok-r", ["global.xai.grok-q", "us.xai.grok-q"]),
+    ],
+    ids=["named-after-the-same-model", "named-after-another-model"],
+)
+def test_a_hosts_own_row_prices_its_other_ids_of_the_model(host_row_name, priced_as):
+    # The row named after Bedrock's global ID also prices its us. ID, at the host's
+    # rates: that ID is priced on purpose, not as another model.
+    litellm = {
+        "xai/grok-q": ll_entry("xai", input_=2e-6, output=6e-6),
+        "global.xai.grok-q": ll_entry("bedrock_converse", input_=2e-6, output=6e-6),
+        "global.xai.grok-r": ll_entry("bedrock_converse", input_=2e-6, output=6e-6),
+        "us.xai.grok-q": ll_entry("bedrock_converse", input_=2.2e-6, output=6.6e-6),
+    }
+    report = report_for(_grok_q_with_host_row(host_row_name), litellm, md_catalog())
+
+    assert [i["model"] for i in report["unpriced_ids"] if i["priced_as"]] == priced_as
+    assert report["host_rates"] == {}

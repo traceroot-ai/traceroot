@@ -2,16 +2,20 @@ import { Agent, type AgentEvent, type AgentTool } from "@earendil-works/pi-agent
 import * as piAgentCore from "@earendil-works/pi-agent-core";
 import { getEnvApiKey } from "@earendil-works/pi-ai/compat";
 import { withProviderNetworkPolicy } from "@traceroot/core/provider-url";
-import { ADAPTER_TO_PI_AI, BEDROCK_USE_DEFAULT_CREDENTIALS, ModelSource } from "@traceroot/core";
+import {
+  ADAPTER_TO_PI_AI,
+  BEDROCK_USE_DEFAULT_CREDENTIALS,
+  isValidProviderCredential,
+  ModelSource,
+} from "@traceroot/core/llm-providers";
 import { applyCapturePolicy } from "@traceroot/core/capture-policy";
 import { withheldOutputText } from "@traceroot/core/capture-note";
 import { instrumentPiAgentCore, type ToolIoCaptureContext } from "@traceroot-ai/traceroot";
 import {
+  byokProviderMissingMessage,
   resolvePiModel,
   fetchProviderConfig,
-  findByokKeyForPiProvider,
   invalidateProviderConfigCache,
-  type ProviderModelConfig,
 } from "@traceroot/core/model-resolver";
 import { REGISTRY } from "@traceroot-ai/tools";
 import { SessionManager, type Persist, type TurnAttribution } from "./session.js";
@@ -81,26 +85,46 @@ instrumentPiAgentCore(piAgentCore, {
   onToolSpan: recordToolSpan,
 });
 
-/**
- * Resolve an API key for a pi-ai provider — workspace BYOK first, env var fallback.
- * Used as the getApiKey callback for the Agent.
- */
-async function fetchProviderKey(workspaceId: string, provider: string): Promise<string> {
-  const byokKey = await findByokKeyForPiProvider(workspaceId, provider);
-  if (byokKey) return byokKey;
-
-  const envKey = getEnvApiKey(provider);
-  if (!envKey) {
-    console.warn(`[Agent] No API key for provider "${provider}" (no BYOK, no env var)`);
-    return "";
+// Resolve the destination and its credentials together. Only a system model
+// can use the server's API keys.
+async function resolveAgentModel({ model, source, workspaceId, providerName }: AgentRunnerConfig) {
+  if (source === undefined || source === ModelSource.SYSTEM) {
+    return { model: resolvePiModel(model, null), getApiKey: getEnvApiKey };
   }
-  return envKey;
+  if (source !== ModelSource.BYOK) throw new Error("Unknown model source");
+  if (!providerName?.trim()) throw new Error("A BYOK provider name is required");
+  const providerConfig = await fetchProviderConfig(workspaceId, providerName);
+  if (!providerConfig) throw new Error(byokProviderMissingMessage(providerName));
+
+  const { adapter, key } = providerConfig;
+  if (!isValidProviderCredential(adapter, key)) {
+    throw new Error("Invalid BYOK provider credential");
+  }
+  const expectedProvider = ADAPTER_TO_PI_AI[adapter];
+  return {
+    model: resolvePiModel(model, providerConfig),
+    // The SDK calls this before every model request. Never look up a new
+    // key for the old endpoint if the row changes during a turn.
+    getApiKey: async (provider: string) => {
+      if (provider !== expectedProvider) {
+        throw new Error("BYOK provider does not match the selected model");
+      }
+      // Only native Bedrock may use the AWS credential chain. An empty key
+      // on other transports would let the SDK read the server's environment.
+      return key === BEDROCK_USE_DEFAULT_CREDENTIALS ? undefined : key;
+    },
+  };
 }
 
 // Agent cache: one Agent per conversation session
-const sessionAgents = new Map<string, Agent>();
+interface CachedAgent extends Pick<
+  AgentRunnerConfig,
+  "workspaceId" | "model" | "providerName" | "source"
+> {
+  agent: Agent;
+}
+const sessionAgents = new Map<string, CachedAgent>();
 const sessionManagers = new Map<string, SessionManager>();
-const sessionModels = new Map<string, string>();
 
 export interface AgentRunnerConfig {
   sessionId: string;
@@ -128,10 +152,7 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
   agent: Agent;
   sessionManager: SessionManager;
 }> {
-  const requestedModel = config.model || "claude-sonnet-4-5";
-  const cacheKeyModel = `${requestedModel}:${config.providerName || ""}:${config.source || ""}`;
-  const cachedModel = sessionModels.get(config.sessionId);
-  const existingAgent = sessionAgents.get(config.sessionId);
+  const cached = sessionAgents.get(config.sessionId);
   const existingManager = sessionManagers.get(config.sessionId);
 
   // Return cached agent if model hasn't changed. Tools close over
@@ -142,30 +163,21 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
   // trace/session/project) and pi-agent-core reads state.systemPrompt at
   // prompt time, so refresh it the same way — a stale prompt would have the
   // model reason about one context while its tools bind to another.
-  if (existingAgent && existingManager && cachedModel === cacheKeyModel) {
-    existingAgent.state.tools = config.tools;
-    existingAgent.state.systemPrompt = config.systemPrompt;
-    return { agent: existingAgent, sessionManager: existingManager };
+  if (
+    cached &&
+    existingManager &&
+    cached.workspaceId === config.workspaceId &&
+    cached.model === config.model &&
+    cached.providerName === config.providerName &&
+    cached.source === config.source
+  ) {
+    cached.agent.state.tools = config.tools;
+    cached.agent.state.systemPrompt = config.systemPrompt;
+    return { agent: cached.agent, sessionManager: existingManager };
   }
 
-  // Model changed mid-session — discard old agent
-  if (existingAgent) {
-    sessionAgents.delete(config.sessionId);
-  }
-
-  // Fetch BYOK provider config if this is a BYOK model
-  let providerConfig: ProviderModelConfig | null = null;
-  if (config.source === ModelSource.BYOK && config.providerName) {
-    providerConfig = await fetchProviderConfig(config.workspaceId, config.providerName);
-    if (!providerConfig) {
-      throw new Error(
-        `BYOK provider "${config.providerName}" not found or disabled. ` +
-          `Check workspace settings.`,
-      );
-    }
-  }
-
-  const model = resolvePiModel(config.model, providerConfig);
+  sessionAgents.delete(config.sessionId);
+  const { model, getApiKey } = await resolveAgentModel(config);
   console.log(
     `[Agent] Using model="${config.model || "claude-sonnet-4-5"}" source=${config.source || ModelSource.SYSTEM} provider=${config.providerName || "—"}`,
     JSON.stringify(model),
@@ -182,21 +194,7 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
     // Session-bound so confirm-class writes can park against this session's
     // live run channel and wait for the user's decision.
     beforeToolCall: createWritePolicyHook(REGISTRY, { sessionId: config.sessionId }),
-    getApiKey: async (provider: string) => {
-      // If we have BYOK config with a decrypted key, use it directly
-      if (providerConfig && providerConfig.key !== BEDROCK_USE_DEFAULT_CREDENTIALS) {
-        const expectedPiAi = ADAPTER_TO_PI_AI[providerConfig.adapter];
-        if (expectedPiAi === provider) {
-          return providerConfig.key;
-        }
-      }
-      // System models: always use env var, never fall through to BYOK keys
-      if (config.source !== ModelSource.BYOK) {
-        const envKey = getEnvApiKey(provider);
-        if (envKey) return envKey;
-      }
-      return fetchProviderKey(config.workspaceId, provider);
-    },
+    getApiKey,
   });
 
   // Wrap the agent SDK's own stream function, preserving its pinned pi-ai version.
@@ -213,8 +211,13 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
     agent.state.messages = agentMessages;
   }
 
-  sessionAgents.set(config.sessionId, agent);
-  sessionModels.set(config.sessionId, cacheKeyModel);
+  sessionAgents.set(config.sessionId, {
+    agent,
+    workspaceId: config.workspaceId,
+    model: config.model,
+    providerName: config.providerName,
+    source: config.source,
+  });
   if (!existingManager) {
     sessionManagers.set(config.sessionId, sessionManager);
   }
@@ -258,7 +261,7 @@ export async function runAgent(
  * would still run writes into a session row that no longer exists.
  */
 export function abortSessionRun(sessionId: string): void {
-  sessionAgents.get(sessionId)?.abort();
+  sessionAgents.get(sessionId)?.agent.abort();
 }
 
 /**
@@ -267,7 +270,6 @@ export function abortSessionRun(sessionId: string): void {
 export function removeAgent(sessionId: string): void {
   sessionAgents.delete(sessionId);
   sessionManagers.delete(sessionId);
-  sessionModels.delete(sessionId);
 }
 
 /**
@@ -277,10 +279,9 @@ export function removeAgent(sessionId: string): void {
 export function invalidateProviderCache(workspaceId: string, providerName: string): void {
   invalidateProviderConfigCache(workspaceId, providerName);
   // Evict session agents that may hold a stale key in their closure
-  for (const [sessionId, modelKey] of sessionModels) {
-    if (modelKey.includes(providerName)) {
+  for (const [sessionId, cached] of sessionAgents) {
+    if (cached.workspaceId === workspaceId && cached.providerName === providerName) {
       sessionAgents.delete(sessionId);
-      sessionModels.delete(sessionId);
     }
   }
 }

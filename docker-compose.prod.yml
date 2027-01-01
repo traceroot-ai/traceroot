@@ -432,6 +432,12 @@ services:
       # billing on, and a silent fall back to the privileged client without it.
       CLICKHOUSE_RO_USER: ${CLICKHOUSE_RO_USER:-sql_gateway_ro}
       CLICKHOUSE_RO_PASSWORD: ${CLICKHOUSE_RO_PASSWORD:-}
+      # Caps on a gateway query. With a read-only account, its settings profile
+      # (sql_gateway_readonly.sql) applies instead; only a lower row cap still counts.
+      CLICKHOUSE_SQL_MAX_EXECUTION_TIME: ${CLICKHOUSE_SQL_MAX_EXECUTION_TIME:-30}
+      CLICKHOUSE_SQL_MAX_RESULT_ROWS: ${CLICKHOUSE_SQL_MAX_RESULT_ROWS:-100000}
+      CLICKHOUSE_SQL_MAX_RESULT_BYTES: ${CLICKHOUSE_SQL_MAX_RESULT_BYTES:-536870912}
+      CLICKHOUSE_SQL_MAX_MEMORY_USAGE: ${CLICKHOUSE_SQL_MAX_MEMORY_USAGE:-4294967296}
       REDIS_URL: redis://redis:6379/0
       REDIS_RESULT_URL: redis://redis:6379/1
       S3_ENDPOINT_URL: http://minio:9000
