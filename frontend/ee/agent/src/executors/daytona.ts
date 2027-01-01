@@ -22,6 +22,12 @@ export function daytonaClient(): Daytona {
 /** Bytes per command when reading a file out of a repair sandbox; a multiple of 3, so chunks encode without padding. */
 const READ_CHUNK_BYTES = 192 * 1024;
 
+/**
+ * The largest answer a repair sandbox may send to one request. The largest a
+ * repair command needs is one read chunk: 256 KiB of base64.
+ */
+export const MAX_REPAIR_ANSWER_BYTES = 512 * 1024;
+
 export interface DaytonaExecutorOptions {
   /**
    * Server-owned repair profile. When set, the sandbox is a repair sandbox:
@@ -104,6 +110,10 @@ export class DaytonaExecutor implements Executor, ByteTransfer {
       },
       { timeout: 120 },
     );
+    // Repository code runs as root next to the toolbox and can replace the
+    // commands it runs, and neither the toolbox nor the SDK limits an answer.
+    // The sandbox's own HTTP client stops reading one past the limit.
+    this.sandbox["axiosInstance"].defaults.maxContentLength = MAX_REPAIR_ANSWER_BYTES;
     this.workDir = "/workspace";
     const result = await this.sandbox.process.executeCommand("mkdir -p /workspace");
     if (result.exitCode !== 0) {
@@ -157,11 +167,13 @@ export class DaytonaExecutor implements Executor, ByteTransfer {
   }
 
   /**
-   * Read raw bytes, never more than `maxBytes + 1` of them. The SDK's file
-   * download returns the whole file whatever its size, and a process in the
-   * sandbox can grow a file after it was measured, so the bytes come through
-   * the sandbox's own `head -c` instead: base64 chunks of a fixed size, each
-   * strictly decoded. Past `maxBytes` the read fails; it is never truncated.
+   * Read a regular file's raw bytes. The SDK's file download returns the whole
+   * file whatever its size, and a process in the sandbox can grow a file after
+   * it was measured, so the bytes come through the sandbox's `head -c` instead:
+   * base64 chunks of a fixed size, each strictly decoded, and no more than
+   * `maxBytes + 1` bytes in all. Past `maxBytes` the read fails; it is never
+   * truncated. A replaced `head` cannot flood the agent either: each answer is
+   * limited to MAX_REPAIR_ANSWER_BYTES.
    */
   async readBytes(path: string, maxBytes: number): Promise<Buffer> {
     if (!this.sandbox) throw new Error("Sandbox not initialized");
@@ -170,11 +182,15 @@ export class DaytonaExecutor implements Executor, ByteTransfer {
     while (read <= maxBytes) {
       const want = Math.min(READ_CHUNK_BYTES, maxBytes + 1 - read);
       const result = await this.sandbox.process.executeCommand(
-        `tail -c +"$TR_FROM" -- "$TR_PATH" 2>/dev/null | head -c "$TR_LEN" | base64 | tr -d '\\n'`,
+        `[ -f "$TR_PATH" ] || exit 3; ` +
+          `tail -c +"$TR_FROM" -- "$TR_PATH" 2>/dev/null | head -c "$TR_LEN" | base64 | tr -d '\\n'`,
         undefined,
         { TR_PATH: path, TR_FROM: String(read + 1), TR_LEN: String(want) },
         120,
       );
+      if (result.exitCode === 3) {
+        throw new Error(`Read of ${path} failed: it is missing or not a regular file`);
+      }
       const text = (result.result ?? "").trim();
       const chunk = Buffer.from(text, "base64");
       if (result.exitCode !== 0 || chunk.toString("base64") !== text || chunk.length > want) {

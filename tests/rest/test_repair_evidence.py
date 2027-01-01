@@ -1,5 +1,5 @@
-"""Repair evidence: storage keys, write-once storage, checked reads, the internal
-routes and the retention sweep, with an in-memory object store and database.
+"""Repair evidence: storage keys, expiry, write-once storage, checked reads and the
+internal routes, with an in-memory object store and database.
 
 The SQL itself runs against a real Postgres in
 ``tests/integration/test_repair_evidence_postgres.py``.

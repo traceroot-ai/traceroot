@@ -6,6 +6,7 @@ import {
   repairProvider,
   RepairUnsupportedError,
   validateRepairProfile,
+  type RepairProvider,
   type RepairSandboxProfile,
 } from "./repair-profile.js";
 
@@ -31,9 +32,9 @@ export interface RepairExecutorOptions {
  */
 export const REPAIR_DOCKER_ALLOWED = "REPAIR_DOCKER_ALLOWED";
 
-/** Create a session sandbox executor for the configured provider. */
+/** Create a session sandbox executor for the configured provider. A repair profile is not accepted here. */
 export function createExecutor(
-  options: DockerExecutorOptions = {},
+  options: Pick<DockerExecutorOptions, "sessionId" | "ownerId"> = {},
   env: NodeJS.ProcessEnv = process.env,
 ): Executor {
   const provider = sandboxProvider(env);
@@ -55,23 +56,31 @@ export function createExecutor(
 }
 
 /**
- * Create a repair sandbox executor for the configured provider. Daytona is
- * supported; Docker only when REPAIR_DOCKER_ALLOWED is `test`; any other
- * provider throws RepairUnsupportedError rather than falling back. The result
- * is never registered with the session registry.
+ * The provider repair sandboxes use in this deployment. Daytona is supported;
+ * Docker only when REPAIR_DOCKER_ALLOWED is `test`; anything else throws
+ * RepairUnsupportedError rather than falling back.
+ */
+export function repairSandboxProvider(env: NodeJS.ProcessEnv = process.env): RepairProvider {
+  const provider = repairProvider(sandboxProvider(env));
+  if (provider === "docker" && env[REPAIR_DOCKER_ALLOWED]?.trim() !== "test") {
+    throw new RepairUnsupportedError(
+      'Repair attempts need the Daytona sandbox provider; "docker" is not supported',
+    );
+  }
+  return provider;
+}
+
+/**
+ * Create a repair sandbox executor for {@link repairSandboxProvider}. The
+ * result is never registered with the session registry.
  */
 export function createRepairExecutor(
   options: RepairExecutorOptions,
   env: NodeJS.ProcessEnv = process.env,
 ): RepairExecutor {
   const profile = validateRepairProfile(options.repair);
-  switch (repairProvider(sandboxProvider(env))) {
+  switch (repairSandboxProvider(env)) {
     case "docker":
-      if (env[REPAIR_DOCKER_ALLOWED]?.trim() !== "test") {
-        throw new RepairUnsupportedError(
-          `Repair attempts use Docker sandboxes only in tests (${REPAIR_DOCKER_ALLOWED}=test); use the Daytona provider`,
-        );
-      }
       return new DockerExecutor({
         repair: profile,
         extraLabels: options.extraLabels,
