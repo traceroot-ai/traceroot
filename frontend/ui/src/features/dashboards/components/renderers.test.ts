@@ -13,6 +13,12 @@ describe("fmtNumber", () => {
   it("returns an em dash for null", () => {
     expect(fmtNumber(null)).toBe("—");
   });
+
+  it("returns an em dash for non-finite numbers", () => {
+    expect(fmtNumber(NaN)).toBe("—");
+    expect(fmtNumber(Infinity)).toBe("—");
+    expect(fmtNumber(-Infinity)).toBe("—");
+  });
 });
 
 describe("pivotRows", () => {

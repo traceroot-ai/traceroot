@@ -60,6 +60,38 @@ describe("QueryWidgetRenderer", () => {
       render(<QueryWidgetRenderer display="number" result={result} />);
       expect(screen.getByText("No data in range")).toBeTruthy();
     });
+
+    it("renders a bare em dash without prefix or suffix when metric value is null or non-finite", () => {
+      const { rerender } = render(
+        <QueryWidgetRenderer
+          display="number"
+          result={makeResult(["value"], [[null]])}
+          unit={{ prefix: "$" }}
+        />,
+      );
+      expect(screen.getByText("—")).toBeTruthy();
+      expect(screen.queryByText("$—")).toBeNull();
+
+      rerender(
+        <QueryWidgetRenderer
+          display="number"
+          result={makeResult(["value"], [[null]])}
+          unit={{ suffix: "ms" }}
+        />,
+      );
+      expect(screen.getByText("—")).toBeTruthy();
+      expect(screen.queryByText("ms")).toBeNull();
+
+      rerender(
+        <QueryWidgetRenderer
+          display="number"
+          result={makeResult(["value"], [[Infinity]])}
+          unit={{ prefix: "$", suffix: "ms" }}
+        />,
+      );
+      expect(screen.getByText("—")).toBeTruthy();
+      expect(screen.queryByText("ms")).toBeNull();
+    });
   });
 
   describe("table display", () => {
@@ -465,6 +497,12 @@ describe("fmtStatNumber", () => {
     expect(fmtStatNumber("12.5")).toBe("12.5");
     expect(fmtStatNumber(99999)).toBe("99,999");
     expect(fmtStatNumber(0.0004)).toBe("0.0004");
+  });
+
+  it("returns an em dash for non-finite numbers instead of compacting Infinity", () => {
+    expect(fmtStatNumber(NaN)).toBe("—");
+    expect(fmtStatNumber(Infinity)).toBe("—");
+    expect(fmtStatNumber(-Infinity)).toBe("—");
   });
 });
 
