@@ -72,6 +72,13 @@ describe("GET /api/projects/[projectId]/repair-attempts/[attemptId]", () => {
     });
   });
 
+  it.each(["MEMBER", "ADMIN"])("returns the attempt to a %s too", async (role) => {
+    member(role);
+    const res = await call();
+    expect(res.status).toBe(200);
+    expect(res.data).toEqual({ attempt: ATTEMPT });
+  });
+
   it("stays readable while the rollout switch is off", async () => {
     vi.stubEnv("REPAIR_ATTEMPTS_ENABLED", "false");
     vi.stubEnv("REPAIR_ATTEMPTS_PROJECT_IDS", "");

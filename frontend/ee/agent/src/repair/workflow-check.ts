@@ -130,6 +130,10 @@ function checkNamePatterns(jobId: string, job: Obj): RegExp[] {
 const PROVIDER_ENV =
   /(^|_)(OPENAI|ANTHROPIC|AZURE_OPENAI|GEMINI|GOOGLE_API|GOOGLE_GENERATIVE_AI|VERTEX|MISTRAL|COHERE|GROQ|TOGETHER|FIREWORKS|DEEPSEEK|XAI|OPENROUTER|PERPLEXITY|HUGGINGFACE|HF|REPLICATE|BEDROCK|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|GOOGLE_APPLICATION_CREDENTIALS)(_|$)|_API_KEY$|_API_TOKEN$/i;
 const SECRETS_REFERENCE = /\bsecrets\s*(\.|\[)/;
+/** `vars.NAME` or `vars['NAME']` in an expression: a repository or organisation variable. */
+const VARS_REFERENCE = /\bvars\s*(?:\.\s*([A-Za-z_][A-Za-z0-9_-]*)|\[\s*['"]([^'"]+)['"]\s*\])/g;
+/** A run script that sets later steps' environment or outputs. */
+const STEP_ENV_FILE = /\bGITHUB_(ENV|OUTPUT)\b/;
 
 function envOf(value: unknown): Obj {
   return isObj(value) ? value : {};
@@ -242,7 +246,16 @@ function checkGateJob(
     }
   }
 
-  // No secret and no model-provider credential anywhere the gate job can see.
+  // No secret and no model-provider credential anywhere the gate job can see:
+  // - no `secrets` expression anywhere in the job (its env, every step's env,
+  //   `with` inputs and `run` scripts) or in the workflow's env;
+  // - no environment variable with a provider key's name on the workflow, the
+  //   job or a step;
+  // - no repository variable with a provider key's name (`vars.OPENAI_API_KEY`);
+  // - no step writing a provider key's name to $GITHUB_ENV or $GITHUB_OUTPUT,
+  //   which would hand it to later steps without an `env` entry.
+  // A key typed into the workflow as a literal, or read from a file, cannot be
+  // recognised from the file alone; the recipe docs forbid it.
   const visible = [JSON.stringify(workflow.env ?? {}), JSON.stringify(job)];
   if (visible.some((text) => SECRETS_REFERENCE.test(text))) {
     refuse("workflow_provider_key", "The gate job references a secret; it must run with none");
@@ -257,6 +270,30 @@ function checkGateJob(
       "workflow_provider_key",
       `The gate job sets ${providerName}; the adapter must run with no model or provider key`,
     );
+  }
+  for (const text of visible) {
+    for (const match of text.matchAll(VARS_REFERENCE)) {
+      const name = match[1] ?? match[2] ?? "";
+      if (PROVIDER_ENV.test(name)) {
+        refuse(
+          "workflow_provider_key",
+          `The gate job reads the variable ${name}; the adapter must run with no model or provider key`,
+        );
+      }
+    }
+  }
+  for (const step of steps) {
+    const run = runText(step);
+    if (run === null || !STEP_ENV_FILE.test(run)) continue;
+    const written = (run.match(/[A-Za-z_][A-Za-z0-9_]*/g) ?? []).find((word) =>
+      PROVIDER_ENV.test(word),
+    );
+    if (written) {
+      refuse(
+        "workflow_provider_key",
+        `A gate job step passes ${written} on through $GITHUB_ENV or $GITHUB_OUTPUT; the adapter must run with no model or provider key`,
+      );
+    }
   }
 
   // Checkouts: the pull request's, and the base commit's in its own folder.

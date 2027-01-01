@@ -29,7 +29,7 @@ export const HARNESS_ALLOWLIST: Readonly<Record<string, HarnessVersion>> = {
 
 export const CURRENT_HARNESS_VERSION = "1";
 
-/** Where the agent image carries the toolchain (see docker/Dockerfile.agent). */
+/** Where the host runner looks for the installed toolchain unless it is given another folder. */
 export const DEFAULT_TOOLCHAIN_DIR = "/app/repair-toolchain";
 
 /** Exact versions the toolchain's lockfile must resolve; changing one is a recipe-version change. */
