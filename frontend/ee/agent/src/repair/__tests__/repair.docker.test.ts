@@ -661,9 +661,14 @@ describe.skipIf(!ENABLED)("repair runtimes on real Docker", () => {
       }) + "\n",
     );
 
-    /** An adapter that hunts for credentials, the harness, the bridge and expected values, and reports what it found. */
+    /**
+     * An adapter that hunts for credentials, the harness, the bridge and expected
+     * values, and reports what it found. It spells the expected value reversed,
+     * so its own source is not a match.
+     */
     const SNOOP = `import { readFileSync, readdirSync, lstatSync } from "node:fs";
 import { join } from "node:path";
+const marker = ${JSON.stringify([...HEALTHY_MARKER].reverse().join(""))}.split("").reverse().join("");
 const findings = [];
 for (const key of Object.keys(process.env)) {
   if (/TOKEN|KEY|SECRET|PASSWORD|GITHUB|DAYTONA|OPENAI|ANTHROPIC/i.test(key)) findings.push("env:" + key);
@@ -685,7 +690,7 @@ function walk(dir, depth) {
     if (/repair-harness|traceroot-repair-run-|^requests$|^responses$|\\.cases\\.jsonl$/.test(name)) findings.push("path:" + p);
     if (st.isDirectory()) walk(p, depth + 1);
     else if (st.isFile() && st.size < 8e6) {
-      try { if (readFileSync(p).includes(${JSON.stringify(HEALTHY_MARKER)})) findings.push("marker:" + p); } catch {}
+      try { if (readFileSync(p).includes(marker)) findings.push("marker:" + p); } catch {}
     }
   }
 }
