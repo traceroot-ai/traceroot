@@ -364,14 +364,14 @@ class TestProcessS3TracesRedaction:
 class TestTaskCostByTrace:
     """`_eval_metrics_by_trace` scopes the task's derived eval cost to the CANDIDATE TASK,
     excluding the scorer subtree (an llm_judge or a code scorer that calls an LLM shares the
-    trace). Rows are the 10-column span projection; only the task's `cost` is asserted here
+    trace). Rows mirror the worker's span projection; only the task's `cost` is asserted here
     (the token, latency and scorer halves of the same fold are covered in
     test_eval_result_cost.py)."""
 
     def test_excludes_scorer_llm_cost(self):
         rows = [
-            ("t1", "root", "", "EVALUATION", None, None, None, None, None, None, {}, None),
-            ("t1", "task", "root", "TASK", None, None, None, None, None, None, {}, None),
+            ("t1", "root", "", "EVALUATION", None, None, None, None, None, None, {}, None, 0),
+            ("t1", "task", "root", "TASK", None, None, None, None, None, None, {}, None, 0),
             (
                 "t1",
                 "task_llm",
@@ -385,8 +385,9 @@ class TestTaskCostByTrace:
                 None,
                 {},
                 None,
+                0,
             ),  # candidate cost
-            ("t1", "scorer", "root", "SCORER", None, None, None, None, None, None, {}, None),
+            ("t1", "scorer", "root", "SCORER", None, None, None, None, None, None, {}, None, 0),
             (
                 "t1",
                 "judge_llm",
@@ -400,6 +401,7 @@ class TestTaskCostByTrace:
                 None,
                 {},
                 None,
+                0,
             ),  # judge cost — excluded
         ]
         assert _eval_metrics_by_trace(rows)["t1"].task.cost == pytest.approx(0.010)
@@ -408,11 +410,11 @@ class TestTaskCostByTrace:
 
         # Scorer -> wrapper span -> LLM: the whole subtree is excluded, not just direct children.
         rows = [
-            ("t1", "task", "root", "TASK", None, None, None, None, None, None, {}, None),
-            ("t1", "task_llm", "task", "LLM", 0.02, None, None, None, None, None, {}, None),
-            ("t1", "scorer", "root", "SCORER", None, None, None, None, None, None, {}, None),
-            ("t1", "wrap", "scorer", "SPAN", None, None, None, None, None, None, {}, None),
-            ("t1", "judge_llm", "wrap", "LLM", 0.05, None, None, None, None, None, {}, None),
+            ("t1", "task", "root", "TASK", None, None, None, None, None, None, {}, None, 0),
+            ("t1", "task_llm", "task", "LLM", 0.02, None, None, None, None, None, {}, None, 0),
+            ("t1", "scorer", "root", "SCORER", None, None, None, None, None, None, {}, None, 0),
+            ("t1", "wrap", "scorer", "SPAN", None, None, None, None, None, None, {}, None, 0),
+            ("t1", "judge_llm", "wrap", "LLM", 0.05, None, None, None, None, None, {}, None, 0),
         ]
         assert _eval_metrics_by_trace(rows)["t1"].task.cost == pytest.approx(0.02)
 
@@ -420,30 +422,30 @@ class TestTaskCostByTrace:
 
         # A trivial code scorer (no LLM) — nothing to exclude; two task LLM calls sum.
         rows = [
-            ("t1", "task", "root", "TASK", None, None, None, None, None, None, {}, None),
-            ("t1", "llm_a", "task", "LLM", 0.003, None, None, None, None, None, {}, None),
-            ("t1", "llm_b", "task", "LLM", 0.004, None, None, None, None, None, {}, None),
-            ("t1", "scorer", "root", "SCORER", None, None, None, None, None, None, {}, None),
+            ("t1", "task", "root", "TASK", None, None, None, None, None, None, {}, None, 0),
+            ("t1", "llm_a", "task", "LLM", 0.003, None, None, None, None, None, {}, None, 0),
+            ("t1", "llm_b", "task", "LLM", 0.004, None, None, None, None, None, {}, None, 0),
+            ("t1", "scorer", "root", "SCORER", None, None, None, None, None, None, {}, None, 0),
         ]
         assert _eval_metrics_by_trace(rows)["t1"].task.cost == pytest.approx(0.007)
 
     def test_costless_trace_is_zero(self):
 
         rows = [
-            ("t1", "root", "", "EVALUATION", None, None, None, None, None, None, {}, None),
-            ("t1", "task", "root", "TASK", None, None, None, None, None, None, {}, None),
+            ("t1", "root", "", "EVALUATION", None, None, None, None, None, None, {}, None, 0),
+            ("t1", "task", "root", "TASK", None, None, None, None, None, None, {}, None, 0),
         ]
         assert _eval_metrics_by_trace(rows)["t1"].task.cost == 0.0
 
     def test_multiple_traces_kept_separate(self):
 
         rows = [
-            ("t1", "task1", "root1", "TASK", None, None, None, None, None, None, {}, None),
-            ("t1", "llm1", "task1", "LLM", 0.01, None, None, None, None, None, {}, None),
-            ("t2", "task2", "root2", "TASK", None, None, None, None, None, None, {}, None),
-            ("t2", "llm2", "task2", "LLM", 0.02, None, None, None, None, None, {}, None),
-            ("t2", "scorer2", "root2", "SCORER", None, None, None, None, None, None, {}, None),
-            ("t2", "judge2", "scorer2", "LLM", 0.99, None, None, None, None, None, {}, None),
+            ("t1", "task1", "root1", "TASK", None, None, None, None, None, None, {}, None, 0),
+            ("t1", "llm1", "task1", "LLM", 0.01, None, None, None, None, None, {}, None, 0),
+            ("t2", "task2", "root2", "TASK", None, None, None, None, None, None, {}, None, 0),
+            ("t2", "llm2", "task2", "LLM", 0.02, None, None, None, None, None, {}, None, 0),
+            ("t2", "scorer2", "root2", "SCORER", None, None, None, None, None, None, {}, None, 0),
+            ("t2", "judge2", "scorer2", "LLM", 0.99, None, None, None, None, None, {}, None, 0),
         ]
         assert _eval_metrics_by_trace(rows)["t1"].task.cost == pytest.approx(0.01)
         assert _eval_metrics_by_trace(rows)["t2"].task.cost == pytest.approx(0.02)
@@ -616,8 +618,7 @@ class FakePool:
 
 class TestUpdateEvalResultCosts:
     """`_update_eval_result_costs` denormalizes derived cost onto `evaluation_results`.
-    The write is UNCONDITIONAL — a cost-less trace is written via `NULLIF(..., 0)` (kept
-    NULL, not 0) rather than skipped — and every examined row is stamped
+    A trace without a cost still writes NULL and every examined row is stamped
     `cost_derived_at` so the backfill can tell derived-to-NULL from not-yet-derived."""
 
     def _patch_connect(self, monkeypatch, cursor):
@@ -625,15 +626,14 @@ class TestUpdateEvalResultCosts:
         monkeypatch.setattr("worker.ingest_tasks._get_pg_pool", lambda: pool)
         return pool
 
-    def test_writes_every_eval_trace_and_nullifs_the_costless_one(self, monkeypatch):
-        """The write is UNCONDITIONAL — a zero total is still written, as NULLIF.
+    def test_writes_every_eval_trace_and_clears_the_costless_one(self, monkeypatch):
+        """The write is unconditional, even for a missing cost.
 
         Skipping the write when the recomputed total is 0 would freeze a transient
         over-report permanently: under ``BatchSpanProcessor`` a scorer's LLM child can
         land in an earlier batch than the SCORER span that excludes it, so the total is
         briefly too high and only a later batch corrects it downward. See the rationale
-        on ``_update_eval_result_costs``. ``NULLIF(%s, 0)`` is what keeps a genuinely
-        cost-less trace's ``cost`` NULL rather than a misleading 0.
+        on ``_update_eval_result_costs``.
         """
         from worker.ingest_tasks import _update_eval_result_costs
 
@@ -645,7 +645,21 @@ class TestUpdateEvalResultCosts:
         mock_ch = MagicMock()
         mock_ch.query.return_value = MagicMock(
             result_rows=[
-                ("t-costed", "task", "root", "TASK", None, None, None, None, None, None, {}, None),
+                (
+                    "t-costed",
+                    "task",
+                    "root",
+                    "TASK",
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    {},
+                    None,
+                    0,
+                ),
                 (
                     "t-costed",
                     "llm",
@@ -659,8 +673,9 @@ class TestUpdateEvalResultCosts:
                     None,
                     {"cache_read_tokens": 0},
                     None,
+                    0,
                 ),
-                ("t-zero", "task", "root", "TASK", None, None, None, None, None, None, {}, None),
+                ("t-zero", "task", "root", "TASK", None, None, None, None, None, None, {}, None, 0),
             ]
         )
 
@@ -669,7 +684,7 @@ class TestUpdateEvalResultCosts:
         updates = [
             (sql, params) for sql, params in cursor.executed if sql.strip().startswith("UPDATE")
         ]
-        # Two per-trace cost writes (NULLIF) ...
+        # Two per-trace cost writes ...
         cost_updates = [(sql, params) for sql, params in updates if "NULLIF" in sql]
         assert len(cost_updates) == 2
         # params: cost, prompt, completion, total, llm_calls, llm_duration_ms,
@@ -693,11 +708,9 @@ class TestUpdateEvalResultCosts:
             "proj-1",
             "t-costed",
         )
-        # No model call at all: every task metric folds to 0 and NULLIF turns each into
-        # NULL. The counts are written as real zeros, and no scorer call was priced, so
-        # scorer_cost is NULL.
+        # No cost on either side. The priced-call counts are still real zeros.
         assert by_trace["t-zero"][1] == (
-            pytest.approx(0.0),
+            None,
             0,
             0,
             0,
@@ -878,6 +891,7 @@ class TestUpdateEvalResultCosts:
                 None,
                 {"cache_read_tokens": 0},
                 None,
+                0,
             ),
             (
                 "t",
@@ -892,6 +906,7 @@ class TestUpdateEvalResultCosts:
                 None,
                 {"cache_read_tokens": 0},
                 None,
+                0,
             ),
         ]
         monkeypatch.setattr("db.clickhouse.client.get_clickhouse_client", lambda: ch)
@@ -945,7 +960,7 @@ class TestUpdateEvalResultCosts:
 
         ch = MagicMock()
         ch.query.return_value.result_rows = [
-            ("t", "root", None, "EVALUATION", None, None, None, None, None, None, {}, None),
+            ("t", "root", None, "EVALUATION", None, None, None, None, None, None, {}, None, 0),
             # One model call seen by two instrumentors, so it is counted once, at $0.10.
             (
                 "t",
@@ -960,6 +975,7 @@ class TestUpdateEvalResultCosts:
                 None,
                 {"cache_read_tokens": 0},
                 None,
+                0,
             ),
             (
                 "t",
@@ -974,8 +990,9 @@ class TestUpdateEvalResultCosts:
                 None,
                 {"cache_read_tokens": 0},
                 None,
+                0,
             ),
-            ("t", "scorer", "root", "SCORER", None, None, None, None, None, None, {}, None),
+            ("t", "scorer", "root", "SCORER", None, None, None, None, None, None, {}, None, 0),
             (
                 "t",
                 "judge",
@@ -989,6 +1006,7 @@ class TestUpdateEvalResultCosts:
                 None,
                 {"cache_read_tokens": 0},
                 None,
+                0,
             ),
         ]
         monkeypatch.setattr("db.clickhouse.client.get_clickhouse_client", lambda: ch)

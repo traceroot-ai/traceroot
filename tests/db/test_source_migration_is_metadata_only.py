@@ -138,7 +138,15 @@ def test_source_migration_adds_defaulted_column_to_both_tables():
         assert drop, f"Down must DROP COLUMN source from {table}"
 
 
-@pytest.mark.parametrize("column", ["source", "error_type"])
+def test_cost_reported_migration_defaults_existing_spans_to_unmarked():
+    up, down = _split_goose_sections(
+        (MIGRATIONS_DIR / "021_add_span_cost_reported.sql").read_text()
+    )
+    assert "ALTER TABLE spans ADD COLUMN IF NOT EXISTS cost_reported UInt8 DEFAULT 0;" in up
+    assert "ALTER TABLE spans DROP COLUMN IF EXISTS cost_reported;" in down
+
+
+@pytest.mark.parametrize("column", ["source", "error_type", "cost_reported"])
 def test_defaulted_column_stays_out_of_every_sort_and_partition_key(column):
     """No key clause across the migrations references the column.
 

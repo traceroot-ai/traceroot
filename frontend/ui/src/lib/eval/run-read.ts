@@ -169,8 +169,8 @@ type UsageSums = {
 /**
  * Totals over the results TraceRoot has processed, as real sums: never a mean times a
  * case count. A result's call counts are NULL when it made no call, so a missing sum reads
- * 0 here. Its cost is NULL when it is 0 or nothing had one, so a missing sum is $0 only if
- * a call was priced. With no priced call there can still be a cost, such as a paid tool's.
+ * 0 here. Older workers stored zero task costs as NULL, so a missing sum means $0 only
+ * when a call was priced. Tools can report a cost, including zero, without any calls.
  */
 function runUsage(sums: UsageSums, counts: UsageCounts): RunUsage {
   const bucket = (cost: number | null, calls: number | null, priced: number | null) => {

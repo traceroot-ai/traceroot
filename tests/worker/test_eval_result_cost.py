@@ -8,7 +8,7 @@ scorer subtree is kept out of the task's totals and measured on its own.
 
 `rows` mirror the ClickHouse projection the worker queries:
 ``(trace_id, span_id, parent_span_id, span_kind, cost, input_tokens, output_tokens,
-total_tokens, span_start_time, span_end_time, usage_details, model_name)``.
+total_tokens, span_start_time, span_end_time, usage_details, model_name, cost_reported)``.
 
 The same exclusion governs TOKENS, and matters more there: an llm_judge reports usage
 just as a candidate model call does, so a naive trace-wide sum would bill the candidate
@@ -49,7 +49,7 @@ def _row(span_id, parent, kind, cost, *, tokens=None, ms=None, at=0, trace=T):
     start = datetime(2026, 8, 24, 12, 0, 0) + timedelta(milliseconds=at)
     end = start + timedelta(milliseconds=ms) if ms is not None else None
     usage_details = {"cache_read_tokens": 0, "cache_write_tokens": 0} if tokens else {}
-    return (trace, span_id, parent, kind, cost, it, ot, tt, start, end, usage_details, None)
+    return (trace, span_id, parent, kind, cost, it, ot, tt, start, end, usage_details, None, 0)
 
 
 def _cost(rows, trace=T):
@@ -286,6 +286,7 @@ class TestCacheTokensAreCountedOnce:
                 "span_end_time",
                 "usage_details",
                 "model_name",
+                "cost_reported",
             )
         )
         return s, row
@@ -688,6 +689,7 @@ def _span(
     parent,
     kind="LLM",
     *,
+    prompt=PROMPT,
     output=None,
     usage=None,
     cost=None,
@@ -708,7 +710,7 @@ def _span(
     if kind == "LLM":
         attributes += [
             make_attr("llm.model_name", model),
-            make_attr("input.value", PROMPT),
+            make_attr("input.value", prompt),
         ]
     if output is not None:
         attributes.append(make_attr("output.value", output))
@@ -773,11 +775,35 @@ def _ingested_result(*spans, prices=PRICES, prices_later=None):
     with catalog, patch("psycopg2.connect", return_value=conn):
         _update_eval_result_costs("proj-1", {TRACE_HEX}, ch)
     ((sql, params),) = [c[0] for c in cur.execute.call_args_list if "NULLIF" in c[0][0]]
+    assert "SET cost = %s," in sql and "scorer_cost = %s," in sql
     return dict(zip(re.findall(r"(\w+) = (?:NULLIF\()?%s", sql.split(" WHERE ")[0]), params))
 
 
 def _tokens(result):
     return tuple(result[k] for k in ("prompt_tokens", "completion_tokens", "total_tokens"))
+
+
+class TestReportedZeroPersistence:
+    @pytest.mark.parametrize("kind", ["LLM", "TOOL"])
+    @pytest.mark.parametrize("side", ["task", "scorer"])
+    def test_free_and_missing_costs_stay_distinct(self, kind, side):
+        def derive(cost):
+            return _ingested_result(
+                _span(3, 2, "SCORER"),
+                _span(4, 2 if side == "task" else 3, kind, prompt="", cost=cost),
+            )
+
+        free, missing = derive(0.0), derive(None)
+        assert (free["cost"], free["scorer_cost"]) == (
+            (0.0, None) if side == "task" else (None, 0.0)
+        )
+        assert (missing["cost"], missing["scorer_cost"]) == (None, None)
+        count = "priced_llm_calls" if side == "task" else "scorer_priced_llm_calls"
+        assert (free[count], missing[count]) == (int(kind == "LLM"), 0)
+
+    def test_a_call_can_borrow_a_reported_zero(self):
+        result = _ingested_result(_span(3, 2, cost=0.0), _span(4, 3, prompt=""))
+        assert (result["cost"], result["priced_llm_calls"]) == (0.0, 1)
 
 
 class TestAnEstimateGivesWayToReportedUsage:
@@ -801,7 +827,7 @@ class TestAnEstimateGivesWayToReportedUsage:
         )
         assert (result["scorer_llm_calls"], result["scorer_priced_llm_calls"]) == (1, 1)
         assert result["scorer_cost"] == pytest.approx(0.007054)
-        assert (result["llm_calls"], result["cost"]) == (0, 0)
+        assert (result["llm_calls"], result["cost"]) == (0, None)
 
     def test_an_estimated_price_never_sits_beside_reported_tokens(self):
         # The wrapper's model isn't in the catalog, so the call has no price. The price ingest
@@ -810,7 +836,7 @@ class TestAnEstimateGivesWayToReportedUsage:
             _span(3, 2, output=ANSWER, usage=(2054, 500), model="claude-unlisted"), _span(4, 3)
         )
         assert _tokens(result) == (2054, 500, 2554)
-        assert (result["llm_calls"], result["priced_llm_calls"], result["cost"]) == (1, 0, 0)
+        assert (result["llm_calls"], result["priced_llm_calls"], result["cost"]) == (1, 0, None)
 
     @pytest.mark.parametrize("model", ["claude-sonnet-4", "claude-unlisted"])
     def test_a_cost_the_call_reported_is_kept_beside_its_wrappers_tokens(self, model):
@@ -850,6 +876,14 @@ class TestAnEstimateGivesWayToReportedUsage:
         )
         assert _tokens(result) == (2054, 500, 2554)
         assert (result["cost"], result["priced_llm_calls"]) == (0, 1)
+
+    @pytest.mark.parametrize(("cost", "expected"), [(0.0, 0.0), (None, 0.5)])
+    def test_only_a_reported_zero_without_text_or_tokens_overrides_a_wrapper(self, cost, expected):
+        result = _ingested_result(
+            _span(3, 2, usage=(8, 1), cost=0.5), _span(4, 3, prompt="", cost=cost)
+        )
+        assert _tokens(result) == (8, 1, 9)
+        assert (result["cost"], result["priced_llm_calls"]) == (expected, 1)
 
     def test_a_call_that_reported_its_usage_takes_no_estimated_price(self):
         # The wrapper's price is still part of the cost, as a step's is above an unpriced call.
@@ -935,6 +969,46 @@ class TestAFastOrFlexEstimateGivesWayToo:
     """Ingest prices a call on the service tier its response reported, an estimate's price
     included. The columns the worker reads leave the tier out, so a Fast or Flex estimate
     must still be told from a reported cost."""
+
+    @pytest.mark.parametrize(("cost", "priced"), [(0.000035, 0), (0.5, 1)])
+    def test_unmarked_legacy_cost_still_uses_tier_inference(self, cost, priced):
+        # Rows written before cost_reported read back with the column default of 0.
+        rows = [
+            _row("wrapper", None, "LLM", None, tokens=(8, 1, 9)),
+            (T, "client", "wrapper", "LLM", cost, 1, 1, 2, None, None, {}, TIER_MODEL, 0),
+        ]
+        with patch("worker.tokens.pricing.get_model_price", side_effect=TIER_PRICES.get):
+            task = _eval_metrics_by_trace(rows)[T].task
+        assert (task.total_tokens, task.priced_llm_calls) == (9, priced)
+        assert task.cost == (cost if priced else 0)
+
+    @pytest.mark.parametrize("tier", [None, "priority", "flex"])
+    def test_a_genuine_estimate_drops_out_when_borrowing_usage(self, tier):
+        result = _ingested_result(
+            _span(3, 2, model="unlisted", usage=(8, 1)),
+            _tier_span(4, 3, tier, prompt="Hello", output="Hi"),
+            prices=TIER_PRICES,
+        )
+        assert _tokens(result) == (8, 1, 9)
+        assert (result["cost"], result["priced_llm_calls"]) == (None, 0)
+
+    @pytest.mark.parametrize(
+        "cost", [0.0000175, 0.000035, 0.00000875], ids=["standard", "priority", "flex"]
+    )
+    def test_a_reported_cost_matching_a_tier_estimate_survives_borrowed_usage(self, cost):
+        # The client's text estimates to one token each way. Its bill can match any
+        # tier's price for those tokens even when it didn't report a service tier.
+        result = _ingested_result(
+            _span(3, 2, model="unlisted", usage=(8, 1)),
+            _tier_span(4, 3, None, prompt="Hello", output="Hi", cost=cost),
+            prices=TIER_PRICES,
+        )
+        assert _tokens(result) == (8, 1, 9)
+        assert (result["llm_calls"], result["priced_llm_calls"], result["cost"]) == (
+            1,
+            1,
+            pytest.approx(cost),
+        )
 
     @pytest.mark.parametrize("tier", ["priority", "flex"])
     def test_a_streamed_call_takes_what_its_wrapper_reported(self, tier):
@@ -1336,7 +1410,7 @@ class TestWriteIsUnconditional:
         conn.cursor.return_value.__enter__.return_value = cur
         with patch("psycopg2.connect", return_value=conn):
             _update_eval_result_costs("proj-1", {T}, ch)
-        # The per-trace COST write (NULLIF), not the separate `cost_derived_at` marking
+        # The per-trace cost write, not the separate `cost_derived_at` marking
         # UPDATE that stamps every examined row (asserted in test_ingest_tasks.py).
         return [c for c in cur.execute.call_args_list if "NULLIF" in c[0][0]]
 
@@ -1352,8 +1426,8 @@ class TestWriteIsUnconditional:
         )
         assert len(updates) == 1, "a recomputed 0.0 must still issue the UPDATE"
         sql, params = updates[0][0]
-        assert "NULLIF" in sql, "0 must land as NULL, not a misleading 0.00"
-        assert params[0] == pytest.approx(0.0)
+        assert "SET cost = %s," in sql
+        assert params[0] is None
 
     def test_a_positive_cost_is_written(self):
         updates = self._run(
@@ -1365,9 +1439,8 @@ class TestWriteIsUnconditional:
         assert len(updates) == 1
         assert updates[0][0][1][0] == pytest.approx(0.10)
 
-    def test_every_metric_rides_the_same_statement_and_the_same_nullif(self):
-        """One UPDATE, so all six settle together under one derivation stamp —
-        and each is NULLIF'd, so "no model call" reads NULL rather than a hard 0."""
+    def test_every_metric_rides_the_same_statement(self):
+        """One UPDATE so all six settle together under one derivation stamp."""
         updates = self._run(
             [
                 _row("root", None, "EVALUATION", None),
@@ -1376,8 +1449,8 @@ class TestWriteIsUnconditional:
         )
         assert len(updates) == 1, "the metrics must not fan out into extra statements"
         sql, params = updates[0][0]
+        assert "SET cost = %s," in sql
         for column in (
-            "cost",
             "prompt_tokens",
             "completion_tokens",
             "total_tokens",
@@ -1413,7 +1486,7 @@ class TestWriteIsUnconditional:
             ]
         )
         assert len(updates) == 1
-        assert updates[0][0][1][:6] == (pytest.approx(0.0), 0, 0, 0, 0, 0)
+        assert updates[0][0][1][:6] == (None, 0, 0, 0, 0, 0)
 
 
 class TestOutOfRangeMetricsCannotPoisonTheBatch:
@@ -1633,7 +1706,7 @@ class TestTheScorerColumnsAreWritten:
         scorer = _row("scorer", "root", "SCORER", None)
         second = self._writes(self._run([root, scorer, judge], [T]))[T]
         assert (second["llm_calls"], second["priced_llm_calls"]) == (0, 0)
-        assert second["cost"] == 0.0, "written, so NULLIF clears the task's cost"
+        assert second["cost"] is None
         assert second["scorer_cost"] == pytest.approx(0.001)
         assert (second["scorer_llm_calls"], second["scorer_priced_llm_calls"]) == (1, 1)
 

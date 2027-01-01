@@ -485,6 +485,22 @@ describe("usage", () => {
     for (const b of [u.task, u.scorers, u.combined]) expect(b.state).toBe("processing");
   });
 
+  it("keeps explicit zero costs for tool-only tasks and scorers", async () => {
+    const u = await usage([
+      processed({
+        llmCalls: null,
+        pricedLlmCalls: 0,
+        cost: 0,
+        scorerLlmCalls: 0,
+        scorerPricedLlmCalls: 0,
+        scorerCost: 0,
+      }),
+    ]);
+    for (const bucket of [u.task, u.scorers, u.combined]) {
+      expect(bucket).toEqual({ cost: 0, llm_calls: 0, priced_llm_calls: 0, state: "no_calls" });
+    }
+  });
+
   it("reports a free priced model as a task cost of 0, not null", async () => {
     const u = await usage([processed({ llmCalls: 2, pricedLlmCalls: 2, cost: null })]);
     expect(u.task).toEqual({ cost: 0, llm_calls: 2, priced_llm_calls: 2, state: "complete" });
