@@ -199,6 +199,8 @@ A judge is only useful if it agrees with the people who know what a good answer 
 1. **Create labels.** In your project, open **Settings → Labels** and add the verdicts you want people to give, for example `correct` and `incorrect`.
 2. **Label a sample of traces.** Open a trace and use **Add label** to apply a label to the trace or to one of its spans. Your application can also send labels from its own feedback buttons with `POST /api/v1/public/labels`, which takes the `trace_id`, an optional `span_id`, the `value` of an existing project label, an `author_id` for the end user, and an `idempotency_key`.
 3. **Compare.** Filter the trace list by label, then compare each labelled trace with the detector's verdict in the trace viewer's **Detectors** tab, or with the judge scorer's result for the same case. Count where they agree, where the judge flagged a trace your labels call fine, and where it missed one.
+
+   To compare in a script, read the labels back with [`GET /api/v1/public/labels`](/api-reference/labels/list-label-assignments). A read-only API key works. Filter by `value` or by `trace_id`, and keep passing `next_cursor` back as `cursor` until it is null, because a page can come back short before the end. Each label includes its `trace_id`, `span_id` and `source` (`human` or `sdk`), but not the `author_id`.
 4. **Revise the rubric** where it disagrees, and check again on traces you haven't used yet.
 
 Label more traces where mistakes are expensive. Fifty labelled traces with both verdicts present tell you more than five hundred that are all fine.
