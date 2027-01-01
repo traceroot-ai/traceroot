@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { BEDROCK_USE_DEFAULT_CREDENTIALS } from "@traceroot/core/llm-providers";
 
 vi.mock("next/server", () => ({ NextRequest: class {} }));
 
@@ -87,6 +88,34 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe("POST model-providers", () => {
+  it.each(["openai", "anthropic", "amazon-bedrock"])(
+    "rejects the reserved Bedrock marker as an API key for %s",
+    async (adapter) => {
+      const res = await POST(
+        makeRequest({
+          adapter,
+          provider: "Test",
+          apiKey: `  ${BEDROCK_USE_DEFAULT_CREDENTIALS}  `,
+          ...(adapter === "amazon-bedrock" && { useDefaultCredentials: true }),
+        }),
+        makeParams(),
+      );
+      expect(res.status).toBe(400);
+      expect(modelProviderCreateMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("stores the Bedrock marker for an explicit default credentials selection", async () => {
+    const res = await POST(
+      makeRequest({ adapter: "amazon-bedrock", provider: "Bedrock", useDefaultCredentials: true }),
+      makeParams(),
+    );
+    expect(res.status).toBe(201);
+    expect(modelProviderCreateMock.mock.calls[0][0].data.keyCipher).toBe(
+      `enc(${BEDROCK_USE_DEFAULT_CREDENTIALS})`,
+    );
+  });
+
   it("saves a TypeSafe AI provider with an encrypted key", async () => {
     const res = await POST(
       makeRequest({

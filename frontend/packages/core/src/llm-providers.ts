@@ -496,3 +496,12 @@ export function isDecisionModelId(modelId: string): boolean {
 }
 
 export const BEDROCK_USE_DEFAULT_CREDENTIALS = "__BEDROCK_DEFAULT_CREDENTIALS__";
+
+/** Only a native Bedrock row can opt into the AWS default credential chain. */
+export function isValidProviderCredential(adapter: string, key: string): boolean {
+  const value = key.trim();
+  if (value === BEDROCK_USE_DEFAULT_CREDENTIALS) {
+    return adapter === LLMAdapter.AMAZON_BEDROCK && key === BEDROCK_USE_DEFAULT_CREDENTIALS;
+  }
+  return value.length > 0;
+}
