@@ -56,3 +56,36 @@ it("keeps the example selectable alongside RCA history and never exposes its del
     screen.getByRole("button", { name: example.title! }).querySelector(".lucide-trash2"),
   ).toBeNull();
 });
+
+it.each([
+  ["earlier the same day", new Date(2026, 5, 15, 0, 5), "Today"],
+  ["just ahead of the browser clock", new Date(2026, 5, 15, 8, 0, 2), "Today"],
+  ["late the evening before", new Date(2026, 5, 14, 23, 0), "Yesterday"],
+  ["two calendar days back", new Date(2026, 5, 13, 23, 0), "2d ago"],
+  ["just under a year back", new Date(2025, 5, 18, 8, 0), "11mo ago"],
+  ["a year back", new Date(2025, 5, 15, 8, 0), "1y ago"],
+])("groups a chat from %s", (_, createdAt, label) => {
+  vi.useFakeTimers({ now: new Date(2026, 5, 15, 8, 0) });
+  try {
+    render(
+      <SessionHistory
+        sessions={[
+          {
+            id: "s",
+            title: "Chat",
+            projectId: "demo",
+            status: "completed",
+            createTime: createdAt.toISOString(),
+          },
+        ]}
+        currentSessionId={null}
+        projectId="demo"
+        onSelect={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(label)).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
+});
