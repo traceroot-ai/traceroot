@@ -163,6 +163,287 @@ describe("useAiChat session switching", () => {
     expect(result.current.sessions).toEqual([sessionB]);
   });
 
+  it("aborts and ignores an in-flight History fetch after a project switch", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let capturedSignal: AbortSignal | null | undefined;
+    const answer = fetchMock.getMockImplementation() as (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => Promise<Response>;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "GET" && String(input).endsWith("/ai/sessions")) {
+        capturedSignal = init?.signal;
+        await held;
+        return new Response(JSON.stringify({ sessions: [sessionB] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return answer(input, init);
+    });
+
+    const { result, rerender } = renderHook(
+      ({ projectId }: { projectId: string }) => useAiChat({ projectId }),
+      { wrapper, initialProps: { projectId: "p1" } },
+    );
+
+    let opening!: Promise<void>;
+    act(() => {
+      opening = result.current.handleOpenHistory();
+    });
+    expect(capturedSignal).toBeDefined();
+    expect(capturedSignal?.aborted).toBe(false);
+
+    rerender({ projectId: "p2" });
+    expect(capturedSignal?.aborted).toBe(true);
+
+    // Even if the stale response resolves after abort, the epoch guard drops it.
+    release();
+    await act(async () => {
+      await opening;
+    });
+    expect(result.current.historyOpen).toBe(false);
+    expect(result.current.sessions).toEqual([]);
+  });
+
+  it("clears cached sessions and closes History on project switch", async () => {
+    const { result, rerender } = renderHook(
+      ({ projectId }: { projectId: string }) => useAiChat({ projectId }),
+      { wrapper, initialProps: { projectId: "p1" } },
+    );
+
+    await act(async () => {
+      await result.current.handleOpenHistory();
+    });
+    expect(result.current.historyOpen).toBe(true);
+    expect(result.current.sessions).toEqual([sessionB]);
+
+    rerender({ projectId: "p2" });
+    expect(result.current.historyOpen).toBe(false);
+    expect(result.current.sessions).toEqual([]);
+  });
+
+  it("ignores an older overlapping History request when a newer click finishes first", async () => {
+    let releaseFirst!: () => void;
+    const firstHeld = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const stale = { ...sessionB, id: "stale-list" };
+    const fresh = { ...sessionB, id: "fresh-list" };
+    const signals: Array<AbortSignal | null | undefined> = [];
+    let call = 0;
+
+    const answer = fetchMock.getMockImplementation() as (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => Promise<Response>;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "GET" && String(input).endsWith("/ai/sessions")) {
+        signals.push(init?.signal);
+        call += 1;
+        if (call === 1) {
+          await firstHeld;
+          return new Response(JSON.stringify({ sessions: [stale] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(JSON.stringify({ sessions: [fresh] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return answer(input, init);
+    });
+
+    const { result } = renderChat();
+    let first!: Promise<void>;
+    let second!: Promise<void>;
+    act(() => {
+      first = result.current.handleOpenHistory();
+    });
+    act(() => {
+      second = result.current.handleOpenHistory();
+    });
+    await act(async () => {
+      await second;
+    });
+
+    expect(signals[0]?.aborted).toBe(true);
+    expect(result.current.historyOpen).toBe(true);
+    expect(result.current.sessions).toEqual([fresh]);
+
+    releaseFirst();
+    await act(async () => {
+      await first;
+    });
+    expect(result.current.sessions).toEqual([fresh]);
+  });
+
+  it("does not clear sessions or open History when the list request is not ok", async () => {
+    const { result } = renderChat();
+    await act(async () => {
+      await result.current.handleOpenHistory();
+    });
+    expect(result.current.sessions).toEqual([sessionB]);
+    act(() => result.current.setHistoryOpen(false));
+
+    const answer = fetchMock.getMockImplementation() as (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => Promise<Response>;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "GET" && String(input).endsWith("/ai/sessions")) {
+        return new Response(JSON.stringify({ error: "Internal server error" }), {
+          status: 500,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return answer(input, init);
+    });
+
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await act(async () => {
+        await result.current.handleOpenHistory();
+      });
+      expect(result.current.historyOpen).toBe(false);
+      expect(result.current.sessions).toEqual([sessionB]);
+      expect(errorSpy).toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it("aborts and ignores an in-flight History fetch when the panel closes", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let capturedSignal: AbortSignal | null | undefined;
+    const answer = fetchMock.getMockImplementation() as (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => Promise<Response>;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "GET" && String(input).endsWith("/ai/sessions")) {
+        capturedSignal = init?.signal;
+        await held;
+        return new Response(JSON.stringify({ sessions: [sessionB] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return answer(input, init);
+    });
+
+    const { result } = renderChat();
+    let opening!: Promise<void>;
+    act(() => {
+      opening = result.current.handleOpenHistory();
+    });
+    expect(capturedSignal?.aborted).toBe(false);
+
+    act(() => {
+      result.current.handleClose();
+    });
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(result.current.historyOpen).toBe(false);
+
+    release();
+    await act(async () => {
+      await opening;
+    });
+    expect(result.current.historyOpen).toBe(false);
+    expect(result.current.sessions).toEqual([]);
+  });
+
+  it("aborts an in-flight History refresh when selecting a session", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let capturedSignal: AbortSignal | null | undefined;
+    const answer = fetchMock.getMockImplementation() as (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => Promise<Response>;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "GET" && String(input).endsWith("/ai/sessions")) {
+        capturedSignal = init?.signal;
+        await held;
+        return new Response(JSON.stringify({ sessions: [sessionB] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return answer(input, init);
+    });
+
+    const { result } = renderChat();
+    let opening!: Promise<void>;
+    act(() => {
+      opening = result.current.handleOpenHistory();
+    });
+
+    await act(async () => {
+      await result.current.handleSelectSession(sessionB);
+    });
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(result.current.historyOpen).toBe(false);
+
+    release();
+    await act(async () => {
+      await opening;
+    });
+    expect(result.current.historyOpen).toBe(false);
+  });
+
+  it("aborts an in-flight History fetch when the popover is dismissed", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let capturedSignal: AbortSignal | null | undefined;
+    const answer = fetchMock.getMockImplementation() as (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => Promise<Response>;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "GET" && String(input).endsWith("/ai/sessions")) {
+        capturedSignal = init?.signal;
+        await held;
+        return new Response(JSON.stringify({ sessions: [sessionB] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return answer(input, init);
+    });
+
+    const { result } = renderChat();
+    let opening!: Promise<void>;
+    act(() => {
+      opening = result.current.handleOpenHistory();
+    });
+
+    act(() => {
+      result.current.setHistoryOpen(false);
+    });
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(result.current.historyOpen).toBe(false);
+
+    release();
+    await act(async () => {
+      await opening;
+    });
+    expect(result.current.historyOpen).toBe(false);
+    expect(result.current.sessions).toEqual([]);
+  });
+
   it("opens a demo visitor's History at once, without the last project's list", async () => {
     const { result, rerender } = renderHook(
       ({ projectId, demoReadOnly }: { projectId: string; demoReadOnly: boolean }) =>
