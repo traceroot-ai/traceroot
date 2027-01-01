@@ -56,7 +56,7 @@ export function DeleteDetectorDialog({
               variant="outline"
               size="sm"
               className="h-7 text-[12px]"
-              onClick={onClose}
+              onClick={() => handleOpenChange(false)}
             >
               Cancel
             </Button>
