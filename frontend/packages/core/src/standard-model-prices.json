@@ -2,7 +2,7 @@
   {
     "id": "tr-claude-fable-5-2",
     "modelName": "claude-fable-5-2",
-    "matchPattern": "(?i)^(anthropic[/.]|(global\\.|us\\.)anthropic\\.)?claude-fable-5[.-]2(\\[1m\\])?$",
+    "matchPattern": "(?i)^(anthropic[/.]|(global\\.|us\\.|eu\\.)anthropic\\.)?claude-fable-5[.-]2(\\[1m\\])?$",
     "provider": "anthropic",
     "regionalPremium": 1.1,
     "prices": {
@@ -16,7 +16,7 @@
   {
     "id": "tr-claude-mythos-5-2",
     "modelName": "claude-mythos-5-2",
-    "matchPattern": "(?i)^(anthropic\\/|(global\\.|us\\.)anthropic\\.)?claude-mythos-5-2(\\[1m\\])?$",
+    "matchPattern": "(?i)^(anthropic\\/|(global\\.|us\\.|eu\\.)anthropic\\.)?claude-mythos-5-2(\\[1m\\])?$",
     "provider": "anthropic",
     "regionalPremium": 1.1,
     "prices": {
@@ -72,8 +72,9 @@
   {
     "id": "tr-claude-mythos-5",
     "modelName": "claude-mythos-5",
-    "matchPattern": "(?i)^(anthropic\\/)?claude-mythos-5(\\[1m\\])?$",
+    "matchPattern": "(?i)^(anthropic\\/|us\\.anthropic\\.)?claude-mythos-5(\\[1m\\])?$",
     "provider": "anthropic",
+    "regionalPremium": 1.1,
     "prices": {
       "input": 0.00001,
       "output": 0.00005,
@@ -111,7 +112,21 @@
   {
     "id": "tr-claude-opus-5-5",
     "modelName": "claude-opus-5-5",
-    "matchPattern": "(?i)^(anthropic[/.]|(global\\.|us\\.|eu\\.|jp\\.|au\\.)anthropic\\.)?claude-opus-5[.-]5$",
+    "matchPattern": "(?i)^(anthropic[/.]|(global\\.|us\\.|eu\\.|apac\\.|jp\\.|au\\.)anthropic\\.)?claude-opus-5[.-]5$",
+    "provider": "anthropic",
+    "regionalPremium": 1.1,
+    "prices": {
+      "input": 4e-6,
+      "output": 2e-5,
+      "cacheRead": 2e-7,
+      "cacheWrite": 5e-6,
+      "cacheWrite1h": 8e-6
+    }
+  },
+  {
+    "id": "tr-claude-opus-5-6",
+    "modelName": "claude-opus-5-6",
+    "matchPattern": "(?i)^(anthropic\\/|global\\.anthropic\\.|us\\.anthropic\\.)?claude-opus-5[.-]6(\\[1m\\])?$",
     "provider": "anthropic",
     "regionalPremium": 1.1,
     "prices": {
@@ -207,7 +222,21 @@
   {
     "id": "tr-claude-sonnet-5-5",
     "modelName": "claude-sonnet-5-5",
-    "matchPattern": "(?i)^(anthropic[/.]|(global\\.|us\\.|eu\\.|jp\\.|au\\.|ca\\.)anthropic\\.)?claude-sonnet-5[.-]5$",
+    "matchPattern": "(?i)^(anthropic[/.]|(global\\.|us\\.|eu\\.|apac\\.|jp\\.|au\\.|ca\\.)anthropic\\.)?claude-sonnet-5[.-]5$",
+    "provider": "anthropic",
+    "regionalPremium": 1.1,
+    "prices": {
+      "input": 2e-6,
+      "output": 1e-5,
+      "cacheRead": 1e-7,
+      "cacheWrite": 2.5e-6,
+      "cacheWrite1h": 4e-6
+    }
+  },
+  {
+    "id": "tr-claude-sonnet-5-6",
+    "modelName": "claude-sonnet-5-6",
+    "matchPattern": "(?i)^(anthropic\\/|global\\.anthropic\\.|us\\.anthropic\\.|in\\.anthropic\\.)?claude-sonnet-5[.-]6(\\[1m\\])?$",
     "provider": "anthropic",
     "regionalPremium": 1.1,
     "prices": {

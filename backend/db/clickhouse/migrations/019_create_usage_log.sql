@@ -34,7 +34,9 @@ SETTINGS ttl_only_drop_parts = 1;
 -- materialized_views_ignore_errors, so if this view ever fails, the span still
 -- lands and the failure is logged as a warning. Releases without this migration do
 -- not set it. Before rolling back to one, drop this view, or a failure in it would
--- stop spans from being stored (docs/internal/runbooks/usage-log.md).
+-- stop spans from being stored.
+-- goose records this migration as applied, so a later deploy does not bring a
+-- dropped view back. To restore it, run the statement below again.
 --
 -- The ch_create_time filter keeps copies of old rows out of the log: a
 -- rebuild that copies them (as 005 did) carries each row's original
