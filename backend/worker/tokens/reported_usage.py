@@ -20,7 +20,9 @@ class ReportedUsage:
         return self.input_tokens is not None or self.output_tokens is not None
 
     def reported(self) -> dict[str, int]:
-        return {k: v for k, v in dataclasses.asdict(self).items() if v is not None}
+        # All counts are scalar. Reuse the field names instead of recursively
+        # serializing the dataclass on every span.
+        return {key: value for key in USAGE_FIELDS if (value := getattr(self, key)) is not None}
 
 
 USAGE_FIELDS = tuple(f.name for f in dataclasses.fields(ReportedUsage))
@@ -45,6 +47,8 @@ def resolve_usage(
         for k, v in manual.reported().items()
         if v > 0 and not (attrs.has_totals and (getattr(attrs, k) or 0) == v)
     }
+    if not unused:
+        return attrs, None
     cache = {k: v for k, v in unused.items() if k in CACHE_FIELDS}
     if not cache:
         reason = _leftover_reason(attrs, manual)
