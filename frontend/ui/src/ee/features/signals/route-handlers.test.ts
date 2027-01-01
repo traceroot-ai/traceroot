@@ -418,7 +418,7 @@ describe("reads", () => {
     }
   });
 
-  it("normalizes legacy IANA timezone aliases before querying Postgres", async () => {
+  it("reads a legacy zone name under its current name in both stores", async () => {
     core.getSignal.mockResolvedValueOnce({
       merged: false,
       signal: { id: "s1", detectorId: "d1", source: { kind: "detector" } },
@@ -427,16 +427,16 @@ describe("reads", () => {
         to: new Date("2026-12-31T00:00:00.000Z"),
         granularity: "day",
       },
-      hits: [],
       hitSeries: [],
-      statusEvents: [],
     });
+    mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ data: [] }) });
     const res = await handleGetSignal(req(undefined, "?tz=Asia%2FCalcutta"), signalParams);
     expect(res.status).toBe(200);
     expect(core.getSignal).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ tz: "Asia/Kolkata" }),
     );
+    expect(new URL(mockFetch.mock.calls[0][0]).searchParams.get("tz")).toBe("Asia/Kolkata");
   });
 
   it("joins the two real hours of a DST fall-back night to their own counts, not each other's", async () => {

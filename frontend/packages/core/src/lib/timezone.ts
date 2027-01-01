@@ -3,11 +3,7 @@
  * zone name, its canonical spelling, and its UTC offset at an instant.
  */
 
-/**
- * Legacy IANA timezone links that browsers/Node's `Intl` still accept and return
- * as canonical, but slim `tzdata` builds without `tzdata-legacy` (including the
- * official `postgres:17` Debian image) reject in `AT TIME ZONE`.
- */
+/** Old names `Intl` still returns as canonical, but Postgres without `tzdata-legacy` (`postgres:17`) rejects. */
 const LEGACY_TIMEZONE_ALIASES: Readonly<Record<string, string>> = {
   "Africa/Asmera": "Africa/Asmara",
   "America/Buenos_Aires": "America/Argentina/Buenos_Aires",
@@ -29,7 +25,7 @@ const LEGACY_TIMEZONE_ALIASES: Readonly<Record<string, string>> = {
   "Pacific/Truk": "Pacific/Chuuk",
 };
 
-/** Whether the runtime knows `name` as an IANA timezone. Use `canonicalTimeZone` before passing to Postgres. */
+/** Whether the runtime knows `name` as an IANA timezone. Postgres may not: pass it `canonicalTimeZone(name)`. */
 export function isValidTimeZone(name: unknown): name is string {
   if (typeof name !== "string" || name.trim() === "") return false;
   try {
@@ -41,9 +37,9 @@ export function isValidTimeZone(name: unknown): name is string {
 }
 
 /**
- * The canonical spelling of a timezone ("europe/berlin" -> "Europe/Berlin"),
- * mapping legacy IANA aliases ("Asia/Calcutta" -> "Asia/Kolkata") so Postgres
- * without `tzdata-legacy` accepts it, or null when the name is not a timezone.
+ * The canonical, current name of a timezone ("europe/berlin" -> "Europe/Berlin",
+ * "Asia/Calcutta" -> "Asia/Kolkata"), so one zone is stored one way, or null when
+ * the name is not a timezone.
  */
 export function canonicalTimeZone(name: unknown): string | null {
   if (!isValidTimeZone(name)) return null;
