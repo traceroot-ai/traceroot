@@ -57,7 +57,11 @@ const job = createScheduledJob({
   run: () => runRepairEvidenceSweep(),
 });
 
-/** One sweep: asks the backend to delete expired and orphaned evidence. Throws on failure. */
+/**
+ * One sweep: asks the backend to delete expired and orphaned evidence. Throws on
+ * failure, also when the sweep ran but reports something it could not list, check or
+ * delete, so the failure is logged as an error and the sweep is retried.
+ */
 export async function runRepairEvidenceSweep(): Promise<void> {
   const secret = process.env.INTERNAL_API_SECRET || "";
   if (!secret) {
@@ -78,7 +82,17 @@ export async function runRepairEvidenceSweep(): Promise<void> {
   if (!response.ok) {
     throw new Error(`repair evidence sweep answered ${response.status}`);
   }
-  console.log("[Repair evidence] sweep:", JSON.stringify(await response.json()));
+  const report = await response.json();
+  const summary = JSON.stringify(report);
+  if (
+    report.failed_attempts ||
+    report.failed_objects ||
+    report.orphan_listing_failed ||
+    report.orphan_settle_failed
+  ) {
+    throw new Error(`repair evidence sweep left failures behind: ${summary}`);
+  }
+  console.log("[Repair evidence] sweep:", summary);
 }
 
 export function startRepairEvidenceWorker(): Worker {

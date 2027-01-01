@@ -14,7 +14,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRepairExecutor, REPAIR_DOCKER_ALLOWED } from "../../executors/index.js";
 import type { RepairExecutor } from "../../executors/interface.js";
 import {
@@ -122,6 +122,10 @@ describe.skipIf(!ENABLED)("repair runtimes on real Docker", () => {
     root = mkdtempSync(join(tmpdir(), "repair-docker-"));
   });
 
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+  // Also removes what a failed test left behind.
   afterAll(() => {
     const leftover = ourContainers();
     if (leftover.length > 0) docker("rm", "-f", ...leftover);
@@ -355,13 +359,14 @@ describe.skipIf(!ENABLED)("repair runtimes on real Docker", () => {
             deps({ source: withDependency("ignore"), profile: { network: "open" } }),
           ),
         );
-        const second = await ready(
-          prepareRepairRuntime(
-            request(),
-            deps({ source: withDependency("ignore"), profile: { network: "open" } }),
-          ),
-        );
+        let second: typeof first | undefined;
         try {
+          second = await ready(
+            prepareRepairRuntime(
+              request(),
+              deps({ source: withDependency("ignore"), profile: { network: "open" } }),
+            ),
+          );
           expect(first.receipts.install.args).toEqual(["ci", "--ignore-scripts", "--no-audit"]);
           expect(first.receipts.install.packages["node_modules/is-number"]).toMatch(
             /^[0-9a-f]{64}$/,
@@ -377,7 +382,7 @@ describe.skipIf(!ENABLED)("repair runtimes on real Docker", () => {
           expect(ran.code).not.toBe(0);
         } finally {
           await first.runtime.destroy();
-          await second.runtime.destroy();
+          await second?.runtime.destroy();
         }
       },
       10 * MINUTES,
@@ -492,7 +497,6 @@ describe.skipIf(!ENABLED)("repair runtimes on real Docker", () => {
         } finally {
           await prepared.runtime.destroy();
           docker("rm", "-f", session);
-          vi.unstubAllEnvs();
         }
       },
       10 * MINUTES,
@@ -584,7 +588,7 @@ describe.skipIf(!ENABLED)("repair runtimes on real Docker", () => {
     );
 
     it(
-      "stops never-ending output and a hung adapter",
+      "stops never-ending output and a hung adapter, and allows a file larger than the output limit",
       async () => {
         const prepared = await ready(
           prepareRepairRuntime(
@@ -595,6 +599,8 @@ describe.skipIf(!ENABLED)("repair runtimes on real Docker", () => {
                   "repair/adapter.mjs":
                     'const s = "x".repeat(65536); for (;;) process.stdout.write(s);',
                   "repair/hang.mjs": "setInterval(() => {}, 1000);",
+                  "repair/cache.mjs":
+                    'import { writeFileSync } from "node:fs"; writeFileSync("cache.bin", Buffer.alloc(5 * 1024 * 1024)); process.stdout.write("{}");',
                 }),
               ),
             }),
@@ -610,8 +616,7 @@ describe.skipIf(!ENABLED)("repair runtimes on real Docker", () => {
               timeoutSec: 5,
             },
           );
-          expect(endless.ok).toBe(false);
-          expect(["oversized", "timeout"]).toContain((endless as { reason: string }).reason);
+          expect(endless).toMatchObject({ ok: false, reason: "oversized" });
           const hung = await runAdapterCase(
             prepared.runtime.executor,
             {},
@@ -622,6 +627,12 @@ describe.skipIf(!ENABLED)("repair runtimes on real Docker", () => {
             },
           );
           expect(hung).toMatchObject({ ok: false, reason: "timeout" });
+          const cached = await runAdapterCase(
+            prepared.runtime.executor,
+            {},
+            { workdir: prepared.runtime.workdir, entry: "repair/cache.mjs" },
+          );
+          expect(cached).toMatchObject({ ok: true, output: {} });
         } finally {
           await prepared.runtime.destroy();
         }
@@ -746,20 +757,16 @@ process.stdout.write(JSON.stringify({ tool: "faq.search", findings }));
       async () => {
         vi.stubEnv("TRACEROOT_API_KEY", "tr-live-key");
         vi.stubEnv("GITHUB_TOKEN", "ghp_session_token");
-        try {
-          const outcome = await withRepairRuntime(
-            request(),
-            snoopDeps({ "repair/adapter.mjs": SNOOP }),
-            (runtime) => runtime.runCase({ intent: "faq" }),
-          );
-          if (outcome.status !== "done") throw new Error(outcome.detail);
-          expect(outcome.value).toMatchObject({
-            ok: true,
-            output: { tool: "faq.search", findings: [] },
-          });
-        } finally {
-          vi.unstubAllEnvs();
-        }
+        const outcome = await withRepairRuntime(
+          request(),
+          snoopDeps({ "repair/adapter.mjs": SNOOP }),
+          (runtime) => runtime.runCase({ intent: "faq" }),
+        );
+        if (outcome.status !== "done") throw new Error(outcome.detail);
+        expect(outcome.value).toMatchObject({
+          ok: true,
+          output: { tool: "faq.search", findings: [] },
+        });
       },
       10 * MINUTES,
     );

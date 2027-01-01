@@ -71,29 +71,48 @@ export function agentSupportsRepair(answer: unknown, operation: string): boolean
 
 /** Most UTF-8 bytes of the original case, as canonical JSONL. */
 export const REPAIR_ORIGINAL_CASE_MAX_BYTES = 1024 * 1024;
-/** The harness refuses an expected value nested deeper than this. */
+/** The harness refuses an expected value nested deeper than this; the input keeps the same bound. */
 export const REPAIR_CASE_MAX_DEPTH = 32;
 
-/** True for a value JSON can carry exactly: finite numbers, plain objects and arrays. */
-export function isJsonValue(value: unknown, depth = 0): boolean {
-  if (depth > REPAIR_CASE_MAX_DEPTH + 1) return false;
-  if (value === null || typeof value === "string" || typeof value === "boolean") return true;
-  if (typeof value === "number") return Number.isFinite(value);
-  if (Array.isArray(value)) return value.every((item) => isJsonValue(item, depth + 1));
-  if (typeof value === "object") {
-    const proto = Object.getPrototypeOf(value);
-    if (proto !== Object.prototype && proto !== null) return false;
-    return Object.values(value).every((item) => isJsonValue(item, depth + 1));
-  }
-  return false;
+interface CaseValueProblem {
+  path: string[];
+  message: string;
 }
 
-function depthOf(value: unknown): number {
-  if (Array.isArray(value)) return 1 + Math.max(0, ...value.map(depthOf));
-  if (value !== null && typeof value === "object") {
-    return 1 + Math.max(0, ...Object.values(value).map(depthOf));
+/** Half of a UTF-16 pair on its own; a whole pair reads as one code point and never matches. */
+const UNPAIRED_SURROGATE = /\p{Surrogate}/u;
+
+/**
+ * The first reason a case value cannot be run as given, and where in it, or null.
+ * JSON must carry it, within the nesting bound, and the harness refuses two things
+ * JSON allows: a number past ±(2^53 − 1), where JSON readers round integers, and text,
+ * keys included, with an unpaired surrogate.
+ */
+function caseValueProblem(value: unknown, depth = 0): CaseValueProblem | null {
+  if (value === null || typeof value === "boolean") return null;
+  if (typeof value === "string") {
+    if (!UNPAIRED_SURROGATE.test(value)) return null;
+    return { path: [], message: "must be valid Unicode text, without an unpaired surrogate" };
   }
-  return 0;
+  if (typeof value === "number") {
+    if (Math.abs(value) <= Number.MAX_SAFE_INTEGER) return null;
+    return {
+      path: [],
+      message: `must be a number within ±${Number.MAX_SAFE_INTEGER}; send a larger one as a string`,
+    };
+  }
+  const proto = typeof value === "object" ? Object.getPrototypeOf(value) : undefined;
+  if (proto !== null && proto !== Object.prototype && !Array.isArray(value)) {
+    return { path: [], message: "must be a JSON value" };
+  }
+  if (depth >= REPAIR_CASE_MAX_DEPTH) {
+    return { path: [], message: `must nest at most ${REPAIR_CASE_MAX_DEPTH} levels` };
+  }
+  for (const [key, item] of Object.entries(value as object)) {
+    const problem = caseValueProblem(key) ?? caseValueProblem(item, depth + 1);
+    if (problem) return { ...problem, path: [key, ...problem.path] };
+  }
+  return null;
 }
 
 function isEmptyContainer(value: unknown): boolean {
@@ -101,8 +120,9 @@ function isEmptyContainer(value: unknown): boolean {
   return value !== null && typeof value === "object" && Object.keys(value).length === 0;
 }
 
-const JsonValueSchema = z.unknown().refine((v) => v !== undefined && isJsonValue(v), {
-  message: "must be a JSON value",
+const CaseValueSchema = z.unknown().superRefine((value, ctx) => {
+  const problem = caseValueProblem(value);
+  if (problem) ctx.addIssue({ code: "custom", ...problem });
 });
 
 /**
@@ -114,11 +134,9 @@ const JsonValueSchema = z.unknown().refine((v) => v !== undefined && isJsonValue
 export const RepairOriginalCaseSchema = z
   .object({
     id: IdSchema,
-    input: JsonValueSchema,
-    expected: JsonValueSchema.refine((v) => !isEmptyContainer(v), {
+    input: CaseValueSchema,
+    expected: CaseValueSchema.refine((v) => !isEmptyContainer(v), {
       message: "must not be an empty object or array",
-    }).refine((v) => depthOf(v) <= REPAIR_CASE_MAX_DEPTH, {
-      message: `must nest at most ${REPAIR_CASE_MAX_DEPTH} levels`,
     }),
   })
   .strict()

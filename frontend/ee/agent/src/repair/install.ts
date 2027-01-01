@@ -12,7 +12,7 @@
  * tarball.
  */
 import type { RepairExecutor } from "../executors/interface.js";
-import { RepairBlocked } from "./blocked.js";
+import { describeJson, RepairBlocked } from "./blocked.js";
 import { sha256Hex } from "./manifest.js";
 import { ALLOWED_NPM_CI_FLAGS, npmCiArgs, type RepairInstallRecipe } from "./recipe.js";
 import { INSTALL_DIGEST_SCRIPT } from "./sandbox-scripts.js";
@@ -84,13 +84,48 @@ export function parseNpmLockfile(bytes: Buffer): NpmLockfile {
   ) {
     throw new InstallBlockedError(
       "lockfile_unsupported",
-      `package-lock.json version ${String(lock?.lockfileVersion)} is not supported (2 or 3 is)`,
+      `package-lock.json version ${describeJson(lock?.lockfileVersion)} is not supported (2 or 3 is)`,
     );
   }
   return {
     lockfileVersion: lock.lockfileVersion,
     packages: lock.packages as Record<string, LockPackage>,
   };
+}
+
+/**
+ * The lockfile keys of the packages `npm ci` takes from the public registry.
+ * Throws when a package resolves from anywhere else, has no integrity hash or
+ * isn't an object.
+ * Exported so the start check applies the same rule.
+ */
+export function registryPackages(lock: NpmLockfile): string[] {
+  const keys: string[] = [];
+  for (const [key, meta] of Object.entries(lock.packages)) {
+    if (typeof meta !== "object" || meta === null) {
+      throw new InstallBlockedError(
+        "lockfile_unsupported",
+        `package-lock.json has no valid entry for ${JSON.stringify(key)}`,
+      );
+    }
+    if (key === "" || meta.link === true) continue;
+    if (!/(^|\/)node_modules\//.test(key)) continue; // a workspace member's own folder
+    if (meta.inBundle === true && meta.resolved === undefined) continue; // shipped inside its parent
+    if (typeof meta.resolved !== "string" || !meta.resolved.startsWith(NPM_REGISTRY)) {
+      throw new InstallBlockedError(
+        "private_dependency",
+        `${key} resolves from ${typeof meta.resolved === "string" ? redactUrl(meta.resolved) : "no registry"}, not ${NPM_REGISTRY}`,
+      );
+    }
+    if (typeof meta.integrity !== "string" || meta.integrity === "") {
+      throw new InstallBlockedError(
+        "private_dependency",
+        `${key} has no integrity hash in package-lock.json`,
+      );
+    }
+    keys.push(key);
+  }
+  return keys;
 }
 
 /**
@@ -116,34 +151,18 @@ export function checkInstallPolicy(tree: SourceTree): InstallPolicy {
       "The base has no package-lock.json at its root",
     );
   }
-  const lock = parseNpmLockfile(lockBytes);
-
-  const registryPackages: string[] = [];
-  for (const [key, meta] of Object.entries(lock.packages)) {
-    if (key === "" || !meta || meta.link === true) continue;
-    if (!/(^|\/)node_modules\//.test(key)) continue; // a workspace member's own folder
-    if (meta.inBundle === true && meta.resolved === undefined) continue; // shipped inside its parent
-    if (typeof meta.resolved !== "string" || !meta.resolved.startsWith(NPM_REGISTRY)) {
-      throw new InstallBlockedError(
-        "private_dependency",
-        `${key} resolves from ${typeof meta.resolved === "string" ? redactUrl(meta.resolved) : "no registry"}, not ${NPM_REGISTRY}`,
-      );
-    }
-    if (typeof meta.integrity !== "string" || meta.integrity === "") {
-      throw new InstallBlockedError(
-        "private_dependency",
-        `${key} has no integrity hash in package-lock.json`,
-      );
-    }
-    registryPackages.push(key);
-  }
+  const packages = registryPackages(parseNpmLockfile(lockBytes));
 
   for (const entry of tree.entries) {
-    if (entry.type !== "file" || entry.path.split("/").pop() !== ".npmrc") continue;
-    const problem = npmrcProblem(entry.data?.toString("utf8") ?? "");
+    if (entry.path.split("/").pop() !== ".npmrc") continue;
+    // npm follows a link, and what it points to is not checked here.
+    const problem =
+      entry.type === "file"
+        ? npmrcProblem(entry.data?.toString("utf8") ?? "")
+        : "it is not a regular file";
     if (problem) throw new InstallBlockedError("private_dependency", `${entry.path}: ${problem}`);
   }
-  return { lockfileSha256: sha256Hex(lockBytes), registryPackages };
+  return { lockfileSha256: sha256Hex(lockBytes), registryPackages: packages };
 }
 
 /**
@@ -349,8 +368,9 @@ export async function installDependencies(
 
   const cache = `${scratch}/npm-cache`;
   // npm's environment layer outranks the project's .npmrc, so the registry, TLS
-  // check and config files hold even for a setting the policy did not recognise.
-  // The user and global config files do not exist (npm refuses one file as both).
+  // check and user config hold even for a setting the policy did not recognise.
+  // It does not for `globalconfig`, which npm lets a project set: only the policy
+  // refuses that. Neither config file here exists (npm refuses one file as both).
   const env = {
     TR_WORKDIR: options.workdir,
     TR_LOG: `${scratch}/npm-ci.log`,
