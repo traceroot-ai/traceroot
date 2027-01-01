@@ -17,6 +17,11 @@ import { createServer, type ServerConfig } from "./server.js";
 /** Largest request body `/mcp` accepts. */
 export const MAX_REQUEST_BYTES = 64 * 1024;
 
+/** The one request whose response is a stream that stays open (protocol 2026-07-28). */
+const LISTEN_METHOD = "subscriptions/listen";
+/** First protocol version with it; from here on the SDK checks the Mcp-Method header against the body. */
+const LISTEN_SINCE = "2026-07-28";
+
 export interface AppConfig extends ServerConfig {
   /** Hostnames the endpoint answers to (DNS-rebinding protection); unset allows any. */
   allowedHosts?: string[];
@@ -152,6 +157,15 @@ export function createApp(config: AppConfig): Hono {
     return toolCallRefused.run(seen, async () => {
       const response = await mcp.fetch(c.req.raw);
       if (c.req.method !== "POST" || response.status !== 200) return response;
+      // A 2026-07-28 subscriptions/listen stream stays open until the client
+      // leaves, and it calls no tool, so it goes out as it is. Both headers are
+      // needed: an older client's Mcp-Method is not checked against its body,
+      // while on 2026-07-28 the SDK refuses a request whose header and body
+      // disagree, so no tool call takes this path.
+      const version = c.req.header("mcp-protocol-version")?.trim() ?? "";
+      if (version >= LISTEN_SINCE && c.req.header("mcp-method")?.trim() === LISTEN_METHOD) {
+        return response;
+      }
       // A cached verdict can be stale: a credential revoked since its check
       // passes it, and the backend refuses the tool call instead. The SDK
       // reports that as a tool error in a 200, which a client does not read as
