@@ -18,7 +18,7 @@ import { agentRequestHeaders } from "@traceroot/core/agent-service";
 import { publicErrorMessage } from "@traceroot/core/public-error";
 import {
   dispatchLoopAttempt,
-  loopAgentResultSchema,
+  parseLoopAgentResult,
   loopRunPolicy,
   type LoopAgentResult,
 } from "@traceroot/core/loops";
@@ -126,6 +126,7 @@ export async function processLoopRun(job: Pick<Job<LoopRunJob>, "data">): Promis
         resolved = model;
         const params = {
           runId: run.id,
+          trigger: run.trigger,
           sessionId: run.sessionId,
           projectId: project.id,
           workspaceId: project.workspaceId,
@@ -160,6 +161,7 @@ export async function processLoopRun(job: Pick<Job<LoopRunJob>, "data">): Promis
 
 interface AgentCallParams {
   runId: string;
+  trigger: string;
   sessionId: string | null;
   projectId: string;
   workspaceId: string;
@@ -221,7 +223,7 @@ async function callAgent(params: AgentCallParams): Promise<LoopAgentResult> {
     );
     throw new Error(`The agent service failed to run this loop (HTTP ${res.status}).`);
   }
-  const parsed = loopAgentResultSchema.safeParse(JSON.parse(res.body));
+  const parsed = parseLoopAgentResult(JSON.parse(res.body), params.trigger);
   if (!parsed.success) {
     console.error(`[Loops] run=${params.runId} unreadable agent answer:`, parsed.error.issues);
     throw new Error("The agent service answered with a result this worker cannot read.");
