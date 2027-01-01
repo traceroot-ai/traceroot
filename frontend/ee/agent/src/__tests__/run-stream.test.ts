@@ -10,6 +10,7 @@ import {
 } from "../pending-decisions.js";
 import {
   claimRun,
+  NO_REASON_ERROR,
   releaseRun,
   runAgentStream,
   waitForRunToSettle,
@@ -538,6 +539,26 @@ describe("runAgentStream — what the run resolves with", () => {
       model.id,
       expect.objectContaining({ input: 3, output: 2 }),
       "https://bedrock-runtime.us-gov-west-1.amazonaws.com",
+    );
+  });
+
+  it("explains a reply the provider ended without a reason, live and on reload", async () => {
+    mockedRunAgent.mockImplementation(async (_agent, _msg, handler: AgentEventHandler) => {
+      handler.onEvent(priced({ stopReason: "error", errorMessage: "An unknown error occurred" }));
+      handler.onDone();
+    });
+    const stream = fakeStream();
+    const run = options("rs-result-no-reason", new PendingDecisions());
+    const result = await runAgentStream(stream, run);
+    const frame = JSON.parse(stream.events.find((e) => e.event === "message_end")!.data);
+    expect(frame.message.errorMessage).toBe(NO_REASON_ERROR);
+    expect(result.error).toBe(NO_REASON_ERROR);
+    expect(run.sessionManager.appendMessage).toHaveBeenCalledWith(
+      "assistant",
+      "",
+      ATTRIBUTION,
+      expect.objectContaining({ runError: NO_REASON_ERROR }),
+      expect.anything(),
     );
   });
 
