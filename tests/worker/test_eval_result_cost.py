@@ -693,9 +693,11 @@ def _span(
     cost=None,
     failed=False,
     model="claude-sonnet-4",
+    endpoint=None,
 ):
     """One span as an instrumentor sends it. An LLM span always records its model and its
-    prompt, and ``output``, ``usage`` (input, output) and ``cost`` only when given."""
+    prompt, and ``output``, ``usage`` (input, output), ``cost`` and ``endpoint`` (the
+    host that served it) only when given."""
     attributes = [make_attr("openinference.span.kind", kind)]
     if kind in ("EVALUATION", "TASK", "SCORER"):
         # The eval engine stamps traceroot.eval.run_name on these spans.
@@ -717,6 +719,8 @@ def _span(
         ]
     if cost is not None:
         attributes.append(make_attr("llm.cost.total", cost))
+    if endpoint is not None:
+        attributes.append(make_attr("server.address", endpoint))
     return make_span(
         TRACE_HEX,
         f"{number:016x}",
@@ -906,6 +910,52 @@ class TestAnEstimateGivesWayToReportedUsage:
         result = _ingested_result(_span(3, 2, output="{}", failed=True), _span(4, 3, failed=True))
         assert (result["llm_calls"], _tokens(result)) == (1, (0, 0, 0))
         assert result["priced_llm_calls"] == 0
+
+
+GOVCLOUD_MODEL = "openai.gpt-5.4"
+# The us-gov. row is the only one that prices this in-region ID when GovCloud served it.
+GOVCLOUD_PRICES = {f"us-gov.{GOVCLOUD_MODEL}": {"input": 3.375e-6, "output": 2.025e-5}}
+
+
+def _govcloud_span(number, parent, **fields):
+    return _span(
+        number,
+        parent,
+        model=GOVCLOUD_MODEL,
+        endpoint="bedrock-runtime.us-gov-west-1.amazonaws.com",
+        **fields,
+    )
+
+
+class TestAGovCloudEstimateGivesWayToo:
+    """Ingest prices an in-region ID that AWS GovCloud served as its us-gov. ID, an
+    estimate's price included. The columns the worker reads don't say where the call was
+    served, so a GovCloud estimate must still be told from a reported cost."""
+
+    def test_a_streamed_call_takes_what_its_wrapper_reported(self):
+        result = _ingested_result(
+            _govcloud_span(3, 2, output=ANSWER, usage=(2054, 500)),
+            _govcloud_span(4, 3),
+            prices=GOVCLOUD_PRICES,
+        )
+        assert _tokens(result) == (2054, 500, 2554)
+        wrapper_cost = 2054 * 3.375e-6 + 500 * 2.025e-5
+        assert (result["cost"], result["priced_llm_calls"]) == (pytest.approx(wrapper_cost), 1)
+
+    def test_an_estimated_price_gives_way_to_a_cost_its_wrapper_reported(self):
+        result = _ingested_result(
+            _govcloud_span(3, 2, output=ANSWER, cost=0.5),
+            _govcloud_span(4, 3, output=ANSWER),
+            prices=GOVCLOUD_PRICES,
+        )
+        assert (result["cost"], result["priced_llm_calls"]) == (pytest.approx(0.5), 1)
+
+    def test_a_call_with_no_wrapper_keeps_its_estimate(self):
+        result = _ingested_result(_govcloud_span(3, 2, output=ANSWER), prices=GOVCLOUD_PRICES)
+        assert result["priced_llm_calls"] == 1
+        assert result["cost"] == pytest.approx(
+            result["prompt_tokens"] * 3.375e-6 + result["completion_tokens"] * 2.025e-5, abs=1e-8
+        )
 
 
 class TestDecisionSpansAreModelCalls:
