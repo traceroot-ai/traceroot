@@ -272,6 +272,23 @@ def test_a_body_that_cannot_be_forwarded_is_a_400_before_any_write(body):
     assert not internal.called
 
 
+@respx.mock
+def test_a_deeply_nested_json_body_is_rejected_before_any_write():
+    _mock_account_auth()
+    internal = _mock_internal("user-create-project-key", CREATED_PROJECT)
+
+    resp = TestClient(app).post(
+        "/api/v1/public/projects/proj-1/api-keys",
+        # Exercise the decoder recursion limit while staying below the 64 KiB cap.
+        content="[" * 4096 + "]" * 4096,
+        headers={**USER_HEADER, "Content-Type": "application/json"},
+    )
+
+    assert resp.status_code == 400
+    assert resp.json() == {"detail": "Request body must be JSON"}
+    assert not internal.called
+
+
 # ── CLI access JWT: the minting write is gated on session liveness ──────
 
 
