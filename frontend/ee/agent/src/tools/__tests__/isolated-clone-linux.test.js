@@ -28,6 +28,24 @@ it.skipIf(process.platform !== "linux")(
       GIT_COMMITTER_EMAIL: "test@example.invalid",
     };
     const git = (...args) => run("git", args, { env, maxBuffer: 200000 });
+    const makeExecutor = (root, vars) => ({
+      init: async () => {},
+      isReady: () => true,
+      getWorkspacePath: () => root,
+      exec: async (command, options = {}) => {
+        try {
+          const r = await run("/bin/sh", ["-c", command], {
+            env: { ...env, ...vars, ...options.env },
+          });
+          return { stdout: r.stdout, stderr: r.stderr, code: 0 };
+        } catch (e) {
+          return { stdout: e.stdout ?? "", stderr: e.stderr ?? "", code: e.code ?? 1 };
+        }
+      },
+      writeFile: (path, text) => writeFile(path, text),
+      readFile: (path) => readFile(path, "utf8"),
+      destroy: async () => {},
+    });
     try {
       const origin = join(base, "origin");
       await mkdir(origin);
@@ -177,6 +195,27 @@ it.skipIf(process.platform !== "linux")(
             console.log(mode + ":rejected-before-import");
           }
       }
+      // Installing Git in a session can fail. The files must still arrive.
+      const bare = join(base, "bare"),
+        bareWorker = join(base, "bare-worker"),
+        bin = join(base, "bin-without-git");
+      for (const dir of [bare, bareWorker, bin]) await mkdir(dir);
+      for (const tool of "base64 cut gzip mkdir mv rm sha256sum tar tr wc".split(" "))
+        await symlink(
+          (await run("/bin/sh", ["-c", `command -v ${tool}`], { env })).stdout.trim(),
+          join(bin, tool),
+        );
+      const withoutGit = makeExecutor(bare, { PATH: bin });
+      const worker = makeExecutor(bareWorker, {});
+      worker.cloneRepo = async (_url, dest) => {
+        await git("clone", "--depth", "1", "file://" + origin, dest);
+      };
+      assert.notEqual((await withoutGit.exec("command -v git")).code, 0);
+      const plain = join(bare, "repo");
+      await cloneInWorker(withoutGit, () => worker, "https://github.com/acme/repo.git", plain, {});
+      assert.equal(await readFile(join(plain, "a"), "utf8"), "two");
+      assert.equal((await git("-C", plain, "rev-parse", "HEAD")).stdout.trim(), second);
+      assert.equal((await git("-C", plain, "status", "--porcelain")).stdout, "");
       // Actual Linux argv handling of the selected upload size, with headroom.
       const text = Buffer.alloc(64 * 1024).toString("base64");
       await run("/bin/sh", ["-c", `printf '%s' '${text}' > /dev/null`], { env });
