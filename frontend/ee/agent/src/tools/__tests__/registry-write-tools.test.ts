@@ -37,12 +37,13 @@ describe("createRegistryWriteTools", () => {
     ]);
   });
 
-  it("keeps all six write tools in the registry — the agent trim must not leak into codegen", () => {
+  it("keeps all seven create tools in the registry — the agent trim must not leak into codegen", () => {
     const registryWrites = REGISTRY.filter((e) => e.name.startsWith("create_")).map((e) => e.name);
     expect(registryWrites.sort()).toEqual([
       "create_alert",
       "create_dashboard",
       "create_detector",
+      "create_loop",
       "create_project",
       "create_widget",
       "create_workspace",
@@ -505,6 +506,7 @@ describe("create_alert", () => {
     ]);
     expect(Object.keys(tool.parameters.properties).sort()).toEqual([
       "aggregation",
+      "channels",
       "filters",
       "label",
       "measure",
@@ -544,6 +546,7 @@ describe("create_alert", () => {
       ],
       renotify: { mode: "EVERY", interval_minutes: 30 },
       no_data_mode: "ZERO",
+      channels: { email: "oncall@example.com", slack: true },
     });
     expect(request).toHaveBeenCalledWith("post", "/api/internal/write/alerts", {
       body: {
@@ -564,6 +567,7 @@ describe("create_alert", () => {
         ],
         renotify: { mode: "EVERY", intervalMinutes: 30 },
         noDataMode: "ZERO",
+        channels: { email: "oncall@example.com", slack: true },
       },
       signal: undefined,
     });

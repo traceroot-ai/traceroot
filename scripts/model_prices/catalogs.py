@@ -183,20 +183,24 @@ def index_litellm(data: object) -> dict[tuple[str, str], dict]:
         if (provider, model_id) in index and key != model_id:
             continue
         tiers = [int(m[1]) * 1000 for m in map(LITELLM_LONG_CONTEXT.match, entry) if m]
+        threshold = min(tiers, default=None)
+        suffix = f"_above_{threshold // 1000}k_tokens" if threshold else None
         index[(provider, model_id)] = {
             "rates": _litellm_rates(entry),
             "text": entry.get("mode") in TEXT_MODES,
             "retired_from": _day(entry.get("deprecation_date")),
             "context": _number(entry.get("max_input_tokens")),
-            "long_context": min(tiers, default=None),
+            "long_context": threshold,
+            "long_rates": _litellm_rates(entry, suffix) if suffix else None,
         }
     _require_fields("LiteLLM", index, LITELLM_FIELDS)
     return index
 
 
-def _litellm_rates(entry: dict) -> dict[str, float | None]:
-    """A LiteLLM entry's rates per token."""
-    return {field: _number(entry.get(src)) for field, src in LITELLM_FIELDS.items()}
+def _litellm_rates(entry: dict, suffix: str = "") -> dict[str, float | None]:
+    """A LiteLLM entry's rates per token; with a suffix such as _above_272k_tokens, its
+    rates for prompts above that size, e.g. input_cost_per_token_above_272k_tokens."""
+    return {field: _number(entry.get(src + suffix)) for field, src in LITELLM_FIELDS.items()}
 
 
 def index_modelsdev(data: object) -> dict[tuple[str, str], dict]:
@@ -212,28 +216,38 @@ def index_modelsdev(data: object) -> dict[tuple[str, str], dict]:
             if not isinstance(model, dict) or not isinstance(model.get("cost"), dict):
                 continue
             limit = model.get("limit")
-            tiers = model["cost"].get("tiers")
-            sizes = [
-                _number(tier["tier"].get("size"))
-                for tier in (tiers if isinstance(tiers, list) else [])
-                if isinstance(tier, dict)
-                and isinstance(tier.get("tier"), dict)
-                and tier["tier"].get("type") == "context"
-            ]
-            threshold = min((size for size in sizes if size), default=None)
-            if threshold is None and "context_over_200k" in model["cost"]:
-                threshold = 200_000
+            threshold, long_cost = _modelsdev_long_context(model["cost"])
             index[(provider, model_id)] = {
                 "rates": _modelsdev_rates(model["cost"]),
                 "text": _outputs_text(model),
                 "retired_from": _retired(model),
                 "context": _number(limit.get("context")) if isinstance(limit, dict) else None,
-                # The smallest context tier is the prompt size above which rates change;
-                # "context_over_200k" without tiers means 200K.
                 "long_context": threshold,
+                "long_rates": _modelsdev_rates(long_cost) if threshold else None,
             }
     _require_fields("models.dev", index, MODELSDEV_FIELDS)
     return index
+
+
+def _modelsdev_long_context(cost: dict) -> tuple[float | None, dict]:
+    """The prompt size above which a models.dev cost object's rates change, and its cost
+    object above that size: the smallest context tier, or "context_over_200k" when there is
+    no usable tier, which means 200K. (None, {}) when it lists neither."""
+    tiers = cost.get("tiers")
+    sized = {
+        _number(tier["tier"].get("size")): tier
+        for tier in (tiers if isinstance(tiers, list) else [])
+        if isinstance(tier, dict)
+        and isinstance(tier.get("tier"), dict)
+        and tier["tier"].get("type") == "context"
+    }
+    threshold = min((size for size in sized if size), default=None)
+    if threshold is not None:
+        return threshold, sized[threshold]
+    if "context_over_200k" in cost:
+        over = cost["context_over_200k"]
+        return 200_000, over if isinstance(over, dict) else {}
+    return None, {}
 
 
 def _modelsdev_rates(cost: dict) -> dict[str, float | None]:

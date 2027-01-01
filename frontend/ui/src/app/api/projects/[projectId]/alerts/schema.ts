@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { alertChannelsSchema } from "@/features/alerts/channel-schema";
+export type { AlertChannels } from "@/features/alerts/channel-schema";
 import {
   ALERT_FILTER_OPERATORS,
   ALERT_FILTER_OPERATORS_BY_FIELD,
@@ -95,6 +97,7 @@ const renotifySchema = z.discriminatedUnion("mode", [
 ]);
 
 const alertRuleShape = {
+  channels: alertChannelsSchema.optional(),
   name: z.string().trim().min(1, "name must be a non-empty string").max(ALERT_NAME_MAX),
   view: z.string().refine(isAlertView, "Invalid view"),
   measure: z.string().min(1, "measure must be a non-empty string").max(FILTER_TOKEN_MAX),

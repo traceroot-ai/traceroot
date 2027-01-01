@@ -198,11 +198,18 @@ export const PROVIDER_PRIORITY: LLMAdapter[] = [
 // Adapters NOT listed here (azure, amazon-bedrock, openrouter) use free-text input.
 export const ADAPTER_MODELS: Partial<Record<LLMAdapter, LLMModelDef[]>> = {
   openai: [
+    { id: "gpt-6.3-astra", label: "gpt-6.3-astra" },
     { id: "gpt-6.2-sol", label: "gpt-6.2-sol" },
+    { id: "gpt-6.2-sol-healthcare", label: "gpt-6.2-sol-healthcare" },
     { id: "gpt-6.2-astra", label: "gpt-6.2-astra" },
+    { id: "gpt-6.2-astra-law", label: "gpt-6.2-astra-law" },
+    { id: "gpt-6.2-astra-healthcare", label: "gpt-6.2-astra-healthcare" },
     { id: "gpt-6.1-sol", label: "gpt-6.1-sol" },
+    { id: "gpt-6.1-sol-healthcare", label: "gpt-6.1-sol-healthcare" },
     { id: "gpt-6.1-terra", label: "gpt-6.1-terra" },
     { id: "gpt-6-astra", label: "gpt-6-astra" },
+    { id: "gpt-6-astra-law", label: "gpt-6-astra-law" },
+    { id: "gpt-6-astra-healthcare", label: "gpt-6-astra-healthcare" },
     { id: "gpt-6-sol", label: "gpt-6-sol" },
     { id: "gpt-6-luna", label: "gpt-6-luna" },
     // Detector-only: gpt-6-luna on the Decisions API.
@@ -219,6 +226,7 @@ export const ADAPTER_MODELS: Partial<Record<LLMAdapter, LLMModelDef[]>> = {
     { id: "gpt-5.2", label: "gpt-5.2" },
     { id: "gpt-5.2-pro", label: "gpt-5.2-pro" },
     { id: "gpt-5", label: "gpt-5" },
+    { id: "gpt-5-search-api", label: "gpt-5-search-api" },
     { id: "gpt-5-mini", label: "gpt-5-mini" },
     // See the o-series note on SYSTEM_MODELS.
     { id: "o3", label: "o3", apiProtocol: "openai-completions" },
@@ -251,6 +259,7 @@ export const ADAPTER_MODELS: Partial<Record<LLMAdapter, LLMModelDef[]>> = {
     { id: "gemini-3.1-flash-lite", label: "gemini-3.1-flash-lite" },
     { id: "gemini-3.1-pro-preview", label: "gemini-3.1-pro-preview" },
     { id: "gemini-3-flash-preview", label: "gemini-3-flash-preview" },
+    { id: "gemini-robotics-er-2-preview", label: "gemini-robotics-er-2-preview" },
     { id: "gemini-2.5-flash", label: "gemini-2.5-flash" },
     { id: "gemini-2.5-pro", label: "gemini-2.5-pro" },
   ],
@@ -290,9 +299,12 @@ export const ADAPTER_MODELS: Partial<Record<LLMAdapter, LLMModelDef[]>> = {
     { id: "glm-4.7-flashx", label: "glm-4.7-flashx" },
     { id: "glm-4.6", label: "glm-4.6" },
     { id: "glm-4.5", label: "glm-4.5" },
+    { id: "glm-4.5-x", label: "glm-4.5-x" },
+    { id: "glm-4.5v", label: "glm-4.5v" },
     { id: "glm-4.5-air", label: "glm-4.5-air" },
     { id: "glm-4.5-airx", label: "glm-4.5-airx" },
     { id: "glm-4.5-flash", label: "glm-4.5-flash" },
+    { id: "glm-4-32b-0414-128k", label: "glm-4-32b-0414-128k" },
   ],
   typesafe: [
     { id: "jev-1.13.0", label: "jev-1.13.0" },
@@ -304,6 +316,7 @@ export const ADAPTER_MODELS: Partial<Record<LLMAdapter, LLMModelDef[]>> = {
 const ADAPTER_DEFAULT_MODELS: Partial<Record<LLMAdapter, string>> = {
   // Fable leads the list as the most capable, but costs more and needs 30-day retention.
   anthropic: "claude-opus-5-5",
+  openai: "gpt-6.2-sol",
 };
 
 /** The model a new BYOK key and "Add Model" start with, picked from `modelIds`. */

@@ -22,8 +22,10 @@ Estimation tests use Claude model names: their token estimate is a deterministic
 offline `len(text) // 4`, so the tests never depend on tiktoken downloads or pricing DB.
 """
 
+import json
 from unittest.mock import patch
 
+from tests.fixtures.images import b64, data_url, make_png
 from tests.fixtures.otel_payloads import make_attr, make_otel_payload, make_span
 from worker.otel_transform import transform_otel_to_clickhouse
 
@@ -290,6 +292,50 @@ def test_claude_agent_sdk_typescript_scope_llm_span_still_estimated():
         scope_name="@traceroot-ai/claude-agent-sdk",
     )
     _assert_estimated_tokens(spans[0])
+
+
+# ---------------------------------------------------------------------------
+# Anthropic's token-counting endpoint is free and generates nothing. The
+# openinference-anthropic span carries the model and the prompt, the estimation bait.
+# ---------------------------------------------------------------------------
+
+
+def _count_tokens_span(name: str, span_id: str) -> dict:
+    return _span_with(
+        [
+            make_attr("openinference.span.kind", "LLM"),
+            make_attr("llm.provider", "anthropic"),
+            make_attr("llm.model_name", MODEL),
+            make_attr(
+                "input.value",
+                '{"model": "claude-sonnet-4-20250514", "messages": [{"role": "user", '
+                '"content": "What\'s the weather in Tokyo?"}]}',
+            ),
+            make_attr("llm.input_messages.0.message.role", "user"),
+            make_attr("llm.input_messages.0.message.content", "What's the weather in Tokyo?"),
+            make_attr("output.value", '{"input_tokens": 21}'),
+        ],
+        span_id=span_id,
+        name=name,
+    )
+
+
+def test_anthropic_count_tokens_spans_get_no_estimated_tokens():
+    spans = _transform(
+        [
+            _count_tokens_span("messages.count_tokens", "00f067aa0ba902b7"),
+            _count_tokens_span("beta.messages.count_tokens", "00f067aa0ba902b8"),
+            _count_tokens_span("Anthropic Count Tokens", "00f067aa0ba902b9"),
+        ],
+        scope_name="openinference.instrumentation.anthropic",
+    )
+    assert [span["name"] for span in spans] == [
+        "messages.count_tokens",
+        "beta.messages.count_tokens",
+        "Anthropic Count Tokens",
+    ]
+    for span in spans:
+        _assert_no_fabricated_tokens(span)
 
 
 # ---------------------------------------------------------------------------
@@ -653,3 +699,42 @@ def test_ok_status_llm_span_still_gets_estimated_tokens():
     )
     assert spans[0].get("status") != "ERROR"
     _assert_estimated_tokens(spans[0])
+
+
+# ---------------------------------------------------------------------------
+# Inline images are billed per pixel: their base64 must not be estimated as text
+# ---------------------------------------------------------------------------
+
+PNG = make_png(64, 64, pad=40_000)
+PROMPT = "Click the Submit button."
+
+
+def _estimated_input_tokens(content: list[dict]) -> int:
+    request = {
+        "messages": [{"role": "user", "content": [{"type": "text", "text": PROMPT}, *content]}]
+    }
+    attrs = [
+        make_attr("openinference.span.kind", "LLM"),
+        make_attr("llm.model_name", MODEL),
+        make_attr("input.value", json.dumps(request)),
+        make_attr("output.value", OUTPUT_TEXT),
+    ]
+    return _transform([_span_with(attrs)])[0]["input_tokens"]
+
+
+def _anthropic_image(data: str) -> dict:
+    return {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}}
+
+
+def _openai_image(url: str) -> dict:
+    return {"type": "image_url", "image_url": {"url": url}}
+
+
+def test_a_base64_image_block_adds_no_estimated_tokens():
+    with_image = _estimated_input_tokens([_anthropic_image(b64(PNG))])
+    assert with_image == _estimated_input_tokens([_anthropic_image("")])
+
+
+def test_an_image_data_url_adds_no_estimated_tokens():
+    with_image = _estimated_input_tokens([_openai_image(data_url(PNG, "image/png"))])
+    assert with_image == _estimated_input_tokens([_openai_image("")])

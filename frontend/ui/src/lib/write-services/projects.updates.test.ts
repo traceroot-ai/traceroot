@@ -110,7 +110,16 @@ describe("updateProject", () => {
     });
     expect(tx.project.findUnique).toHaveBeenCalledWith({
       where: { id: "p1" },
-      include: { alertConfig: true },
+      include: {
+        alertConfig: {
+          select: {
+            emailAddresses: true,
+            alertWindow: true,
+            autoRecipientMemberId: true,
+            autoRecipientEmail: true,
+          },
+        },
+      },
     });
     tx.project.findUnique.mockResolvedValue({ ...storedProject, deleteTime: new Date() });
     expect(await runUpdate({ name: "New" })).toEqual({
@@ -126,7 +135,16 @@ describe("updateProject", () => {
     await runUpdate({ name: "New" }, { workspaceId: "w1" });
     expect(tx.project.findUnique).toHaveBeenCalledWith({
       where: { id: "p1", workspaceId: "w1" },
-      include: { alertConfig: true },
+      include: {
+        alertConfig: {
+          select: {
+            emailAddresses: true,
+            alertWindow: true,
+            autoRecipientMemberId: true,
+            autoRecipientEmail: true,
+          },
+        },
+      },
     });
   });
 
@@ -290,7 +308,16 @@ describe("updateProject", () => {
     expect(tx.project.update).toHaveBeenCalledWith({
       where: { id: "p1", deleteTime: null },
       data: { name: "Checkout v2", traceTtlDays: null, updateTime: expect.any(Date) },
-      include: { alertConfig: true },
+      include: {
+        alertConfig: {
+          select: {
+            emailAddresses: true,
+            alertWindow: true,
+            autoRecipientMemberId: true,
+            autoRecipientEmail: true,
+          },
+        },
+      },
     });
     expect(order).toEqual(["update", "commit", "audit"]);
     expect(root.auditLog.create).toHaveBeenCalledWith({
@@ -331,7 +358,16 @@ describe("updateProject", () => {
         alertConfig: { upsert: { create: { alertWindow: "30m" }, update: { alertWindow: "30m" } } },
         updateTime: expect.any(Date),
       },
-      include: { alertConfig: true },
+      include: {
+        alertConfig: {
+          select: {
+            emailAddresses: true,
+            alertWindow: true,
+            autoRecipientMemberId: true,
+            autoRecipientEmail: true,
+          },
+        },
+      },
     });
   });
 

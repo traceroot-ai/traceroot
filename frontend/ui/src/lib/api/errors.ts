@@ -34,6 +34,8 @@ const impersonationMessages: Record<string, string> = {
     "Providers cannot be added, changed, deleted, or tested while impersonating, including as an admin.",
   "Integration authorization is unavailable while impersonating":
     "Integrations cannot be managed while impersonating, including as an admin.",
+  "Webhook settings are unavailable while impersonating":
+    "Webhook settings cannot be viewed or changed while impersonating, including as an admin.",
   "Read-only while impersonating":
     "This impersonation session is read-only. Changes are not allowed.",
   "Exit impersonation before managing accounts or credentials":

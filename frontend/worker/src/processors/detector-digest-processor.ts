@@ -43,7 +43,8 @@ export async function flushDigest(job: DigestFlushJob): Promise<void> {
   // recipients has nowhere to send, so skip the count + per-detector reads for a
   // digest that would fan out to nowhere.
   const recipients = await resolveRecipients(projectId);
-  if (!recipients) {
+  // The signal webhook belongs to the signal digest only; this digest has no webhook channel.
+  if (!recipients || (!recipients.slackChannelId && recipients.emailAddresses.length === 0)) {
     console.log(`[Digest] skip project=${projectId} window=${window} reason=no-channels`);
     return;
   }

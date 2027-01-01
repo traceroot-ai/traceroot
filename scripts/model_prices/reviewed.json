@@ -1,1 +1,22 @@
-[]
+[
+  {
+    "model": "gemini-3.8-live",
+    "field": "output",
+    "ours": 1.2e-05,
+    "billed": 1.2e-05,
+    "litellm": 4.5e-06,
+    "modelsdev": null,
+    "reason": "Google's pricing page lists Live output at $12.00 per 1M tokens for audio and $4.50 for text; the row takes the audio rate.",
+    "pr": 2686
+  },
+  {
+    "model": "gemini-3.8-live-extended-thinking",
+    "field": "output",
+    "ours": 1.2e-05,
+    "billed": 1.2e-05,
+    "litellm": 4.5e-06,
+    "modelsdev": null,
+    "reason": "Priced by the gemini-3.8-live row, which takes Google's $12.00 audio output rate; the page gives it the same rates.",
+    "pr": 2686
+  }
+]
