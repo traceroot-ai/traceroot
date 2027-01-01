@@ -5,12 +5,20 @@
  * - Billing (hourly): usage stats, free plan blocking, Stripe metering
  */
 
-import cron from "node-cron";
 import { prisma, syncStandardPrices } from "@traceroot/core";
 import { runBillingJob, closeClickHouseClient } from "./ee/billing/index.js";
+import { drainCronTicks, startCronTick, type CronTickHandle } from "./scheduling/cron-tick.js";
 
 // Graceful shutdown handling
 let isShuttingDown = false;
+let billingTick: CronTickHandle | undefined;
+
+// The job sends a workspace's overage to Stripe and then saves what it sent.
+// Exiting between the two makes the next run bill those units again, so
+// shutdown waits for the workspace in flight. The job stops before the next
+// workspace, which keeps the wait to one workspace rather than the whole pass.
+// Kept under the billing service's stop_grace_period in docker-compose.prod.yml.
+const BILLING_DRAIN_TIMEOUT_MS = 50_000;
 
 async function shutdown(signal: string): Promise<void> {
   if (isShuttingDown) return;
@@ -19,6 +27,7 @@ async function shutdown(signal: string): Promise<void> {
   console.log(`\n[Billing Worker] Received ${signal}, shutting down gracefully...`);
 
   try {
+    if (billingTick) await drainCronTicks([billingTick], BILLING_DRAIN_TIMEOUT_MS);
     await closeClickHouseClient();
     await prisma.$disconnect();
     console.log("[Billing Worker] Cleanup complete");
@@ -49,15 +58,13 @@ async function main(): Promise<void> {
 
   // Schedule billing job (default: every hour at minute 5)
   const billingCron = process.env.USAGE_METERING_CRON || "5 * * * *";
-  cron.schedule(billingCron, async () => {
-    if (isShuttingDown) return;
-
-    console.log("[Billing Worker] Running scheduled billing job...");
-    try {
-      await runBillingJob();
-    } catch (error) {
-      console.error("[Billing Worker] Billing job failed:", error);
-    }
+  billingTick = startCronTick({
+    label: "Billing Worker",
+    expression: billingCron,
+    tick: async () => {
+      console.log("[Billing Worker] Running scheduled billing job...");
+      await runBillingJob({ shouldStop: () => isShuttingDown });
+    },
   });
 
   console.log("[Billing Worker] Scheduled jobs:");
