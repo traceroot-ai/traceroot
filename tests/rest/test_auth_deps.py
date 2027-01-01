@@ -390,6 +390,27 @@ class TestGetProjectAccess:
         assert exc_info.value.status_code == 503
         assert exc_info.value.detail == "Authentication service error"
 
+    @respx.mock
+    async def test_200_invalid_json_returns_503(self):
+        respx.post(f"{BASE_URL}/api/internal/validate-project-access").mock(
+            return_value=Response(200, content=b"<html>bad gateway</html>")
+        )
+        with pytest.raises(HTTPException) as exc_info:
+            await get_project_access("proj-123", "untrusted-user", session_cookie="signed-cookie")
+        assert exc_info.value.status_code == 503
+        assert exc_info.value.detail == "Authentication service error"
+
+    @respx.mock
+    @pytest.mark.parametrize("raw", [b"[]", b'"ok"', b"null", b"42"])
+    async def test_200_non_object_json_returns_503(self, raw):
+        respx.post(f"{BASE_URL}/api/internal/validate-project-access").mock(
+            return_value=Response(200, content=raw, headers={"content-type": "application/json"})
+        )
+        with pytest.raises(HTTPException) as exc_info:
+            await get_project_access("proj-123", "untrusted-user", session_cookie="signed-cookie")
+        assert exc_info.value.status_code == 503
+        assert exc_info.value.detail == "Authentication service error"
+
 
 # ── authenticate_user_token ─────────────────────────────────────────────
 
