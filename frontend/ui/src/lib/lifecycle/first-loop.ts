@@ -19,14 +19,13 @@ export async function firstLoopTarget(
   now: Date,
   appUrl: string,
 ): Promise<FollowUpLinks["loop"]> {
-  const projects = await prisma.project.findMany({
-    where: {
-      deleteTime: null,
-      workspace: { members: { some: userMembershipWhere(userId, "exclude-demo") } },
-    },
+  // Deleted projects are read for their history only; a run there was still a run.
+  const all = await prisma.project.findMany({
+    where: { workspace: { members: { some: userMembershipWhere(userId, "exclude-demo") } } },
     orderBy: [{ firstTraceReceiveTime: "asc" }, { id: "asc" }],
     select: {
       id: true,
+      deleteTime: true,
       firstTraceReceiveTime: true,
       workspaceId: true,
       workspace: {
@@ -35,7 +34,8 @@ export async function firstLoopTarget(
       loops: { select: { status: true, id: true } },
     },
   });
-  const projectId = { in: projects.map((p) => p.id) };
+  const projects = all.filter((p) => !p.deleteTime);
+  const projectId = { in: all.map((p) => p.id) };
   // Read live runs and the deletion marker together so a concurrent delete
   // cannot slip between the two checks. Older deletions may have only a session.
   if (

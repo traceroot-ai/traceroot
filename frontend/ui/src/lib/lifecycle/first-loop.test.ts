@@ -65,3 +65,23 @@ it("counts every trigger and retained session without a metering or live-run fil
     select: { id: true },
   });
 });
+
+it("counts history from a deleted project, and never offers that project", async () => {
+  const gone = { ...project("gone"), deleteTime: new Date() };
+  db.project.findMany.mockImplementation(async ({ where }) =>
+    "deleteTime" in where ? [project("p")] : [gone, project("p")],
+  );
+  // Never a destination.
+  expect((await target())?.url).toMatch(/\/p\/loops\/new/);
+  // Its runs and sessions still count.
+  const ran = async ({
+    where,
+  }: {
+    where: { id?: { in: string[] }; projectId?: { in: string[] } };
+  }) => ((where.id ?? where.projectId)!.in.includes("gone") ? { id: "gone" } : null);
+  db.project.findFirst.mockImplementation(ran);
+  expect(await target()).toBeUndefined();
+  db.project.findFirst.mockResolvedValue(null);
+  db.aISession.findFirst.mockImplementation(ran);
+  expect(await target()).toBeUndefined();
+});
