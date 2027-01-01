@@ -708,25 +708,32 @@ class TestGetDistinctMetadataKeys:
         """LIMIT 1 BY is applied after the SELECT expressions are evaluated, so the
         arrayJoin has to sit in a layer ABOVE the dedup — otherwise every row would
         contribute exactly one of its keys and multi-key rows would lose the rest. Each
-        half dedups on its own table's logical row identity."""
+        half dedups on its own table's logical row identity.
+
+        Assert the SQL's structure (whitespace-normalized), not its source-code line
+        breaks: the same correct query can be emitted on one line or many. The live
+        dedup/duplicate-version guarantee is exercised against ClickHouse in
+        tests/integration/test_alert_end_time_window.py.
+        """
         mock_client = MagicMock()
         mock_client.query.return_value.result_rows = []
         svc = self._service(monkeypatch, mock_client)
 
         svc.get_distinct_metadata_keys(project_id="p1")
 
-        lines = [line.strip() for line in mock_client.query.call_args[0][0].splitlines()]
-        fanouts = [
-            i for i, line in enumerate(lines) if line.startswith("SELECT arrayJoin(mapKeys(")
-        ]
-        dedups = [i for i, line in enumerate(lines) if line.startswith("LIMIT 1 BY")]
-
-        assert {lines[i] for i in dedups} == {
-            "LIMIT 1 BY project_id, trace_id, span_id",  # a span is one logical row
-            "LIMIT 1 BY project_id, trace_id",  # so is a trace
-        }
-        assert len(fanouts) == len(dedups) == 2
-        assert all(fanout < dedup for fanout, dedup in zip(fanouts, dedups))
+        sql = " ".join(mock_client.query.call_args[0][0].split())
+        fanout = "arrayJoin(mapKeys(metadata_map)) AS value FROM ("
+        span_dedup = "LIMIT 1 BY project_id, trace_id, span_id"
+        trace_dedup = "LIMIT 1 BY project_id, trace_id)"
+        assert sql.count(fanout) == 2  # one fan-out per table
+        assert sql.count("LIMIT 1 BY") == 2  # one dedup per table
+        # Each fan-out reads a relation that has already deduplicated its own
+        # table. The span half closes its dedup before the UNION; the trace half
+        # closes its before the final aggregation.
+        assert sql.index(fanout) < sql.index(span_dedup) < sql.index("UNION ALL")
+        second_fanout = sql.index(fanout, sql.index(fanout) + 1)
+        assert second_fanout < sql.index(trace_dedup) < sql.index("GROUP BY value")
+        assert sql.index("LIMIT 1 BY project_id, trace_id, span_id") < sql.index(trace_dedup)
 
     def test_window_bounds_both_halves_at_both_ends(self, monkeypatch):
         """A discovery scan stands alone — no trace-level semi-join above it re-filters

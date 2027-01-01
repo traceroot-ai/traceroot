@@ -30,16 +30,25 @@ vi.mock("./hooks", () => ({
 const COST_PREDICATE: Predicate = { field: "cost", op: "gt", value: 1 };
 const submission = vi.hoisted(() => ({
   predicate: { field: "cost", op: "gt", value: 1 } as Predicate,
+  spanTimeBasis: undefined as string | undefined,
 }));
 vi.mock("./filter-builder", () => ({
-  FilterBuilder: ({ onSubmit }: { onSubmit: (p: Predicate) => void }) => (
-    <button onClick={() => onSubmit(submission.predicate)}>stub-add</button>
-  ),
+  FilterBuilder: ({
+    onSubmit,
+    spanTimeBasis,
+  }: {
+    onSubmit: (p: Predicate) => void;
+    spanTimeBasis?: string;
+  }) => {
+    submission.spanTimeBasis = spanTimeBasis;
+    return <button onClick={() => onSubmit(submission.predicate)}>stub-add</button>;
+  },
 }));
 
 afterEach(() => {
   cleanup();
   submission.predicate = COST_PREDICATE;
+  submission.spanTimeBasis = undefined;
 });
 
 /** Open the builder and submit the predicate the test lined up. */
@@ -56,6 +65,12 @@ function renderInput(props: Partial<React.ComponentProps<typeof TraceSearchFilte
 }
 
 describe("TraceSearchFilterInput", () => {
+  it("forwards the alert trace-list time basis to filter discovery", () => {
+    renderInput({ spanTimeBasis: "span_end" });
+    fireEvent.focus(screen.getByRole("textbox"));
+    expect(submission.spanTimeBasis).toBe("span_end");
+  });
+
   it("renders a labeled chip inside the box per active filter", () => {
     renderInput({ filters: [{ field: "cost", op: "gte", value: 0.5 }] });
     expect(screen.getByText("cost ≥ 0.5")).toBeTruthy();

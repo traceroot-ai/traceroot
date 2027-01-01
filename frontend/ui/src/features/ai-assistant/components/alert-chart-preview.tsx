@@ -45,6 +45,7 @@ function Plot({ chart }: { chart: AlertChart }) {
     range,
     fitsBucket ? bucketMs / 1000 : undefined,
     SNAPSHOT_QUERY_OPTIONS,
+    "span_end",
   );
 
   // A combination the engine cannot run has no chart; the alert form says

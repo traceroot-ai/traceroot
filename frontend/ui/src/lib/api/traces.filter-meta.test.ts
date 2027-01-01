@@ -56,4 +56,33 @@ describe("filter meta API", () => {
       "/projects/p1/traces/metadata-keys?start_after=2026-06-01T00%3A00%3A00Z",
     );
   });
+
+  it("threads span_end into both discovery requests, but never sends the default", async () => {
+    await getFilterValues(
+      "p1",
+      "model_name",
+      "2026-06-01T00:00:00Z",
+      "2026-06-02T00:00:00Z",
+      undefined,
+      "span_end",
+    );
+    expect(mockFetch.mock.calls[0][0]).toContain("span_time_basis=span_end");
+    await getMetadataKeys(
+      "p1",
+      "2026-06-01T00:00:00Z",
+      "2026-06-02T00:00:00Z",
+      undefined,
+      "span_end",
+    );
+    expect(mockFetch.mock.calls[1][0]).toContain("span_time_basis=span_end");
+    await getFilterValues(
+      "p1",
+      "model_name",
+      "2026-06-01T00:00:00Z",
+      "2026-06-02T00:00:00Z",
+      undefined,
+      "span_start",
+    );
+    expect(mockFetch.mock.calls[2][0]).not.toContain("span_time_basis");
+  });
 });

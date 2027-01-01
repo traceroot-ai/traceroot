@@ -26,7 +26,11 @@ from rest.rate_limit import (
     limiter,
     resolve_limit,
 )
-from rest.retention import clamp_retention_window, enforce_retention_by_time
+from rest.retention import (
+    clamp_retention_window,
+    enforce_retention_by_time,
+    get_retention_cutoff,
+)
 from rest.routers.deps import RateLimitedProjectAccess
 from rest.routers.labels_common import MAX_LABEL_LENGTH, resolve_labeled_trace_ids
 from rest.schemas.traces import (
@@ -112,6 +116,13 @@ async def list_traces(
         description="Include traces produced by offline-evaluation runs, "
         "which are excluded by default.",
     ),
+    span_time_basis: Literal["span_start", "span_end"] = Query(
+        "span_start",
+        description="How start_after/end_before select traces. 'span_start' (default) "
+        "selects traces by trace start time. 'span_end' selects traces with a "
+        "completed span in the window, as alert evaluation does; both bounds "
+        "are then required.",
+    ),
 ):
     """List traces for a project with pagination and filtering.
 
@@ -125,6 +136,11 @@ async def list_traces(
     """
     # Parse + validate filters before the DB try-block so a bad predicate surfaces as a
     # 422 rather than being swallowed by the broad 500 handler below.
+    if span_time_basis == "span_end" and (start_after is None or end_before is None):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="span_end time basis requires both start_after and end_before",
+        )
     start_after, end_before = clamp_retention_window(_access.billing_plan, start_after, end_before)
     try:
         parsed_filters = parse_filters_param(filters, allow_label=True)
@@ -162,6 +178,12 @@ async def list_traces(
         "filters": parsed_filters,
         "include_evaluations": include_evaluations,
     }
+    if span_time_basis != "span_start":
+        scope["span_time_basis"] = span_time_basis
+        # The end-keyed lookback must stop at the plan's cutoff. The service
+        # caps its scan at this instant and keeps the trace row (so the alert
+        # population is intact) while withholding older payload/aggregates.
+        scope["retention_cutoff"] = get_retention_cutoff(_access.billing_plan)
     try:
         service = get_trace_reader_service()
         if label is not None:
@@ -264,6 +286,12 @@ async def get_filter_values(
     end_before: datetime | None = Query(
         None, description="Only consider spans starting before this timestamp"
     ),
+    span_time_basis: Literal["span_start", "span_end"] = Query(
+        "span_start",
+        description="How the window selects spans. 'span_end' (used by alert "
+        "trace links) suggests values from spans that COMPLETED in the window, "
+        "with the plan retention cutoff bounding the lookback.",
+    ),
 ):
     """Distinct values for an open-ended categorical filter field.
 
@@ -284,9 +312,17 @@ async def get_filter_values(
         FilterValuesResponse: Distinct values ordered by descending frequency.
 
     Raises:
-        HTTPException: 404 if the field is not in the registry, 400 if it is not a
+        HTTPException: 422 if ``span_end`` is requested without both window bounds,
+            404 if the field is not in the registry, 400 if it is not a
             distinct-query categorical.
     """
+    # Validate BEFORE the retention clamp: a finite plan silently fills in a missing
+    # start_after, which would otherwise mask the caller's invalid request.
+    if span_time_basis == "span_end" and (start_after is None or end_before is None):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="span_end time basis requires both start_after and end_before",
+        )
     start_after, end_before = clamp_retention_window(_access.billing_plan, start_after, end_before)
     column = filter_columns.get_column(field)
     if column is None:
@@ -302,7 +338,14 @@ async def get_filter_values(
 
     service = get_trace_discovery_service()
     values = service.get_distinct_span_values(
-        project_id=project_id, column=column.name, start_after=start_after, end_before=end_before
+        project_id=project_id,
+        column=column.name,
+        start_after=start_after,
+        end_before=end_before,
+        span_time_basis=span_time_basis,
+        retention_cutoff=(
+            get_retention_cutoff(_access.billing_plan) if span_time_basis == "span_end" else None
+        ),
     )
     return {"field": field, "values": values}
 
@@ -322,6 +365,12 @@ async def get_metadata_keys(
     ),
     end_before: datetime | None = Query(
         None, description="Only consider traces and spans starting before this timestamp"
+    ),
+    span_time_basis: Literal["span_start", "span_end"] = Query(
+        "span_start",
+        description="How the window selects spans. 'span_end' (used by alert "
+        "trace links) suggests keys from spans that COMPLETED in the window, "
+        "with the plan retention cutoff bounding the lookback.",
     ),
 ):
     """Metadata keys seen on the window's traces and spans, by descending frequency.
@@ -346,7 +395,17 @@ async def get_metadata_keys(
 
     Returns:
         MetadataKeysResponse: Keys with occurrence counts, by descending frequency.
+
+    Raises:
+        HTTPException: 422 if ``span_end`` is requested without both window bounds.
     """
+    # Same contract as the trace list: end-keyed discovery needs both edges of the
+    # window, and the retention clamp must not hide a missing bound.
+    if span_time_basis == "span_end" and (start_after is None or end_before is None):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="span_end time basis requires both start_after and end_before",
+        )
     start_after, end_before = clamp_retention_window(_access.billing_plan, start_after, end_before)
     service = get_trace_discovery_service()
     # Off the event loop, same reasoning as the trace list: the key scan arrayJoins over
@@ -357,6 +416,10 @@ async def get_metadata_keys(
         project_id=project_id,
         start_after=start_after,
         end_before=end_before,
+        span_time_basis=span_time_basis,
+        retention_cutoff=(
+            get_retention_cutoff(_access.billing_plan) if span_time_basis == "span_end" else None
+        ),
     )
     return {"keys": keys}
 

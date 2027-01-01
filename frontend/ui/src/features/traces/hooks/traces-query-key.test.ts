@@ -18,7 +18,7 @@ describe("tracesQueryKey", () => {
         session_id: "s",
       }),
       // trailing "" is the canonical (empty) filter key — see canonicalizeFilters.
-    ).toEqual(["traces", "p1", 2, 50, "x", "S", "E", "u", "s", ""]);
+    ).toEqual(["traces", "p1", 2, 50, "x", "S", "E", "u", "s", "", "span_start"]);
   });
 
   it("fills undefined for omitted options so keys stay positionally stable", () => {
@@ -33,7 +33,17 @@ describe("tracesQueryKey", () => {
       undefined,
       undefined,
       "",
+      "span_start",
     ]);
+  });
+
+  it("separates span_end cache entries from default span_start entries", () => {
+    expect(tracesQueryKey("p", { start_after: "S", end_before: "E" })).toEqual(
+      tracesQueryKey("p", { start_after: "S", end_before: "E", span_time_basis: "span_start" }),
+    );
+    expect(
+      tracesQueryKey("p", { start_after: "S", end_before: "E", span_time_basis: "span_end" }),
+    ).not.toEqual(tracesQueryKey("p", { start_after: "S", end_before: "E" }));
   });
 
   it("is identical for filter arrays that differ only in order (one cache entry)", () => {

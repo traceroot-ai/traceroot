@@ -47,12 +47,20 @@ export function useFilterValues(
   startAfter: string | undefined,
   endBefore: string | undefined,
   enabled: boolean,
+  spanTimeBasis?: "span_start" | "span_end",
 ): { values: FilterValue[]; isLoading: boolean } {
   const { user, sessionReady } = useApiUser();
   const active = sessionReady && !!projectId && !!field && enabled;
   const { data, isLoading } = useQuery({
-    queryKey: ["filter-values", projectId, field, startAfter ?? null, endBefore ?? null],
-    queryFn: () => getFilterValues(projectId, field!, startAfter, endBefore, user),
+    queryKey: [
+      "filter-values",
+      projectId,
+      field,
+      startAfter ?? null,
+      endBefore ?? null,
+      spanTimeBasis ?? "span_start",
+    ],
+    queryFn: () => getFilterValues(projectId, field!, startAfter, endBefore, user, spanTimeBasis),
     enabled: active,
     staleTime: 30_000,
   });
@@ -81,12 +89,19 @@ export function useMetadataKeys(
   startAfter: string | undefined,
   endBefore: string | undefined,
   enabled: boolean = true,
+  spanTimeBasis?: "span_start" | "span_end",
 ): { keys: MetadataKey[]; isLoading: boolean } {
   const { user, sessionReady } = useApiUser();
   const active = sessionReady && !!projectId && enabled;
   const { data, isLoading } = useQuery({
-    queryKey: ["metadata-keys", projectId, startAfter ?? null, endBefore ?? null],
-    queryFn: () => getMetadataKeys(projectId, startAfter, endBefore, user),
+    queryKey: [
+      "metadata-keys",
+      projectId,
+      startAfter ?? null,
+      endBefore ?? null,
+      spanTimeBasis ?? "span_start",
+    ],
+    queryFn: () => getMetadataKeys(projectId, startAfter, endBefore, user, spanTimeBasis),
     enabled: active,
     staleTime: 30_000,
   });

@@ -190,6 +190,9 @@ def _run_scalar_and_count(
         start_time=start_time,
         end_time=end_time,
         include_row_count=True,
+        # Completed spans belong to the window by END time; the bounded start
+        # lookback lives in the shared alert predicate, not in this window.
+        time_basis="span_end",
     )
     rows = result["rows"]
     if not rows or not rows[0]:

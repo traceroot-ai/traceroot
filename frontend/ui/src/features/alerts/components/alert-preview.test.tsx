@@ -187,6 +187,23 @@ describe("AlertPreview", () => {
     expect(text).not.toContain("$");
   });
 
+  it("previews the end-keyed span population evaluation measures", () => {
+    stubPreview("p95", GAPPY_RESULT);
+    // 5m = 300s fits within MAX_PREVIEW_BUCKETS (500) over the default 24h range (288 buckets).
+    renderPreview({ window: "5m" });
+    const call = mocks.useWidgetPreview.mock.calls[0];
+    expect(call[3]).toBe(300); // bucket_seconds from the rule's 5m window
+    expect(call[5]).toBe("span_end");
+
+    // 1m over 24h exceeds MAX_PREVIEW_BUCKETS so bucketSeconds falls back to auto-grain,
+    // while still requesting the end-keyed span population.
+    mocks.useWidgetPreview.mockClear();
+    renderPreview({ window: "1m" });
+    const oneMinCall = mocks.useWidgetPreview.mock.calls[0];
+    expect(oneMinCall[3]).toBeUndefined();
+    expect(oneMinCall[5]).toBe("span_end");
+  });
+
   it("shows the unavailable state for a combination the engine cannot run", () => {
     mocks.useWidgetPreview.mockReturnValue({ isPending: true, error: null, data: undefined });
     // count on a numeric column: the engine reserves count for its count(*) sentinel.

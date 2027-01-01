@@ -40,6 +40,7 @@ export function tracesQueryKey(projectId: string, options: TraceQueryOptions = {
     // Canonical (order-independent) filter key so two equivalent filter sets share
     // one cache entry and hover-prefetch lands under the key the list hook reads.
     canonicalizeFilters(options.filters),
+    options.span_time_basis ?? "span_start",
   ] as const;
 }
 

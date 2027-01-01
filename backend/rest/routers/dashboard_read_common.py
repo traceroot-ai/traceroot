@@ -20,7 +20,7 @@ from typing import Any
 from fastapi import HTTPException, status
 from pydantic import ValidationError
 
-from rest.retention import clamp_retention_window
+from rest.retention import clamp_retention_window, get_retention_cutoff
 from rest.routers.internal_read_proxy import post_internal_read, service_error
 from rest.schemas.dashboards import (
     QueryWindow,
@@ -322,6 +322,10 @@ async def run_widget_query_page(
             start_time=start,
             end_time=end,
             bucket_seconds=body.bucket_seconds,
+            time_basis=body.time_basis,
+            # The window was clamped above; carry the same cutoff into the
+            # compiler so the end-keyed lookback cannot step below it.
+            retention_cutoff=get_retention_cutoff(billing_plan),
         )
     except WidgetSpecError as e:
         raise HTTPException(

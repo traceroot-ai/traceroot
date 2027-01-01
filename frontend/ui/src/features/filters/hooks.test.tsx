@@ -57,12 +57,21 @@ function ValuesProbe({
   enabled,
   startAfter,
   endBefore,
+  spanTimeBasis,
 }: {
   enabled: boolean;
   startAfter?: string;
   endBefore?: string;
+  spanTimeBasis?: "span_start" | "span_end";
 }) {
-  const { values } = useFilterValues("p1", "model_name", startAfter, endBefore, enabled);
+  const { values } = useFilterValues(
+    "p1",
+    "model_name",
+    startAfter,
+    endBefore,
+    enabled,
+    spanTimeBasis,
+  );
   return <div data-testid="values">{values.map((v) => v.value).join(",")}</div>;
 }
 
@@ -70,12 +79,14 @@ function MetadataKeysProbe({
   enabled = true,
   startAfter,
   endBefore,
+  spanTimeBasis,
 }: {
   enabled?: boolean;
   startAfter?: string;
   endBefore?: string;
+  spanTimeBasis?: "span_start" | "span_end";
 }) {
-  const { keys } = useMetadataKeys("p1", startAfter, endBefore, enabled);
+  const { keys } = useMetadataKeys("p1", startAfter, endBefore, enabled, spanTimeBasis);
   return <div data-testid="keys">{keys.map((k) => `${k.value}:${k.count}`).join(",")}</div>;
 }
 
@@ -115,8 +126,73 @@ describe("useFilterValues", () => {
         "2026-06-01T00:00:00Z",
         "2026-06-02T00:00:00Z",
         expect.anything(),
+        undefined,
       ),
     );
+  });
+
+  it("keeps span_start and span_end answers in separate cache entries", async () => {
+    // Same project, field and window in every render: the ONLY difference is the
+    // time basis. A cache key without the basis would serve the first answer to
+    // both renders and this test would fail on the second rendered value.
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+
+    const getFilterValuesMock = vi.mocked(getFilterValues);
+    getFilterValuesMock.mockReset();
+    getFilterValuesMock.mockImplementation(async (_p, _f, _s, _e, _u, basis) => ({
+      field: "model_name",
+      values: [{ value: basis === "span_end" ? "end-only" : "start-only", count: 1 }],
+    }));
+
+    const props = {
+      enabled: true,
+      startAfter: "2026-06-01T00:00:00Z",
+      endBefore: "2026-06-02T00:00:00Z",
+    } as const;
+
+    // 1. Start-keyed render: one fetch, start-keyed answer.
+    const start = render(<ValuesProbe {...props} spanTimeBasis="span_start" />, { wrapper });
+    await waitFor(() => expect(screen.getByTestId("values").textContent).toBe("start-only"));
+    expect(getFilterValuesMock).toHaveBeenCalledTimes(1);
+    expect(getFilterValuesMock).toHaveBeenLastCalledWith(
+      "p1",
+      "model_name",
+      props.startAfter,
+      props.endBefore,
+      expect.anything(),
+      "span_start",
+    );
+    start.unmount();
+
+    // 2. End-keyed render: a SECOND fetch, and its own answer — the start cache
+    //    must not be reused just because project/field/window are identical.
+    const end = render(<ValuesProbe {...props} spanTimeBasis="span_end" />, { wrapper });
+    await waitFor(() => expect(screen.getByTestId("values").textContent).toBe("end-only"));
+    expect(getFilterValuesMock).toHaveBeenCalledTimes(2);
+    expect(getFilterValuesMock).toHaveBeenLastCalledWith(
+      "p1",
+      "model_name",
+      props.startAfter,
+      props.endBefore,
+      expect.anything(),
+      "span_end",
+    );
+    end.unmount();
+
+    // 3. Switching back reuses the start-keyed cache entry (30s staleTime):
+    //    no third request, and the first basis' answer comes back.
+    render(<ValuesProbe {...props} spanTimeBasis="span_start" />, { wrapper });
+    await waitFor(() => expect(screen.getByTestId("values").textContent).toBe("start-only"));
+    expect(getFilterValuesMock).toHaveBeenCalledTimes(2);
+
+    getFilterValuesMock.mockReset();
+    getFilterValuesMock.mockResolvedValue({
+      field: "model_name",
+      values: [{ value: "gpt-4", count: 2 }],
+    });
   });
 });
 
@@ -143,6 +219,27 @@ describe("useMetadataKeys", () => {
         "2026-06-01T00:00:00Z",
         "2026-06-02T00:00:00Z",
         expect.anything(),
+        undefined,
+      ),
+    );
+  });
+
+  it("threads span_end into metadata-key discovery", async () => {
+    render(
+      <MetadataKeysProbe
+        startAfter="2026-06-01T00:00:00Z"
+        endBefore="2026-06-02T00:00:00Z"
+        spanTimeBasis="span_end"
+      />,
+      { wrapper: wrapper() },
+    );
+    await waitFor(() =>
+      expect(getMetadataKeys).toHaveBeenCalledWith(
+        "p1",
+        "2026-06-01T00:00:00Z",
+        "2026-06-02T00:00:00Z",
+        expect.anything(),
+        "span_end",
       ),
     );
   });

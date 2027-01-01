@@ -224,6 +224,9 @@ describe("useWidgetPreview", () => {
       { id: "u1", email: "u@example.com" },
       // No bucket width asked for: the engine derives one from the range.
       undefined,
+      // No time basis for a dashboard preview: the default stays span_start;
+      // alert previews pass "span_end" explicitly as the sixth argument.
+      undefined,
     );
   });
 });
