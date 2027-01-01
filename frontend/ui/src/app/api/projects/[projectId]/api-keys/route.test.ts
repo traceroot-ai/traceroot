@@ -117,6 +117,30 @@ describe("POST /api/projects/[projectId]/api-keys", () => {
     expect(res.status).toBe(403);
     expect(keyCreateMock).not.toHaveBeenCalled();
   });
+
+  it("refuses an expire_time in the past with a 400 and mints nothing", async () => {
+    const res = await create({ name: "x", expire_time: "2020-01-01T00:00:00Z" });
+
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe("expire_time must be in the future");
+    expect(keyCreateMock).not.toHaveBeenCalled();
+  });
+
+  it("stores a future expire_time", async () => {
+    const future = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+
+    const res = await create({ name: "x", expire_time: future });
+
+    expect(res.status).toBe(201);
+    expect(keyCreateMock.mock.calls[0][0].data.expireTime).toEqual(new Date(future));
+  });
+
+  it("refuses a past expire_time on the read-only route too", async () => {
+    const res = await create({ expire_time: "2020-01-01T00:00:00Z" }, createReadOnlyKey);
+
+    expect(res.status).toBe(400);
+    expect(keyCreateMock).not.toHaveBeenCalled();
+  });
 });
 
 describe("POST /api/projects/[projectId]/api-keys/read-only", () => {

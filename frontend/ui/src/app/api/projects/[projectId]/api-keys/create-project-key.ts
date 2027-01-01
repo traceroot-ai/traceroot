@@ -9,7 +9,13 @@ import { MINTABLE_API_KEY_SCOPES, parseScope } from "@/lib/api-key-scope";
 
 const createAccessKeySchema = z.object({
   name: z.string().max(100, "Name too long").nullable().optional(),
-  expire_time: z.string().datetime().nullable().optional(),
+  // A past expiry would mint a key that public-auth rejects on its first use.
+  expire_time: z
+    .string()
+    .datetime()
+    .refine((value) => Date.parse(value) > Date.now(), "expire_time must be in the future")
+    .nullable()
+    .optional(),
   scope: z.enum(MINTABLE_API_KEY_SCOPES).optional(),
 });
 
