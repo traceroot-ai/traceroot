@@ -628,6 +628,12 @@ def test_dev_lite_runs_prod_compose_through_env_only():
     assert "$(PROD_COMPOSE) up" in recipe
 
 
+def test_dev_lite_installs_frontend_dependencies_from_the_workspace():
+    """Corepack selects pnpm before pnpm can process a --dir argument."""
+    recipe = _makefile_recipe("dev-lite")
+    assert "cd frontend && pnpm install" in recipe
+
+
 def test_env_only_fills_every_secret_prod_compose_requires(env):
     """dev-lite aborted on the prod-only ${VAR:?} gate while this filled dev keys."""
     env_path, example = env
