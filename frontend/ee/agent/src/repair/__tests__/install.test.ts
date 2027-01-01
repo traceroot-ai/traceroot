@@ -4,13 +4,19 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   checkInstallPolicy,
   compareInstallReceipts,
   installDependencies,
   InstallBlockedError,
+  NPM_REGISTRY,
+  npmrcProblem,
+  otherLockfile,
+  parseNpmLockfile,
+  sandboxToolVersions,
   type InstallReceipt,
+  type SandboxToolVersions,
 } from "../install.js";
 import { INSTALL_DIGEST_SCRIPT } from "../sandbox-scripts.js";
 import { buildSourceTree } from "../source.js";
@@ -118,10 +124,36 @@ describe("install policy (host, before any sandbox)", () => {
     ["an inline CA", 'ca="-----BEGIN CERTIFICATE-----"\n'],
     ["a client certificate", "cert=/etc/ssl/client.pem\n"],
     ["a client key", "key=/etc/ssl/client.key\n"],
+    // npm's config loader unquotes keys and reads them whatever the quoting.
+    ["a double-quoted registry key", '"registry"=http://127.0.0.1:9/\n'],
+    ["a single-quoted registry key", "'registry'=http://127.0.0.1:9/\n"],
+    [
+      "a quoted scoped registry and token",
+      '"@acme:registry"=https://npm.example.invalid/\n"//npm.example.invalid/:_authToken"=abc\n',
+    ],
+    ["a quoted HTTPS proxy", '"https-proxy"=http://127.0.0.1:9/\n'],
+    ["an upper-case registry key", "REGISTRY=http://127.0.0.1:9/\n"],
+    ["a registry key cut by an inline comment", "registry;x=http://127.0.0.1:9/\n"],
+    ["a global config file", "globalconfig=./ci/global-npmrc\n"],
+    ["a user config file", "userconfig=./ci/user-npmrc\n"],
+    ["TLS checks turned off", "strict-ssl=false\n"],
+    ["a registry host replacement", "replace-registry-host=always\n"],
+    ["an env-var key", "${KEY}=x\n"],
+    ["a section", "[acme]\nregistry=http://127.0.0.1:9/\n"],
   ])("blocks an .npmrc with %s", (_label, npmrc) => {
     expect(blockedReason(() => checkInstallPolicy(treeWith({ ".npmrc": npmrc })))).toBe(
       "private_dependency",
     );
+  });
+
+  it.each([
+    ["the public registry, quoted", '"registry"="https://registry.npmjs.org/"'],
+    ["the public registry without its slash", "registry=https://registry.npmjs.org"],
+    ["TLS checks on", "strict-ssl=true"],
+    ["a comment", "# registry=http://127.0.0.1:9/\n; proxy=http://x"],
+    ["an ordinary setting with an inline comment", "save-exact=true ; pin"],
+  ])("accepts an .npmrc with %s", (_label, npmrc) => {
+    expect(npmrcProblem(npmrc)).toBeNull();
   });
 
   it.each([
@@ -138,6 +170,31 @@ describe("install policy (host, before any sandbox)", () => {
     expect(blockedReason(() => checkInstallPolicy(treeWith(overrides)))).toBe(
       "lockfile_unsupported",
     );
+  });
+
+  it("finds another package manager's lockfile at any depth", () => {
+    expect(otherLockfile(["package.json", "packages/a/pnpm-lock.yaml"])).toBe(
+      "packages/a/pnpm-lock.yaml",
+    );
+    expect(otherLockfile(["package.json", "package-lock.json", "docs/yarn.lock.md"])).toBe(
+      undefined,
+    );
+  });
+
+  it.each([
+    ["not JSON", "{"],
+    ["version 1", JSON.stringify({ lockfileVersion: 1, packages: {} })],
+    ["no packages", JSON.stringify({ lockfileVersion: 3 })],
+    ["packages as a list", JSON.stringify({ lockfileVersion: 3, packages: [] })],
+    ["JSON null", "null"],
+  ])("parseNpmLockfile refuses %s as lockfile_unsupported", (_label, text) => {
+    expect(blockedReason(() => parseNpmLockfile(Buffer.from(text)))).toBe("lockfile_unsupported");
+  });
+
+  it("parseNpmLockfile returns the version and packages", () => {
+    const lock = parseNpmLockfile(Buffer.from(lockWith(registryDep)));
+    expect(lock.lockfileVersion).toBe(3);
+    expect(Object.keys(lock.packages)).toContain("node_modules/is-number");
   });
 });
 
@@ -260,24 +317,32 @@ describe("npm ci in the sandbox", () => {
     lockfileSha256: createHash("sha256").update(lock).digest("hex"),
     registryPackages: [],
   };
+  let versions: SandboxToolVersions;
+  beforeAll(async () => {
+    versions = await sandboxToolVersions(new LocalTestExecutor());
+  });
 
   it("runs npm ci with its cache, home and user config inside the sandbox, not the host's", async () => {
     // A lifecycle script sees npm's own configuration in its environment.
     const dir = workdir({
       preinstall:
-        "node -e \"require('fs').writeFileSync('npm-env.json', JSON.stringify({cache: process.env.npm_config_cache, userconfig: process.env.npm_config_userconfig, home: process.env.HOME, ci: process.env.CI}))\"",
+        "node -e \"require('fs').writeFileSync('npm-env.json', JSON.stringify({cache: process.env.npm_config_cache, userconfig: process.env.npm_config_userconfig, globalconfig: process.env.npm_config_globalconfig, registry: process.env.npm_config_registry, strictSsl: process.env.npm_config_strict_ssl, home: process.env.HOME, ci: process.env.CI}))\"",
     });
     const scratch = join(root, "scratch");
     await installDependencies(new LocalTestExecutor(), {
       workdir: dir,
       install: { npmMajor: hostNpmMajor, flags: [], lifecycleScripts: "run" },
       policy,
+      versions,
       scratchDir: scratch,
     });
     const seen = JSON.parse(readFileSync(join(dir, "npm-env.json"), "utf8"));
     expect(seen).toEqual({
       cache: join(scratch, "npm-cache"),
       userconfig: join(scratch, "home", ".npmrc-none"),
+      globalconfig: join(scratch, "home", ".npmrc-global-none"),
+      registry: NPM_REGISTRY,
+      strictSsl: "true",
       home: join(scratch, "home"),
       ci: "true",
     });
@@ -291,6 +356,7 @@ describe("npm ci in the sandbox", () => {
       workdir: dir,
       install: { npmMajor: hostNpmMajor, flags: ["--no-audit"], lifecycleScripts: "ignore" },
       policy,
+      versions,
       scratchDir: join(root, "scratch"),
     });
     expect(receipt.args).toEqual(["ci", "--ignore-scripts", "--no-audit"]);
@@ -307,6 +373,7 @@ describe("npm ci in the sandbox", () => {
       workdir: dir,
       install: { npmMajor: hostNpmMajor, flags: [], lifecycleScripts: "run" },
       policy,
+      versions,
       scratchDir: join(root, "scratch"),
     });
     expect(receipt.args).toEqual(["ci"]);
@@ -321,6 +388,7 @@ describe("npm ci in the sandbox", () => {
         workdir: workdir(),
         install: { npmMajor: hostNpmMajor + 1, flags: [], lifecycleScripts: "ignore" },
         policy,
+        versions,
         scratchDir: join(root, "scratch"),
       }),
     ).rejects.toMatchObject({ reason: "npm_mismatch" });
@@ -332,6 +400,7 @@ describe("npm ci in the sandbox", () => {
         workdir: workdir(),
         install: { npmMajor: hostNpmMajor, flags: [], lifecycleScripts: "ignore" },
         policy: { ...policy, lockfileSha256: "0".repeat(64) },
+        versions,
         scratchDir: join(root, "scratch"),
       }),
     ).rejects.toMatchObject({ reason: "lockfile_unsupported" });
@@ -352,6 +421,7 @@ describe("npm ci in the sandbox", () => {
       workdir: dir,
       install: { npmMajor: hostNpmMajor, flags: [], lifecycleScripts: "ignore" },
       policy,
+      versions,
       scratchDir: join(root, "scratch"),
     }).catch((e: unknown) => e);
     expect(error).toMatchObject({ reason: "install_failed" });

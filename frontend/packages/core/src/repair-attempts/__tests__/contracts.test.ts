@@ -7,8 +7,11 @@ import {
   RepairAttemptLinkSchema,
   RepairAttemptReadSchema,
   RepairEvidenceWriteResultSchema,
+  ExactVersionSchema,
+  isRepairId,
+  RepairReasonCodeSchema,
   RepairReceiptReadSchema,
-  RepairTransitionRequestSchema,
+  RowVersionSchema,
   repairAttemptLink,
 } from "../contracts.ts";
 import { validCreateRequest, validInput } from "./fixtures.ts";
@@ -148,15 +151,34 @@ describe("create request", () => {
   });
 });
 
-describe("transition request", () => {
-  it("is strict and takes a code, not free text, as the reason", () => {
-    const ok = { expectedRowVersion: 3, to: "blocked", reason: "lockfile_unsupported" };
-    expect(RepairTransitionRequestSchema.safeParse(ok).success).toBe(true);
-    expect(RepairTransitionRequestSchema.safeParse({ ...ok, reason: "Has words" }).success).toBe(
-      false,
-    );
-    expect(RepairTransitionRequestSchema.safeParse({ ...ok, to: "merged" }).success).toBe(false);
-    expect(RepairTransitionRequestSchema.safeParse({ ...ok, force: true }).success).toBe(false);
+describe("shared field schemas", () => {
+  it("takes a code, not free text, as a reason", () => {
+    expect(RepairReasonCodeSchema.safeParse("lockfile_unsupported").success).toBe(true);
+    expect(RepairReasonCodeSchema.safeParse("Has words").success).toBe(false);
+  });
+
+  it("accepts exact versions, prereleases included, and nothing looser", () => {
+    for (const version of ["0.10.0", "24.11.1", "0.11.0-rc.1"]) {
+      expect(ExactVersionSchema.safeParse(version).success, version).toBe(true);
+    }
+    for (const version of ["^0.10.0", "0.10", "latest", "v24.11.1", "0.10.x"]) {
+      expect(ExactVersionSchema.safeParse(version).success, version).toBe(false);
+    }
+  });
+
+  it("bounds a row version to what Postgres stores", () => {
+    expect(RowVersionSchema.safeParse(0).success).toBe(true);
+    expect(RowVersionSchema.safeParse(-1).success).toBe(false);
+    expect(RowVersionSchema.safeParse(2 ** 31).success).toBe(false);
+    expect(RowVersionSchema.safeParse(1.5).success).toBe(false);
+  });
+
+  it("recognises identifiers, and never . or ..", () => {
+    expect(isRepairId("cmfa1b2c3d4e5f6")).toBe(true);
+    expect(isRepairId("0af7651916cd43dd8448eb211c80319c")).toBe(true);
+    for (const value of [".", "..", "a/b", "has space", "", "x".repeat(129), 7, null]) {
+      expect(isRepairId(value), String(value)).toBe(false);
+    }
   });
 });
 

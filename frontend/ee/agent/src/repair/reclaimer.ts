@@ -7,10 +7,14 @@
  * the attempt's lease to expire, the attempt is recorded as interrupted, and
  * then this reclaimer destroys its sandboxes. A sandbox whose attempt still
  * holds a live lease is never touched, whichever agent instance created it.
+ * Only this deployment's sandboxes (by their deployment label) are listed, so
+ * a Docker host or Daytona organisation shared with another deployment keeps
+ * that deployment's sandboxes, whose attempts this store cannot see.
  */
 import type { Daytona } from "@daytonaio/sdk";
 import { daytonaClient, listRepairSandboxes } from "../executors/daytona.js";
 import { listRepairContainers, removeRepairContainer } from "../executors/docker.js";
+import { repairDeploymentId } from "../executors/repair-profile.js";
 
 /** How the reclaimer asks about attempt leases. Implemented over the attempt store. */
 export interface RepairLeaseView {
@@ -91,16 +95,6 @@ export async function reclaimExpiredRepairSandboxes(
   return result;
 }
 
-/**
- * Whether the deployment switch for repair attempts is on (the same values the
- * attempt store accepts). Only decides whether Daytona is swept.
- */
-export function repairAttemptsSwitchedOn(env: NodeJS.ProcessEnv = process.env): boolean {
-  return ["true", "1", "yes", "on"].includes(
-    (env.REPAIR_ATTEMPTS_ENABLED ?? "").trim().toLowerCase(),
-  );
-}
-
 /** How often a running agent looks for repair sandboxes to reclaim. */
 export const REPAIR_RECLAIM_INTERVAL_MS = 5 * 60_000;
 
@@ -118,11 +112,27 @@ export function startRepairReclaimer(options: {
   leases: RepairLeaseView;
   intervalMs?: number;
   source?: RepairSandboxSource;
+  /** This deployment's id; read from the environment when not given. */
+  deploymentId?: string;
+  env?: NodeJS.ProcessEnv;
 }): () => void {
   let source: RepairSandboxSource | null = options.source ?? null;
-  if (!source && options.provider === "docker") source = dockerRepairSandboxes();
-  if (!source && options.provider === "daytona" && options.enabled)
-    source = daytonaRepairSandboxes();
+  const sweepsProvider =
+    options.provider === "docker" || (options.provider === "daytona" && options.enabled);
+  if (!source && sweepsProvider) {
+    let deploymentId: string;
+    try {
+      deploymentId = options.deploymentId ?? repairDeploymentId(options.env);
+    } catch (error) {
+      // Without a deployment id no sandbox can be told apart as ours: sweep nothing.
+      console.warn(`[RepairReclaimer] Not sweeping: ${(error as Error).message}`);
+      return () => {};
+    }
+    source =
+      options.provider === "docker"
+        ? dockerRepairSandboxes(deploymentId)
+        : daytonaRepairSandboxes(deploymentId);
+  }
   if (!source) return () => {};
   const sweep = (from: RepairSandboxSource) => {
     void reclaimExpiredRepairSandboxes(from, options.leases)
@@ -143,24 +153,27 @@ export function startRepairReclaimer(options: {
   return () => clearInterval(timer);
 }
 
-/** Repair containers on this Docker host. */
-export function dockerRepairSandboxes(): RepairSandboxSource {
+/** This deployment's repair containers on this Docker host. */
+export function dockerRepairSandboxes(deploymentId: string): RepairSandboxSource {
   return {
     provider: "docker",
     list: async () =>
-      (await listRepairContainers()).map((c) => ({ id: c.id, attemptId: c.attemptId })),
+      (await listRepairContainers(deploymentId)).map((c) => ({ id: c.id, attemptId: c.attemptId })),
     destroy: removeRepairContainer,
   };
 }
 
-/** Repair sandboxes in the Daytona organisation, found and deleted by label. */
-export function daytonaRepairSandboxes(client: Daytona = daytonaClient()): RepairSandboxSource {
+/** This deployment's repair sandboxes in the Daytona organisation, found and deleted by label. */
+export function daytonaRepairSandboxes(
+  deploymentId: string,
+  client: Daytona = daytonaClient(),
+): RepairSandboxSource {
   const byId = new Map<string, Awaited<ReturnType<typeof listRepairSandboxes>>[number]>();
   return {
     provider: "daytona",
     list: async () => {
       byId.clear();
-      const found = await listRepairSandboxes(client);
+      const found = await listRepairSandboxes(client, deploymentId);
       for (const ref of found) byId.set(ref.id, ref);
       return found.map((ref) => ({ id: ref.id, attemptId: ref.attemptId }));
     },
