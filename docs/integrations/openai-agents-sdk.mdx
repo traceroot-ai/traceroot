@@ -156,7 +156,7 @@ The root span takes the run's workflow name, which is `Agent workflow` unless yo
 
 ### Spans are missing from short-lived processes
 
-The Python SDK flushes buffered spans when the interpreter exits. Serverless runtimes that freeze the process skip that step, so call `traceroot.flush()` before the handler returns. Notebooks and scripts can call it at the end, as the example above does. The TypeScript example awaits `TraceRoot.shutdown()` for the same reason.
+The Python SDK flushes buffered spans when the interpreter exits. Serverless runtimes that freeze the process skip that step, so call `traceroot.flush()` before the handler returns. Notebooks and scripts can call it at the end, as the example above does. The TypeScript example awaits `TraceRoot.shutdown()` for the same reason. Note that `flush()` and `shutdown()` reject when the export fails, so in a serverless handler catch that rejection instead of letting a tracing outage fail the request — see [Flushing and Shutdown](/tracing/typescript-sdk#flushing-and-shutdown).
 
 ## Run the example
 
