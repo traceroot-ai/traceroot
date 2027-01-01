@@ -73,7 +73,7 @@ export function createDownloadSessionTool(
         };
       }
 
-      const sessionDir = `/workspace/sessions/${params.sessionId}`;
+      const sessionDir = `/workspace/sessions/${encodeURIComponent(params.sessionId)}`;
       const tracesDir = `${sessionDir}/traces`;
 
       // Step 2: Write session.json overview
