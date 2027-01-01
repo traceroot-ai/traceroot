@@ -109,6 +109,9 @@ def test_the_bound_survives_pricing_into_the_cost_column():
         ("not-a-line", None),
         (2**31, None),
         (-(2**31) - 1, None),
+        (float("inf"), None),
+        (float("-inf"), None),
+        (float("nan"), None),
         ("", None),
         (None, None),
     ],
@@ -172,6 +175,8 @@ _TYPED_SITES = [
         str,
     ),
     ("traceroot.git.source_line", {"stringValue": "not-a-line"}, "span", "git_source_line", int),
+    ("traceroot.git.source_line", {"doubleValue": float("inf")}, "span", "git_source_line", int),
+    ("traceroot.git.source_line", {"doubleValue": float("-inf")}, "span", "git_source_line", int),
 ]
 
 
