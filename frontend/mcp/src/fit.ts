@@ -73,7 +73,16 @@ export function fitToBudget(value: unknown, limit: number, options: FitOptions =
   };
 
   let cap = Math.max(options.maxValueChars ?? DEFAULT_MAX_VALUE_CHARS, MIN_VALUE_CHARS);
-  root = capStrings(root, cap);
+  // What the previous pass cut, by the string it left. Only that pass's output
+  // is looked up, so a field whose text equals another field's cut string is
+  // never mistaken for it within the pass that produced the cut.
+  let originals: CutOriginals = new Map();
+  const capAll = () => {
+    const next: CutOriginals = new Map();
+    root = capStrings(root, cap, originals, next);
+    originals = next;
+  };
+  capAll();
   // Each round either drops array items or halves the cap, so it terminates;
   // the bound is a guard, not the expected exit.
   for (let round = 0; round < 200; round++) {
@@ -92,7 +101,7 @@ export function fitToBudget(value: unknown, limit: number, options: FitOptions =
     }
     if (cap > MIN_VALUE_CHARS) {
       cap = Math.max(Math.floor(cap / 2), MIN_VALUE_CHARS);
-      root = capStrings(root, cap);
+      capAll();
       continue;
     }
     break;
@@ -115,23 +124,39 @@ function isObject(value: unknown): value is { [key: string]: Json } {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Cut every string longer than `cap`, keys untouched. */
-function capStrings(value: Json, cap: number): Json {
+/** Each string `capStrings` produced, mapped to the string it was cut from. */
+type CutOriginals = Map<string, string>;
+
+/**
+ * Cut every string longer than `cap`, keys untouched.
+ *
+ * When the cap halves, a string the previous pass cut is cut again from its
+ * original, found in `previous`, so the marker counts every character that
+ * went rather than only those cut from the shorter string that pass left.
+ * Every cut string is re-cut on each pass, so all of them are in `previous`;
+ * an uncut string is no longer than the previous cap, and a cut one is longer
+ * (the marker alone adds 20 characters), so the two never collide. Two cuts
+ * that leave the same string share their kept text and their original length,
+ * so either original gives the same result. Each cut made now goes in `next`.
+ */
+function capStrings(value: Json, cap: number, previous: CutOriginals, next: CutOriginals): Json {
   if (typeof value === "string") {
-    if (value.length <= cap) return value;
+    const source = previous.get(value) ?? value;
+    if (source.length <= cap) return value;
     // Never end on the first half of a surrogate pair: a lone surrogate is not
     // valid UTF-16 text, and strict clients refuse it.
-    const end = /[\uD800-\uDBFF]/.test(value[cap - 1] ?? "") ? cap - 1 : cap;
-    const kept = value.slice(0, end);
-    return `${kept}…[truncated ${value.length - end} chars]`;
+    const end = /[\uD800-\uDBFF]/.test(source[cap - 1] ?? "") ? cap - 1 : cap;
+    const cut = `${source.slice(0, end)}…[truncated ${source.length - end} chars]`;
+    next.set(cut, source);
+    return cut;
   }
   if (Array.isArray(value)) {
-    return value.map((item) => capStrings(item, cap));
+    return value.map((item) => capStrings(item, cap, previous, next));
   }
   if (isObject(value)) {
     const out: { [key: string]: Json } = {};
     for (const [key, item] of Object.entries(value)) {
-      out[key] = capStrings(item, cap);
+      out[key] = capStrings(item, cap, previous, next);
     }
     return out;
   }
