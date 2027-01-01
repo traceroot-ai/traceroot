@@ -456,6 +456,10 @@ services:
       # as .env.example ships) to actually disable limiting. Default matches
       # web/billing (cloud-on unless the operator opts out).
       ENABLE_BILLING: ${ENABLE_BILLING:-true}
+      # The limiter's off switch and counter store. They only matter with billing on.
+      # A blank store uses REDIS_URL.
+      RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
+      RATE_LIMIT_STORAGE_URI: ${RATE_LIMIT_STORAGE_URI:-}
       # --- Secrets ---
       INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:?required, generate with openssl rand -hex 32}
       CORS_ORIGINS: ${CORS_ORIGINS:-["http://localhost:3000"]}
