@@ -2,7 +2,11 @@ import { randomUUID } from "node:crypto";
 import { Type } from "@earendil-works/pi-ai";
 import type { Message, ProviderStreamOptions, Tool, ToolCall } from "@earendil-works/pi-ai";
 import { priceReportedCall } from "@traceroot/core";
-import { fetchProviderConfig, resolvePiModel } from "@traceroot/core/model-resolver";
+import {
+  bedrockCallOptions,
+  fetchProviderConfig,
+  resolvePiModel,
+} from "@traceroot/core/model-resolver";
 import { DIGEST_SUMMARY_SYSTEM_MODEL_ID } from "@traceroot/core/llm-providers";
 import { formatWindowRange } from "@traceroot/slack";
 import { resolveDetectorApiKey } from "../detection/sandbox-eval.js";
@@ -257,6 +261,8 @@ export async function generateDigestSummary(
       console.warn(`[DigestSummary] no API key for provider "${model.provider}"; skipping summary`);
       return null;
     }
+    // pi-ai's Bedrock transport ignores apiKey; a Bedrock row's keys and region go here.
+    const bedrockOptions = bedrockCallOptions(byokConfig);
 
     const timeoutMs = parseDigestSummaryTimeoutMs(process.env.DIGEST_SUMMARY_TIMEOUT_MS);
     const controller = new AbortController();
@@ -270,6 +276,7 @@ export async function generateDigestSummary(
         apiKey,
         toolChoice: "auto",
         signal: controller.signal,
+        ...bedrockOptions,
       };
       // Fresh id per flush. A window can be flushed twice (dedupe key
       // expired, stalled job re-run), and each flush makes its own LLM

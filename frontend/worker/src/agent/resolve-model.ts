@@ -3,6 +3,7 @@ import { prisma, SYSTEM_MODELS, ModelSource } from "@traceroot/core";
 import {
   byokProviderMissingMessage,
   fetchProviderConfig,
+  ProviderConfigError,
   resolvePiModel,
 } from "@traceroot/core/model-resolver";
 import { InvalidProviderUrlError } from "@traceroot/core/provider-url";
@@ -93,6 +94,9 @@ async function resolveLegacyByok(
     }
   } catch (err) {
     if (err instanceof InvalidProviderUrlError) throw err;
+    // A saved provider that cannot run as configured fails the run, as it does
+    // when the BYOK provider is selected explicitly, instead of the default model.
+    if (err instanceof ProviderConfigError) throw err;
     console.error(`${LOG_PREFIX} Failed to resolve legacy BYOK for workspace ${workspaceId}:`, err);
   }
   return null;

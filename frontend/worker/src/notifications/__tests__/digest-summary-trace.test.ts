@@ -37,6 +37,7 @@ vi.mock("../../detection/sandbox-eval.js", () => ({
 vi.mock("@traceroot/core/model-resolver", () => ({
   fetchProviderConfig: async () => null,
   resolvePiModel: () => ({ id: "m", provider: "anthropic" }),
+  bedrockCallOptions: () => undefined,
 }));
 vi.mock("@traceroot/core/llm-providers", () => ({
   DIGEST_SUMMARY_SYSTEM_MODEL_ID: "m",
