@@ -28,12 +28,12 @@
     "@traceroot-ai/traceroot": "^0.2.0",
     "@traceroot/core": "workspace:*",
     "@traceroot/slack": "workspace:*",
-    "bullmq": "^5.73.3",
+    "bullmq": "^6.9.0",
     "ioredis": "^5.10.1",
     "node-cron": "^4.6.0",
-    "nodemailer": "^10.1.4",
+    "nodemailer": "^10.6.8",
     "stripe": "14.25.0",
-    "undici": "7.30.1"
+    "undici": "7.30.4"
   },
   "devDependencies": {
     "@opentelemetry/sdk-trace-node": "^2.10.0",

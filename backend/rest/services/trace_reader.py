@@ -112,8 +112,8 @@ def _evaluation_trace_ids(
     ``environment`` is the customer's own deployment tag — free text passed straight
     through from ``TRACEROOT_ENVIRONMENT`` — so overloading it as the evaluation marker
     would make a team that names a pre-prod stack "evaluation" lose its entire trace list.
-    ``is_evaluation`` is set by ingest from the SDK's eval span kinds and a customer cannot
-    collide with it. It is ``UInt8 DEFAULT 0``, never NULL.
+    ``is_evaluation`` is set by ingest only for spans the SDK's eval engine stamped, so a
+    customer's own span kind cannot collide with it. It is ``UInt8 DEFAULT 0``, never NULL.
 
     A trace_id SET, never a predicate on a deduped row: ingest makes the flag monotonic
     only within a batch, so a later batch carrying only non-eval-kind spans rewrites the

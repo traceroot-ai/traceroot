@@ -85,4 +85,14 @@ describe("sendOnce", () => {
     expect(await sendOnce(db, key, build, options)).toEqual({ status: "sent", id: "email-1" });
     expect(deleteMany).not.toHaveBeenCalled();
   });
+
+  it("releases a cancelled post-claim check without transport", async () => {
+    expect(await sendOnce(db, key, async () => null, options)).toEqual({
+      status: "skipped",
+      reason: "no-longer-due",
+    });
+    expect(deleteMany).toHaveBeenCalledTimes(1);
+    expect(updateMany).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
 });
