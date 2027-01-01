@@ -457,6 +457,36 @@ describe("real Datasets + Evaluations views render server data", () => {
     expect(screen.queryByText(/^Run #/)).toBeNull();
   });
 
+  it("Run detail uses the declared scorer version per case, regardless of arrival order", async () => {
+    const v1 = { ...RESULT.scores[0], scorerVersion: "v1", numericValue: 0.9 };
+    const v2 = { ...v1, id: "s2", scorerVersion: "v2", numericValue: 0.6 };
+    const v3 = { ...v1, id: "s3", scorerVersion: "v3", numericValue: 0.4 };
+    const failed = { ...v2, numericValue: null, error: "Judge timed out" };
+    const run = { ...RUN, scorers: [{ name: v1.scorerName, version: "v2" }] };
+    const results = [
+      { ...RESULT, id: "a", input: "Older first", scores: [v1, v2] },
+      { ...RESULT, id: "b", input: "Declared first", scores: [v2, v1] },
+      { ...RESULT, id: "c", input: "Newer first", scores: [v3, v2] },
+      { ...RESULT, id: "d", input: "Declared missing", scores: [v1, v3] },
+      { ...RESULT, id: "e", input: "Declared failed", scores: [v1, failed] },
+    ];
+    vi.mocked(global.fetch).mockImplementation(async (url) =>
+      Response.json(
+        String(url).includes("/evaluations/runs/run1") ? { run, results } : payloadFor(String(url)),
+      ),
+    );
+
+    mount(<RunDetailView projectId="p1" runId="run1" />);
+    const table = within(await screen.findByRole("table"));
+    const header = await table.findByRole("columnheader", { name: v1.scorerName });
+    const column = table.getAllByRole("columnheader").indexOf(header);
+    expect(
+      table
+        .getAllByRole("button")
+        .map((row) => within(row).getAllByRole("cell")[column].textContent),
+    ).toEqual(["0.6", "0.6", "0.6", "0.4", "error"]);
+  });
+
   it("Run detail starts a comparison with the previous run suggested", async () => {
     mount(<RunDetailView projectId="p1" runId="run1" />);
     fireEvent.click(await screen.findByRole("button", { name: "Compare with…" }));
