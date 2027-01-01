@@ -268,6 +268,7 @@ model Project {
   evaluations           Evaluation[]
   labels                ProjectLabel[]
   sdkLabelReceipts      SdkLabelReceipt[]
+  repairAttempts        RepairAttempt[]
   workspace             Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   freeQuotaEligible     Boolean              @default(true) @map("free_quota_eligible")
   // When the project first received a trace; see ui/src/lib/trace-activity.ts.
@@ -635,6 +636,7 @@ model AISession {
   // DetectorRcaExecution.sessionId) — the reverse of `execution` above.
   rcaExecutions DetectorRcaExecution[] @relation("executionSession")
   loopRuns      LoopRun[]
+  repairAttempts RepairAttempt[]
 
   @@index([projectId], map: "ix_ai_session_project_id")
   @@index([workspaceId], map: "ix_ai_session_workspace_id")
@@ -1733,4 +1735,71 @@ model OauthClientAssertion {
 
   @@index([expiresAt], map: "ix_oauth_client_assertion_expires_at")
   @@map("oauth_client_assertions")
+}
+
+// One user-started repair: from a finding to a verified, approved patch. The row is
+// the authority for the attempt's stage (state + row_version, compare-and-set) and
+// for who may advance a running stage (lease_owner until lease_expires_at). The
+// input is pinned at creation and never edited; a different input is a new attempt.
+// It holds ids, repository paths and digests only: payloads (cases, run files,
+// output, diffs) are objects under repair-evidence/{project_id}/{id}/, recorded in
+// repair_receipts. See core/src/repair-attempts.
+model RepairAttempt {
+  id                String    @id @default(cuid()) @db.VarChar
+  projectId         String    @map("project_id") @db.VarChar
+  // The member who started it; they also confirmed the reviewed baseline pair.
+  initiatorUserId   String    @map("initiator_user_id") @db.VarChar
+  idempotencyKey    String    @map("idempotency_key") @db.VarChar(128)
+  // The chat it was started from, for links only; deleting the chat keeps the attempt.
+  sessionId         String?   @map("session_id") @db.VarChar
+  inputVersion      Int       @map("input_version")
+  input             Json      @db.JsonB
+  // SHA-256 (hex) of the canonical input JSON: a repeated create must match it.
+  inputSha256       String    @map("input_sha256") @db.VarChar(64)
+  // See REPAIR_ATTEMPT_STATES; a code in state_reason, never free text.
+  state             String    @default("pending") @db.VarChar(32)
+  stateReason       String?   @map("state_reason") @db.VarChar(64)
+  rowVersion        Int       @default(0) @map("row_version")
+  leaseOwner        String?   @map("lease_owner") @db.VarChar(128)
+  leaseExpiresAt    DateTime? @map("lease_expires_at") @db.Timestamp(6)
+  // Retention runs from here: evidence expires min(90, trace_ttl_days) days later.
+  lastStateChangeAt DateTime  @default(now()) @map("last_state_change_at") @db.Timestamp(6)
+  // Set by the retention sweep once the attempt's objects are deleted.
+  evidenceExpiredAt DateTime? @map("evidence_expired_at") @db.Timestamp(6)
+  createTime        DateTime  @default(now()) @map("create_time") @db.Timestamp(6)
+
+  project  Project         @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  session  AISession?      @relation(fields: [sessionId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  receipts RepairReceipt[]
+
+  @@unique([projectId, initiatorUserId, idempotencyKey], map: "uq_repair_attempt_idempotency")
+  @@index([projectId, createTime], map: "ix_repair_attempt_project_time")
+  @@index([sessionId], map: "ix_repair_attempt_session")
+  // Partial indexes ix_repair_attempt_lease (lease_expires_at WHERE lease_owner IS NOT
+  // NULL) and ix_repair_attempt_retention (last_state_change_at WHERE
+  // evidence_expired_at IS NULL) live in the migration as raw SQL.
+  @@map("repair_attempts")
+}
+
+// One stored evidence object of a repair attempt: where it is and what it hashed to.
+// Written once per kind by the REST evidence route, which computes the digest from
+// the bytes it stored; never a payload, header or caller-supplied path.
+model RepairReceipt {
+  id          String    @id @default(cuid()) @db.VarChar
+  attemptId   String    @map("attempt_id") @db.VarChar
+  kind        String    @db.VarChar(64)
+  sha256      String    @db.VarChar(64)
+  sizeBytes   Int       @map("size_bytes")
+  contentType String    @map("content_type") @db.VarChar(64)
+  objectKey   String    @map("object_key") @db.VarChar(512)
+  // The process's raw exit code, for output kinds; null when it had none.
+  exitCode    Int?      @map("exit_code")
+  createTime  DateTime  @default(now()) @map("create_time") @db.Timestamp(6)
+  // Set by the retention sweep after the object is deleted.
+  expiredAt   DateTime? @map("expired_at") @db.Timestamp(6)
+
+  attempt RepairAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([attemptId, kind], map: "uq_repair_receipt_attempt_kind")
+  @@map("repair_receipts")
 }

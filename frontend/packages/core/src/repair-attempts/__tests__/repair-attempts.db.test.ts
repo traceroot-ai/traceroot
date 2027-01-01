@@ -1,0 +1,717 @@
+/**
+ * Repair attempts against a real Postgres with the migrations applied: creation and
+ * its idempotency, compare-and-set transitions and leases under concurrency, project
+ * soft deletion and the workspace cascade. Skipped unless TEST_DATABASE_URL is set:
+ *   TEST_DATABASE_URL=postgresql://... pnpm --filter @traceroot/core test repair-attempts.db
+ */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { PrismaClient } from "@prisma/client";
+import { APPROVAL_REQUIRED_EVIDENCE, type RepairAttemptState } from "../contracts.ts";
+import {
+  claimRepairAttemptLease,
+  createRepairAttempt,
+  interruptExpiredRepairAttempt,
+  listExpiredRepairLeases,
+  renewRepairAttemptLease,
+  transitionRepairAttempt,
+} from "../writes.ts";
+import { getRepairAttempt } from "../queries.ts";
+import { validCreateRequest, validInput } from "./fixtures.ts";
+
+const url = process.env.TEST_DATABASE_URL;
+const suffix = Math.random().toString(36).slice(2, 8);
+const db = url ? new PrismaClient({ datasources: { db: { url } } }) : (null as never);
+
+const ids = {
+  workspace: `w_repair_${suffix}`,
+  otherWorkspace: `w_repair_other_${suffix}`,
+  project: `p_repair_${suffix}`,
+  otherProject: `p_repair_b_${suffix}`,
+  member: `u_member_${suffix}`,
+  viewer: `u_viewer_${suffix}`,
+  outsider: `u_outsider_${suffix}`,
+  session: `s_repair_${suffix}`,
+  viewerSession: `s_viewer_${suffix}`,
+  otherSession: `s_other_${suffix}`,
+  signal: `sig_repair_${suffix}`,
+  otherSignal: `sig_other_${suffix}`,
+};
+const NOW = new Date("2026-12-10T12:00:00Z");
+const MINUTE = 60_000;
+let keyCounter = 0;
+const nextKey = () => `key-${suffix}-${++keyCounter}`;
+
+async function newAttempt(projectId = ids.project) {
+  const result = await createRepairAttempt(db, {
+    projectId,
+    initiatorUserId: ids.member,
+    request: validCreateRequest({ idempotencyKey: nextKey() }),
+    now: NOW,
+  });
+  if (!result.ok) throw new Error(`create failed: ${result.reason}`);
+  return result.attempt;
+}
+
+/** Walk an attempt to a state through the real transitions. */
+async function advance(attemptId: string, to: RepairAttemptState, projectId = ids.project) {
+  const path: Array<[RepairAttemptState, "claim" | "move"]> = [
+    ["reproducing", "claim"],
+    ["reproduced", "move"],
+    ["verifying", "claim"],
+    ["verified", "move"],
+    ["awaiting_approval", "move"],
+  ];
+  let attempt = await db.repairAttempt.findUniqueOrThrow({ where: { id: attemptId } });
+  for (const [state, how] of path) {
+    const result =
+      how === "claim"
+        ? await claimRepairAttemptLease(db, {
+            projectId,
+            attemptId,
+            expectedRowVersion: attempt.rowVersion,
+            to: state as "reproducing" | "verifying",
+            owner: "worker-a",
+            ttlMs: 10 * MINUTE,
+            now: NOW,
+          })
+        : await transitionRepairAttempt(db, {
+            projectId,
+            attemptId,
+            expectedRowVersion: attempt.rowVersion,
+            to: state,
+            leaseOwner: "worker-a",
+            now: NOW,
+          });
+    if (!result.ok) throw new Error(`advance to ${state} failed: ${result.reason}`);
+    attempt = result.attempt;
+    if (state === to) return attempt;
+  }
+  throw new Error(`cannot advance to ${to}`);
+}
+
+async function addReceipts(
+  attemptId: string,
+  kinds: readonly string[],
+  expiredAt: Date | null = null,
+) {
+  await db.repairReceipt.createMany({
+    data: kinds.map((kind) => ({
+      attemptId,
+      kind,
+      sha256: "e".repeat(64),
+      sizeBytes: 10,
+      contentType: "application/octet-stream",
+      objectKey: `repair-evidence/${ids.project}/${attemptId}/${kind}`,
+      expiredAt,
+    })),
+  });
+}
+
+describe.skipIf(!url)("Repair attempts on Postgres", () => {
+  beforeAll(async () => {
+    for (const [id, email] of [
+      [ids.member, `member-${suffix}@example.test`],
+      [ids.viewer, `viewer-${suffix}@example.test`],
+      [ids.outsider, `outsider-${suffix}@example.test`],
+    ]) {
+      await db.user.create({ data: { id, email } });
+    }
+    await db.workspace.create({ data: { id: ids.workspace, name: `repair ${suffix}` } });
+    await db.workspace.create({ data: { id: ids.otherWorkspace, name: `repair b ${suffix}` } });
+    await db.project.create({ data: { id: ids.project, workspaceId: ids.workspace, name: "p" } });
+    await db.project.create({
+      data: { id: ids.otherProject, workspaceId: ids.otherWorkspace, name: "p" },
+    });
+    await db.workspaceMember.createMany({
+      data: [
+        { id: `m1_${suffix}`, workspaceId: ids.workspace, userId: ids.member, role: "MEMBER" },
+        { id: `m2_${suffix}`, workspaceId: ids.workspace, userId: ids.viewer, role: "VIEWER" },
+        {
+          id: `m3_${suffix}`,
+          workspaceId: ids.otherWorkspace,
+          userId: ids.member,
+          role: "MEMBER",
+        },
+      ],
+    });
+    await db.aISession.createMany({
+      data: [
+        { id: ids.session, projectId: ids.project, workspaceId: ids.workspace, userId: ids.member },
+        {
+          id: ids.viewerSession,
+          projectId: ids.project,
+          workspaceId: ids.workspace,
+          userId: ids.viewer,
+        },
+        {
+          id: ids.otherSession,
+          projectId: ids.otherProject,
+          workspaceId: ids.otherWorkspace,
+          userId: ids.member,
+        },
+      ],
+    });
+    for (const [signal, project] of [
+      [ids.signal, ids.project],
+      [ids.otherSignal, ids.otherProject],
+    ]) {
+      await db.$executeRaw`
+        INSERT INTO signals (id, project_id, detector_id, title, criteria_covers,
+          criteria_excludes, anchor_text, first_seen_at, last_seen_at, update_time)
+        VALUES (${signal}, ${project}, 'det', 't', 'c', 'e', 'a', ${NOW}, ${NOW}, ${NOW})`;
+    }
+  });
+
+  afterAll(async () => {
+    await db.workspace.deleteMany({ where: { id: { in: [ids.workspace, ids.otherWorkspace] } } });
+    await db.user.deleteMany({ where: { id: { in: [ids.member, ids.viewer, ids.outsider] } } });
+    await db.$disconnect();
+  });
+
+  describe("creation", () => {
+    it("creates once per key; a repeat returns the same attempt", async () => {
+      const request = validCreateRequest({ idempotencyKey: nextKey(), sessionId: ids.session });
+      const first = await createRepairAttempt(db, {
+        projectId: ids.project,
+        initiatorUserId: ids.member,
+        request,
+        now: NOW,
+      });
+      const again = await createRepairAttempt(db, {
+        projectId: ids.project,
+        initiatorUserId: ids.member,
+        request: structuredClone(request),
+      });
+      expect(first).toMatchObject({ ok: true, created: true });
+      expect(again).toMatchObject({ ok: true, created: false });
+      if (!first.ok || !again.ok) return;
+      expect(again.attempt.id).toBe(first.attempt.id);
+      expect(first.attempt).toMatchObject({ state: "pending", rowVersion: 0, inputVersion: 1 });
+    });
+
+    it("creates exactly one attempt under concurrent duplicates", async () => {
+      const request = validCreateRequest({ idempotencyKey: nextKey() });
+      const results = await Promise.all(
+        Array.from({ length: 8 }, () =>
+          createRepairAttempt(db, {
+            projectId: ids.project,
+            initiatorUserId: ids.member,
+            request: structuredClone(request),
+          }),
+        ),
+      );
+      expect(results.every((r) => r.ok)).toBe(true);
+      const attemptIds = new Set(results.map((r) => (r.ok ? r.attempt.id : null)));
+      expect(attemptIds.size).toBe(1);
+      expect(results.filter((r) => r.ok && r.created)).toHaveLength(1);
+      expect(
+        await db.repairAttempt.count({
+          where: { projectId: ids.project, idempotencyKey: request.idempotencyKey },
+        }),
+      ).toBe(1);
+    });
+
+    it("refuses the same key with a different input and never edits the stored one", async () => {
+      const key = nextKey();
+      const first = await createRepairAttempt(db, {
+        projectId: ids.project,
+        initiatorUserId: ids.member,
+        request: validCreateRequest({ idempotencyKey: key }),
+      });
+      const changed = validInput();
+      changed.repository.baseSha = "c".repeat(40);
+      const second = await createRepairAttempt(db, {
+        projectId: ids.project,
+        initiatorUserId: ids.member,
+        request: validCreateRequest({ idempotencyKey: key, input: changed }),
+      });
+      expect(second).toEqual({ ok: false, reason: "idempotency_conflict" });
+      if (!first.ok) throw new Error("create failed");
+      const stored = await db.repairAttempt.findUniqueOrThrow({ where: { id: first.attempt.id } });
+      expect((stored.input as { repository: { baseSha: string } }).repository.baseSha).toBe(
+        "a".repeat(40),
+      );
+    });
+
+    it("refuses a VIEWER, a non-member and a member of another workspace's project", async () => {
+      const request = () => validCreateRequest({ idempotencyKey: nextKey() });
+      expect(
+        await createRepairAttempt(db, {
+          projectId: ids.project,
+          initiatorUserId: ids.viewer,
+          request: validCreateRequest({ idempotencyKey: nextKey(), sessionId: ids.viewerSession }),
+        }),
+      ).toEqual({ ok: false, reason: "forbidden" });
+      expect(
+        await createRepairAttempt(db, {
+          projectId: ids.project,
+          initiatorUserId: ids.outsider,
+          request: request(),
+        }),
+      ).toEqual({ ok: false, reason: "forbidden" });
+      expect(
+        await createRepairAttempt(db, {
+          projectId: `missing_${suffix}`,
+          initiatorUserId: ids.member,
+          request: request(),
+        }),
+      ).toEqual({ ok: false, reason: "project_not_found" });
+    });
+
+    it("refuses a session from another project or another user, and a foreign signal", async () => {
+      const create = (overrides: Record<string, unknown>) =>
+        createRepairAttempt(db, {
+          projectId: ids.project,
+          initiatorUserId: ids.member,
+          request: validCreateRequest({ idempotencyKey: nextKey(), ...overrides }),
+        });
+      expect(await create({ sessionId: ids.otherSession })).toEqual({
+        ok: false,
+        reason: "session_not_found",
+      });
+      expect(await create({ sessionId: ids.viewerSession })).toEqual({
+        ok: false,
+        reason: "session_not_found",
+      });
+      const foreignSignal = validInput();
+      foreignSignal.source.signalId = ids.otherSignal;
+      expect(await create({ input: foreignSignal })).toEqual({
+        ok: false,
+        reason: "signal_not_found",
+      });
+      const ownSignal = validInput();
+      ownSignal.source.signalId = ids.signal;
+      expect(await create({ input: ownSignal })).toMatchObject({ ok: true, created: true });
+    });
+
+    it("refuses unknown fields, an unknown version and an oversized body without writing", async () => {
+      const before = await db.repairAttempt.count({ where: { projectId: ids.project } });
+      const results = await Promise.all([
+        createRepairAttempt(db, {
+          projectId: ids.project,
+          initiatorUserId: ids.member,
+          request: { ...validCreateRequest({ idempotencyKey: nextKey() }), extra: true },
+        }),
+        createRepairAttempt(db, {
+          projectId: ids.project,
+          initiatorUserId: ids.member,
+          request: validCreateRequest({
+            idempotencyKey: nextKey(),
+            input: { ...validInput(), version: 2 },
+          }),
+        }),
+        createRepairAttempt(db, {
+          projectId: ids.project,
+          initiatorUserId: ids.member,
+          request: validCreateRequest({
+            idempotencyKey: nextKey(),
+            input: { ...validInput(), padding: "x".repeat(40_000) },
+          }),
+        }),
+      ]);
+      for (const result of results)
+        expect(result).toMatchObject({ ok: false, reason: "invalid_request" });
+      expect(await db.repairAttempt.count({ where: { projectId: ids.project } })).toBe(before);
+    });
+  });
+
+  describe("transitions and leases", () => {
+    it("lets exactly one of two concurrent transitions from the same version win", async () => {
+      const attempt = await newAttempt();
+      const results = await Promise.all(
+        (["blocked", "expired"] as const).map((to) =>
+          transitionRepairAttempt(db, {
+            projectId: ids.project,
+            attemptId: attempt.id,
+            expectedRowVersion: 0,
+            to,
+            reason: "test",
+            now: NOW,
+          }),
+        ),
+      );
+      expect(results.filter((r) => r.ok)).toHaveLength(1);
+      expect(results.filter((r) => !r.ok)).toEqual([{ ok: false, reason: "stale" }]);
+      const stored = await db.repairAttempt.findUniqueOrThrow({ where: { id: attempt.id } });
+      expect(stored.rowVersion).toBe(1);
+    });
+
+    it("refuses a stale version and a transition the table does not allow", async () => {
+      const attempt = await newAttempt();
+      expect(
+        await transitionRepairAttempt(db, {
+          projectId: ids.project,
+          attemptId: attempt.id,
+          expectedRowVersion: 5,
+          to: "blocked",
+        }),
+      ).toEqual({ ok: false, reason: "stale" });
+      expect(
+        await transitionRepairAttempt(db, {
+          projectId: ids.project,
+          attemptId: attempt.id,
+          expectedRowVersion: 0,
+          to: "verified",
+        }),
+      ).toEqual({ ok: false, reason: "invalid_transition" });
+      expect(
+        await transitionRepairAttempt(db, {
+          projectId: ids.project,
+          attemptId: attempt.id,
+          expectedRowVersion: 0,
+          to: "reproducing",
+        }),
+      ).toEqual({ ok: false, reason: "invalid_transition" });
+    });
+
+    it("gives a lease to exactly one of two concurrent claimers", async () => {
+      const attempt = await newAttempt();
+      const results = await Promise.all(
+        ["worker-a", "worker-b"].map((owner) =>
+          claimRepairAttemptLease(db, {
+            projectId: ids.project,
+            attemptId: attempt.id,
+            expectedRowVersion: 0,
+            to: "reproducing",
+            owner,
+            ttlMs: MINUTE,
+            now: NOW,
+          }),
+        ),
+      );
+      expect(results.filter((r) => r.ok)).toHaveLength(1);
+      const stored = await db.repairAttempt.findUniqueOrThrow({ where: { id: attempt.id } });
+      expect(stored.state).toBe("reproducing");
+      expect(["worker-a", "worker-b"]).toContain(stored.leaseOwner);
+    });
+
+    it("lets only the live owner leave a leased state, and renew it", async () => {
+      const attempt = await newAttempt();
+      const claimed = await claimRepairAttemptLease(db, {
+        projectId: ids.project,
+        attemptId: attempt.id,
+        expectedRowVersion: 0,
+        to: "reproducing",
+        owner: "worker-a",
+        ttlMs: MINUTE,
+        now: NOW,
+      });
+      if (!claimed.ok) throw new Error("claim failed");
+      const leave = (leaseOwner: string | null, now: Date) =>
+        transitionRepairAttempt(db, {
+          projectId: ids.project,
+          attemptId: attempt.id,
+          expectedRowVersion: claimed.attempt.rowVersion,
+          to: "reproduced",
+          leaseOwner,
+          now,
+        });
+      expect(await leave(null, NOW)).toEqual({ ok: false, reason: "lease_not_held" });
+      expect(await leave("worker-b", NOW)).toEqual({ ok: false, reason: "lease_not_held" });
+      const late = new Date(NOW.getTime() + 2 * MINUTE);
+      expect(await leave("worker-a", late)).toEqual({ ok: false, reason: "lease_not_held" });
+
+      const renew = (owner: string, now: Date) =>
+        renewRepairAttemptLease(db, {
+          projectId: ids.project,
+          attemptId: attempt.id,
+          owner,
+          ttlMs: 5 * MINUTE,
+          now,
+        });
+      expect(await renew("worker-b", NOW)).toEqual({ ok: false });
+      expect((await renew("worker-a", new Date(NOW.getTime() + 30_000))).ok).toBe(true);
+      // The renewal moved the expiry past `late`, and did not bump the version.
+      const left = await leave("worker-a", late);
+      expect(left).toMatchObject({ ok: true });
+      const stored = await db.repairAttempt.findUniqueOrThrow({ where: { id: attempt.id } });
+      expect(stored).toMatchObject({ state: "reproduced", leaseOwner: null, rowVersion: 2 });
+      expect(await renew("worker-a", late)).toEqual({ ok: false });
+    });
+
+    it("interrupts an expired reproduction, never a live one", async () => {
+      const attempt = await newAttempt();
+      await claimRepairAttemptLease(db, {
+        projectId: ids.project,
+        attemptId: attempt.id,
+        expectedRowVersion: 0,
+        to: "reproducing",
+        owner: "worker-a",
+        ttlMs: MINUTE,
+        now: NOW,
+      });
+      expect(await interruptExpiredRepairAttempt(db, { attemptId: attempt.id, now: NOW })).toEqual({
+        ok: false,
+        reason: "lease_held",
+      });
+      const after = new Date(NOW.getTime() + 2 * MINUTE);
+      const expired = await listExpiredRepairLeases(db, { now: after, limit: 1000 });
+      expect(expired.map((e) => e.attemptId)).toContain(attempt.id);
+
+      const result = await interruptExpiredRepairAttempt(db, { attemptId: attempt.id, now: after });
+      expect(result).toMatchObject({ ok: true });
+      const stored = await db.repairAttempt.findUniqueOrThrow({ where: { id: attempt.id } });
+      expect(stored).toMatchObject({
+        state: "interrupted",
+        stateReason: "lease_expired",
+        leaseOwner: null,
+      });
+      expect(
+        (await listExpiredRepairLeases(db, { now: after, limit: 1000 })).map((e) => e.attemptId),
+      ).not.toContain(attempt.id);
+    });
+
+    it("reclaims an expired publishing lease instead of interrupting it", async () => {
+      const attempt = await advance((await newAttempt()).id, "awaiting_approval");
+      await addReceipts(attempt.id, APPROVAL_REQUIRED_EVIDENCE);
+      const published = await claimRepairAttemptLease(db, {
+        projectId: ids.project,
+        attemptId: attempt.id,
+        expectedRowVersion: attempt.rowVersion,
+        to: "publishing",
+        owner: "publisher-a",
+        ttlMs: MINUTE,
+        now: NOW,
+      });
+      if (!published.ok) throw new Error(`publishing claim failed: ${published.reason}`);
+      const after = new Date(NOW.getTime() + 2 * MINUTE);
+      expect(
+        await interruptExpiredRepairAttempt(db, { attemptId: attempt.id, now: after }),
+      ).toEqual({ ok: false, reason: "invalid_transition" });
+      const reclaimEarly = await claimRepairAttemptLease(db, {
+        projectId: ids.project,
+        attemptId: attempt.id,
+        expectedRowVersion: published.attempt.rowVersion,
+        to: "publishing",
+        owner: "publisher-b",
+        ttlMs: MINUTE,
+        now: NOW,
+      });
+      expect(reclaimEarly).toEqual({ ok: false, reason: "lease_held" });
+      const reclaim = await claimRepairAttemptLease(db, {
+        projectId: ids.project,
+        attemptId: attempt.id,
+        expectedRowVersion: published.attempt.rowVersion,
+        to: "publishing",
+        owner: "publisher-b",
+        ttlMs: MINUTE,
+        now: after,
+      });
+      expect(reclaim).toMatchObject({ ok: true });
+      const stored = await db.repairAttempt.findUniqueOrThrow({ where: { id: attempt.id } });
+      expect(stored).toMatchObject({ state: "publishing", leaseOwner: "publisher-b" });
+    });
+  });
+
+  describe("approval needs live evidence", () => {
+    const claimPublishing = (attemptId: string, rowVersion: number, now = NOW) =>
+      claimRepairAttemptLease(db, {
+        projectId: ids.project,
+        attemptId,
+        expectedRowVersion: rowVersion,
+        to: "publishing",
+        owner: "publisher",
+        ttlMs: MINUTE,
+        now,
+      });
+
+    it("refuses publishing with missing evidence", async () => {
+      const attempt = await advance((await newAttempt()).id, "awaiting_approval");
+      await addReceipts(
+        attempt.id,
+        APPROVAL_REQUIRED_EVIDENCE.filter((k) => k !== "gate_output"),
+      );
+      const result = await claimPublishing(attempt.id, attempt.rowVersion);
+      expect(result).toEqual({
+        ok: false,
+        reason: "not_ready",
+        blockers: ["missing_evidence:gate_output"],
+      });
+      const view = await getRepairAttempt(db, {
+        projectId: ids.project,
+        attemptId: attempt.id,
+        now: NOW,
+      });
+      expect(view?.approval).toEqual({ ready: false, blockers: ["missing_evidence:gate_output"] });
+    });
+
+    it("refuses publishing once a receipt or the attempt's evidence expired", async () => {
+      const swept = await advance((await newAttempt()).id, "awaiting_approval");
+      await addReceipts(swept.id, APPROVAL_REQUIRED_EVIDENCE, NOW);
+      expect(await claimPublishing(swept.id, swept.rowVersion)).toMatchObject({
+        ok: false,
+        reason: "not_ready",
+      });
+
+      const old = await advance((await newAttempt()).id, "awaiting_approval");
+      await addReceipts(old.id, APPROVAL_REQUIRED_EVIDENCE);
+      const in91Days = new Date(NOW.getTime() + 91 * 24 * 60 * MINUTE);
+      expect(await claimPublishing(old.id, old.rowVersion, in91Days)).toEqual({
+        ok: false,
+        reason: "not_ready",
+        blockers: ["evidence_expired"],
+      });
+      expect(await claimPublishing(old.id, old.rowVersion)).toMatchObject({ ok: true });
+    });
+
+    it("lets the project's shorter trace retention expire evidence sooner", async () => {
+      await db.project.update({ where: { id: ids.otherProject }, data: { traceTtlDays: 7 } });
+      const attempt = await (async () => {
+        const created = await createRepairAttempt(db, {
+          projectId: ids.otherProject,
+          initiatorUserId: ids.member,
+          request: validCreateRequest({ idempotencyKey: nextKey() }),
+          now: NOW,
+        });
+        if (!created.ok) throw new Error("create failed");
+        return advance(created.attempt.id, "awaiting_approval", ids.otherProject);
+      })();
+      const view = await getRepairAttempt(db, {
+        projectId: ids.otherProject,
+        attemptId: attempt.id,
+        now: new Date(NOW.getTime() + 8 * 24 * 60 * MINUTE),
+      });
+      expect(view?.evidenceExpiresAt).toBe("2026-12-17T12:00:00.000Z");
+      expect(view?.evidenceExpired).toBe(true);
+      expect(view?.approval.blockers).toContain("evidence_expired");
+    });
+  });
+
+  describe("reads and project deletion", () => {
+    it("reads an attempt only through its own live project", async () => {
+      const attempt = await newAttempt();
+      await addReceipts(attempt.id, ["original_case"]);
+      const view = await getRepairAttempt(db, {
+        projectId: ids.project,
+        attemptId: attempt.id,
+        now: NOW,
+      });
+      expect(view).toMatchObject({
+        id: attempt.id,
+        state: "pending",
+        inputSupported: true,
+        baselineConfirmedBy: ids.member,
+        evidenceExpiresAt: "2027-03-10T12:00:00.000Z",
+      });
+      expect(view?.receipts).toEqual([
+        expect.objectContaining({ kind: "original_case", expired: false }),
+      ]);
+      expect(JSON.stringify(view)).not.toContain("repair-evidence/");
+      expect(
+        await getRepairAttempt(db, { projectId: ids.otherProject, attemptId: attempt.id }),
+      ).toBeNull();
+    });
+
+    it("reads an unknown stored input version as unsupported, never as valid", async () => {
+      const attempt = await newAttempt();
+      await db.repairAttempt.update({
+        where: { id: attempt.id },
+        data: { inputVersion: 9, input: { version: 9, anything: true } },
+      });
+      const view = await getRepairAttempt(db, { projectId: ids.project, attemptId: attempt.id });
+      expect(view).toMatchObject({ inputSupported: false, input: null });
+      expect(view?.approval.blockers).toContain("unsupported_input_version");
+    });
+
+    it("hides and freezes a soft-deleted project's attempts at once", async () => {
+      const project = `p_repair_soft_${suffix}`;
+      await db.project.create({ data: { id: project, workspaceId: ids.workspace, name: project } });
+      const attempt = await newAttempt(project);
+      await db.project.update({ where: { id: project }, data: { deleteTime: NOW } });
+      expect(await getRepairAttempt(db, { projectId: project, attemptId: attempt.id })).toBeNull();
+      expect(
+        await transitionRepairAttempt(db, {
+          projectId: project,
+          attemptId: attempt.id,
+          expectedRowVersion: 0,
+          to: "blocked",
+        }),
+      ).toEqual({ ok: false, reason: "not_found" });
+      expect(
+        await claimRepairAttemptLease(db, {
+          projectId: project,
+          attemptId: attempt.id,
+          expectedRowVersion: 0,
+          to: "reproducing",
+          owner: "w",
+          ttlMs: MINUTE,
+        }),
+      ).toEqual({ ok: false, reason: "not_found" });
+      expect(
+        await createRepairAttempt(db, {
+          projectId: project,
+          initiatorUserId: ids.member,
+          request: validCreateRequest({ idempotencyKey: nextKey() }),
+        }),
+      ).toEqual({ ok: false, reason: "project_not_found" });
+    });
+
+    it("never leaves a readable attempt when a soft delete races creation", async () => {
+      for (let round = 0; round < 5; round++) {
+        const project = `p_repair_race_${round}_${suffix}`;
+        await db.project.create({
+          data: { id: project, workspaceId: ids.workspace, name: project },
+        });
+        const [created] = await Promise.all([
+          createRepairAttempt(db, {
+            projectId: project,
+            initiatorUserId: ids.member,
+            request: validCreateRequest({ idempotencyKey: nextKey() }),
+          }),
+          db.project.update({ where: { id: project }, data: { deleteTime: new Date() } }),
+        ]);
+        if (created.ok) {
+          // The attempt committed before the delete: the delete still hides it.
+          expect(
+            await getRepairAttempt(db, { projectId: project, attemptId: created.attempt.id }),
+          ).toBeNull();
+        } else {
+          expect(created).toEqual({ ok: false, reason: "project_not_found" });
+        }
+        expect(
+          await db.repairAttempt.count({
+            where: { projectId: project, project: { deleteTime: null } },
+          }),
+        ).toBe(0);
+      }
+    });
+
+    it("cascades attempts and receipts away with a hard-deleted workspace", async () => {
+      const workspace = `w_repair_gone_${suffix}`;
+      const project = `p_repair_gone_${suffix}`;
+      await db.workspace.create({ data: { id: workspace, name: workspace } });
+      await db.project.create({ data: { id: project, workspaceId: workspace, name: project } });
+      await db.workspaceMember.create({
+        data: { id: `m_gone_${suffix}`, workspaceId: workspace, userId: ids.member, role: "ADMIN" },
+      });
+      const attempt = await newAttempt(project);
+      await addReceipts(attempt.id, ["original_case", "baseline_run"]);
+      await db.workspace.delete({ where: { id: workspace } });
+      expect(await db.repairAttempt.count({ where: { id: attempt.id } })).toBe(0);
+      expect(await db.repairReceipt.count({ where: { attemptId: attempt.id } })).toBe(0);
+    });
+
+    it("keeps the attempt but unlinks a deleted chat session", async () => {
+      const session = `s_gone_${suffix}`;
+      await db.aISession.create({
+        data: {
+          id: session,
+          projectId: ids.project,
+          workspaceId: ids.workspace,
+          userId: ids.member,
+        },
+      });
+      const created = await createRepairAttempt(db, {
+        projectId: ids.project,
+        initiatorUserId: ids.member,
+        request: validCreateRequest({ idempotencyKey: nextKey(), sessionId: session }),
+      });
+      if (!created.ok) throw new Error("create failed");
+      await db.aISession.delete({ where: { id: session } });
+      const stored = await db.repairAttempt.findUniqueOrThrow({
+        where: { id: created.attempt.id },
+      });
+      expect(stored.sessionId).toBeNull();
+    });
+  });
+});
