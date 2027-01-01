@@ -68,19 +68,17 @@ function db(evaluations: Row[], runs: Row[] = []) {
       out = out.slice(out.findIndex((r) => r.id === args.cursor.id) + (args.skip ?? 0));
     return args.take ? out.slice(0, args.take) : out;
   };
+  const matches = (r: Row, w: Row) =>
+    r.projectId === w.projectId &&
+    (w.id === undefined || r.id === w.id) &&
+    (w.evaluationId === undefined || r.evaluationId === w.evaluationId) &&
+    (w.status === undefined || r.status === w.status) &&
+    (w.name === undefined ||
+      String(r.name).toLowerCase().includes(String(w.name.contains).toLowerCase()));
   const model = (rows: Row[]) => ({
-    findFirst: async ({ where }: Row) =>
-      rows.find((r) => r.id === where.id && r.projectId === where.projectId) ?? null,
+    findFirst: async ({ where }: Row) => rows.find((r) => matches(r, where)) ?? null,
     findMany: async (args: Row) => {
-      const w = args.where ?? {};
-      const matched = rows.filter(
-        (r) =>
-          r.projectId === w.projectId &&
-          (w.evaluationId === undefined || r.evaluationId === w.evaluationId) &&
-          (w.status === undefined || r.status === w.status) &&
-          (w.name === undefined ||
-            String(r.name).toLowerCase().includes(String(w.name.contains).toLowerCase())),
-      );
+      const matched = rows.filter((r) => matches(r, args.where));
       return page(order(matched, args.orderBy), args).map((r) => {
         // Only the evaluations read selects the nested runs; the runs read has no such key.
         const nested = args.select?.runs;
@@ -215,6 +213,18 @@ describe("listEvaluationsPage", () => {
     );
     expect(second.evaluations.map((e: Row) => e.evaluation_id)).toEqual(["eval_1"]);
     expect(second.next_cursor).toBeNull();
+  });
+
+  it("refuses a cursor from the same project outside the name filter", async () => {
+    holder.prisma = db([evaluation({ name: "Support" })]);
+    expect(
+      await listEvaluationsPage({
+        projectId: OURS,
+        limit: 1,
+        cursor: "eval_2",
+        name: "billing",
+      }),
+    ).toEqual({ ok: false, status: 400, error: "Invalid cursor" });
   });
 
   it("refuses a cursor that names no row in this project", async () => {
@@ -373,6 +383,18 @@ describe("listEvaluationRunsPage", () => {
     expect(second.runs.map((r: Row) => r.evaluation_run_id)).toEqual(["run_1"]);
     expect(second.next_cursor).toBeNull();
   });
+
+  it.each([{ evaluationId: "eval_1" }, { status: "failed" }])(
+    "refuses a cursor from the same project outside the run filter %o",
+    async (filter) => {
+      holder.prisma = db([], [run({ evaluationId: "eval_2", status: "completed" })]);
+      expect(await listEvaluationRunsPage({ ...args, ...filter, cursor: "run_2" })).toEqual({
+        ok: false,
+        status: 400,
+        error: "Invalid cursor",
+      });
+    },
+  );
 
   it("refuses a cursor that names no run in this project", async () => {
     holder.prisma = db([], [run()]);

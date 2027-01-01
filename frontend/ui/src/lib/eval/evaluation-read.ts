@@ -1,5 +1,5 @@
 import { EVAL_RUN_STATUSES, prisma, type EvalRunStatus } from "@traceroot/core";
-import { clampLimit } from "@/lib/eval/dataset-read";
+import { catalogNameFilter, clampLimit } from "@/lib/eval/dataset-read";
 import type { EvalReadResult } from "@/lib/eval/read-result";
 
 /**
@@ -61,16 +61,13 @@ export async function listEvaluationsPage(input: {
 }): Promise<EvalReadResult<Body>> {
   const { projectId, cursor } = input;
   const limit = clampLimit(input.limit, EVALUATION_LIST_DEFAULT_LIMIT, EVALUATION_LIST_MAX_LIMIT);
-  const name = input.name?.trim();
-  if (cursor && !(await prisma.evaluation.findFirst({ where: { id: cursor, projectId } }))) {
+  const where = { projectId, ...catalogNameFilter(input.name) };
+  if (cursor && !(await prisma.evaluation.findFirst({ where: { id: cursor, ...where } }))) {
     return INVALID_CURSOR;
   }
 
   const rows = await prisma.evaluation.findMany({
-    where: {
-      projectId,
-      ...(name ? { name: { contains: name, mode: "insensitive" as const } } : {}),
-    },
+    where,
     orderBy: { id: "desc" },
     take: limit + 1,
     ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
@@ -155,19 +152,20 @@ export async function listEvaluationRunsPage(input: {
   if (status && !STATUSES.has(status)) {
     return { ok: false, status: 400, error: "Invalid status" };
   }
-  if (cursor && !(await prisma.evaluationRun.findFirst({ where: { id: cursor, projectId } }))) {
-    return INVALID_CURSOR;
-  }
   // Scoped to the project, so a foreign evaluation id lists nothing rather than 404ing on a
   // row the caller cannot see either way.
   const evaluationId = input.evaluationId?.trim() || null;
+  const where = {
+    projectId,
+    ...(evaluationId ? { evaluationId } : {}),
+    ...(status ? { status } : {}),
+  };
+  if (cursor && !(await prisma.evaluationRun.findFirst({ where: { id: cursor, ...where } }))) {
+    return INVALID_CURSOR;
+  }
 
   const rows = await prisma.evaluationRun.findMany({
-    where: {
-      projectId,
-      ...(evaluationId ? { evaluationId } : {}),
-      ...(status ? { status } : {}),
-    },
+    where,
     orderBy: [{ startedAt: "desc" }, { id: "desc" }],
     take: limit + 1,
     ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
