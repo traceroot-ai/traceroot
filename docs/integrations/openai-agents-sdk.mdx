@@ -150,6 +150,16 @@ Every span also records its start and end time, so the latency of each step show
 
 The Python package is `openai-agents` and its import name is `agents`. The SDK checks for the `openai-agents` package; if it isn't installed, it logs `traceroot: skipping openai_agents integration` and the run is not traced.
 
+### No traces arrive and there is no warning
+
+traceroot reads the Agents SDK's own tracing. If that tracing is turned off, the agent still runs, but no trace is sent and nothing is logged. In Python, look for one of these:
+
+- `set_tracing_disabled(True)`
+- `RunConfig(tracing_disabled=True)`
+- the environment variable `OPENAI_AGENTS_DISABLE_TRACING=1`
+
+You may have added one to use a model that isn't from OpenAI. You can remove it. `traceroot.initialize()` replaces the SDK's default OpenAI exporter, so tracing works without an OpenAI API key.
+
 ### The root span has a generic name
 
 The root span takes the run's workflow name, which is `Agent workflow` unless you set one. Give each kind of run its own workflow name, or wrap the run with `observe`, so traces are easy to tell apart in **Tracing > Traces**.
