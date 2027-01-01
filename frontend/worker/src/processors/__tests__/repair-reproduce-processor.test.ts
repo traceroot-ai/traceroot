@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RepairEvidenceError, type RepairEvidenceKind } from "@traceroot/core/repair-attempts";
 import { processRepairReproduction, type ReproductionDeps } from "../repair-reproduce-processor.js";
+import { runRepairDispatchTick } from "../../repairs/dispatch.js";
 import { CASE_BYTES, FakeStore, runFiles, sha256 } from "../../repairs/__tests__/fake-store.js";
 
 const ENV = {
@@ -265,6 +266,18 @@ describe("a reproduction job", () => {
     expect(store.get()).toMatchObject({ state: "blocked", stateReason: "cancelled" });
   });
 
+  it("reports the reason stored when the agent blocks an attempt a member cancelled", async () => {
+    agent = async (request) => {
+      store.get().cancelRequestedAt = new Date();
+      return answer(request, "blocked");
+    };
+    const run = await processRepairReproduction(
+      { attemptId: "att_1", projectId: "proj_1" },
+      deps({ renewEveryMs: 60_000 }),
+    );
+    expect(run).toEqual({ status: "finished", state: "blocked", reason: "cancelled" });
+  });
+
   it("stops and applies nothing once its lease runs out without a renewal", async () => {
     let aborted = false;
     let renewals = 0;
@@ -322,6 +335,24 @@ describe("a reproduction job", () => {
     const run = await processRepairReproduction(
       { attemptId: "att_1", projectId: "proj_1" },
       deps({ env }),
+    );
+    expect(run).toEqual({ status: "finished", state: "blocked", reason: "repairs_disabled" });
+  });
+
+  it("blocks when the project leaves the rollout while the answer is being checked", async () => {
+    const env = { ...ENV };
+    agent = async (request) => answer(request, "reproduced");
+    const run = await processRepairReproduction(
+      { attemptId: "att_1", projectId: "proj_1" },
+      deps({
+        env,
+        readEvidence: (async (p: { kind: RepairEvidenceKind }) => {
+          env.REPAIR_ATTEMPTS_ENABLED = "false";
+          // Long enough for a lease watch to see the switch.
+          await new Promise((resolve) => setTimeout(resolve, 60));
+          return evidence.get(p.kind)!;
+        }) as never,
+      }),
     );
     expect(run).toEqual({ status: "finished", state: "blocked", reason: "repairs_disabled" });
   });
@@ -387,6 +418,14 @@ describe("before the lease is claimed", () => {
     });
   });
 
+  it("leaves the attempt pending when the agent's capabilities cannot be read", async () => {
+    capabilities = () => new Response("<html>bad gateway</html>", { status: 200 });
+    await expect(
+      processRepairReproduction({ attemptId: "att_1", projectId: "proj_1" }, deps()),
+    ).rejects.toThrow();
+    expect(store.get()).toMatchObject({ state: "pending", rowVersion: 0 });
+  });
+
   it("runs once when two workers take the same attempt", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
@@ -438,6 +477,29 @@ describe("before the lease is claimed", () => {
       status: "blocked_before_claim",
       reason: "dispatch_expired",
     });
+  });
+
+  it("blocks an attempt whose evidence has expired, so no later tick enqueues it again", async () => {
+    store.get().evidenceExpired = true;
+    const add = vi.fn(async () => undefined);
+    const tick = () =>
+      runRepairDispatchTick(store.now, {
+        db: store.db as never,
+        queue: () => ({ add }),
+        env: { ...ENV },
+        listExpired: store.listExpired as never,
+        interrupt: store.interrupt as never,
+        transition: store.transition as never,
+      });
+    expect((await tick()).enqueued).toBe(1);
+    const run = await processRepairReproduction(
+      { attemptId: "att_1", projectId: "proj_1" },
+      deps(),
+    );
+    expect(run).toEqual({ status: "blocked_before_claim", reason: "evidence_expired" });
+    expect(store.get()).toMatchObject({ state: "blocked", stateReason: "evidence_expired" });
+    expect(reproduceCalls()).toHaveLength(0);
+    expect(await tick()).toEqual({ enqueued: 0, blocked: 0, interrupted: 0 });
   });
 
   it("waits briefly for the original case, then blocks without it", async () => {

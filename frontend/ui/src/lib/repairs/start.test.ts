@@ -60,17 +60,28 @@ describe("the agent's start check, from the web app", () => {
     ],
   ])("is unavailable for %s, and never calls the check", async (_label, caps) => {
     fetchMock.mockResolvedValueOnce(caps());
-    expect(await checkStartWithAgent(params)).toMatchObject({ kind: "unavailable" });
+    expect(await checkStartWithAgent(params)).toMatchObject({
+      kind: "unavailable",
+      reason: "agent_unsupported",
+    });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("is unavailable when the agent is unreachable or answers something unreadable", async () => {
+  it("reports an outage or an unreadable answer apart from an agent without repairs", async () => {
+    const outage = { kind: "unavailable", reason: "agent_unavailable" };
     fetchMock.mockRejectedValueOnce(new TypeError("fetch failed"));
-    expect(await checkStartWithAgent(params)).toMatchObject({ kind: "unavailable" });
-    fetchMock
-      .mockResolvedValueOnce(Response.json(CAPS))
-      .mockResolvedValueOnce(Response.json({ status: "ready" }));
-    expect(await checkStartWithAgent(params)).toMatchObject({ kind: "unavailable" });
+    expect(await checkStartWithAgent(params)).toMatchObject(outage);
+    for (const caps of [
+      Response.json({ error: "down" }, { status: 503 }),
+      new Response("<html>"),
+    ]) {
+      fetchMock.mockResolvedValueOnce(caps);
+      expect(await checkStartWithAgent(params)).toMatchObject(outage);
+    }
+    for (const check of [Response.json({ status: "ready" }), new Response("", { status: 500 })]) {
+      fetchMock.mockResolvedValueOnce(Response.json(CAPS)).mockResolvedValueOnce(check);
+      expect(await checkStartWithAgent(params)).toMatchObject(outage);
+    }
   });
 });
 

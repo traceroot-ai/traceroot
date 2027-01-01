@@ -101,6 +101,43 @@ describe("the repair dispatch tick", () => {
     expect(store.get("att_ok").state).toBe("pending");
   });
 
+  it("takes live projects' attempts only, oldest first, up to its batch", async () => {
+    store.add({ id: "att_gone", projectId: "proj_gone" });
+    store.deletedProjects.add("proj_gone");
+    for (let n = 0; n < 201; n += 1) {
+      store.add({ id: `att_${n}`, createTime: new Date(store.now.getTime() - n * 1000) });
+    }
+    expect((await runRepairDispatchTick(store.now, deps())).enqueued).toBe(200);
+    expect(queue.jobs.has(repairReproduceJobId("att_200"))).toBe(true);
+    expect(queue.jobs.has(repairReproduceJobId("att_0"))).toBe(false);
+    expect(queue.jobs.has(repairReproduceJobId("att_gone"))).toBe(false);
+  });
+
+  it("interrupts the other expired leases when one cannot be", async () => {
+    for (const id of ["att_1", "att_2"]) {
+      store.add({ id });
+      await store.claim(null, {
+        projectId: "proj_1",
+        attemptId: id,
+        expectedRowVersion: 0,
+        to: "reproducing",
+        owner: "dead-worker",
+        ttlMs: 60_000,
+      });
+    }
+    const interrupt = async (db: unknown, p: { attemptId: string; now?: Date }) => {
+      if (p.attemptId === "att_1") throw new Error("connection reset");
+      return store.interrupt(db, p);
+    };
+    const later = new Date(store.now.getTime() + 61_000);
+    const result = await runRepairDispatchTick(later, {
+      ...deps(),
+      interrupt: interrupt as never,
+    });
+    expect(result.interrupted).toBe(1);
+    expect(store.get("att_2").state).toBe("interrupted");
+  });
+
   it("interrupts a reproduction whose worker died once its lease runs out", async () => {
     store.add();
     await store.claim(null, {

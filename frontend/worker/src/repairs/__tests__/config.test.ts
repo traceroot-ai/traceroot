@@ -24,8 +24,11 @@ describe("repair worker settings", () => {
   });
 
   it("falls back to the default tick on a bad cron expression", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.stubEnv("REPAIR_DISPATCH_CRON", "every minute");
     expect(repairDispatchCron()).toBe(DEFAULT_REPAIR_DISPATCH_CRON);
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/"every minute" is not a valid cron/));
+    warn.mockRestore();
     vi.stubEnv("REPAIR_DISPATCH_CRON", "*/30 * * * * *");
     expect(repairDispatchCron()).toBe("*/30 * * * * *");
   });

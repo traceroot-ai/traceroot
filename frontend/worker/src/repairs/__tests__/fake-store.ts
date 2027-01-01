@@ -27,6 +27,7 @@ export interface FakeAttempt {
   inputVersion: number;
   receipts: Array<{ kind: string; sha256: string; expiredAt: Date | null }>;
   cancelRequestedAt: Date | null;
+  evidenceExpired: boolean;
 }
 
 export const ORIGINAL: RepairOriginalCase = {
@@ -107,7 +108,7 @@ export function runFiles(value: unknown): { run: Uint8Array; cases: Uint8Array }
     run_mode: "full",
     is_final: true,
     scorers: [{ name: REPAIR_HARNESS_SCORER, version: "1" }],
-    counts: { cases: 1, errored: 0, task_errors: 0, scorer_errors: 0 },
+    counts: { cases: 1, errored: 0, task_errors: 0, scorer_errors: 0, not_scored: 1 },
     artifact: { payloads: "complete" },
     cases: [{ case_id: ORIGINAL.id, scores: [score] }],
   };
@@ -118,6 +119,7 @@ export function runFiles(value: unknown): { run: Uint8Array; cases: Uint8Array }
 export class FakeStore {
   readonly attempts = new Map<string, FakeAttempt>();
   now = new Date("2026-12-10T12:00:00Z");
+  readonly deletedProjects = new Set<string>();
 
   add(overrides: Partial<FakeAttempt> = {}): FakeAttempt {
     const attempt: FakeAttempt = {
@@ -133,6 +135,7 @@ export class FakeStore {
       inputVersion: 1,
       receipts: [{ kind: "original_case", sha256: sha256(CASE_BYTES), expiredAt: null }],
       cancelRequestedAt: null,
+      evidenceExpired: false,
       ...overrides,
     };
     this.attempts.set(attempt.id, attempt);
@@ -153,9 +156,18 @@ export class FakeStore {
         const a = this.attempts.get(where.id);
         return a && a.projectId === where.projectId ? structuredClone(a) : null;
       },
-      findMany: async () =>
+      /** As the tick asks: one state, live projects only, oldest first, up to a limit. */
+      findMany: async ({
+        where,
+        take,
+      }: {
+        where: { state: string; project: { deleteTime: null } };
+        take: number;
+      }) =>
         [...this.attempts.values()]
-          .filter((a) => a.state === "pending")
+          .filter((a) => a.state === where.state && !this.deletedProjects.has(a.projectId))
+          .sort((a, b) => a.createTime.getTime() - b.createTime.getTime())
+          .slice(0, take)
           .map((a) => ({
             id: a.id,
             projectId: a.projectId,
@@ -185,6 +197,10 @@ export class FakeStore {
       return { ok: false as const, reason: "stale" as const };
     if (!canRepairTransition(a.state, p.to))
       return { ok: false as const, reason: "invalid_transition" as const };
+    // As in the store: an idle attempt whose evidence has expired can only end.
+    if (a.evidenceExpired) {
+      return { ok: false as const, reason: "not_ready" as const, blockers: ["evidence_expired"] };
+    }
     Object.assign(a, {
       state: p.to,
       stateReason: null,
@@ -218,13 +234,14 @@ export class FakeStore {
     if (isLeasedRepairState(a.state) && !(p.leaseOwner === a.leaseOwner && this.live(a, now))) {
       return { ok: false as const, reason: "lease_not_held" as const };
     }
-    // As in the store: a recorded cancel lets the holder only block the attempt.
-    if (isLeasedRepairState(a.state) && p.to !== "blocked" && a.cancelRequestedAt !== null) {
+    // As in the store: a recorded cancel lets the holder only block the attempt, as cancelled.
+    const cancelled = isLeasedRepairState(a.state) && a.cancelRequestedAt !== null;
+    if (cancelled && p.to !== "blocked") {
       return { ok: false as const, reason: "cancel_requested" as const };
     }
     Object.assign(a, {
       state: p.to,
-      stateReason: p.reason ?? null,
+      stateReason: cancelled ? "cancelled" : (p.reason ?? null),
       rowVersion: a.rowVersion + 1,
       leaseOwner: null,
       leaseExpiresAt: null,

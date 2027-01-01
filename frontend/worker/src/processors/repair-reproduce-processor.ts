@@ -130,7 +130,8 @@ async function agentCapable(deps: ReproductionDeps): Promise<boolean> {
   if (res.status === 404) return false;
   if (!res.ok)
     throw new Error(`The agent service answered HTTP ${res.status} for its capabilities`);
-  return agentSupportsRepair(await res.json().catch(() => null), REPAIR_REPRODUCE_OPERATION);
+  // An unreadable answer throws, like an outage: the attempt stays pending and is retried.
+  return agentSupportsRepair(await res.json(), REPAIR_REPRODUCE_OPERATION);
 }
 
 /**
@@ -255,6 +256,8 @@ export async function processRepairReproduction(
     ttlMs: deps.leaseTtlMs,
     now: deps.now(),
   });
+  // The trace retention was shortened since the start: the case is gone, or about to be.
+  if (!claimed.ok && claimed.reason === "not_ready") return blockPending("evidence_expired");
   if (!claimed.ok) return { status: "taken" };
   const rowVersion = claimed.attempt.rowVersion;
   // The lease is ours until the last expiry the store confirmed, and no longer.
@@ -330,6 +333,8 @@ export async function processRepairReproduction(
             deps,
           )
         : blocked("agent_answer_invalid");
+      // Stopped while the answer was being checked: the same as stopped before it came.
+      stop.signal.throwIfAborted();
     }
   } catch (error) {
     if (stopped.reason === "lease_lost") {
@@ -368,8 +373,10 @@ export async function processRepairReproduction(
     log(`attempt=${attemptId} result not applied (${moved.reason})`);
     return { status: "stale" };
   }
-  log(`attempt=${attemptId} ${verdict.to}${verdict.reason ? ` (${verdict.reason})` : ""}`);
-  return { status: "finished", state: verdict.to, reason: verdict.reason };
+  // The store says `cancelled` for any blocked outcome once a member cancelled.
+  const reason = moved.attempt.stateReason;
+  log(`attempt=${attemptId} ${verdict.to}${reason ? ` (${reason})` : ""}`);
+  return { status: "finished", state: verdict.to, reason };
 }
 
 export function startRepairReproduceWorker(): Worker<RepairReproduceJob> {

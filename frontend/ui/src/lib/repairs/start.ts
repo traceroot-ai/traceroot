@@ -26,7 +26,14 @@ const CHECK_TIMEOUT_MS = 120_000;
 
 export type AgentStartCheck =
   | { kind: "check"; check: RepairStartCheck }
-  | { kind: "unavailable"; detail: string };
+  /** `agent_unsupported` is an agent without repairs; `agent_unavailable` may pass on a retry. */
+  | { kind: "unavailable"; reason: "agent_unsupported" | "agent_unavailable"; detail: string };
+
+const unavailable = (detail: string): AgentStartCheck => ({
+  kind: "unavailable",
+  reason: "agent_unavailable",
+  detail,
+});
 
 /** Ask the agent service to check a start at a base commit, for this member. */
 export async function checkStartWithAgent(params: {
@@ -43,13 +50,26 @@ export async function checkStartWithAgent(params: {
       signal: AbortSignal.timeout(15_000),
     });
   } catch {
-    return { kind: "unavailable", detail: "The agent service is unreachable" };
+    return unavailable("The agent service is unreachable");
   }
-  if (
-    !caps.ok ||
-    !agentSupportsRepair(await caps.json().catch(() => null), REPAIR_CHECK_OPERATION)
-  ) {
-    return { kind: "unavailable", detail: "The agent service does not support repairs" };
+  // An agent built before repairs has no such route; any other failure is an outage.
+  if (!caps.ok && caps.status !== 404) {
+    return unavailable(`The agent service answered HTTP ${caps.status} for its capabilities`);
+  }
+  let supported = false;
+  if (caps.ok) {
+    try {
+      supported = agentSupportsRepair(await caps.json(), REPAIR_CHECK_OPERATION);
+    } catch {
+      return unavailable("The agent service's capabilities are unreadable");
+    }
+  }
+  if (!supported) {
+    return {
+      kind: "unavailable",
+      reason: "agent_unsupported",
+      detail: "The agent service does not support repairs",
+    };
   }
   let res: Response;
   try {
@@ -63,17 +83,14 @@ export async function checkStartWithAgent(params: {
       },
     );
   } catch {
-    return { kind: "unavailable", detail: "The agent service did not answer the start check" };
+    return unavailable("The agent service did not answer the start check");
   }
   if (!res.ok) {
-    return {
-      kind: "unavailable",
-      detail: `The agent service refused the start check (HTTP ${res.status})`,
-    };
+    return unavailable(`The agent service refused the start check (HTTP ${res.status})`);
   }
   const parsed = RepairStartCheckSchema.safeParse(await res.json().catch(() => null));
   if (!parsed.success) {
-    return { kind: "unavailable", detail: "The agent service's start check is unreadable" };
+    return unavailable("The agent service's start check is unreadable");
   }
   return { kind: "check", check: parsed.data };
 }
@@ -86,9 +103,9 @@ const UNCHECKED: SourceCheck = { ok: false, status: 502, error: "Could not check
 
 /**
  * The failure an attempt names must exist in this project: the trace (one bounded
- * read, which also says when the trace started, so the attempt's copy of it never
- * outlives the trace), and its finding on that trace when a finding is named. A
- * signal is checked by the attempt store.
+ * read, which also says when the trace started, so the attempt's copy of it ages from
+ * there), and its finding on that trace when a finding is named. A signal is checked
+ * by the attempt store.
  */
 export async function checkRepairSource(
   projectId: string,
