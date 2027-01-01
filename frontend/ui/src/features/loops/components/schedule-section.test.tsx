@@ -4,6 +4,7 @@ import { render, cleanup, screen, fireEvent } from "@testing-library/react";
 import {
   DEFAULT_SCHEDULE_DRAFT,
   ScheduleSection,
+  draftKeepsSchedule,
   draftToSchedule,
   scheduleProblem,
   type ScheduleDraft,
@@ -85,6 +86,53 @@ describe("draftToSchedule / scheduleProblem", () => {
   });
 });
 
+describe("draftKeepsSchedule", () => {
+  it("holds while the draft spells the stored schedule, however the zone is spelled", () => {
+    expect(
+      draftKeepsSchedule(draft({ hour: 9 }), { kind: "daily", hour: 9, timezone: "Europe/Berlin" }),
+    ).toBe(true);
+    expect(
+      draftKeepsSchedule(draft({ timezone: "europe/berlin" }), {
+        kind: "daily",
+        hour: 9,
+        timezone: "Europe/Berlin",
+      }),
+    ).toBe(true);
+    expect(
+      draftKeepsSchedule(draft({ kind: "interval", intervalHours: 6 }), {
+        kind: "interval",
+        intervalHours: 6,
+      }),
+    ).toBe(true);
+  });
+
+  it("fails on any field the kind uses, a changed kind or an invalid draft", () => {
+    const weekly = { kind: "weekly", weekday: 2, hour: 7, timezone: "UTC" } as const;
+    expect(
+      draftKeepsSchedule(draft({ kind: "weekly", weekday: 2, hour: 7, timezone: "UTC" }), weekly),
+    ).toBe(true);
+    expect(
+      draftKeepsSchedule(draft({ kind: "weekly", weekday: 3, hour: 7, timezone: "UTC" }), weekly),
+    ).toBe(false);
+    expect(draftKeepsSchedule(draft({ kind: "daily", hour: 7, timezone: "UTC" }), weekly)).toBe(
+      false,
+    );
+    expect(
+      draftKeepsSchedule(draft({ kind: "interval", intervalHours: 4 }), {
+        kind: "interval",
+        intervalHours: 6,
+      }),
+    ).toBe(false);
+    expect(
+      draftKeepsSchedule(draft({ timezone: "Mars/Olympus" }), {
+        kind: "daily",
+        hour: 9,
+        timezone: "Europe/Berlin",
+      }),
+    ).toBe(false);
+  });
+});
+
 describe("ScheduleSection", () => {
   it("shows the next run in the Loop's own zone", () => {
     render(<ScheduleSection value={draft()} onChange={() => {}} now={NOW} />);
@@ -102,6 +150,30 @@ describe("ScheduleSection", () => {
     expect(screen.getByTestId("next-run").textContent).toBe(
       "Next run: Wed 11 Nov, 18:00 UTC (counted from now)",
     );
+  });
+
+  it("shows the run already scheduled as it is, not counted from now", () => {
+    render(
+      <ScheduleSection
+        value={draft({ kind: "interval", intervalHours: 6 })}
+        onChange={() => {}}
+        now={NOW}
+        nextRunAt="2026-11-11T14:00:00Z"
+      />,
+    );
+    expect(screen.getByTestId("next-run").textContent).toBe("Next run: Wed 11 Nov, 14:00 UTC");
+  });
+
+  it("shows a scheduled run in the Loop's own zone", () => {
+    render(
+      <ScheduleSection
+        value={draft()}
+        onChange={() => {}}
+        now={NOW}
+        nextRunAt="2026-11-12T08:00:00Z"
+      />,
+    );
+    expect(screen.getByTestId("next-run").textContent).toBe("Next run: Thu 12 Nov, 09:00 CET");
   });
 
   it("labels the next run of a paused loop as the one once resumed", () => {
