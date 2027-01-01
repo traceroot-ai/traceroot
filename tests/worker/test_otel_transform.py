@@ -127,6 +127,26 @@ class TestNanosToDatetime:
         result = nanos_to_datetime(0)
         assert result == datetime(1970, 1, 1, 0, 0, 0)
 
+    def test_invalid_or_out_of_range_returns_none(self):
+        assert nanos_to_datetime("not-a-number") is None
+        assert nanos_to_datetime("99999999999999999999999") is None
+        assert nanos_to_datetime(-99999999999999999999999) is None
+        assert nanos_to_datetime(10**400) is None
+        assert nanos_to_datetime(True) is None
+
+    def test_invalid_timestamp_skips_bad_span_without_failing_batch(self):
+        bad_start = make_span("0" * 31 + "1", "0" * 15 + "1", start_nanos="99999999999999999999999")
+        bad_end = make_span("0" * 31 + "1", "0" * 15 + "2", end_nanos="not-a-number")
+        good_span = make_span("0" * 31 + "1", "0" * 15 + "3")
+
+        traces, spans = transform_otel_to_clickhouse(
+            make_otel_payload([bad_start, bad_end, good_span]), "proj-1"
+        )
+        assert len(traces) == 1
+        assert [s["span_id"] for s in spans] == ["0" * 15 + "2", "0" * 15 + "3"]
+        assert spans[0]["span_end_time"] is None
+        assert spans[1]["span_end_time"] is not None
+
 
 # ── extract_attribute_value ─────────────────────────────────────────────
 
