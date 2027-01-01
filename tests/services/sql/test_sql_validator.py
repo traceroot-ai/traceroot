@@ -978,3 +978,62 @@ def test_sample_clause_rejected(sql: str) -> None:
     with pytest.raises(SqlValidationError) as exc_info:
         validate(sql)
     assert str(exc_info.value) == "SAMPLE clause is not allowed"
+
+
+# ---------------------------------------------------------------------------
+# WITH TOTALS is rejected at any nesting level: the totals row never reaches
+# the response, so running the query would drop it without saying so.
+# ---------------------------------------------------------------------------
+TOTALS_REJECTED_CASES = [
+    pytest.param("SELECT name, count() FROM spans GROUP BY name WITH TOTALS", id="top-level"),
+    pytest.param("select name, count() from spans group by name with totals", id="lowercase"),
+    pytest.param("SELECT name, count() FROM traces GROUP BY name WITH TOTALS", id="traces-table"),
+    pytest.param(
+        "SELECT name, count() AS n FROM spans GROUP BY name WITH TOTALS HAVING n > 1 ORDER BY n",
+        id="with-having",
+    ),
+    pytest.param(
+        "SELECT name, count() FROM spans GROUP BY name WITH ROLLUP WITH TOTALS",
+        id="after-rollup",
+    ),
+    pytest.param(
+        "WITH c AS (SELECT name FROM spans GROUP BY name WITH TOTALS) SELECT * FROM c",
+        id="inside-cte",
+    ),
+    pytest.param(
+        "SELECT * FROM (SELECT name FROM spans GROUP BY name WITH TOTALS)",
+        id="inside-subquery",
+    ),
+    pytest.param(
+        "SELECT name FROM spans UNION ALL SELECT name FROM spans GROUP BY name WITH TOTALS",
+        id="union-arm",
+    ),
+]
+
+
+@pytest.mark.parametrize("sql", TOTALS_REJECTED_CASES)
+def test_with_totals_rejected(sql: str) -> None:
+    with pytest.raises(SqlValidationError) as exc_info:
+        validate(sql)
+    assert str(exc_info.value) == "WITH TOTALS is not allowed; use WITH ROLLUP to get a total row"
+
+
+# The ways to get a total row that the message and the docs point to, and text
+# that only looks like the clause.
+TOTALS_ALLOWED_CASES = [
+    pytest.param("SELECT name, count() FROM spans GROUP BY name WITH ROLLUP", id="rollup"),
+    pytest.param(
+        "SELECT name, status, count() FROM spans GROUP BY GROUPING SETS ((name, status), ())",
+        id="grouping-sets",
+    ),
+    pytest.param("SELECT count() AS totals FROM spans", id="alias-named-totals"),
+    pytest.param(
+        "SELECT name FROM spans WHERE name = 'with totals' GROUP BY name",
+        id="string-literal",
+    ),
+]
+
+
+@pytest.mark.parametrize("sql", TOTALS_ALLOWED_CASES)
+def test_total_row_alternatives_are_allowed(sql: str) -> None:
+    assert isinstance(validate(sql), exp.Query)
