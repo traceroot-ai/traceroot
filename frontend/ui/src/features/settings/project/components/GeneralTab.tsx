@@ -80,8 +80,8 @@ export function GeneralTab({ projectId }: GeneralTabProps) {
   return (
     <div className="space-y-4">
       <div className="-mx-4 -mt-4 flex h-11 items-center gap-3 border-b border-border px-4">
-        <h2 className="text-[15px] font-medium">General</h2>
-        <p className="text-[13px] text-muted-foreground">
+        <h2 className="shrink-0 text-[15px] font-medium">General</h2>
+        <p className="min-w-0 truncate text-[13px] text-muted-foreground">
           Manage your project settings and preferences
         </p>
       </div>
@@ -99,11 +99,11 @@ export function GeneralTab({ projectId }: GeneralTabProps) {
               value={projectName}
               onChange={(e) => setProjectName(e.target.value)}
               placeholder="Project name"
-              className="h-8 max-w-xs text-[13px]"
+              className="h-8 min-w-0 max-w-xs flex-1 text-[13px]"
             />
             <Button
               size="sm"
-              className="h-8 text-[13px]"
+              className="h-8 shrink-0 text-[13px]"
               onClick={handleSave}
               disabled={
                 updateMutation.isPending || projectName === project?.name || !projectName.trim()
