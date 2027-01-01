@@ -38,7 +38,7 @@ export function RunLegend({
   dotFor: (runId: string) => string;
   /** "#2", or "support-routing #2" when the runs span evaluations. */
   tagOf: (runId: string) => string;
-  /** False once only two runs are left to compare. */
+  /** False once only two runs are left to compare, and while a run is still loading. */
   canRemove: boolean;
   onSetBaseline: (runId: string) => void;
   onRemove: (runId: string) => void;

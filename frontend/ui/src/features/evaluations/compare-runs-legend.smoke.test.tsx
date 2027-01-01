@@ -177,6 +177,24 @@ describe("CompareRunsView — run legend", () => {
     expect(remove.getAttribute("aria-disabled")).toBe("true");
   });
 
+  it("removes a run only once every run has loaded", async () => {
+    // #1 is still loading, so #2 shows as the baseline; once #1 loads, the oldest, it is.
+    hooks.useEvaluationRunDetails.mockImplementation((_p: string, ids: string[]) =>
+      ids.map((id) =>
+        id === BASELINE_RUN.id
+          ? { data: undefined, isLoading: true, isError: false }
+          : { data: PAIRED_FIXTURE.find((b) => b.run.id === id), isLoading: false, isError: false },
+      ),
+    );
+    const onChangeRuns = vi.fn();
+    render(view({ onChangeRuns }));
+    openMenu(/#3 fast-v3/);
+    const remove = await screen.findByRole("menuitem", { name: "Remove from comparison" });
+    fireEvent.click(remove);
+    expect(onChangeRuns).not.toHaveBeenCalled();
+    expect(remove.getAttribute("aria-disabled")).toBe("true");
+  });
+
   it("opens a run from its chip", async () => {
     render(view());
     openMenu(/#3 fast-v3/);

@@ -89,6 +89,20 @@ const BASE = BASELINE_RUN.id;
 const CAND = CANDIDATE_RUN.id;
 const FAST = FAST_RUN.id;
 const RUN_IDS = [BASE, CAND, FAST];
+/** A fourth run, the newest, for the tests that compare four. */
+const NEWEST_RUN = fixtureRun("run-4", 4, "newest-v4", "2026-11-04T10:00:00.000Z");
+const NEWEST = NEWEST_RUN.id;
+const BUNDLES = [
+  ...PAIRED_FIXTURE,
+  {
+    run: NEWEST_RUN,
+    results: Array.from({ length: 12 }, (_, i) =>
+      fixtureResult(NEWEST, `case-${i + 1}`, `Ticket ${i + 1}`, []),
+    ),
+  },
+];
+/** Runs whose read hasn't settled yet. */
+const loading = new Set<string>();
 
 beforeEach(() => {
   // Radix Select measures and captures the pointer, which jsdom lacks.
@@ -97,18 +111,19 @@ beforeEach(() => {
   window.HTMLElement.prototype.releasePointerCapture = vi.fn();
   layout.registerAiHost.mockReset().mockImplementation(() => layout.release);
   layout.release.mockReset();
+  loading.clear();
   // Like the real hook, the same value from render to render until the runs change.
   const details = new Map<string, unknown>();
   hooks.useEvaluationRunDetails.mockImplementation((_p: string, ids: string[]) => {
-    const key = ids.join(",");
+    const key = `${ids.join(",")}|${[...loading].join(",")}`;
     if (!details.has(key)) {
       details.set(
         key,
-        ids.map((id) => ({
-          data: PAIRED_FIXTURE.find((b) => b.run.id === id),
-          isLoading: false,
-          isError: false,
-        })),
+        ids.map((id) =>
+          loading.has(id)
+            ? { data: undefined, isLoading: true, isError: false }
+            : { data: BUNDLES.find((b) => b.run.id === id), isLoading: false, isError: false },
+        ),
       );
     }
     return details.get(key);
@@ -557,6 +572,58 @@ describe("CompareRunsPage — the trace panel's two runs after a reload", () => 
     render(page());
     expect(shown()).toEqual(["#2 candidate-v2", "#3 fast-v3"]);
   });
+
+  it.each([
+    {
+      name: "keeps the candidate against the run taking over",
+      pair: `${BASE},${NEWEST}`,
+      written: `${CAND},${NEWEST}`,
+      expected: ["#2 candidate-v2", "#4 newest-v4"],
+    },
+    {
+      name: "opens on the default pair once the candidate is the run taking over",
+      pair: `${BASE},${CAND}`,
+      written: null,
+      expected: ["#2 candidate-v2", "#3 fast-v3"],
+    },
+  ])(
+    "removes the baseline only once every run has loaded: $name",
+    async ({ pair, written, expected }) => {
+      // #2, the oldest run once #1 goes, is still loading.
+      loading.add(CAND);
+      const query = { runs: [BASE, CAND, FAST, NEWEST].join(","), case: "id:case-3", pair };
+      window.history.replaceState(null, "", `${PATH}?${new URLSearchParams(query)}`);
+      const client = new QueryClient();
+      const page = () => (
+        <QueryClientProvider client={client}>
+          <CompareRunsPage />
+        </QueryClientProvider>
+      );
+      const { rerender } = render(page());
+      expect(screen.getByText("Comparing…")).toBeTruthy();
+      /** Runs → #1's menu → Remove from comparison. */
+      const removeBaseline = async () => {
+        fireEvent.pointerDown(
+          within(runsLegendNow()).getByRole("button", { name: /#1 baseline-v1/ }),
+          { button: 0, ctrlKey: false },
+        );
+        fireEvent.click(await screen.findByRole("menuitem", { name: "Remove from comparison" }));
+      };
+      await removeBaseline();
+      // Which run takes over isn't known until #2 loads, so nothing is removed yet.
+      expect(Object.fromEntries(new URLSearchParams(window.location.search))).toEqual(query);
+      fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+      loading.delete(CAND);
+      rerender(page());
+      await removeBaseline();
+      rerender(page());
+      expect(new URLSearchParams(window.location.search).get("pair")).toBe(written);
+      expect(shown()).toEqual(expected);
+      cleanup();
+      render(page());
+      expect(shown()).toEqual(expected);
+    },
+  );
 
   it("shows the default pair, as a reload does, on an entry that names no pair it can use", () => {
     for (const pair of ["", "&pair=run-gone,run-3"]) {

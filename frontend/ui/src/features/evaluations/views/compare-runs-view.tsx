@@ -218,7 +218,10 @@ export function CompareRunsView({
                       baselineRunId: model.baselineRunId,
                       dotFor,
                       tagOf,
-                      canRemove: runIds.length > 2,
+                      // Removing waits for every run: until then the oldest run may be one
+                      // still loading, so neither the baseline a removal keeps nor the run
+                      // taking over from a removed one is known.
+                      canRemove: runIds.length > 2 && !isLoading,
                       onSetBaseline: (id) =>
                         onChangeBaseline(
                           id,
