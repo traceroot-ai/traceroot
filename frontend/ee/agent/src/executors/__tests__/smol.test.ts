@@ -20,6 +20,13 @@ function execResult(stdout: string, exitCode = 0, stderr = "") {
   return { stdout, stderr, exitCode };
 }
 
+/** A second machine, for a second init() on the same executor. */
+function newMachine() {
+  const machine = { name: "smol-newer", exec: vi.fn(), writeFile: vi.fn(), delete: vi.fn() };
+  machine.exec.mockResolvedValue(execResult(""));
+  return machine;
+}
+
 describe("SmolExecutor", () => {
   let executor: SmolExecutor;
 
@@ -86,9 +93,40 @@ describe("SmolExecutor", () => {
     expect(result).toEqual({ stdout: "out", stderr: "err", code: 3 });
     expect(mockMachine.exec).toHaveBeenLastCalledWith(["sh", "-c", "make test"], {
       env: { TOKEN: "s3cret" },
+      workdir: "/workspace",
       timeout: 10,
       signal,
     });
+  });
+
+  it("creates the workspace from /, then runs every command in /workspace", async () => {
+    await executor.init();
+    await executor.exec("ls repos");
+
+    const [mkdir, ...rest] = mockMachine.exec.mock.calls;
+    expect(mkdir[0][2]).toContain("mkdir -p /workspace/repos");
+    expect(mkdir[1].workdir).toBe("/");
+    expect(rest.map(([, opts]) => opts.workdir)).toEqual(rest.map(() => "/workspace"));
+    expect(executor.getWorkspacePath()).toBe("/workspace");
+  });
+
+  it("creates each machine's workspace from /, even after another init() set its own up", async () => {
+    let finishCreate: (machine: ReturnType<typeof newMachine>) => void = () => {};
+    vi.mocked(Machine.create)
+      .mockResolvedValueOnce(mockMachine as never)
+      .mockImplementationOnce(() => new Promise((resolve) => (finishCreate = resolve)) as never);
+    const newer = newMachine();
+
+    const first = executor.init();
+    const second = executor.init();
+    await first;
+    finishCreate(newer);
+    await second;
+
+    const mkdirs = [...mockMachine.exec.mock.calls, ...newer.exec.mock.calls].filter(([argv]) =>
+      argv[2].startsWith("mkdir"),
+    );
+    expect(mkdirs.map(([, opts]) => opts.workdir)).toEqual(["/", "/"]);
   });
 
   it("clones with the token and a hostile ref only in env", async () => {
