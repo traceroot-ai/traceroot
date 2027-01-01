@@ -360,6 +360,27 @@ describe("buildJevState reduction", () => {
     expect(stats.final_chars).toBeLessThanOrEqual(1_000);
   });
 
+  it("never cuts an emoji in half", () => {
+    // One letter on each side of the emoji puts every cut inside a surrogate pair.
+    const text = `a${"\u{1F680}".repeat(3_000)}b`;
+    const rows = [
+      row({ input: text, output: text, status_message: text }),
+      row({ span_id: "s2", output: text }),
+    ];
+    const { state, stats } = buildJevState(jsonl(rows), { budgetChars: 1_600 });
+    const [span] = traceOf(state).spans;
+    const pairs = (n: number) => "\u{1F680}".repeat(n);
+    expect(stats.output_cap_chars).toBe(200);
+    // 6,002 characters: each cut gives up the half pair, and the count says so.
+    expect(span.input).toBe(`a${pairs(99)}…[truncated 5803 chars]`);
+    expect(span.status_message).toBe(`a${pairs(99)}…[truncated 5803 chars]`);
+    expect(span.output).toBe(`a${pairs(49)}…[truncated 5804 chars]…${pairs(49)}b`);
+    // No unpaired surrogate anywhere in what is sent.
+    for (const value of [span.input, span.status_message, span.output]) {
+      expect(value).not.toMatch(/\p{Surrogate}/u);
+    }
+  });
+
   it("throws a clear error when even the first span alone is over budget", () => {
     const rows = [
       row({ output: JSON.stringify("o".repeat(5_000)) }),
