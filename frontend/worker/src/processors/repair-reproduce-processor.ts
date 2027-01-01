@@ -352,11 +352,11 @@ export async function processRepairReproduction(
     clearInterval(timer);
   }
 
-  const finish = (to: Verdict["to"], reason: string | null) =>
+  const finish = (to: Verdict["to"], reason: string | null, expectedRowVersion = rowVersion) =>
     deps.transition(deps.db, {
       projectId,
       attemptId,
-      expectedRowVersion: rowVersion,
+      expectedRowVersion,
       to,
       reason,
       leaseOwner: owner,
@@ -367,6 +367,18 @@ export async function processRepairReproduction(
     // A member cancelled after the last lease watch: the stage ends cancelled.
     verdict = blocked(REPAIR_CANCELLED_REASON);
     moved = await finish(verdict.to, verdict.reason);
+  }
+  if (!moved.ok && moved.reason === "stale") {
+    // The retention sweep expires a running attempt's evidence under a new row version
+    // and leaves its lease alone, so the stage is still this worker's to end.
+    const now = await deps.db.repairAttempt.findFirst({
+      where: { id: attemptId, projectId, project: { deleteTime: null } },
+      select: { rowVersion: true, leaseOwner: true, evidenceExpiredAt: true },
+    });
+    if (now?.leaseOwner === owner && now.evidenceExpiredAt !== null) {
+      verdict = blocked("evidence_expired");
+      moved = await finish(verdict.to, verdict.reason, now.rowVersion);
+    }
   }
   if (!moved.ok) {
     // The lease ran out or the attempt changed under us: an out-of-date result.

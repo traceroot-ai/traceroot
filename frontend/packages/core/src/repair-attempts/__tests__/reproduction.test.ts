@@ -253,7 +253,7 @@ describe("a repeated start", () => {
     expect(startRepeatsAttempt(StartRepairAttemptRequestSchema.parse(start), attempt)).toBe(true);
     const originalCase = { ...CASE, input: { intent: "refund", orderId: "o-77" } };
     expect(startRepeatsAttempt({ ...start, originalCase }, attempt)).toBe(true);
-    // Its chat was deleted since, which clears the link on the attempt.
+    // Its chat was deleted since, which clears the link, or it was started without one.
     expect(startRepeatsAttempt(start, { ...attempt, sessionId: null })).toBe(true);
   });
 
