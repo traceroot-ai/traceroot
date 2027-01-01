@@ -579,6 +579,18 @@ describe("CompareRunsView — the summary over the cases shown", () => {
       expect.objectContaining({ caseToken: "id:case-11" }),
     );
   });
+
+  it("keeps the selected span from case to case, moving the same panel", () => {
+    const opened = (caseToken: string) => ({ inspected: { caseToken, pair: null } });
+    const { rerender } = mount({}, opened("id:case-1"));
+    const viewer = screen.getByTestId("trace-viewer");
+    expect(viewer.dataset.keepSpanSelection).toBe("true");
+
+    rerender(view(NO_ANALYSIS, vi.fn(), opened("id:case-2")));
+    expect(screen.getByRole("dialog", { name: "Case case-2" })).toBeTruthy();
+    // Moved in place, so the panel still has the span it is keeping.
+    expect(screen.getByTestId("trace-viewer")).toBe(viewer);
+  });
 });
 
 describe("CompareRunsView — changing runs keeps only the filters that still apply", () => {

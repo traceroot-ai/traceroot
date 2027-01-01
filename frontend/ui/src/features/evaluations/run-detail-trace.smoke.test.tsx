@@ -74,7 +74,12 @@ vi.mock("@/features/traces/hooks", async (importOriginal) => {
 });
 
 // Record TraceViewerPanel props instead of mounting the real (heavy) panel.
-let lastPanel: { traceId?: string; override?: boolean; headerId?: string } = {};
+let lastPanel: {
+  traceId?: string;
+  override?: boolean;
+  headerId?: string;
+  keepSpanSelection?: boolean;
+} = {};
 /** Every trace id the panel was rendered with, in order. */
 let panelIds: string[] = [];
 vi.mock("@/features/traces/components", () => ({
@@ -88,12 +93,14 @@ vi.mock("@/features/traces/components", () => ({
     canNavigateDown?: boolean;
     spanHeaderAction?: (selection: { type: "trace" }) => React.ReactNode;
     spanExtraTags?: (selection: { type: "trace" }) => React.ReactNode;
+    keepSpanSelection?: boolean;
   }) => {
     panelIds.push(props.traceId);
     lastPanel = {
       traceId: props.traceId,
       override: !!props.traceOverride,
       headerId: props.headerIdentity?.value ?? props.traceId,
+      keepSpanSelection: props.keepSpanSelection,
     };
     return (
       <div data-testid="trace-panel" data-traceid={props.traceId}>
@@ -368,6 +375,22 @@ describe("result → real trace", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
     expect(screen.queryByTestId("trace-panel")).toBeNull();
+  });
+
+  it("keeps the selected span from result to result, in the same panel", async () => {
+    probe.byId.tr_1 = available("tr_1");
+    probe.byId.tr_2 = available("tr_2");
+    stubFetch(makeResult("tr_1"), makeResult("tr_2", "res2", "Cancel my subscription"));
+    mount();
+    await openResult();
+    const panel = await screen.findByTestId("trace-panel");
+    expect(lastPanel.keepSpanSelection).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Next result" }));
+    await waitFor(() => expect(lastPanel.traceId).toBe("tr_2"));
+    // Moved in place, so the panel still has the span it is keeping.
+    expect(screen.getByTestId("trace-panel")).toBe(panel);
+    expect(lastPanel.keepSpanSelection).toBe(true);
   });
 });
 

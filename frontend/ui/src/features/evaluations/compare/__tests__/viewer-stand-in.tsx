@@ -11,7 +11,7 @@ type Props = React.ComponentProps<typeof TraceViewerPanel>;
 export function ViewerStandIn(props: Props) {
   const noun = props.headerItem?.noun ?? "trace";
   return (
-    <div>
+    <div data-testid="trace-viewer" data-keep-span-selection={String(!!props.keepSpanSelection)}>
       {props.headerItem?.title}
       <button
         type="button"

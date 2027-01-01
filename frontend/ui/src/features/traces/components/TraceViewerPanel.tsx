@@ -20,7 +20,7 @@ import { CopyButton } from "@/components/ui/copy-button";
 import { LoadingState } from "@/components/ui/loading-state";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@/components/ui/resizable";
 import { getTrace } from "@/lib/api";
-import type { TraceDetail } from "@/types/api";
+import type { Span, TraceDetail } from "@/types/api";
 import { isCustomerTraffic, type TraceSource } from "@/lib/api/traces";
 import { ApiError } from "@/lib/api/errors";
 import type { TraceSelection } from "../types";
@@ -39,6 +39,7 @@ import { RetentionGateBanner } from "@/components/RetentionGateBanner";
 import { traceUnion } from "@/lib/eval/union-tree";
 import { DiffToggle, DivergenceChip } from "./TraceDiffControls";
 import { findUnionNode } from "../utils/diff";
+import { matchingSpan } from "../utils/matching-span";
 import type { SpanInfoDiff } from "./SpanDiffDetail";
 
 /** A baseline trace of the same case, for the viewer's diff mode. */
@@ -78,6 +79,12 @@ interface TraceViewerPanelProps {
   overlayWidthClassName?: string;
   /** Span to select once the trace loads — the deep link behind a chat tool step's "Open span". */
   initialSpanId?: string;
+  /**
+   * Moving to another trace keeps the selected span when that trace has its counterpart
+   * (`matchingSpan`), instead of opening on the root: for a host that steps from trace to
+   * trace. A deep link (`initialSpanId`) still wins. Unset, every trace opens on its root.
+   */
+  keepSpanSelection?: boolean;
   /**
    * Rendered inside another surface (the agent-trace sheet, which itself lives
    * inside the assistant panel) rather than as the page's own overlay. Drops
@@ -242,6 +249,7 @@ export function TraceViewerPanel({
   overlayWidthClassName,
   embedded,
   initialSpanId,
+  keepSpanSelection,
   newTabPath,
   newTabParams,
   traceOverride,
@@ -392,26 +400,65 @@ export function TraceViewerPanel({
     [union, baselineTrace, measured],
   );
 
-  // Reset when the displayed trace or the deep link changes, then apply the
-  // deep link: `initialSpanId` is a *pending* selection, armed on each
-  // (trace, span) change, consumed once the span is in the loaded trace (spans
-  // stream in over SSE, so a miss is not final), and cancelled by a manual
-  // pick. One effect owns both writes, so there is no ordering to get right.
-  const deepLinkRef = useRef<{ key: string; pending: string | null } | null>(null);
+  // Reset when the displayed trace or the deep link changes, then apply a
+  // *pending* selection, cancelled by a manual pick:
+  //   · the deep link, `initialSpanId`: armed on each (trace, span) change and
+  //     consumed once the span is in the loaded trace (spans stream in over
+  //     SSE, so a miss is not final);
+  //   · with `keepSpanSelection` and no deep link, on a move to another trace:
+  //     the span selected in the trace before, looked up once the next trace
+  //     is in. Its counterpart is selected, or the root stays when there is
+  //     none; either way it is looked up only once, so a later batch never
+  //     moves the selection.
+  // One effect owns these writes, so there is no ordering to get right between them.
+  const pendingRef = useRef<{
+    key: string;
+    traceId: string;
+    deepLink: string | null;
+    kept: { span: Span; from: Span[] } | null;
+    /** The trace last shown under this key. */
+    trace?: TraceDetail;
+  } | null>(null);
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
   useEffect(() => {
     const key = `${traceId}:${initialSpanId ?? ""}`;
-    if (deepLinkRef.current?.key !== key) {
-      deepLinkRef.current = { key, pending: initialSpanId ?? null };
+    let pending = pendingRef.current;
+    if (pending?.key !== key) {
+      const last = pending;
+      const shown = last?.trace;
+      const selected = selectionRef.current;
+      // A span of the trace shown, not one only the diff's baseline has.
+      const selectedThere =
+        selected.type === "span" && shown && selected.span.trace_id === shown.trace_id
+          ? { span: selected.span, from: shown.spans ?? [] }
+          : null;
+      // Or the span still waiting for a trace that never came in (an item with nothing
+      // to show), carried on to the next one.
+      const kept =
+        keepSpanSelection && !initialSpanId && last && last.traceId !== traceId
+          ? (last.kept ?? selectedThere)
+          : null;
+      pending = { key, traceId, deepLink: initialSpanId ?? null, kept };
+      pendingRef.current = pending;
       setCollapsedIds(new Set());
       setSelection({ type: "trace" });
     }
-    const pending = deepLinkRef.current.pending;
-    if (!pending || !trace) return;
-    const span = (trace.spans ?? []).find((s) => s.span_id === pending);
+    if (!trace) return;
+    pending.trace = trace;
+    if (pending.kept) {
+      const span = matchingSpan(pending.kept.span, pending.kept.from, trace.spans ?? []);
+      pending.kept = null;
+      if (span) setSelection({ type: "span", span });
+      return;
+    }
+    const deepLink = pending.deepLink;
+    if (!deepLink) return;
+    const span = (trace.spans ?? []).find((s) => s.span_id === deepLink);
     if (!span) return;
-    deepLinkRef.current.pending = null;
+    pending.deepLink = null;
     setSelection({ type: "span", span });
-  }, [traceId, initialSpanId, trace]);
+  }, [traceId, initialSpanId, trace, keepSpanSelection]);
   // The details compare the selected span with its counterpart; at the root, the host's
   // own content, or the two whole traces.
   const spanDiff = useMemo((): SpanInfoDiff | undefined => {
@@ -438,7 +485,9 @@ export function TraceViewerPanel({
     if (selection.span.trace_id === trace.trace_id) return;
     if (union && findUnionNode(union.nodes, selection.span, baselineTrace?.trace_id ?? null))
       return;
-    setSelection({ type: "trace" });
+    // Only the selection judged here: the span kept on a move to the next case can land in
+    // the same commit, and is judged when this runs for it.
+    setSelection((current) => (current === selection ? { type: "trace" } : current));
   }, [diffBaseline, selection, trace, union, baselineTrace]);
   // Leaving diff mode on a span only the baseline has goes back to the root at once, so the
   // plain details never look that span up in this trace.
@@ -448,9 +497,12 @@ export function TraceViewerPanel({
       setSelection({ type: "trace" });
     }
   };
-  // A manual pick wins over a deep link that has not resolved yet.
+  // A manual pick wins over a deep link or a kept span that has not resolved yet.
   const selectManually = useCallback((sel: TraceSelection) => {
-    if (deepLinkRef.current) deepLinkRef.current.pending = null;
+    if (pendingRef.current) {
+      pendingRef.current.deepLink = null;
+      pendingRef.current.kept = null;
+    }
     setSelection(sel);
   }, []);
 
