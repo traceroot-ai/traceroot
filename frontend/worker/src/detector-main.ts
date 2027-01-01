@@ -93,7 +93,7 @@ async function shutdown(signal: string): Promise<void> {
     }
     await closeLoopRunQueue();
     await closeRepairDispatchQueue();
-    if (repairReproductions) {
+    if (repairReproductions?.worker) {
       // A reproduction can outlast the stop grace: do not wait. Its lease runs out
       // and the dispatch tick of a live worker marks it interrupted.
       await repairReproductions.worker.close(true);
@@ -228,9 +228,9 @@ async function main(): Promise<void> {
     console.log('[Detector Worker] Loops disabled (set LOOP_SCHEDULER_ENABLED="true" to run them)');
   }
 
-  // Repair reproductions: the dispatch tick and the worker running them. Off unless
-  // REPAIR_ATTEMPTS_ENABLED is set; each attempt's project must also be on
-  // REPAIR_ATTEMPTS_PROJECT_IDS.
+  // Repair reproductions: the worker running them, off unless REPAIR_ATTEMPTS_ENABLED
+  // is set (each attempt's project must also be on REPAIR_ATTEMPTS_PROJECT_IDS), and
+  // the dispatch tick, always on so expired leases end whatever the switch says.
   repairReproductions = startRepairReproductions();
 
   // Construct the self-trace emitter up front so the first detector run does

@@ -1,7 +1,7 @@
-// The repair write routes behind the real support route guard: support staff are
-// read-only, so they can neither prepare, start nor cancel a repair; an admin
-// impersonating a member is audited as pending before the start's first side
-// effect. route.test.ts covers the handlers themselves.
+// The repair write routes behind the real support route guard: no staff member,
+// support or admin, can prepare, start or cancel a repair while impersonating, since
+// a start records the member as the baseline's confirmer. route.test.ts covers the
+// handlers themselves.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
@@ -106,32 +106,19 @@ describe("repair writes while impersonating", () => {
     ["prepare", () => PREPARE(req("/prepare", prepareBody()), params)],
     ["start", () => START(req("", startBody()), params)],
     ["cancel", () => CANCEL(req("/att_1/cancel", {}), cancelParams)],
-  ])("refuses support staff on %s before anything runs", async (_name, call) => {
-    staff("support");
-    const res = await call();
-    expect(res.status).toBe(403);
+  ])("refuses support and admin staff on %s before anything runs", async (_name, call) => {
+    for (const role of ["support", "admin"] as const) {
+      staff(role);
+      const res = await call();
+      expect(res.status).toBe(403);
+      expect(res.headers.get("x-impersonation-denied")).toBe("policy");
+    }
     expect(mocks.auditCreate).not.toHaveBeenCalled();
     expect(mocks.checkStartWithAgent).not.toHaveBeenCalled();
     expect(mocks.createRepairAttempt).not.toHaveBeenCalled();
+    expect(mocks.writeRepairEvidence).not.toHaveBeenCalled();
     expect(mocks.requestRepairAttemptCancel).not.toHaveBeenCalled();
-  });
-
-  it("records an admin's start as pending before its first side effect", async () => {
-    staff("admin");
-    const res = await START(req("", startBody()), params);
-    expect(res.status).toBe(202);
-    expect(order).toEqual(["audit", "check", "create", "evidence"]);
-    expect(mocks.auditCreate).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        operation: "impersonation.write",
-        outcome: "pending",
-        projectId: "proj-1",
-        resourceId: "/api/projects/proj-1/repair-attempts",
-      }),
-    });
-    expect(mocks.auditUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ outcome: "success" }) }),
-    );
+    expect(order).toEqual([]);
   });
 
   it("refuses every write once the impersonation has ended", async () => {

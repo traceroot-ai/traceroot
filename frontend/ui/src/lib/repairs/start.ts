@@ -78,12 +78,17 @@ export async function checkStartWithAgent(params: {
   return { kind: "check", check: parsed.data };
 }
 
-export type SourceCheck = { ok: true } | { ok: false; status: 404 | 502; error: string };
+export type SourceCheck =
+  | { ok: true; traceStartTime: Date }
+  | { ok: false; status: 404 | 502; error: string };
+
+const UNCHECKED: SourceCheck = { ok: false, status: 502, error: "Could not check the trace" };
 
 /**
- * The failure an attempt names must exist in this project: its finding on its
- * trace when a finding is named, else the trace itself (spans in ClickHouse,
- * through the backend). A signal is checked by the attempt store.
+ * The failure an attempt names must exist in this project: the trace (one bounded
+ * read, which also says when the trace started, so the attempt's copy of it never
+ * outlives the trace), and its finding on that trace when a finding is named. A
+ * signal is checked by the attempt store.
  */
 export async function checkRepairSource(
   projectId: string,
@@ -91,28 +96,38 @@ export async function checkRepairSource(
 ): Promise<SourceCheck> {
   const qs = new URLSearchParams({ project_id: projectId });
   const trace = encodeURIComponent(source.traceId);
-  const path = source.findingId
-    ? `/api/v1/internal/traces/${trace}/findings?${qs}`
-    : `/api/v1/internal/traces/${trace}/spans-jsonl?${qs}`;
-  let res: Response;
-  try {
-    res = await fetch(`${BACKEND_URL()}${path}`, {
+  const get = (path: string) =>
+    fetch(`${BACKEND_URL()}/api/v1/internal/traces/${trace}/${path}?${qs}`, {
       headers: { "X-Internal-Secret": env.INTERNAL_API_SECRET || "" },
       signal: AbortSignal.timeout(30_000),
     });
+
+  let res: Response;
+  try {
+    res = await get("start-time");
   } catch {
-    return { ok: false, status: 502, error: "Could not check the trace" };
+    return UNCHECKED;
   }
-  if (!res.ok) return { ok: false, status: 502, error: "Could not check the trace" };
+  if (res.status === 404) return { ok: false, status: 404, error: "Trace not found" };
+  if (!res.ok) return UNCHECKED;
+  const body = (await res.json().catch(() => null)) as { trace_start_time?: unknown } | null;
+  const traceStartTime =
+    typeof body?.trace_start_time === "string" ? new Date(body.trace_start_time) : null;
+  if (!traceStartTime || Number.isNaN(traceStartTime.getTime())) return UNCHECKED;
+
   if (source.findingId) {
-    const body = (await res.json().catch(() => null)) as {
+    try {
+      res = await get("findings");
+    } catch {
+      return UNCHECKED;
+    }
+    if (!res.ok) return UNCHECKED;
+    const found = (await res.json().catch(() => null)) as {
       findings?: Array<{ finding_id?: unknown }>;
     } | null;
-    const found = body?.findings?.some((f) => f.finding_id === source.findingId) ?? false;
-    return found
-      ? { ok: true }
-      : { ok: false, status: 404, error: "Finding not found on this trace" };
+    if (!found?.findings?.some((f) => f.finding_id === source.findingId)) {
+      return { ok: false, status: 404, error: "Finding not found on this trace" };
+    }
   }
-  const text = await res.text().catch(() => "");
-  return text.trim() ? { ok: true } : { ok: false, status: 404, error: "Trace not found" };
+  return { ok: true, traceStartTime };
 }

@@ -1,20 +1,22 @@
 /**
  * Starting repair reproductions in the detector worker: the BullMQ worker that runs
- * them and the dispatch tick that enqueues pending attempts. Both start only while
- * REPAIR_ATTEMPTS_ENABLED is on; while it is off, neither exists.
+ * them, only while REPAIR_ATTEMPTS_ENABLED is on, and the dispatch tick, always. With
+ * repairs off the tick enqueues nothing; it only ends reproductions whose lease ran
+ * out and blocks pending attempts, so a rollback never leaves one shown as running.
  */
 import { startRepairReproduceWorker } from "../processors/repair-reproduce-processor.js";
 import { isRepairWorkerEnabled } from "./config.js";
 import { startRepairDispatch } from "./dispatch.js";
 
 export interface RepairReproductionHandles {
-  worker: ReturnType<typeof startRepairReproduceWorker>;
+  /** Absent while repairs are switched off. */
+  worker?: ReturnType<typeof startRepairReproduceWorker>;
   dispatch: ReturnType<typeof startRepairDispatch>;
 }
 
 export interface RepairStartupDeps {
   enabled: () => boolean;
-  startWorker: () => RepairReproductionHandles["worker"];
+  startWorker: () => NonNullable<RepairReproductionHandles["worker"]>;
   startDispatch: () => RepairReproductionHandles["dispatch"];
   log: (message: string) => void;
 }
@@ -26,19 +28,19 @@ const DEFAULT_DEPS: RepairStartupDeps = {
   log: (message) => console.log(message),
 };
 
-/** The started worker and tick, or undefined when repairs are switched off. */
+/** The started tick, and the worker when repairs are switched on. */
 export function startRepairReproductions(
   overrides: Partial<RepairStartupDeps> = {},
-): RepairReproductionHandles | undefined {
+): RepairReproductionHandles {
   const deps = { ...DEFAULT_DEPS, ...overrides };
+  const dispatch = deps.startDispatch();
   if (!deps.enabled()) {
     deps.log(
-      '[Detector Worker] Repair reproductions off (set REPAIR_ATTEMPTS_ENABLED="true" to run them)',
+      '[Detector Worker] Repair reproductions off (set REPAIR_ATTEMPTS_ENABLED="true" to run them); the dispatch tick still ends expired leases',
     );
-    return undefined;
+    return { dispatch };
   }
   const worker = deps.startWorker();
-  const dispatch = deps.startDispatch();
   deps.log("[Detector Worker] Repair reproduction worker and dispatch tick started");
   return { worker, dispatch };
 }

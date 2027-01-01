@@ -9,6 +9,9 @@
  *     attended window) or whose project left the rollout;
  *   - interrupts reproductions whose lease ran out (their worker died), so they
  *     end as `interrupted` and the agent's repair reclaimer destroys their sandbox.
+ * The tick runs whether or not repairs are switched on: with them off it enqueues
+ * nothing, but a reproduction cut off by the switch still ends `interrupted` and a
+ * pending attempt still ends `blocked`, rather than showing a stage nothing runs.
  * Every step is safe to run from two ticks or replicas at once.
  */
 import type { Queue } from "bullmq";
@@ -16,7 +19,6 @@ import { prisma } from "@traceroot/core";
 import {
   interruptExpiredRepairAttempt,
   listExpiredRepairLeases,
-  repairAttemptsEnabledFor,
   transitionRepairAttempt,
 } from "@traceroot/core/repair-attempts";
 import { startCronTick, type CronTickHandle } from "../scheduling/cron-tick.js";
@@ -27,7 +29,7 @@ import {
   type RepairReproduceJob,
   type RepairReproduceQueue,
 } from "../queues/repair-reproduce-queue.js";
-import { isRepairWorkerEnabled, REPAIR_PENDING_MAX_AGE_MS, repairDispatchCron } from "./config.js";
+import { pendingBlockReason, repairDispatchCron } from "./config.js";
 
 const log = (message: string) => console.log(`[Repairs] ${message}`);
 const logError = (message: string, error: unknown) => console.error(`[Repairs] ${message}`, error);
@@ -36,7 +38,8 @@ const TICK_BATCH = 200;
 
 export interface DispatchDeps {
   db: typeof prisma;
-  queue: RepairReproduceQueue;
+  /** Opened on the first enqueue, so a tick with repairs off never connects a queue. */
+  queue: () => RepairReproduceQueue;
   env: NodeJS.ProcessEnv;
   listExpired: typeof listExpiredRepairLeases;
   interrupt: typeof interruptExpiredRepairAttempt;
@@ -83,11 +86,7 @@ export async function runRepairDispatchTick(
   });
   for (const attempt of pending) {
     try {
-      const reason = !repairAttemptsEnabledFor(attempt.projectId, deps.env)
-        ? "repairs_disabled"
-        : now.getTime() - attempt.createTime.getTime() > REPAIR_PENDING_MAX_AGE_MS
-          ? "dispatch_expired"
-          : null;
+      const reason = pendingBlockReason(attempt, deps.env, now);
       if (reason) {
         const moved = await deps.transition(deps.db, {
           projectId: attempt.projectId,
@@ -103,7 +102,7 @@ export async function runRepairDispatchTick(
         }
         continue;
       }
-      await enqueueRepairReproduction(deps.queue, {
+      await enqueueRepairReproduction(deps.queue(), {
         attemptId: attempt.id,
         projectId: attempt.projectId,
       });
@@ -121,15 +120,15 @@ function getQueue(): Queue<RepairReproduceJob> {
   return queue;
 }
 
+/** The tick, whatever the switch says; see the header for what it does while off. */
 export function startRepairDispatch(): CronTickHandle {
   return startCronTick({
     label: "Repairs",
     expression: repairDispatchCron(),
-    isEnabled: () => isRepairWorkerEnabled(),
     tick: async (now) => {
       await runRepairDispatchTick(now, {
         db: prisma,
-        queue: getQueue(),
+        queue: getQueue,
         env: process.env,
         listExpired: listExpiredRepairLeases,
         interrupt: interruptExpiredRepairAttempt,

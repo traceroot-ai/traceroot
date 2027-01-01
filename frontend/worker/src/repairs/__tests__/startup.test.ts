@@ -1,7 +1,7 @@
 /**
- * The detector worker starts repair reproductions (the BullMQ worker and the
- * dispatch tick) through startRepairReproductions: both while REPAIR_ATTEMPTS_ENABLED
- * is on, neither while it is off or unset.
+ * The detector worker starts repair reproductions through startRepairReproductions:
+ * the dispatch tick always, and the BullMQ worker only while REPAIR_ATTEMPTS_ENABLED
+ * is on.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { startRepairReproductions } from "../startup.js";
@@ -22,13 +22,13 @@ function starters() {
 
 describe("starting repair reproductions", () => {
   it.each([undefined, "", "false", "off", "0"])(
-    "starts neither the worker nor the tick when REPAIR_ATTEMPTS_ENABLED is %j",
+    "starts only the tick, which ends expired leases, when REPAIR_ATTEMPTS_ENABLED is %j",
     (value) => {
       vi.stubEnv("REPAIR_ATTEMPTS_ENABLED", value);
       const s = starters();
-      expect(startRepairReproductions(s)).toBeUndefined();
+      expect(startRepairReproductions(s)).toEqual({ dispatch: s.dispatch });
       expect(s.startWorker).not.toHaveBeenCalled();
-      expect(s.startDispatch).not.toHaveBeenCalled();
+      expect(s.startDispatch).toHaveBeenCalledTimes(1);
       expect(s.log).toHaveBeenCalledWith(expect.stringContaining("Repair reproductions off"));
     },
   );

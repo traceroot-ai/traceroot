@@ -4,11 +4,13 @@
  *
  *   pending attempt → gates (rollout, age, input, retained original case, agent capability)
  *     → claim the lease: pending → reproducing (compare-and-set; one worker wins)
- *       → renew the lease on a timer; stop on lease loss, a member's cancel or rollout off
+ *       → renew the lease on a timer; stop on lease loss (or no renewal before the
+ *         last one runs out), a member's cancel or rollout off
  *         → POST the agent's reproduce route (system call, lease owner + row version)
  *           → check the answer names this attempt, project, lease and row version
  *             → re-derive the verdict from the retained run files
- *               → reproducing → reproduced | not_reproduced | blocked (compare-and-set)
+ *               → reproducing → reproduced | not_reproduced | blocked (compare-and-set;
+ *                 a cancel recorded meanwhile makes it blocked as cancelled)
  *
  * Nothing is applied from an answer this worker cannot tie to its own claim, and a
  * worker that lost the lease applies nothing. A crash leaves the lease to expire;
@@ -40,11 +42,11 @@ import {
   type RepairReproduceAnswer,
 } from "@traceroot/core/repair-attempts";
 import {
+  pendingBlockReason,
   REPAIR_AGENT_ABORT_SLACK_MS,
   REPAIR_LEASE_RENEW_MS,
   REPAIR_LEASE_TTL_MS,
   REPAIR_ORIGINAL_CASE_GRACE_MS,
-  REPAIR_PENDING_MAX_AGE_MS,
   repairReproduceConcurrency,
   repairReproduceTimeoutMs,
 } from "../repairs/config.js";
@@ -139,7 +141,7 @@ async function agentCapable(deps: ReproductionDeps): Promise<boolean> {
 async function verdictOf(
   answer: RepairReproduceAnswer,
   claim: { attemptId: string; projectId: string; owner: string; rowVersion: number },
-  context: { originalCase: { kind: "original_case"; sha256: string }; harnessVersion: string },
+  context: { originalCaseSha256: string; harnessVersion: string },
   deps: ReproductionDeps,
 ): Promise<Verdict> {
   if (
@@ -167,7 +169,7 @@ async function verdictOf(
     [runJson, casesJsonl, caseBytes] = await Promise.all([
       read("reproduction_run", run.sha256),
       read("reproduction_cases", cases.sha256),
-      read("original_case", context.originalCase.sha256),
+      read("original_case", context.originalCaseSha256),
     ]);
   } catch {
     return blocked("evidence_unavailable");
@@ -218,10 +220,12 @@ export async function processRepairReproduction(
     return { status: "blocked_before_claim", reason };
   };
 
-  if (!repairAttemptsEnabledFor(projectId, deps.env)) return blockPending("repairs_disabled");
-  if (now.getTime() - attempt.createTime.getTime() > REPAIR_PENDING_MAX_AGE_MS) {
-    return blockPending("dispatch_expired");
-  }
+  const pendingReason = pendingBlockReason(
+    { projectId, createTime: attempt.createTime },
+    deps.env,
+    now,
+  );
+  if (pendingReason) return blockPending(pendingReason);
   const stored = parseStoredRepairInput(attempt.input, attempt.inputVersion);
   if (!stored.supported) return blockPending("input_unsupported");
   const { input } = stored;
@@ -253,6 +257,8 @@ export async function processRepairReproduction(
   });
   if (!claimed.ok) return { status: "taken" };
   const rowVersion = claimed.attempt.rowVersion;
+  // The lease is ours until the last expiry the store confirmed, and no longer.
+  let leaseUntil = claimed.attempt.leaseExpiresAt?.getTime() ?? 0;
   log(`attempt=${attemptId} reproducing (lease ${owner})`);
 
   // Hold the lease while the agent works; stop on its loss, a cancel or rollout off.
@@ -275,10 +281,13 @@ export async function processRepairReproduction(
         now: deps.now(),
       });
       if (!renewed.ok) return halt("lease_lost");
+      leaseUntil = renewed.leaseExpiresAt.getTime();
       if (await deps.cancelRequested(deps.db, { projectId, attemptId })) return halt("cancelled");
       if (!repairAttemptsEnabledFor(projectId, deps.env)) return halt("repairs_disabled");
     } catch (error) {
       console.error(`[Repairs] attempt=${attemptId} lease watch failed:`, error);
+      // Unable to renew: once the last confirmed lease runs out, the attempt is not ours.
+      if (deps.now().getTime() >= leaseUntil) halt("lease_lost");
     }
   };
   const timer = setInterval(() => void watch(), deps.renewEveryMs);
@@ -315,7 +324,7 @@ export async function processRepairReproduction(
             parsed.data,
             { attemptId, projectId, owner, rowVersion },
             {
-              originalCase: { kind: "original_case", sha256: input.originalAssertion.casesSha256 },
+              originalCaseSha256: input.originalAssertion.casesSha256,
               harnessVersion: input.recipe.harness.version,
             },
             deps,
@@ -338,15 +347,22 @@ export async function processRepairReproduction(
     clearInterval(timer);
   }
 
-  const moved = await deps.transition(deps.db, {
-    projectId,
-    attemptId,
-    expectedRowVersion: rowVersion,
-    to: verdict.to,
-    reason: verdict.reason,
-    leaseOwner: owner,
-    now: deps.now(),
-  });
+  const finish = (to: Verdict["to"], reason: string | null) =>
+    deps.transition(deps.db, {
+      projectId,
+      attemptId,
+      expectedRowVersion: rowVersion,
+      to,
+      reason,
+      leaseOwner: owner,
+      now: deps.now(),
+    });
+  let moved = await finish(verdict.to, verdict.reason);
+  if (!moved.ok && moved.reason === "cancel_requested") {
+    // A member cancelled after the last lease watch: the stage ends cancelled.
+    verdict = blocked(REPAIR_CANCELLED_REASON);
+    moved = await finish(verdict.to, verdict.reason);
+  }
   if (!moved.ok) {
     // The lease ran out or the attempt changed under us: an out-of-date result.
     log(`attempt=${attemptId} result not applied (${moved.reason})`);
