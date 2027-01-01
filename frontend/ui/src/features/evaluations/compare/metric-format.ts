@@ -41,6 +41,9 @@ export function formatMetricDelta(delta: number, format: MetricFormat): string {
 /** `formatMetricDelta` for a change known to be one: where that rounds to nothing, less than
  *  the smallest change it shows, e.g. "+<0.1 pp". */
 export function formatMetricChange(delta: number, format: MetricFormat): string {
+  // Subtracting equivalent scores can leave a tiny floating-point remainder.
+  // Do not turn that noise into a directional change.
+  if (Math.abs(delta) <= Number.EPSILON) return formatMetricDelta(0, format);
   const shown = formatMetricDelta(delta, format);
   if (/^[+−]/.test(shown)) return shown;
   return `${delta > 0 ? "+" : "−"}<${format.kind === "proportion" ? "0.1 pp" : "0.01"}`;
