@@ -29,12 +29,13 @@ const MINUTE = 60_000;
 // server's distinct-values cache uses) keeps keys stable within a minute, and
 // the matching staleTime serves those remounts from cache with zero requests.
 // Cost: charts lag "now" by up to 60s — the right trade for a dashboard.
-// A sub-minute custom window floors to an empty range; keep it one minute
-// wide rather than compiling an end<=start query the backend rejects.
+// Custom bounds already have stable keys. Rounding them could fetch events
+// outside the selection and reuse that result for a different custom range.
 export function quantizeRange(range: TimeRange): TimeRange {
+  if (range.isCustom && range.start < range.end) return range;
   const start = Math.floor(range.start.getTime() / MINUTE) * MINUTE;
   const end = Math.floor(range.end.getTime() / MINUTE) * MINUTE;
-  return { start: new Date(start), end: new Date(Math.max(end, start + MINUTE)) };
+  return { ...range, start: new Date(start), end: new Date(Math.max(end, start + MINUTE)) };
 }
 
 /**

@@ -105,6 +105,7 @@ export function makeRange(optionId: string): TimeRange {
   return {
     start: new Date(end.getTime() - minutes * 60_000),
     end,
+    isCustom: false,
   };
 }
 

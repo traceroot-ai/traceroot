@@ -55,5 +55,5 @@ export const SNAPSHOT_QUERY_OPTIONS = {
 export function frozenRange(rangeId: string, bounds?: CardBounds): TimeRange {
   return bounds === undefined
     ? makeRange(rangeId)
-    : { start: new Date(bounds.start), end: new Date(bounds.end) };
+    : { start: new Date(bounds.start), end: new Date(bounds.end), isCustom: true };
 }

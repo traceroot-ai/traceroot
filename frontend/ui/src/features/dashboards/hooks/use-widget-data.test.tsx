@@ -21,6 +21,7 @@ vi.mock("@/lib/auth-client", () => ({
 vi.mock("../api");
 
 const RANGE: TimeRange = {
+  isCustom: false,
   start: new Date("2026-06-01T00:00:00Z"),
   end: new Date("2026-06-02T00:00:00Z"),
 };
@@ -126,6 +127,7 @@ describe("useWidgetData", () => {
   it("floors the window to the minute for the request", async () => {
     vi.mocked(api.runWidgetQuery).mockResolvedValue({ columns: [], rows: [], meta: {} });
     const ragged: TimeRange = {
+      isCustom: false,
       start: new Date("2026-06-01T00:00:10.500Z"),
       end: new Date("2026-06-02T00:00:42.900Z"),
     };
@@ -135,6 +137,31 @@ describe("useWidgetData", () => {
     const [, , window] = vi.mocked(api.runWidgetQuery).mock.calls[0];
     expect(window.start.toISOString()).toBe("2026-06-01T00:00:00.000Z");
     expect(window.end.toISOString()).toBe("2026-06-02T00:00:00.000Z");
+  });
+
+  it("requests disjoint custom windows in the same minute separately", async () => {
+    vi.mocked(api.runWidgetQuery).mockResolvedValue({ columns: [], rows: [], meta: {} });
+    const first = {
+      start: new Date("2026-06-01T00:00:10Z"),
+      end: new Date("2026-06-01T00:00:20Z"),
+      isCustom: true,
+    };
+    const second = {
+      start: new Date("2026-06-01T00:00:30Z"),
+      end: new Date("2026-06-01T00:00:40Z"),
+      isCustom: true,
+    };
+    const { result, rerender } = renderHook((range) => useWidgetData("p1", "w1", SPEC, range), {
+      initialProps: first,
+      wrapper,
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    rerender(second);
+    await waitFor(() => expect(api.runWidgetQuery).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(api.runWidgetQuery).mock.calls.map((call) => call[2])).toEqual([
+      first,
+      second,
+    ]);
   });
 
   it("serves a same-minute remount from cache without refetching", async () => {
@@ -150,6 +177,7 @@ describe("useWidgetData", () => {
     const first = renderHook(
       () =>
         useWidgetData("p1", "w1", SPEC, {
+          isCustom: false,
           start: new Date("2026-06-01T00:00:05Z"),
           end: new Date("2026-06-02T00:00:05Z"),
         }),
@@ -163,6 +191,7 @@ describe("useWidgetData", () => {
     const second = renderHook(
       () =>
         useWidgetData("p1", "w1", SPEC, {
+          isCustom: false,
           start: new Date("2026-06-01T00:00:25Z"),
           end: new Date("2026-06-02T00:00:25Z"),
         }),
@@ -177,6 +206,7 @@ describe("useWidgetData", () => {
 describe("quantizeRange", () => {
   it("widens a sub-minute window to one minute instead of an empty range", () => {
     const q = quantizeRange({
+      isCustom: false,
       start: new Date("2026-06-01T00:00:10Z"),
       end: new Date("2026-06-01T00:00:40Z"),
     });

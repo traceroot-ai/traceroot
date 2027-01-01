@@ -267,4 +267,6 @@ export function generateWidgetTitle(
 export interface TimeRange {
   start: Date;
   end: Date;
+  /** Keep explicit bounds exact. Only relative presets round to a minute. */
+  isCustom: boolean;
 }

@@ -155,15 +155,15 @@ describe("WidgetChartPreview", () => {
   it("queries a fixed span as its exact bounds, never sliding to now", async () => {
     vi.mocked(api.runWidgetQuery).mockResolvedValue({ columns: ["value"], rows: [[7]], meta: {} });
     renderPreview(SPEC, "custom", {
-      start: "2026-09-01T00:00:00.000Z",
-      end: "2026-09-08T00:00:00.000Z",
+      start: "2026-09-01T00:00:55.100Z",
+      end: "2026-09-08T00:00:05.200Z",
     });
     scrollIntoView();
 
     await waitFor(() => expect(api.runWidgetQuery).toHaveBeenCalled());
     const range = vi.mocked(api.runWidgetQuery).mock.calls[0][2];
-    expect(range.start.toISOString()).toBe("2026-09-01T00:00:00.000Z");
-    expect(range.end.toISOString()).toBe("2026-09-08T00:00:00.000Z");
+    expect(range.start.toISOString()).toBe("2026-09-01T00:00:55.100Z");
+    expect(range.end.toISOString()).toBe("2026-09-08T00:00:05.200Z");
   });
 
   it("falls back to the default window for a range id it doesn't know", async () => {
