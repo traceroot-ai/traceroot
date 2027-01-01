@@ -179,7 +179,7 @@ def _scalar_equals(actual, value) -> bool:
     """Equality with numeric coercion, so a Decimal cost matches a JSON number the
     way ClickHouse's ``sum(cost) = X`` would. Never treats bool as 0/1."""
     if isinstance(actual, bool) or isinstance(value, bool):
-        return isinstance(actual, bool) and isinstance(value, bool) and actual is value
+        return actual is value
     numeric_types = (int, float, Decimal)
     if isinstance(actual, numeric_types) and isinstance(value, numeric_types):
         try:
@@ -213,7 +213,7 @@ def _eval_condition(trace_summary: dict, condition: dict) -> bool:
     condition disables its own detector for the trace instead of dropping every
     detector's evaluation. Malformed covers the element itself (a legacy row can
     hold a bare string or null where a dict belongs) as well as its field, key
-    and value.
+    and value, except that under ``!=`` a value of the wrong type is just not equal.
     """
     if not isinstance(condition, dict):
         return False

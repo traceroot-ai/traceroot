@@ -342,38 +342,21 @@ def test_no_metadata_condition_means_the_traces_table_is_never_read(monkeypatch)
 def test_trigger_conditions_do_not_coerce_booleans_or_non_string_contains():
     """Booleans must not match numeric 0/1 or ordering comparisons, and `contains`
     must reject non-string needles instead of matching str(None) / str(True)."""
-    # Equality & inequality: bool never equals int/float/Decimal.
-    assert _eval_condition({"n": 1}, {"field": "n", "op": "=", "value": True}) is False
-    assert _eval_condition({"flag": False}, {"field": "flag", "op": "=", "value": 0}) is False
-    assert _eval_condition({"n": 1}, {"field": "n", "op": "!=", "value": True}) is True
-    assert _eval_condition({"flag": True}, {"field": "flag", "op": "=", "value": True}) is True
-    assert _eval_condition({"flag": False}, {"field": "flag", "op": "=", "value": False}) is True
-    assert _eval_condition({"tags": [1]}, {"field": "tags", "op": "=", "value": True}) is False
-    assert _eval_condition({"tags": [1]}, {"field": "tags", "op": "!=", "value": True}) is True
-
-    # Ordering: bool is not coerced via float().
-    assert _eval_condition({"status": True}, {"field": "status", "op": ">=", "value": 1}) is False
-    assert _eval_condition({"n": 5}, {"field": "n", "op": ">", "value": True}) is False
-
-    # contains: non-string needles fail closed instead of stringifying.
+    cases = [
+        (1, "=", True, False),
+        (False, "=", 0, False),
+        (1, "!=", True, True),
+        (True, "=", True, True),
+        (False, "=", False, True),
+        ([1], "=", True, False),
+        ([1], "!=", True, True),
+        (True, ">=", 1, False),
+        (5, ">", True, False),
+        ("Returned None", "contains", "none", True),
+    ]
     for needle in (None, True, False, 123, {}, []):
-        assert (
-            _eval_condition(
-                {"msg": f"Returned {needle}"},
-                {"field": "msg", "op": "contains", "value": needle},
-            )
-            is False
-        )
-        assert (
-            _eval_condition(
-                {"tags": [f"Returned {needle}"]},
-                {"field": "tags", "op": "contains", "value": needle},
-            )
-            is False
-        )
-    assert (
-        _eval_condition(
-            {"msg": "Returned None"}, {"field": "msg", "op": "contains", "value": "none"}
-        )
-        is True
-    )
+        text = f"Returned {needle}"
+        cases += [(text, "contains", needle, False), ([text], "contains", needle, False)]
+    for actual, op, value, expected in cases:
+        result = _eval_condition({"f": actual}, {"field": "f", "op": op, "value": value})
+        assert result is expected, f"{actual!r} {op} {value!r} evaluated {result}"
