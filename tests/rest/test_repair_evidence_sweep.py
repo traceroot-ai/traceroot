@@ -159,7 +159,31 @@ class TestOrphans:
         store.add_attempt(attempt_id="att_old", evidence_expired_at=NOW)
         s3.objects["repair-evidence/proj-1/att_old/gate_output"] = (b"late", "x")
         sweep(store, s3, NOW)
-        assert store.receipts_expired_for == ["att_old"]
+        assert store.receipts_expired_for == [(PROJECT, "att_old")]
+
+    def test_a_key_under_another_project_leaves_the_real_attempts_receipts_alone(self, store, s3):
+        _write(store, s3)
+        s3.objects["repair-evidence/proj-2/att_1/gate_output"] = (b"x", "x")
+        sweep(store, s3, NOW)
+        assert list(s3.objects) == ["repair-evidence/proj-1/att_1/reproduction_run"]
+        assert store.receipts_expired_for == [("proj-2", "att_1")]
+
+    def test_stops_soon_after_its_time_budget_however_slow_a_delete_is(self, store, s3):
+        for n in range(3_000):
+            s3.objects[f"repair-evidence/proj-gone/att_{n:04d}/gate_output"] = (b"x", "x")
+        spent = 0.0
+        real_delete = s3.delete_object
+
+        def slow_delete(key: str) -> None:
+            nonlocal spent
+            spent += 0.1
+            real_delete(key)
+
+        s3.delete_object = slow_delete
+        report = sweep(store, s3, NOW, cursor=FakeCursor(), clock=lambda: spent)
+        assert report.orphans_incomplete is True
+        # The detector service gives up on the request after 300 seconds.
+        assert spent < 270
 
     def test_dry_run_only_counts_orphans(self, store, s3):
         s3.objects["repair-evidence/proj-gone/att_9/reproduction_run"] = (b"x", "x")
@@ -229,7 +253,7 @@ class TestOrphans:
         assert (report.orphan_objects, report.failed_objects) == (2, 1)
         assert list(s3.objects) == ["repair-evidence/proj-gone/att_1/gate_output"]
         # A receipt whose object stayed is not marked gone.
-        assert store.receipts_expired_for == ["att_0", "att_2"]
+        assert store.receipts_expired_for == [("proj-gone", "att_0"), ("proj-gone", "att_2")]
 
     def test_a_database_failure_is_not_reported_as_a_listing_failure(self, store, s3, monkeypatch):
         # Two keys settle, then the database fails on the third: the next sweep
