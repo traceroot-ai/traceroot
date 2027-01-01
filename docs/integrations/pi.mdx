@@ -40,14 +40,14 @@ Create and run sessions as usual. Every session created after initialization is 
 ```typescript
 import { createAgentSession, ModelRegistry, ModelRuntime } from '@earendil-works/pi-coding-agent';
 
-// pi 0.80's model + credential surface. Created async (it reads the on-disk
+// pi's model + credential surface. Created async (it reads the on-disk
 // model catalog), then handed to createAgentSession. Injecting OPENAI_API_KEY
 // as a runtime credential authenticates from env alone — no `pi auth login`.
 const modelRuntime = await ModelRuntime.create();
 await modelRuntime.setRuntimeApiKey('openai', process.env.OPENAI_API_KEY);
 
 const modelRegistry = new ModelRegistry(modelRuntime);
-const model = modelRegistry.find('openai', 'gpt-4o-mini');
+const model = modelRegistry.find('openai', 'gpt-6-luna');
 
 const { session } = await createAgentSession({ model, modelRuntime });
 try {
@@ -61,7 +61,7 @@ Each `session.prompt()` becomes a nested trace, with tool spans under the LLM sp
 
 ```
 AgentSession.prompt              # AGENT span — one per prompt() call
-└── gpt-4o-mini                  # LLM span — provider, tokens
+└── gpt-6-luna                  # LLM span — provider, tokens
     ├── write: add.js            # TOOL span — arguments + result
     ├── write: test-add.js
     └── bash: node test-add.js
@@ -98,6 +98,7 @@ TraceRoot.initialize({
 ## Limitations
 
 - `@earendil-works/pi-coding-agent` is ESM-only and requires Node >= 22.19.
+- `gpt-6-luna` is in pi's built-in model list from 0.87 on. On older versions, `modelRegistry.find('openai', 'gpt-6-luna')` returns nothing.
 
 ## Troubleshooting
 

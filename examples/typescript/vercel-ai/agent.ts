@@ -92,8 +92,10 @@ async function runAgent(query: string): Promise<string> {
   return observe({ name: 'vercel_ai_agent', type: 'agent' }, async () => {
     const result = await generateText({
       // openai.chat → Chat Completions API, which reports cache-read tokens.
-      // (The default openai('gpt-4o-mini') uses the Responses API, which returns 0.)
-      model: openai.chat('gpt-4o-mini'),
+      // (The default openai('gpt-6-luna') uses the Responses API, which returns 0.)
+      model: openai.chat('gpt-6-luna'),
+      // GPT-6 Luna calls tools over Chat Completions only with reasoning off.
+      providerOptions: { openai: { reasoningEffort: 'none' } },
       stopWhen: stepCountIs(5),
       system: SYSTEM_PROMPT,
       prompt: query,

@@ -43,7 +43,7 @@ from traceroot import Integration
 traceroot.initialize(integrations=[Integration.DSPY])
 
 # DSPy resolves the API key from OPENAI_API_KEY in the environment.
-dspy.configure(lm=dspy.LM("openai/gpt-4o-mini", max_tokens=1024))
+dspy.configure(lm=dspy.LM("openai/gpt-6-luna", max_tokens=1024))
 
 
 class CoTQA(dspy.Module):

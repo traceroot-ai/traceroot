@@ -153,7 +153,7 @@ Available tools: weather, web search, stock prices, calculator, current time.`;
 
 class ReActAgent {
   private conversationHistory: OpenAI.Chat.ChatCompletionMessageParam[] = [];
-  private readonly model = 'gpt-4o-mini';
+  private readonly model = 'gpt-6-luna';
 
   constructor() {
     this.conversationHistory.push({ role: 'system', content: SYSTEM_PROMPT });
@@ -177,6 +177,8 @@ class ReActAgent {
           messages: this.conversationHistory,
           tools: TOOL_SCHEMAS,
           tool_choice: 'auto',
+          // GPT-6 Luna calls tools over Chat Completions only with reasoning off.
+          reasoning_effort: 'none',
         });
 
         const msg = completion.choices[0].message;

@@ -210,7 +210,7 @@ traceroot.initialize(integrations=[
     name: "DSPy",
     href: "https://traceroot.ai/docs/integrations/dspy",
     category: "framework",
-    // DSPy is provider-agnostic; the docs example is dspy.LM("openai/gpt-4o-mini").
+    // DSPy is provider-agnostic; the docs example is dspy.LM("openai/gpt-6-luna").
     providerKey: { kind: "suggested", adapter: LLMAdapter.OPENAI },
     logo: "/logo/integrations/dspy.png",
     setup: {
@@ -423,7 +423,7 @@ TraceRoot.initialize({
     name: "pi SDK",
     href: "https://traceroot.ai/docs/integrations/pi",
     category: "framework",
-    // pi carries its own credentials; the docs example injects OPENAI_API_KEY for gpt-4o-mini.
+    // pi carries its own credentials; the docs example injects OPENAI_API_KEY for gpt-6-luna.
     providerKey: { kind: "suggested", adapter: LLMAdapter.OPENAI },
     logo: "/logo/integrations/pi.svg",
     logoDark: "/logo/integrations/pi-dark.svg",
@@ -447,7 +447,7 @@ TraceRoot.initialize({
     name: "Pydantic AI",
     href: "https://traceroot.ai/docs/integrations/pydantic-ai",
     category: "framework",
-    // Pydantic AI names the model as a string; the docs example is "openai:gpt-4o-mini".
+    // Pydantic AI names the model as a string; the docs example is "openai:gpt-6-luna".
     providerKey: { kind: "suggested", adapter: LLMAdapter.OPENAI },
     logo: "/logo/integrations/pydantic-ai.png",
     setup: {
@@ -469,7 +469,7 @@ traceroot.initialize(integrations=[Integration.PYDANTIC_AI])`,
     href: "https://traceroot.ai/docs/integrations/vercel-ai",
     category: "framework",
     common: true,
-    // The AI SDK is provider-agnostic; the docs example is openai("gpt-4o-mini").
+    // The AI SDK is provider-agnostic; the docs example is openai("gpt-6-luna").
     providerKey: { kind: "suggested", adapter: LLMAdapter.OPENAI },
     logo: "/logo/integrations/vercel-ai.svg",
     logoDark: "/logo/integrations/vercel-ai-dark.svg",

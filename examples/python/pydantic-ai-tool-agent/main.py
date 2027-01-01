@@ -43,7 +43,9 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 agent = Agent(
-    "openai-chat:gpt-4o-mini",
+    "openai-chat:gpt-6-luna",
+    # GPT-6 Luna calls tools over Chat Completions only with reasoning off.
+    model_settings={"openai_reasoning_effort": "none"},
     system_prompt=(
         "You are a financial research assistant. "
         "Use available tools to look up stock prices and company information, "

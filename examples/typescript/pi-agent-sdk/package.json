@@ -7,7 +7,7 @@
     "demo": "tsx agent.ts"
   },
   "dependencies": {
-    "@earendil-works/pi-coding-agent": "^0.80.0",
+    "@earendil-works/pi-coding-agent": "^1.10.0",
     "@traceroot-ai/traceroot": "^0.1.8",
     "dotenv": "^16.4.5"
   },
