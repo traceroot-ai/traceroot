@@ -121,15 +121,30 @@ describe("useTraceStream", () => {
     ]);
   });
 
-  it("invalidates by the same key and closes the stream on trace_complete", () => {
+  it("closes the stream on trace_complete without re-downloading the trace", () => {
+    const key = traceQueryKey("p1", "t1", "detector");
+    client.setQueryData<TraceDetail>(key, traceDetail([span("a")]));
     const invalidate = vi.spyOn(client, "invalidateQueries");
     const { result } = renderHook(() => useTraceStream("p1", "t1", true, "detector"), { wrapper });
 
+    emit(FakeEventSource.instances[0], "spans", { spans: [span("b")] });
+    emit(FakeEventSource.instances[0], "trace_complete", {});
+
+    expect(invalidate).not.toHaveBeenCalled();
+    expect(FakeEventSource.instances[0].closed).toBe(true);
+    expect(result.current.isStreaming).toBe(false);
+  });
+
+  it("reconciles once on trace_complete when spans arrived before the first fetch", () => {
+    // No cache entry yet: the merge is a no-op, so completion must refetch or the
+    // dropped batch is lost for good.
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    renderHook(() => useTraceStream("p1", "t1", true, "detector"), { wrapper });
+
+    emit(FakeEventSource.instances[0], "spans", { spans: [span("b")] });
     emit(FakeEventSource.instances[0], "trace_complete", {});
 
     expect(invalidate).toHaveBeenCalledWith({ queryKey: traceQueryKey("p1", "t1", "detector") });
-    expect(FakeEventSource.instances[0].closed).toBe(true);
-    expect(result.current.isStreaming).toBe(false);
   });
 
   it("does not subscribe when disabled", () => {

@@ -64,6 +64,7 @@ vi.mock("@/components/ui/resizable", () => ({
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
 import { CompareRunsView } from "./views/compare-runs-view";
+import { traceQueryKey } from "@/features/traces/hooks";
 
 let connections: FakeEventSource[] = [];
 
@@ -220,14 +221,17 @@ function Page({ caseId }: { caseId: string }) {
   );
 }
 
-const open = (caseId: string) =>
-  render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
-      <Page caseId={caseId} />
-    </QueryClientProvider>,
-  );
+const open = (caseId: string) => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return {
+    ...render(
+      <QueryClientProvider client={client}>
+        <Page caseId={caseId} />
+      </QueryClientProvider>,
+    ),
+    client,
+  };
+};
 const inspector = () => screen.getByRole("dialog");
 /** The tree's rows in diff mode, as [state, name]. */
 const treeRows = () =>
@@ -314,15 +318,14 @@ describe("A comparison case whose baseline trace failed to load", () => {
       plan: "free",
     });
     stored.set("trace-b1", retention);
-    open("sso");
+    const view = open("sso");
     const summary = () => inspector().querySelector("[data-diff-summary]")?.textContent;
     await waitFor(() => expect(summary()).toMatch(/retention window/));
     let answer = (_: unknown) => {};
     stored.set("trace-b1", new Promise((resolve) => (answer = resolve)));
-    // Coming back to the tab fetches it again.
+    // An explicit invalidate still fetches it again.
     await act(async () => {
-      focusManager.setFocused(false);
-      focusManager.setFocused(true);
+      void view.client.invalidateQueries({ queryKey: traceQueryKey("p1", "trace-b1") });
     });
     await waitFor(() => expect(fetches.get("trace-b1")).toBe(2));
     expect(within(inspector()).queryByRole("button", { name: /^Try again/ })).toBeNull();
