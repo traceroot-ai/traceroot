@@ -10,6 +10,7 @@ import {
   parseOriginalCaseJsonl,
   PrepareRepairAttemptRequestSchema,
   RepairOriginalCaseSchema,
+  REPAIR_START_BODY_MAX_BYTES,
   RepairReproduceAnswerSchema,
   RepairReproduceRequestSchema,
   RepairStartCheckSchema,
@@ -120,6 +121,35 @@ describe("prepare and start bodies", () => {
     ).toBe(false);
     const { confirm: _omit, ...unconfirmed } = start;
     expect(StartRepairAttemptRequestSchema.safeParse(unconfirmed).success).toBe(false);
+  });
+
+  it("refuses a body over the size bound before reading any field", () => {
+    const huge = {
+      ...prepare,
+      originalCase: { ...CASE, input: { text: "x".repeat(REPAIR_START_BODY_MAX_BYTES) } },
+    };
+    const bodies: Array<[typeof PrepareRepairAttemptRequestSchema, unknown]> = [
+      [PrepareRepairAttemptRequestSchema, huge],
+      [
+        StartRepairAttemptRequestSchema,
+        { ...huge, idempotencyKey: "k1", sessionId: null, confirm },
+      ],
+    ];
+    for (const [schema, body] of bodies) {
+      const parsed = schema.safeParse(body);
+      expect(parsed.success).toBe(false);
+      expect(parsed.error?.issues.map((i) => i.message)).toEqual([
+        `body must serialize to at most ${REPAIR_START_BODY_MAX_BYTES} bytes`,
+      ]);
+    }
+    // Under the body bound, the case's own 1 MiB limit still applies.
+    const overCase = {
+      ...prepare,
+      originalCase: { ...CASE, input: { text: "x".repeat(1024 * 1024 + 1024) } },
+    };
+    const parsed = PrepareRepairAttemptRequestSchema.safeParse(overCase);
+    expect(parsed.success).toBe(false);
+    expect(parsed.error?.issues.map((i) => i.message).join(" ")).not.toContain("body must");
   });
 
   it("builds a valid pinned input with the confirmation and the case digest", () => {

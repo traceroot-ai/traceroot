@@ -3,9 +3,10 @@
  * the pins it records on success, and each specific blocked reason.
  */
 import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { RepairAttemptInputV1Schema, repairInputFromCheck } from "@traceroot/core/repair-attempts";
 import { HARNESS_ALLOWLIST, TOOLCHAIN_PINS } from "../harness-allowlist.js";
+import { webAppInstallationTokens } from "../github-reader.js";
 import { checkRepairStart, publicStartCheck, type StartCheckDeps } from "../start-check.js";
 import {
   BASE,
@@ -244,5 +245,98 @@ describe("checking a repair start at the base commit", () => {
     expect(await run({ workflow: { status: 403 } }).result).toMatchObject({
       reason: "workflow_id_unavailable",
     });
+  });
+});
+
+describe("more blocked starts", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("uses the web app's token answer, whose installation id is a decimal string", async () => {
+    vi.stubEnv("TRACEROOT_UI_URL", "http://web.test:3000");
+    vi.stubEnv("INTERNAL_API_SECRET", "start-check-test-secret-0123456789");
+    const github = fakeGithub();
+    const tokens = webAppInstallationTokens("ws_1", (async () =>
+      Response.json({ token: TOKEN, installation_id: String(INSTALLATION_ID) })) as never);
+    const check = await checkRepairStart(
+      {
+        repository,
+        baseSha: null,
+        expect: { installationId: INSTALLATION_ID, repositoryId: REPOSITORY_ID },
+      },
+      { tokens, fetch: github.fetch },
+    );
+    expect(check).toMatchObject({
+      status: "ready",
+      repository: { installationId: INSTALLATION_ID },
+    });
+  });
+
+  it.each([
+    [
+      "a branch that does not exist",
+      {},
+      { repository: { ...repository, baseRef: "release" } },
+      "base_ref_missing",
+    ],
+    ["a repository the App cannot see", { repositoryStatus: 404 }, {}, "repository_missing"],
+    ["GitHub failing", { failPaths: [/^\/git\/ref\//] }, {}, "github_unavailable"],
+    [
+      "a missing harness copy",
+      { files: fixtureRepo({ "evals/repair-harness-v1.eval.ts": null }) },
+      {},
+      "harness_missing",
+    ],
+    [
+      "no commit history for the baseline pair",
+      { lastCommit: { "evals/baseline/run.json": null, "evals/baseline/run.cases.jsonl": null } },
+      {},
+      "baseline_history_missing",
+    ],
+    [
+      "a recipe config over its size limit",
+      {
+        files: fixtureRepo({
+          ".traceroot/repair.json": `${fixtureText(".traceroot/repair.json")}${" ".repeat(70 * 1024)}`,
+        }),
+      },
+      {},
+      "file_too_large",
+    ],
+    [
+      "a lockfile of version 1",
+      {
+        files: fixtureRepo({
+          "package-lock.json": JSON.stringify({
+            ...JSON.parse(fixtureText("package-lock.json")),
+            lockfileVersion: 1,
+          }),
+        }),
+      },
+      {},
+      "lockfile_unsupported",
+    ],
+    [
+      "GitHub naming another file for the workflow",
+      { workflow: { path: ".github/workflows/other.yml" } },
+      {},
+      "workflow_id_unavailable",
+    ],
+    [
+      "another workflow that cannot be read",
+      { files: fixtureRepo({ ".github/workflows/broken.yml": "jobs: [unclosed\n" }) },
+      {},
+      "other_workflow_unreadable",
+    ],
+  ] as Array<[string, FakeGithubOptions, Partial<Parameters<typeof checkRepairStart>[0]>, string]>)(
+    "blocks %s",
+    async (_label, options, request, reason) => {
+      expect(await run(options, request).result).toMatchObject({ status: "blocked", reason });
+    },
+  );
+
+  it.each(["provider", "providers"])("blocks a recipe config that declares %s", async (key) => {
+    const recipe = recipeWith((r) => (r[key] = { name: "openai", apiKey: "${OPENAI_API_KEY}" }));
+    const check = await run({ files: fixtureRepo({ ".traceroot/repair.json": recipe }) }).result;
+    expect(check).toMatchObject({ status: "blocked", reason: "recipe_declares_env" });
   });
 });

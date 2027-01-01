@@ -238,6 +238,20 @@ describe("a reproduction request", () => {
     expect(seen!.aborted).toBe(true);
   });
 
+  it("bounds the answer's detail", async () => {
+    reproduce = vi.fn(async () => ({
+      ...REPRODUCED,
+      outcome: "blocked" as const,
+      reason: "install_failed",
+      detail: `npm ci exited with 1: ${"x".repeat(5000)}`,
+    }));
+    const res = await post(app(), REPRODUCE);
+    const answer = RepairReproduceAnswerSchema.parse(await res.json());
+    expect(answer.detail).toHaveLength(2000);
+    expect(answer.detail.startsWith("npm ci exited with 1: ")).toBe(true);
+    expect(answer.detail.endsWith("...")).toBe(true);
+  });
+
   it("answers blocked when the reproduction throws", async () => {
     reproduce = vi.fn(async () => {
       throw new Error("boom");
