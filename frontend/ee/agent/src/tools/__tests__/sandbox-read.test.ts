@@ -49,7 +49,7 @@ describe("sandbox read output", () => {
     );
     const output = await read();
     expect(output).toMatch(/^\{"n":1,/);
-    expect(output).toMatch(/Showing lines 1-\d+ of 3001/);
+    expect(output).toMatch(/Showing lines 1-\d+ of 3000/);
     expect(Buffer.byteLength(output)).toBeLessThan(DEFAULT_MAX_BYTES + 300);
     expect(Buffer.byteLength(run(execute.mock.calls[1][0]).stdout)).toBeLessThanOrEqual(
       DEFAULT_MAX_BYTES + 4,
@@ -137,5 +137,73 @@ describe("sandbox read output", () => {
     await expect(read({ offset: value })).rejects.toThrow(/offset must be a positive integer/);
     await expect(read({ limit: value })).rejects.toThrow(/limit must be a positive integer/);
     expect(execute).not.toHaveBeenCalled();
+  });
+});
+
+describe("sandbox read line counts", () => {
+  let directory: string;
+  const run = (command: string): ExecResult => {
+    const result = spawnSync("/bin/bash", ["-c", command], {
+      env: { PATH: "/usr/bin:/bin", LC_ALL: "C" },
+      encoding: "utf8",
+      timeout: 5_000,
+    });
+    if (result.error) throw result.error;
+    return { stdout: result.stdout, stderr: result.stderr, code: result.status ?? 1 };
+  };
+  const executor = {
+    isReady: () => true,
+    exec: async (command: string) => run(command),
+  } as unknown as Executor;
+
+  beforeEach(() => {
+    directory = mkdtempSync(join(tmpdir(), "sandbox-read-lines-"));
+  });
+
+  afterEach(() => rmSync(directory, { recursive: true, force: true }));
+
+  function file(name: string, content: string): string {
+    const path = join(directory, name);
+    writeFileSync(path, content);
+    return path;
+  }
+
+  async function read(params: Record<string, unknown>) {
+    const result = await createReadTool(executor).execute("read", { label: "Read", ...params });
+    return (result.content[0] as { text: string }).text;
+  }
+
+  it("does not report an extra line after the last line of a newline-terminated file", async () => {
+    const path = file("three.txt", "a\nb\nc\n");
+    expect(await read({ path, offset: 3, limit: 1 })).toBe("c");
+    expect(await read({ path, limit: 3 })).toBe("a\nb\nc");
+  });
+
+  it("reports the real total when a long newline-terminated file is truncated", async () => {
+    const content = Array.from({ length: 2500 }, (_, i) => "line" + (i + 1)).join("\n") + "\n";
+    const path = file("many.txt", content);
+    expect(await read({ path })).toContain(
+      "[Showing lines 1-2000 of 2500. Use offset=2001 to continue]",
+    );
+  });
+
+  it("rejects an offset past the end of a newline-terminated file", async () => {
+    const path = file("three-offset.txt", "a\nb\nc\n");
+    await expect(read({ path, offset: 4 })).rejects.toThrow(
+      "Offset 4 is beyond end of file (3 lines total)",
+    );
+  });
+
+  it("still counts a final line that has no trailing newline", async () => {
+    const path = file("no-newline.txt", "a\nb\nc");
+    expect(await read({ path, offset: 2, limit: 1 })).toBe(
+      "b\n\n[1 more lines in file. Use offset=3 to continue]",
+    );
+    expect(await read({ path, offset: 3, limit: 1 })).toBe("c");
+  });
+
+  it("keeps an empty file readable", async () => {
+    const path = file("empty.txt", "");
+    expect(await read({ path })).toBe("");
   });
 });
