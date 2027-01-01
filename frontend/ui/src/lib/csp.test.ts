@@ -173,9 +173,9 @@ describe("buildContentSecurityPolicy", () => {
     }
   });
 
-  it("lets the page reach only itself and the GitHub API by default", () => {
+  it("lets the page reach only itself by default", () => {
     const policy = buildContentSecurityPolicy({ nonce: NONCE, apiUrl: "/api/v1" });
-    expect(directives(policy).get("connect-src")).toEqual(["'self'", "https://api.github.com"]);
+    expect(directives(policy).get("connect-src")).toEqual(["'self'"]);
   });
 
   it("adds eval and the HMR websocket in development", () => {
@@ -210,7 +210,6 @@ describe("buildContentSecurityPolicy", () => {
     });
     expect(directives(policy).get("connect-src")).toEqual([
       "'self'",
-      "https://api.github.com",
       "https://us.i.posthog.com",
       "https://us-assets.i.posthog.com",
     ]);
@@ -222,11 +221,7 @@ describe("buildContentSecurityPolicy", () => {
       posthogKey: "phc_test",
       posthogHost: "https://e.traceroot.ai",
     });
-    expect(directives(policy).get("connect-src")).toEqual([
-      "'self'",
-      "https://api.github.com",
-      "https://e.traceroot.ai",
-    ]);
+    expect(directives(policy).get("connect-src")).toEqual(["'self'", "https://e.traceroot.ai"]);
   });
 
   it("leaves PostHog out when no key is set, since analytics then never starts", () => {

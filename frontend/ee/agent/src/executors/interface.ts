@@ -5,6 +5,8 @@ export interface ExecResult {
   stdout: string;
   stderr: string;
   code: number;
+  /** The provider removed the beginning of this command's output. */
+  truncatedHead?: boolean;
 }
 
 /**
