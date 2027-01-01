@@ -73,7 +73,7 @@ const PATTERNS: Array<[RegExp, Replacer]> = [
   // a name-based rule (`API_KEY=-----BEGIN …`) cannot take its header and
   // leave the body behind.
   [
-    /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
+    /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/g,
     () => `-----BEGIN PRIVATE KEY-----${REDACTED}-----END PRIVATE KEY-----`,
   ],
   // Keep this in sync with _url_password_spans in the ingest worker. Flat
@@ -122,6 +122,7 @@ const PATTERNS: Array<[RegExp, Replacer]> = [
   [token(String.raw`(AKIA|ASIA)[0-9A-Z]{12,}`), keepPrefix],
   // Slack tokens, including the `xoxe-` refresh token.
   [token(String.raw`(xox[abeposr]-)[A-Za-z0-9-]{10,}`), keepPrefix],
+  [token(String.raw`(xapp-)[0-9]-[A-Za-z0-9]{8,}-[0-9]{8,}-[A-Za-z0-9]{32,}`), keepPrefix],
   // Model-provider keys: `gsk_…`, `xai-…`, `hf_…`, `pplx-…`, `r8_…`. Minimum
   // lengths keep identifiers such as `hf_hub_download` and `xai-sdk` readable.
   [token(String.raw`(gsk_)[A-Za-z0-9]{20,}`), keepPrefix],
@@ -154,6 +155,8 @@ const PATTERNS: Array<[RegExp, Replacer]> = [
     token(String.raw`tr-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`, "gi"),
     () => `tr-${REDACTED}`,
   ],
+  // A TraceRoot signal webhook signing secret.
+  [token(String.raw`(trwhsec_)[0-9a-f]{64}(?![A-Za-z0-9_-])`), keepPrefix],
   [token(String.raw`AIza[0-9A-Za-z_-]{35}`), () => REDACTED],
   // A JWT outside a bearer header. The part after the header is optional, so a
   // run that is not a JWT is matched once and kept, not retried at each `-eyJ`

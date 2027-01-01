@@ -7,6 +7,7 @@ import {
   redactSecrets,
   redactValue,
 } from "../lib/capture-policy.ts";
+import { generateWebhookSecret } from "../lib/signal-webhook/sign.ts";
 
 // A truncated result may carry one uncharged "[withheld: budget]" (or "…")
 // placeholder capArgs doesn't bill to the budget, plus the string-escaping
@@ -824,6 +825,12 @@ describe("keys that need no name next to them", () => {
       expect(redactSecrets(text)).toBe(text);
     },
   );
+
+  it("redacts a generated signal webhook signing secret", () => {
+    const secret = generateWebhookSecret();
+    expect(secret).toMatch(/^trwhsec_[0-9a-f]{64}$/);
+    expect(redactSecrets(secret)).toBe("trwhsec_[REDACTED]");
+  });
 });
 
 describe("secret query parameters", () => {
