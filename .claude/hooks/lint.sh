@@ -15,7 +15,7 @@ if [ -z "$FILE_PATH" ] || [ ! -f "$FILE_PATH" ]; then
   exit 0
 fi
 
-PROJECT_ROOT="$(pwd)"
+PROJECT_ROOT="${CLAUDE_PROJECT_DIR:-$(pwd)}"
 
 # --- Python files: ruff ---
 if [[ "$FILE_PATH" == *.py ]]; then
