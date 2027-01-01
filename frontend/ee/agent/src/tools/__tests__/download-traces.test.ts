@@ -84,6 +84,37 @@ describe("createDownloadTracesTool", () => {
     vi.unstubAllGlobals();
   });
 
+  it("keeps a partial branch at the top level until its parent arrives", async () => {
+    const spans = [
+      { span_id: "s3", parent_span_id: "s2", name: "chat", input: "hello" },
+      { span_id: "s2", parent_span_id: "s1", name: "run agent" },
+    ];
+    const root = { span_id: "s1", parent_span_id: null, name: "root" };
+    const metadata = { name: "demo trace" };
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(Response.json({ ...metadata, spans }))
+        .mockResolvedValueOnce(Response.json({ ...metadata, spans: [...spans, root] })),
+    );
+
+    const tool = createDownloadTracesTool("proj-1", "user-1", executor);
+    const params = { label: "trace", traceIds: ["tid-1"] };
+    const dir = "/workspace/traces/tid-1_demo_trace";
+    const branch = { s2_run_agent: { s3_chat: {} } };
+
+    await tool.execute("call-1", params);
+    const files = Object.fromEntries(vi.mocked(executor.writeFile).mock.calls);
+    expect(files[`${dir}/trace.jsonl`]).toBe(JSON.stringify(metadata) + "\n");
+    expect(files[`${dir}/spans.jsonl`]).toBe(spans.map((s) => JSON.stringify(s) + "\n").join(""));
+    expect(JSON.parse(files[`${dir}/tree.json`])).toEqual(branch);
+
+    await tool.execute("call-2", params);
+    const updated = Object.fromEntries(vi.mocked(executor.writeFile).mock.calls);
+    expect(JSON.parse(updated[`${dir}/tree.json`])).toEqual({ s1_root: branch });
+  });
+
   it("suggests a grep for LLM spans that matches the spans.jsonl it wrote", async () => {
     vi.stubGlobal(
       "fetch",
