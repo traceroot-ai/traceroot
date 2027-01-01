@@ -1352,6 +1352,34 @@ class TestGetSpanKindGenAI:
     def test_gen_ai_operation_name_invoke_agent_is_agent(self):
         assert get_span_kind({"gen_ai.operation.name": "invoke_agent"}, None) == "AGENT"
 
+    def test_gen_ai_operation_name_agent_step_is_agent(self):
+        assert get_span_kind({"gen_ai.operation.name": "agent_step"}, None) == "AGENT"
+
+    def test_agent_step_with_openinference_llm_is_agent(self):
+        assert (
+            get_span_kind(
+                {
+                    "openinference.span.kind": "LLM",
+                    "gen_ai.operation.name": "agent_step",
+                    "gen_ai.request.model": "claude-haiku-4-5-20251001",
+                },
+                None,
+            )
+            == "AGENT"
+        )
+
+    def test_invoke_agent_with_openinference_llm_is_agent(self):
+        assert (
+            get_span_kind(
+                {
+                    "openinference.span.kind": "LLM",
+                    "gen_ai.operation.name": "invoke_agent",
+                },
+                None,
+            )
+            == "AGENT"
+        )
+
     def test_mcp_method_name_tools_call_is_tool(self):
         assert get_span_kind({"mcp.method.name": "tools/call"}, None) == "TOOL"
 
@@ -1532,8 +1560,8 @@ class TestAggregateUsageSpans:
 
     def test_agent_step_aggregate_is_not_priced(self):
         """A step span aggregates the model calls made inside it, and the
-        emitter marks it LLM — so the span-kind half of the check cannot catch
-        it. The semconv operation name is what identifies the aggregate."""
+        emitter marks it LLM — classify it as AGENT so it is not counted as
+        an unpriced LLM call, while keeping tokens/cost empty and model_name."""
         span = make_span(
             "aa" * 16,
             "bb" * 8,
@@ -1547,7 +1575,7 @@ class TestAggregateUsageSpans:
             ],
         )
         _, spans = self._transform([span])
-        assert spans[0]["span_kind"] == "LLM"
+        assert spans[0]["span_kind"] == "AGENT"
         assert (spans[0].get("input_tokens") or 0) == 0
         assert (spans[0].get("cost") or 0) == 0
         # The model name is still kept for display, as on the operation root.
