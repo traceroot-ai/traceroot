@@ -51,7 +51,7 @@ overrides:
   "js-yaml@>=4.0.0 <4.3.3": "^4.3.3"
   "kysely@>=0.28.0 <0.28.18": "^0.28.18"
   # typescript-estree uses minimatch 10. The security fix is in 11 (Node 20 or >=22).
-  "@typescript-eslint/typescript-estree@8.57.0>minimatch": "^11.0.14"
+  "@typescript-eslint/typescript-estree@8.57.0>minimatch": "^11.0.25"
   "nanoid@<3.3.18": "^3.3.18"
   "next@>=16.0.0 <16.5.2": "^16.5.2"
   "parse5@>=8.0.0 <8.1.1": "^8.1.1"
@@ -66,11 +66,11 @@ overrides:
   "shell-quote@<1.11.0": "^1.11.0"
   "source-map-js@>=1.0.0 <1.2.2": "^1.2.2"
   # The SDK uses tar 7. Its security fix is in tar 8 (Node >=22).
-  "@daytonaio/sdk@0.148.0>tar": "^8.1.9"
+  "@daytonaio/sdk@0.148.0>tar": "^8.2.1"
   # We only use this SDK's v2 client. Of OpenTelemetry it needs just the API, and only calls
   # that 1.9 has. The removed packages serve its bundled v0 client and need API 1.10, which
   # the OpenTelemetry 1.x and 2.x packages behind our own tracing refuse. Recheck on a bump.
-  "@daytona/sdk@2.12.0>tar": "^8.1.9"
+  "@daytona/sdk@2.12.0>tar": "^8.2.1"
   "@daytona/sdk@2.12.0>@opentelemetry/api": "^1.9.1"
   "@daytona/sdk@2.12.0>@opentelemetry/exporter-trace-otlp-http": "-"
   "@daytona/sdk@2.12.0>@opentelemetry/instrumentation-http": "-"

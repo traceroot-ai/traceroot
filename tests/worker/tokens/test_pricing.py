@@ -431,16 +431,16 @@ XAI_MODEL_CASES = [
     ("grok-4-6", "grok-4.6"),
     ("xai/grok-4.6", "grok-4.6"),
     ("x-ai/grok-4.6", "grok-4.6"),
-    ("global.xai.grok-4.6", "grok-4.6"),
-    ("us.xai.grok-4.6", "grok-4.6"),
+    ("global.xai.grok-4.6", "global.xai.grok-4.6"),
+    ("us.xai.grok-4.6", "global.xai.grok-4.6"),
     ("grok-4.6-20260601", "grok-4.6"),
     ("grok-4.6-latest", "grok-4.6"),
     ("grok-4.7", "grok-4.7"),
     ("grok-4-7", "grok-4.7"),
     ("xai/grok-4.7", "grok-4.7"),
     ("x-ai/grok-4.7", "grok-4.7"),
-    ("global.xai.grok-4.7", "grok-4.7"),
-    ("us.xai.grok-4.7", "grok-4.7"),
+    ("global.xai.grok-4.7", "global.xai.grok-4.7"),
+    ("us.xai.grok-4.7", "global.xai.grok-4.7"),
     ("grok-4.7-20260921", "grok-4.7"),
     ("grok-4.7-latest", "grok-4.7"),
 ]
@@ -461,6 +461,18 @@ XAI_NON_MATCHES = [
     ("grok-4.7", "grok-4.70"),
     ("grok-4.7", "grok-4.7-fast"),
     ("grok-4.7", "grok-4.7-20260601-latest"),
+    # Bedrock bills Grok 4.6 and 4.7 at one rate at any prompt length, and xAI does not,
+    # so each host's IDs stay on its own row.
+    ("grok-4.6", "global.xai.grok-4.6"),
+    ("grok-4.6", "us.xai.grok-4.6"),
+    ("grok-4.7", "global.xai.grok-4.7"),
+    ("grok-4.7", "us.xai.grok-4.7"),
+    ("global.xai.grok-4.6", "grok-4.6"),
+    ("global.xai.grok-4.6", "x-ai/grok-4.6"),
+    ("global.xai.grok-4.6", "global.xai.grok-4.7"),
+    ("global.xai.grok-4.7", "grok-4.7"),
+    ("global.xai.grok-4.7", "x-ai/grok-4.7"),
+    ("global.xai.grok-4.7", "global.xai.grok-4.6"),
 ]
 
 GEMINI_4_CARBON_NON_MATCHES = [
@@ -493,6 +505,9 @@ GEMINI_MODEL_CASES = [
     ("gemini-4-hydrogen", "gemini-4-hydrogen"),
     ("google/gemini-4-hydrogen", "gemini-4-hydrogen"),
     ("models/gemini-4-hydrogen", "gemini-4-hydrogen"),
+    ("gemini-helium", "gemini-helium"),
+    ("google/gemini-helium", "gemini-helium"),
+    ("models/gemini-helium", "gemini-helium"),
     ("gemini-3.8-flash", "gemini-3.8-flash"),
     ("google/gemini-3.8-flash", "gemini-3.8-flash"),
     ("gemini-4-neon", "gemini-4-neon"),
@@ -536,6 +551,10 @@ GEMINI_MODEL_CASES = [
     ("gemini-2.0-flash-lite", "gemini-2.0-flash-lite"),
     ("gemini-1.5-flash", "gemini-1.5-flash"),
     ("gemini-1.5-pro", "gemini-1.5-pro"),
+    ("gemma-4-26b-a4b-it", "gemma-4-26b-a4b-it"),
+    ("models/gemma-4-26b-a4b-it", "gemma-4-26b-a4b-it"),
+    ("gemma-4-31b-it", "gemma-4-31b-it"),
+    ("models/gemma-4-31b-it", "gemma-4-31b-it"),
 ]
 
 DEEPSEEK_MODEL_CASES = [
@@ -1278,24 +1297,33 @@ class TestGemini3xPublishedPrices:
     """Assert the absolute, provider-published rate directly
     (https://ai.google.dev/gemini-api/docs/pricing).
 
-    The 3.6-3.8 Flash rates double on 2027-01-01; the table has no effective dates,
-    so update the rows then.
+    The page no longer lists 3.7 Flash.
     """
 
-    @pytest.mark.parametrize(
-        "model_name", ["gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash"]
-    )
+    @pytest.mark.parametrize("model_name", ["gemini-3.7-flash"])
     def test_flash_published_rates(self, real_cache, model_name):
         entry = next(e for e in real_cache if e["model_name"] == model_name)
         assert entry["prices"]["input"] == pytest.approx(7.5e-07)  # $0.75 / 1M tokens
         assert entry["prices"]["output"] == pytest.approx(3.75e-06)  # $3.75 / 1M tokens
         assert entry["prices"]["cacheRead"] == pytest.approx(7.5e-08)  # $0.075 / 1M tokens
 
+    def test_gemini_3_8_flash_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gemini-3.8-flash")
+        assert entry["prices"]["input"] == pytest.approx(1.5e-06)  # $1.50 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(7.5e-06)  # $7.50 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(1.5e-07)  # $0.15 / 1M tokens
+
     def test_flash_lite_published_rates(self, real_cache):
         entry = next(e for e in real_cache if e["model_name"] == "gemini-3.5-flash-lite")
         assert entry["prices"]["input"] == pytest.approx(3e-07)  # $0.30 / 1M tokens
         assert entry["prices"]["output"] == pytest.approx(2.5e-06)  # $2.50 / 1M tokens
         assert entry["prices"]["cacheRead"] == pytest.approx(3e-08)  # $0.03 / 1M tokens
+
+    def test_gemini_3_6_flash_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gemini-3.6-flash")
+        assert entry["prices"]["input"] == pytest.approx(1.5e-06)  # $1.50 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(7.5e-06)  # $7.50 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(1.5e-07)  # $0.15 / 1M tokens
 
     def test_live_published_rates(self, real_cache):
         entry = next(e for e in real_cache if e["model_name"] == "gemini-3.8-live")
@@ -1378,31 +1406,29 @@ class TestGeminiRoboticsEr2PreviewPublishedPrices:
     """Assert the provider-published rates directly
     (https://ai.google.dev/gemini-api/docs/pricing).
 
-    Standard tier through December 31, 2026: $1 input and $5 output, $0.10 cache read per 1M tokens;
-    the page lists $2, $10 and $0.20 from January 1, 2027.
+    Standard tier from January 1, 2027: $2 input and $10 output, $0.20 cache read per 1M tokens.
     """
 
     def test_published_rates(self, real_cache):
         entry = next(e for e in real_cache if e["model_name"] == "gemini-robotics-er-2-preview")
-        assert entry["prices"]["input"] == pytest.approx(1e-06)  # $1 / 1M tokens
-        assert entry["prices"]["output"] == pytest.approx(5e-06)  # $5 / 1M tokens
-        assert entry["prices"]["cacheRead"] == pytest.approx(1e-07)  # $0.1 / 1M tokens
+        assert entry["prices"]["input"] == pytest.approx(2e-06)  # $2 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(1e-05)  # $10 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(2e-07)  # $0.20 / 1M tokens
 
 
 class TestGeminiRoboticsEr2StreamingPreviewPublishedPrices:
     """Assert the provider-published rates directly
     (https://ai.google.dev/gemini-api/docs/pricing).
 
-    Standard tier through December 31, 2026: $1 input and $5 output per 1M tokens;
-    the page lists $2 and $10 from January 1, 2027.
+    Standard tier from January 1, 2027: $2 input and $10 output per 1M tokens.
     """
 
     def test_published_rates(self, real_cache):
         entry = next(
             e for e in real_cache if e["model_name"] == "gemini-robotics-er-2-streaming-preview"
         )
-        assert entry["prices"]["input"] == pytest.approx(1e-06)  # $1 / 1M tokens
-        assert entry["prices"]["output"] == pytest.approx(5e-06)  # $5 / 1M tokens
+        assert entry["prices"]["input"] == pytest.approx(2e-06)  # $2 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(1e-05)  # $10 / 1M tokens
 
 
 GEMINI_4_ARGON_NON_MATCHES = [
@@ -1424,6 +1450,67 @@ class TestGemini4ArgonPublishedPrices:
         assert entry["prices"]["cacheRead"] == pytest.approx(2e-07)  # $0.2 / 1M tokens
 
     @pytest.mark.parametrize("owner,model_id", GEMINI_4_ARGON_NON_MATCHES)
+    def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
+# (pattern owner, id it must not absorb): paid hosts' IDs and the other Gemma 4 model.
+GEMMA_4_26B_A4B_NON_MATCHES = [
+    ("gemma-4-26b-a4b-it", "google/gemma-4-26b-a4b-it"),
+    ("gemma-4-26b-a4b-it", "google.gemma-4-26b-a4b"),
+    ("gemma-4-26b-a4b-it", "google/gemma-4-26b-a4b-it-maas"),
+    ("gemma-4-26b-a4b-it", "gemma-4-31b-it"),
+]
+
+
+class TestGemma426bA4bPublishedPrices:
+    """Assert the provider-published rates directly
+    (https://ai.google.dev/gemini-api/docs/pricing).
+
+    The page lists Gemma 4 as free of charge, with no paid tier.
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gemma-4-26b-a4b-it")
+        assert entry["prices"]["input"] == pytest.approx(0.0)  # $0 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(0.0)  # $0 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(0.0)  # $0 / 1M tokens
+        assert entry["prices"]["cacheWrite"] is None
+
+    @pytest.mark.parametrize("owner,model_id", GEMMA_4_26B_A4B_NON_MATCHES)
+    def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
+# (pattern owner, id it must not absorb): paid hosts' IDs and the other Gemma 4 model.
+GEMMA_4_31B_NON_MATCHES = [
+    ("gemma-4-31b-it", "google/gemma-4-31b-it"),
+    ("gemma-4-31b-it", "google.gemma-4-31b"),
+    ("gemma-4-31b-it", "gemma-4-26b-a4b-it"),
+]
+
+
+class TestGemma431bPublishedPrices:
+    """Assert the provider-published rates directly
+    (https://ai.google.dev/gemini-api/docs/pricing).
+
+    The page lists Gemma 4 as free of charge, with no paid tier.
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gemma-4-31b-it")
+        assert entry["prices"]["input"] == pytest.approx(0.0)  # $0 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(0.0)  # $0 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(0.0)  # $0 / 1M tokens
+        assert entry["prices"]["cacheWrite"] is None
+
+    @pytest.mark.parametrize("owner,model_id", GEMMA_4_31B_NON_MATCHES)
     def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
         entry = next(e for e in real_cache if e["model_name"] == owner)
         assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
@@ -1455,6 +1542,35 @@ class TestGemini4HydrogenPublishedPrices:
         assert entry["prices"]["cacheRead"] == pytest.approx(7.5e-08)  # $0.075 / 1M tokens
 
     @pytest.mark.parametrize("owner,model_id", GEMINI_4_HYDROGEN_NON_MATCHES)
+    def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
+GEMINI_HELIUM_NON_MATCHES = [
+    ("gemini-helium", "gemini-helium-cyber-permissive"),
+    ("gemini-helium", "gemini-helium-fast"),
+]
+
+
+class TestGeminiHeliumPublishedPrices:
+    """Assert the provider-published rates directly
+    (https://ai.google.dev/gemini-api/docs/pricing).
+
+    Standard tier: $1.5 input, $7.5 output, $0.075 cache read per 1M tokens.
+    The page lists cache writes at 1.25x the input rate from January 12, 2027.
+    """
+
+    def test_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gemini-helium")
+        assert entry["prices"]["input"] == pytest.approx(1.5e-06)  # $1.5 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(7.5e-06)  # $7.5 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(7.5e-08)  # $0.075 / 1M tokens
+        assert entry["prices"]["cacheWrite"] is None
+
+    @pytest.mark.parametrize("owner,model_id", GEMINI_HELIUM_NON_MATCHES)
     def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
         entry = next(e for e in real_cache if e["model_name"] == owner)
         assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
@@ -1911,10 +2027,19 @@ class TestMistralModelIds:
             ("mistral-large-4-0", "mistral-large-latest"),
             ("mistral-large-2512", "mistral-large-2512"),
             ("mistral/mistral-large-2512", "mistral-large-2512"),
+            ("mistralai/mistral-large-2512", "mistral-large-2512"),
             ("mistral-small-latest", "mistral-small-latest"),
             ("mistral/mistral-small-latest", "mistral-small-latest"),
             ("mistral-small-2603", "mistral-small-latest"),
             ("mistral/mistral-small-2603", "mistral-small-latest"),
+            ("mistral-5-flash", "mistral-5-flash"),
+            ("mistral/mistral-5-flash", "mistral-5-flash"),
+            ("mistral-5-0-flash", "mistral-5-flash"),
+            ("mistral/mistral-5-0-flash", "mistral-5-flash"),
+            ("mistral-5-nano", "mistral-5-nano"),
+            ("mistral/mistral-5-nano", "mistral-5-nano"),
+            ("mistral-5-0-nano", "mistral-5-nano"),
+            ("mistral/mistral-5-0-nano", "mistral-5-nano"),
             ("codestral-latest", "codestral-latest"),
             ("mistral/codestral-latest", "codestral-latest"),
             ("codestral-2508", "codestral-latest"),
@@ -1949,6 +2074,8 @@ class TestMistralModelIds:
             ("mistral-large-latest", 0.0000007, 0.0000021, 0.00000007),
             ("mistral-large-2512", 0.0000005, 0.0000015, 0.00000005),
             ("mistral-small-latest", 0.00000015, 0.0000006, 0.000000015),
+            ("mistral-5-flash", 0.00000021, 0.0000006, 0.000000025),
+            ("mistral-5-nano", 0.000000105, 0.0000003, 0.0000000125),
             ("codestral-latest", 0.0000003, 0.0000009, 0.00000003),
             ("ministral-8b-latest", 0.00000015, 0.00000015, 0.000000015),
             ("ministral-3b-latest", 0.0000001, 0.0000001, 0.00000001),
@@ -1984,6 +2111,40 @@ class TestMistralModelIds:
         assert result["output_tokens"] > 0
         assert result["cost"] is not None
         assert result["cost"] > 0
+
+
+# (pattern owner, id it must not absorb): the sibling and OpenRouter's ID have their own prices.
+MISTRAL_5_FLASH_NON_MATCHES = [
+    ("mistral-5-flash", "mistral-5-nano"),
+    ("mistral-5-flash", "mistralai/mistral-5-flash"),
+    ("mistral-5-flash", "mistral-5-flash-fast"),
+]
+
+
+class TestMistral5FlashModelIds:
+    @pytest.mark.parametrize("owner,model_id", MISTRAL_5_FLASH_NON_MATCHES)
+    def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
+
+
+# (pattern owner, id it must not absorb): the sibling and OpenRouter's ID have their own prices.
+MISTRAL_5_NANO_NON_MATCHES = [
+    ("mistral-5-nano", "mistral-5-flash"),
+    ("mistral-5-nano", "mistralai/mistral-5-nano"),
+    ("mistral-5-nano", "mistral-5-nano-fast"),
+]
+
+
+class TestMistral5NanoModelIds:
+    @pytest.mark.parametrize("owner,model_id", MISTRAL_5_NANO_NON_MATCHES)
+    def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
 
 
 @patch("worker.tokens.pricing._load_cache", _mock_load_cache)
@@ -3206,3 +3367,108 @@ class TestLongContextTiers:
             assert _priced(
                 "claude-haiku-4-5", input_uncached=200_000, output=1_000
             ) == pytest.approx(200_000 * card["input"] + 1_000 * card["output"])
+
+
+# $ per 1M tokens: (input, cached input, output) below 200K prompt tokens, then at or
+# above it, from xAI's models page (https://docs.grok.com/developers/models).
+GROK_LONG_CONTEXT_PUBLISHED_RATES = {
+    "grok-4.3": ((1.25, 0.20, 2.50), (2.50, 0.40, 5.00)),
+    "grok-4.5": ((2.00, 0.30, 6.00), (4.00, 0.60, 12.00)),
+    "grok-4.6": ((2.00, 0.50, 6.00), (4.00, 1.00, 12.00)),
+    "grok-4.7": ((2.00, 0.50, 6.00), (4.00, 1.00, 12.00)),
+    "grok-4.20": ((1.25, 0.20, 2.50), (2.50, 0.40, 5.00)),
+}
+
+
+class TestGrokAndGemini31ProLongContext:
+    """xAI bills every token of a request at the long rate once its prompt reaches 200K
+    tokens, cached tokens included. Google bills gemini-3.1-pro-preview at its long rate
+    only for a prompt over 200K. The long card applies above thresholdTokens, so xAI's
+    rows set 199,999 and Google's 200,000."""
+
+    @pytest.mark.parametrize("model_name,cards", GROK_LONG_CONTEXT_PUBLISHED_RATES.items())
+    def test_grok_cards_are_the_published_rates(self, real_cache, model_name, cards):
+        entry = next(e for e in real_cache if e["model_name"] == model_name)
+        short, long = (dict(zip(("input", "cacheRead", "output"), card)) for card in cards)
+        assert entry["long_context"]["threshold"] == 199_999
+        for usage in short:
+            assert entry["prices"][usage] == pytest.approx(short[usage] / 1e6)
+            assert entry["long_context"]["prices"][usage] == pytest.approx(long[usage] / 1e6)
+
+    def test_gemini_3_1_pro_card_is_the_published_rates(self, real_cache):
+        # Paid tier, Standard, per 1M tokens: input $2.00 / $4.00, output $12.00 / $18.00,
+        # context caching $0.20 / $0.40, for prompts <= 200K / > 200K
+        # (https://ai.google.dev/gemini-api/docs/pricing).
+        entry = next(e for e in real_cache if e["model_name"] == "gemini-3.1-pro-preview")
+        assert entry["prices"]["input"] == pytest.approx(2e-6)
+        assert entry["prices"]["output"] == pytest.approx(1.2e-5)
+        assert entry["prices"]["cacheRead"] == pytest.approx(2e-7)
+        assert entry["long_context"]["threshold"] == 200_000
+        assert entry["long_context"]["prices"] == pytest.approx(
+            {"input": 4e-6, "output": 1.8e-5, "cacheRead": 4e-7}
+        )
+
+    @pytest.mark.parametrize("prompt,long", [(199_999, False), (200_000, True), (200_001, True)])
+    def test_grok_long_rate_starts_when_the_prompt_reaches_200k(self, real_cache, prompt, long):
+        input_rate, output_rate = (4e-6, 1.2e-5) if long else (2e-6, 6e-6)
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            assert _priced("grok-4.7", input_uncached=prompt, output=1_000) == pytest.approx(
+                prompt * input_rate + 1_000 * output_rate
+            )
+
+    @pytest.mark.parametrize("prompt,long", [(199_999, False), (200_000, False), (200_001, True)])
+    def test_gemini_3_1_pro_long_rate_starts_over_200k(self, real_cache, prompt, long):
+        input_rate, output_rate = (4e-6, 1.8e-5) if long else (2e-6, 1.2e-5)
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            assert _priced(
+                "gemini-3.1-pro-preview", input_uncached=prompt, output=1_000
+            ) == pytest.approx(prompt * input_rate + 1_000 * output_rate)
+
+    def test_cached_tokens_count_toward_both_thresholds(self, real_cache):
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            grok_below = _priced("grok-4.7", input_uncached=150_000, cache_read=49_999)
+            grok_at = _priced("grok-4.7", input_uncached=150_000, cache_read=50_000)
+            gemini_at = _priced("gemini-3.1-pro-preview", input_uncached=150_000, cache_read=50_000)
+            gemini_over = _priced(
+                "gemini-3.1-pro-preview", input_uncached=150_000, cache_read=50_001
+            )
+        assert grok_below == pytest.approx(150_000 * 2e-6 + 49_999 * 5e-7)
+        assert grok_at == pytest.approx(150_000 * 4e-6 + 50_000 * 1e-6)
+        assert gemini_at == pytest.approx(150_000 * 2e-6 + 50_000 * 2e-7)
+        assert gemini_over == pytest.approx(150_000 * 4e-6 + 50_001 * 4e-7)
+
+    @pytest.mark.parametrize(
+        "model_id,long_input_rate",
+        [
+            ("x-ai/grok-4.3", 2.5e-6),
+            ("grok-4.5-latest", 4e-6),
+            ("xai/grok-4.6", 4e-6),
+            ("grok-4.7-20260921", 4e-6),
+            ("grok-4.20-0309-reasoning", 2.5e-6),
+            ("grok-4.20-multi-agent-0309", 2.5e-6),
+            ("google/gemini-3.1-pro-preview", 4e-6),
+            ("gemini-3.1-pro-preview-customtools", 4e-6),
+        ],
+    )
+    def test_ids_the_rows_price_get_the_long_card(self, real_cache, model_id, long_input_rate):
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            assert _priced(model_id, input_uncached=300_000) == pytest.approx(
+                300_000 * long_input_rate
+            )
+
+    @pytest.mark.parametrize(
+        "model_id,premium",
+        [
+            ("global.xai.grok-4.6", 1.0),
+            ("us.xai.grok-4.6", 1.1),
+            ("global.xai.grok-4.7", 1.0),
+            ("us.xai.grok-4.7", 1.1),
+        ],
+    )
+    def test_bedrock_grok_keeps_one_rate_at_any_length(self, real_cache, model_id, premium):
+        # AWS's Grok 4.6 and 4.7 model cards list one rate per token type: $2.00 input and
+        # $6.00 output per 1M tokens on Global CRIS, $2.20 and $6.60 on Geo CRIS.
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            assert _priced(model_id, input_uncached=300_000, output=1_000) == pytest.approx(
+                (300_000 * 2e-6 + 1_000 * 6e-6) * premium
+            )
