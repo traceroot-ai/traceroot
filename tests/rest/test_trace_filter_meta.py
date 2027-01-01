@@ -652,7 +652,7 @@ class TestGetDistinctMetadataKeys:
             {"value": "tenant_id", "count": 120},
             {"value": "release", "count": 8},
         ]
-        assert "ORDER BY n DESC" in mock_client.query.call_args[0][0]
+        assert "ORDER BY n DESC, value ASC" in mock_client.query.call_args[0][0]
 
     def test_enumerates_map_keys_from_project_scoped_spans_and_traces(self, monkeypatch):
         """Both key spaces or neither: a trace-level key can never reach a span, so a

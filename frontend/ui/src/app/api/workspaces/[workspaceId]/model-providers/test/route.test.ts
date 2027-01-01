@@ -73,6 +73,7 @@ vi.mock("@/lib/auth-helpers", () => ({
 }));
 
 import { InvalidProviderUrlError } from "@traceroot/core/provider-url";
+import { BEDROCK_USE_DEFAULT_CREDENTIALS } from "@traceroot/core/llm-providers";
 import { POST } from "./route";
 import { TimeoutError, withTimeout, resolveTimeoutMs } from "./timeout";
 
@@ -216,6 +217,15 @@ describe("POST model-providers/test - auth & validation", () => {
     const res = await POST(req, makeParams());
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: "Invalid JSON" });
+  });
+
+  it("rejects the reserved Bedrock marker without contacting the provider", async () => {
+    const res = await POST(
+      makeRequest({ adapter: "openai", apiKey: BEDROCK_USE_DEFAULT_CREDENTIALS }),
+      makeParams(),
+    );
+    expect(res.status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("returns 400 when the adapter is invalid", async () => {
