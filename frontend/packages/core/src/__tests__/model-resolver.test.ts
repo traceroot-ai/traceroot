@@ -316,6 +316,33 @@ describe("fetchProviderConfig", () => {
   );
 });
 
+describe("fetchProviderConfig invalidation order", () => {
+  it("does not cache a read that an invalidation overtook", async () => {
+    const row = (baseUrl: string) => ({
+      adapter: "openai",
+      keyCipher: "cipher",
+      enabled: true,
+      baseUrl,
+      config: null,
+    });
+    let answer!: (value: ReturnType<typeof row>) => void;
+    vi.mocked(prisma.modelProvider.findUnique).mockImplementationOnce(
+      () => new Promise((resolve) => (answer = resolve)) as never,
+    );
+    const pending = fetchProviderConfig("ws-order", "custom-provider");
+    invalidateProviderConfigCache("ws-order", "custom-provider");
+    answer(row("https://before.example"));
+    expect((await pending)?.baseUrl).toBe("https://before.example");
+
+    vi.mocked(prisma.modelProvider.findUnique).mockResolvedValueOnce(
+      row("https://after.example") as never,
+    );
+    expect((await fetchProviderConfig("ws-order", "custom-provider"))?.baseUrl).toBe(
+      "https://after.example",
+    );
+  });
+});
+
 describe("findByokKeyForPiProvider", () => {
   it("skips an unsafe saved endpoint and uses the next valid matching row without network", async () => {
     const fetchMock = vi.fn();
