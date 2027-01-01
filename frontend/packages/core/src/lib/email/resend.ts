@@ -124,12 +124,20 @@ const POSTAL_ADDRESS = "989 Market St, San Francisco, CA 94103";
 export const PRODUCT_FOOTER_SLOT = "<!--traceroot:postal-address-->";
 
 /** Product mail carries the postal address in both bodies, so the legal footer cannot be forgotten by a caller. */
-function withProductFooter(email: Pick<OutboundEmail, "text" | "html">): {
+export function withProductFooter(email: { text: string; html: string }): {
+  text: string;
+  html: string;
+};
+export function withProductFooter(email: Pick<OutboundEmail, "text" | "html">): {
+  text: string;
+  html?: string;
+};
+export function withProductFooter(email: Pick<OutboundEmail, "text" | "html">): {
   text: string;
   html?: string;
 } {
   const text = `${email.text.trimEnd()}\n\ntraceroot, Inc. · ${POSTAL_ADDRESS}`;
-  if (!email.html) return { text };
+  if (!email.html) return { text, html: email.html };
   if (email.html.includes(PRODUCT_FOOTER_SLOT)) {
     return {
       text,
