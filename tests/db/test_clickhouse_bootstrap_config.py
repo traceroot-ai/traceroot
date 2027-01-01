@@ -21,6 +21,8 @@ import yaml
 # defusedxml rather than the stdlib xml modules: those are XXE-prone and scanners reject them.
 from defusedxml.ElementTree import parse as parse_xml
 
+from shared.config import ClickHouseSettings
+
 _ROOT = Path(__file__).resolve().parents[2]
 _BOOTSTRAP = _ROOT / "backend" / "db" / "clickhouse" / "bootstrap"
 _XML = _BOOTSTRAP / "sql_gateway_bootstrap_user.xml"
@@ -107,6 +109,20 @@ def test_rest_receives_the_readonly_identity():
         f"rest defaults CLICKHOUSE_RO_USER to {default.group(1)!r}, but the bootstrap script "
         f"creates {name.group(1)!r}"
     )
+
+
+@pytest.mark.parametrize(
+    "field", [name for name in ClickHouseSettings.model_fields if name.startswith("sql_max_")]
+)
+def test_rest_receives_the_sql_cap_with_the_code_default(field):
+    """rest passes each cap through with the code default as its .env fallback.
+
+    A cap the compose file leaves out keeps its default whatever .env says.
+    """
+    prod = yaml.safe_load((_ROOT / "docker-compose.prod.yml").read_text())
+    name = f"CLICKHOUSE_{field.upper()}"
+    default = ClickHouseSettings.model_fields[field].default
+    assert prod["services"]["rest"]["environment"].get(name) == f"${{{name}:-{default}}}"
 
 
 def _service_entrypoint_text(compose_path: Path, service: str) -> str:
