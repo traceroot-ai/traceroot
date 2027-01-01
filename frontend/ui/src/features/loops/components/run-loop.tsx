@@ -42,7 +42,14 @@ export function RunLoop({ onRun, isPending, active, running, planBlocked, paused
   return (
     // A disabled button shows no tooltip in every browser: the wrapper carries it.
     <span title={reason ?? undefined} className="inline-flex" aria-live="polite">
-      <Button size="sm" disabled={busy || reason !== null} onClick={onRun}>
+      <Button
+        size="sm"
+        // Dark ink on the teal primary fill (about 7.7:1), and a ring held off the
+        // button by a background-colored gap so it stays visible against the teal.
+        className="text-primary-ink focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        disabled={busy || reason !== null}
+        onClick={onRun}
+      >
         {running ? "Running..." : busy ? "Run queued" : "Run now"}
       </Button>
     </span>
