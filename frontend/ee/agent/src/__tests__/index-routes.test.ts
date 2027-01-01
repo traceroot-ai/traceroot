@@ -516,6 +516,40 @@ describe("messages route concurrency", () => {
   });
 });
 
+describe("messages route start failure", () => {
+  it("says why a message could not start, and frees the session", async () => {
+    mockedGetSession.mockResolvedValue({
+      id: "refused-1",
+      userId: "u1",
+      projectId: "p1",
+      workspaceId: "w1",
+      title: "t",
+    } as never);
+    const reason = 'BYOK provider "my-openai" not found or disabled. Check workspace settings.';
+    vi.mocked(getOrCreateAgent).mockRejectedValueOnce(new Error(`${reason}\n    at stack frame`));
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    const post = () =>
+      app.request("/api/v1/projects/p1/sessions/refused-1/messages", {
+        method: "POST",
+        headers: { ...AUTH, "content-type": "application/json", "x-user-id": "u1" },
+        body: JSON.stringify({ message: "hello" }),
+      });
+
+    const refused = await post();
+    expect(refused.status).toBe(500);
+    expect(await refused.json()).toEqual({ error: reason });
+    expect(errorLog).toHaveBeenCalled();
+    errorLog.mockRestore();
+
+    mockedRunAgent.mockImplementation(async (_agent, _msg, handler: AgentEventHandler) => {
+      handler.onDone();
+    });
+    const next = await post();
+    expect(next.status).toBe(200);
+    await next.text();
+  });
+});
+
 describe("messages route SSE stream", () => {
   it("still streams run events end-to-end (no SSE regression)", async () => {
     mockedGetSession.mockResolvedValue({
