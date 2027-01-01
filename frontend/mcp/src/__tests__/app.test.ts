@@ -298,6 +298,32 @@ describe("MCP app", () => {
     expect(payload.traces).toEqual([{ trace_id: "t1", name: "turn", status: "ok" }]);
   });
 
+  it("lists sessions without their content", async () => {
+    const row = {
+      session_id: "s1",
+      trace_count: 2,
+      user_ids: ["u1"],
+      total_cost: 0.01,
+      input: "first prompt",
+      output: "last answer",
+    };
+    const { app } = appWith(() => ({
+      status: 200,
+      body: { data: [row], meta: { page: 0, limit: 50, total: 1 } },
+    }));
+    const client = await connect(app);
+    const result = await client.callTool({ name: "list_sessions", arguments: {} });
+
+    const payload = JSON.parse((result.content as { text: string }[])[0].text);
+    expect(payload.data).toEqual([
+      { session_id: "s1", trace_count: 2, user_ids: ["u1"], total_cost: 0.01 },
+    ]);
+    const tools = await client.listTools();
+    expect(tools.tools.find((tool) => tool.name === "list_sessions")!.description).toContain(
+      "get_trace reads one trace's content",
+    );
+  });
+
   it("serves a 2025-era client on the same endpoint", async () => {
     const { app, fetchImpl } = appWith(() => ({ status: 200, body: { traces: [] } }));
     const response = await app.fetch(
