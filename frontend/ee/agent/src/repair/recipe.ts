@@ -115,12 +115,17 @@ export function baselineCasesPath(run: string): string | null {
  * Why a source root would let a candidate change what checks it, or null: the
  * workflows and the files the gate reads (CI takes them from the pull request's
  * own tree), the adapter, and the files `npm ci` installs from. A root may not
- * be, contain or lie inside any of them.
+ * be, contain or lie inside any of them. Nor may it be in a `node_modules`: Node
+ * looks for the SDK in one beside the harness before the installed one.
  */
 function sourceRootProblem(
   root: string,
   recipe: Pick<RepairRecipeConfig, "entry" | "harness" | "healthyDataset" | "baseline">,
 ): string | null {
+  // A macOS or Windows runner finds the folder whatever its case.
+  if (root.toLowerCase().split("/").includes("node_modules")) {
+    return `${root} is in node_modules, which a repair must not change`;
+  }
   const fixed = [
     ".github",
     ".traceroot",

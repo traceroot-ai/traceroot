@@ -18,6 +18,10 @@ INTERNAL_PREFIX = "/api/v1/internal/"
 EXPECTED_ROUTES = {
     ("GET", "/api/v1/internal/usage/total"),
     ("GET", "/api/v1/internal/usage/details"),
+    # The usage log (append-only): new traces and spans per window, for billing,
+    # and how many of them came back after the 24 h lookback.
+    ("GET", "/api/v1/internal/usage/log"),
+    ("GET", "/api/v1/internal/usage/log/repeats"),
     ("POST", "/api/v1/internal/detector-runs"),
     ("POST", "/api/v1/internal/detector-findings"),
     ("GET", "/api/v1/internal/detector-runs"),
@@ -54,6 +58,9 @@ EXPECTED_ROUTES = {
     ("GET", "/api/v1/internal/projects/{project_id}/datasets/{dataset_id}"),
     ("GET", "/api/v1/internal/projects/{project_id}/datasets/{dataset_id}/versions"),
     ("GET", "/api/v1/internal/projects/{project_id}/dataset-versions/{version_id}"),
+    # SQL mirror for the Loop agent, mounted from routers/project_sql.py.
+    ("POST", "/api/v1/internal/projects/{project_id}/sql"),
+    ("GET", "/api/v1/internal/projects/{project_id}/sql/schema"),
     # Signal assignment (ee/signals): the worker reads waiting hits and writes
     # the ClickHouse copy of assignments, and checks a trace's hits are settled
     # before its RCA.

@@ -275,11 +275,6 @@ export function buildSourceTree(
       stripped.push(path);
       continue;
     }
-    for (let i = 1; i < rel.length; i += 1) {
-      const parent = rel.slice(0, i).join("/");
-      if (symlinks.has(parent))
-        unsafe(`Path ${JSON.stringify(path)} goes through the link ${parent}`);
-    }
     if (kept.has(path)) unsafe(`Path ${JSON.stringify(path)} appears twice`);
 
     switch (entry.type) {
@@ -313,11 +308,15 @@ export function buildSourceTree(
     const problem = exportAttributeProblem(data.toString("utf8"));
     if (problem) throw new SourceBlockedError("export_attributes", `${path}: ${problem}`);
   }
-  // A directory entry for a path that a link also claims, or a link above a later file, is refused above.
-  for (const path of symlinks) {
-    for (const other of kept.keys()) {
-      if (other.startsWith(`${path}/`))
-        unsafe(`Path ${JSON.stringify(other)} goes through the link ${path}`);
+  // A path below a link would be written wherever the link points. With a slash
+  // at the end, the first path below another sorts right after it, so one pass
+  // finds it however many links or folders there are.
+  const sorted = [...kept.keys()].map((path) => `${path}/`).sort();
+  for (let i = 1; i < sorted.length; i += 1) {
+    const above = sorted[i - 1];
+    const link = above.slice(0, -1);
+    if (symlinks.has(link) && sorted[i].startsWith(above)) {
+      unsafe(`Path ${JSON.stringify(sorted[i].slice(0, -1))} goes through the link ${link}`);
     }
   }
 
