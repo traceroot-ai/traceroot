@@ -65,7 +65,7 @@ Run your code and confirm the trace arrives:
 
 | Span type | Created for | What it records |
 |---|---|---|
-| LLM | Each `chat.complete`, `chat.stream`, `agents.complete` or `agents.stream` call, sync or async (`MistralClient.chat`, `MistralClient.agents`, and `MistralAsyncClient` for async calls) | Model name (`llm.model_name`), input messages, output messages with tool calls, invocation parameters, finish reason and token counts (`llm.token_count.prompt`, `llm.token_count.completion`, `llm.token_count.total`) |
+| LLM | Each `chat.complete`, `chat.stream`, `agents.complete` or `agents.stream` call, sync or async (`MistralClient.chat`, `MistralClient.agents`, and `MistralAsyncClient` for async calls) | Model name (`llm.model_name`), input messages, output messages with tool calls, invocation parameters, finish reason, token counts (`llm.token_count.prompt`, `llm.token_count.completion`, `llm.token_count.total`) and cached input tokens (`llm.token_count.prompt_details.cache_read`) |
 
 Cost is calculated automatically for Mistral models listed in the [pricing table](/tracing/cost-tracking#pricing-coverage) (`mistral-large-latest` / `mistral-large-4`, `mistral-large-2512`, `mistral-small-latest`, `codestral-latest`, `ministral-8b-latest`, `ministral-3b-latest`). Token counts are always recorded.
 
@@ -73,7 +73,7 @@ Every span also records its start and end time, so the latency of each step show
 
 ## Limitations
 
-- **Cached input is priced as ordinary input.** When you set `prompt_cache_key` and Mistral serves part of the prompt from its cache, the instrumentation records the full prompt count but not the cached part. traceroot then prices the whole prompt at the ordinary input rate, so the calculated cost of a call with a cache hit is higher than what Mistral bills. Token totals are correct, and calls without a cache hit are not affected.
+None known.
 
 ## Troubleshooting
 
@@ -84,6 +84,10 @@ Check your application's log output from startup. Without an API key the SDK log
 ### Spans show tokens but no cost
 
 If you call a Mistral model ID that isn't in the [pricing table](/tracing/cost-tracking#pricing-coverage), traceroot records tokens without a calculated cost. To show spend for unpriced models, [report the cost directly](/tracing/cost-tracking#report-cost-directly) with `update_current_span(cost=...)` on the span that made the call.
+
+### Calls that hit the prompt cache show too high a cost
+
+Upgrade the SDK with `pip install -U traceroot`. In `traceroot` 0.5.2 and earlier, the Mistral integration doesn't record how much of the prompt came from Mistral's cache, so traceroot prices the whole prompt at the ordinary input rate. Token totals and calls without a cache hit are not affected.
 
 ### Spans are missing from short-lived processes
 
@@ -104,7 +108,7 @@ Clone the repo and run a complete agent end-to-end.
     Yes. `traceroot.initialize()` creates an OpenTelemetry tracer provider and turns on the OpenInference Mistral AI instrumentation, so each step becomes an OpenTelemetry span. The SDK batches spans and sends them over OTLP, by default every 5 seconds or every 100 spans. If your application already installed an OpenTelemetry SDK tracer provider, traceroot adds its span processor to that provider. Each chat or agent call becomes an LLM span.
   </Accordion>
   <Accordion title="Does traceroot calculate the cost of Mistral calls?">
-    Yes, for the Mistral models in the [pricing table](/tracing/cost-tracking#pricing-coverage). traceroot matches the span's model ID against that table and prices its prompt and completion tokens. Calls that hit Mistral's prompt cache are overstated, as described in [Limitations](#limitations). Models that aren't in the table record token counts without a cost.
+    Yes, for the Mistral models in the [pricing table](/tracing/cost-tracking#pricing-coverage). traceroot matches the span's model ID against that table and prices its uncached input, cached input and output tokens at that model's rates. Cached input needs a `traceroot` release [newer than 0.5.2](#calls-that-hit-the-prompt-cache-show-too-high-a-cost). Models that aren't in the table record token counts without a cost.
   </Accordion>
   <Accordion title="Can I trace Mistral on the free plan or self-host traceroot?">
     Yes. The traceroot Cloud free plan includes 50k events in total for the workspace and 2 seats, and the allowance does not reset each month. Usage is checked hourly, and once the 50k is used ingestion returns HTTP 402 `Free plan limit exceeded`. After that, [upgrade](https://traceroot.ai/pricing) or [self-host](/developer/self-hosting) traceroot and set `TRACEROOT_HOST_URL` to your deployment.
