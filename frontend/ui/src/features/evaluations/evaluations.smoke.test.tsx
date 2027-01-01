@@ -340,6 +340,112 @@ describe("real Datasets + Evaluations views render server data", () => {
     expect(await screen.findByText("Run deleted")).toBeDefined();
   });
 
+  it("reports an error instead of success when a single-run delete fails", async () => {
+    global.fetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "DELETE") {
+        return { ok: false, status: 500, json: async () => ({ error: "boom" }) };
+      }
+      return { ok: true, status: 200, json: async () => payloadFor(String(url)) };
+    }) as unknown as typeof fetch;
+    mount(<EvaluationsView projectId="p1" />);
+    fireEvent.click((await screen.findAllByLabelText("Row actions"))[0]);
+    fireEvent.click(await screen.findByText("Delete"));
+    fireEvent.click(screen.getAllByRole("button", { name: "Delete" }).at(-1)!);
+    expect(await screen.findByText("Could not delete the run")).toBeDefined();
+    expect(screen.queryByText("Run deleted")).toBeNull();
+  });
+
+  it("refreshes the list and keeps only failed runs selected on partial bulk-delete failure", async () => {
+    let runListFetches = 0;
+    let deletedRun1 = false;
+    global.fetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const s = String(url);
+      if (init?.method === "DELETE" && s.includes("/evaluations/runs/run1")) {
+        deletedRun1 = true;
+        return { ok: true, status: 200, json: async () => ({ deleted: true }) };
+      }
+      if (init?.method === "DELETE" && s.includes("/evaluations/runs/run0")) {
+        return { ok: false, status: 500, json: async () => ({ error: "boom" }) };
+      }
+      if (s.includes("/evaluations/runs")) {
+        runListFetches++;
+        const data = deletedRun1 ? [RUN_OLDER] : [RUN, RUN_OLDER];
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ data, meta: { page: 0, limit: 50, total: data.length } }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => payloadFor(s) };
+    }) as unknown as typeof fetch;
+
+    mount(<EvaluationsView projectId="p1" />);
+    fireEvent.click(await screen.findByLabelText("Select run git:4a91c02 #27"));
+    fireEvent.click(await screen.findByLabelText("Select run git:0000000 #26"));
+    const fetchesBeforeDelete = runListFetches;
+
+    fireEvent.pointerDown(await screen.findByRole("button", { name: /Actions \(2 selected\)/ }), {
+      button: 0,
+      ctrlKey: false,
+    });
+    fireEvent.click(await screen.findByText("Delete"));
+    fireEvent.click(screen.getAllByRole("button", { name: "Delete" }).at(-1)!);
+
+    expect(await screen.findByText("Deleted 1 of 2 runs")).toBeDefined();
+    await waitFor(() => expect(runListFetches).toBeGreaterThan(fetchesBeforeDelete));
+    await waitFor(() => expect(screen.queryByText("git:4a91c02")).toBeNull());
+    expect(await screen.findByRole("button", { name: /Actions \(1 selected\)/ })).toBeDefined();
+    expect((screen.getByLabelText("Select run git:0000000 #26") as HTMLInputElement).checked).toBe(
+      true,
+    );
+  });
+
+  it("clears selection and reports success when all bulk-deleted runs succeed", async () => {
+    global.fetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "DELETE") {
+        return { ok: true, status: 200, json: async () => ({ deleted: true }) };
+      }
+      return { ok: true, status: 200, json: async () => payloadFor(String(url)) };
+    }) as unknown as typeof fetch;
+
+    mount(<EvaluationsView projectId="p1" />);
+    fireEvent.click(await screen.findByLabelText("Select run git:4a91c02 #27"));
+    fireEvent.click(await screen.findByLabelText("Select run git:0000000 #26"));
+    fireEvent.pointerDown(await screen.findByRole("button", { name: /Actions \(2 selected\)/ }), {
+      button: 0,
+      ctrlKey: false,
+    });
+    fireEvent.click(await screen.findByText("Delete"));
+    fireEvent.click(screen.getAllByRole("button", { name: "Delete" }).at(-1)!);
+
+    expect(await screen.findByText("Deleted 2 runs")).toBeDefined();
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /Actions \(\d+ selected\)/ })).toBeNull(),
+    );
+  });
+
+  it("keeps selection and reports an error when all bulk-deleted runs fail", async () => {
+    global.fetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "DELETE") {
+        return { ok: false, status: 500, json: async () => ({ error: "boom" }) };
+      }
+      return { ok: true, status: 200, json: async () => payloadFor(String(url)) };
+    }) as unknown as typeof fetch;
+
+    mount(<EvaluationsView projectId="p1" />);
+    fireEvent.click(await screen.findByLabelText("Select run git:4a91c02 #27"));
+    fireEvent.click(await screen.findByLabelText("Select run git:0000000 #26"));
+    fireEvent.pointerDown(await screen.findByRole("button", { name: /Actions \(2 selected\)/ }), {
+      button: 0,
+      ctrlKey: false,
+    });
+    fireEvent.click(await screen.findByText("Delete"));
+    fireEvent.click(screen.getAllByRole("button", { name: "Delete" }).at(-1)!);
+
+    expect(await screen.findByText("Could not delete the runs")).toBeDefined();
+    expect(await screen.findByRole("button", { name: /Actions \(2 selected\)/ })).toBeDefined();
+  });
+
   it("Evaluations Runs opens the next page at the top of the list, not at the old scroll offset", async () => {
     const urls: string[] = [];
     global.fetch = vi.fn(async (url: RequestInfo | URL) => {

@@ -272,7 +272,15 @@ function RunsTab({ projectId }: { projectId: string }) {
   const confirmDelete = () => {
     if (!deleteRun) return;
     del.mutate([deleteRun.id], {
-      onSuccess: () => {
+      onSuccess: ({ failedIds, firstError }) => {
+        if (failedIds.length > 0) {
+          toast({
+            title: "Could not delete the run",
+            description: String(firstError),
+            tone: "warning",
+          });
+          return;
+        }
         toast({ title: "Run deleted", tone: "success" });
         setDeleteRun(null);
       },
@@ -316,13 +324,29 @@ function RunsTab({ projectId }: { projectId: string }) {
     const ids = [...selectedIds];
     if (ids.length === 0) return;
     del.mutate(ids, {
-      onSuccess: () => {
-        toast({
-          title: `Deleted ${ids.length} run${ids.length === 1 ? "" : "s"}`,
-          tone: "success",
-        });
-        setSelectedIds(new Set());
+      onSuccess: ({ deletedIds, failedIds, firstError }) => {
+        if (failedIds.length === 0) {
+          toast({
+            title: `Deleted ${deletedIds.length} run${deletedIds.length === 1 ? "" : "s"}`,
+            tone: "success",
+          });
+          setSelectedIds(new Set());
+          setBulkDeleteOpen(false);
+          return;
+        }
+        if (deletedIds.length > 0) {
+          const deletedSet = new Set(deletedIds);
+          setSelectedIds((prev) => new Set([...prev].filter((id) => !deletedSet.has(id))));
+        }
         setBulkDeleteOpen(false);
+        toast({
+          title:
+            deletedIds.length > 0
+              ? `Deleted ${deletedIds.length} of ${ids.length} runs`
+              : `Could not delete the run${ids.length === 1 ? "" : "s"}`,
+          description: String(firstError),
+          tone: "warning",
+        });
       },
       onError: (e) =>
         toast({ title: "Could not delete the runs", description: String(e), tone: "warning" }),
