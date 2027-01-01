@@ -59,6 +59,10 @@ const keepPrefix: Replacer = (_m, prefix) => `${prefix}${REDACTED}`;
 
 // Consume a complete Compose username expression before treating a colon as the password separator.
 const COMPOSE_USER_EXPRESSION = String.raw`\$\{[^\s{}/"'\\]*\}`;
+const REFERENCE_NAME = String.raw`[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*`;
+const URL_PASSWORD_REFERENCE = new RegExp(
+  String.raw`^(?:\$?\{${REFERENCE_NAME}\}|\{\{${REFERENCE_NAME}\}\}|<${REFERENCE_NAME}>|\[[A-Z][A-Z0-9_-]*\])$`,
+);
 
 const WRAPPED_PORTS = new Map([
   ["'", /^[0-9]{1,5}'[,:;)\]}>]/],
@@ -111,6 +115,9 @@ const PATTERNS: Array<[RegExp, Replacer]> = [
         /^(?:https?|wss?|ftps?)$/i.test(scheme ?? "") ? /'[,:]'|[?#]/ : /'[,:]'/,
       );
       const lastAt = tail.lastIndexOf("@", firstAt + (boundary < 0 ? host.length : boundary));
+      // A reference can be useful in stored configuration. An expression with a
+      // default or literal suffix can carry a password and must still be masked.
+      if (URL_PASSWORD_REFERENCE.test(tail.slice(0, lastAt))) return match;
       return lastAt === 0 ? match : head + REDACTED + tail.slice(lastAt);
     },
   ],
