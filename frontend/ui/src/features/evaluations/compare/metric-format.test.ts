@@ -71,6 +71,11 @@ describe("formatMetricDelta", () => {
 });
 
 describe("formatMetricChange", () => {
+  it("shows floating-point noise as an unsigned zero", () => {
+    const noise = (0.3 + 0.2 + 0.1) / 3 - (0.1 + 0.2 + 0.3) / 3;
+    expect(formatMetricChange(noise, PROPORTION)).toBe("0.0 pp");
+    expect(formatMetricChange(0, NUMBER)).toBe("0");
+  });
   it("reads a change too small for the column's unit as less than its smallest", () => {
     expect(formatMetricChange(0.0002, PROPORTION)).toBe("+<0.1 pp");
     expect(formatMetricChange(-0.001, NUMBER)).toBe("−<0.01");
