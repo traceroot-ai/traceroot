@@ -151,7 +151,7 @@ def _maybe_stamp_timestamp(
 
 
 @router.post("/detector-runs", dependencies=[Depends(verify_internal_secret)])
-async def write_detector_run(body: DetectorRunPayload):
+def write_detector_run(body: DetectorRunPayload):
     """Record a detector run result in ClickHouse.
 
     A worker-supplied ``timestamp_ms`` is written into ``timestamp`` verbatim so
@@ -201,7 +201,7 @@ async def write_detector_run(body: DetectorRunPayload):
 
 
 @router.post("/detector-findings", dependencies=[Depends(verify_internal_secret)])
-async def write_detector_finding(body: DetectorFindingPayload):
+def write_detector_finding(body: DetectorFindingPayload):
     """Record a detector finding in ClickHouse.
 
     ``timestamp_ms`` behaves as in :func:`write_detector_run`.
@@ -239,7 +239,7 @@ async def write_detector_finding(body: DetectorFindingPayload):
     response_model=RunListResponse,
     dependencies=[Depends(verify_internal_secret)],
 )
-async def list_detector_runs(
+def list_detector_runs(
     project_id: str,
     detector_id: str,
     page: int = Query(0, ge=0, description="Page number (0-indexed)"),
@@ -411,7 +411,7 @@ def get_spans_jsonl(trace_id: str, project_id: str):
     "/traces/{trace_id}/time-since-last-span",
     dependencies=[Depends(verify_internal_secret)],
 )
-async def get_time_since_last_span(trace_id: str, project_id: str):
+def get_time_since_last_span(trace_id: str, project_id: str):
     """Report how long a trace has been quiet — milliseconds since its last span.
 
     The detector worker waits until this reaches EVALUATOR_DELAY before
@@ -667,7 +667,7 @@ def _fetch_sample_summaries(
     response_model=DetectorWindowSummaryResponse,
     dependencies=[Depends(verify_internal_secret)],
 )
-async def list_detector_window_summary(
+def list_detector_window_summary(
     project_id: str,
     start_after: datetime = Query(
         ..., description="Lower bound on detector_runs.timestamp (inclusive)"
