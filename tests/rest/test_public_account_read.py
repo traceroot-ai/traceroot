@@ -435,3 +435,36 @@ def test_list_projects_accepts_a_cli_access_jwt(monkeypatch):
         ]
     }
     assert json.loads(membership.calls.last.request.content) == {"userId": "u1"}
+
+
+@respx.mock
+def test_list_workspaces_wrong_field_type_returns_503():
+    _mock_account_auth()
+    _mock_memberships({"workspaces": [{"id": 123, "name": "Alpha", "role": "admin"}]})
+    resp = TestClient(app, raise_server_exceptions=False).get(
+        "/api/v1/public/workspaces", headers=USER_HEADER
+    )
+    assert resp.status_code == 503
+    assert resp.json() == {"detail": "Account service error"}
+
+
+@respx.mock
+def test_list_projects_wrong_field_type_returns_503():
+    _mock_account_auth()
+    _mock_memberships(
+        {
+            "workspaces": [
+                {
+                    "id": "ws-1",
+                    "name": "Alpha",
+                    "role": "admin",
+                    "projects": [{"id": "proj-1", "name": None}],
+                }
+            ]
+        }
+    )
+    resp = TestClient(app, raise_server_exceptions=False).get(
+        "/api/v1/public/projects", headers=USER_HEADER
+    )
+    assert resp.status_code == 503
+    assert resp.json() == {"detail": "Account service error"}
