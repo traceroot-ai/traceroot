@@ -47,28 +47,119 @@ const isRedacted = (value: string) => value.replace(/^(["'])(.*)\1$/, "$2") === 
 const SECRET_QUERY_PARAM =
   "api[_-]?key|key|token|access[_-]?token|refresh[_-]?token|id[_-]?token|auth|auth[_-]?token|password|secret|client[_-]?secret|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|code";
 
-type Replacer = (match: string, ...groups: string[]) => string;
+type Replacer = Parameters<string["replace"]>[1];
+
+// Left boundary for a prefixed token: what `\b` gives, plus right after an
+// escape that ends a word in serialized text — a JSON escape (`\n`, `\t`,
+// `\u003e`) or a percent escape (`%20`, `%22`). `\b` alone sees `\nsk-…` as
+// one word and lets the key through.
+const LB = String.raw`(?<=^|[^A-Za-z0-9_]|\\[nrtbf]|\\u[0-9A-Fa-f]{4}|%[0-9A-Fa-f]{2})`;
+const token = (source: string, flags = "g") => new RegExp(LB + source, flags);
+const keepPrefix: Replacer = (_m, prefix) => `${prefix}${REDACTED}`;
+
+// Consume a complete Compose username expression before treating a colon as the password separator.
+const COMPOSE_USER_EXPRESSION = String.raw`\$\{[^\s{}/"'\\]*\}`;
+
+const WRAPPED_PORTS = new Map([
+  ["'", /^[0-9]{1,5}'[,:;)\]}>]/],
+  ["(", /^[0-9]{1,5}\)\[/],
+  ["[", /^[0-9]{1,5}\]@/],
+  ["<", /^[0-9]{1,5}\|/],
+]);
 
 const PATTERNS: Array<[RegExp, Replacer]> = [
-  [/\b(gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}/g, (_m, prefix) => `${prefix}${REDACTED}`],
-  // OpenAI-style `sk-…` and Stripe `sk_live_…` / `sk_test_…`.
-  [/\b(sk[-_](?:live_|test_)?)[A-Za-z0-9_-]{16,}/g, (_m, prefix) => `${prefix}${REDACTED}`],
-  [/\bAKIA[0-9A-Z]{12,}/g, () => `AKIA${REDACTED}`],
-  [/\b(xox[abposr]-)[A-Za-z0-9-]{10,}/g, (_m, prefix) => `${prefix}${REDACTED}`],
+  // A PEM private key, header to footer (or to the end of the text if the
+  // footer is missing — the block is never worth keeping partially). First, so
+  // a name-based rule (`API_KEY=-----BEGIN …`) cannot take its header and
+  // leave the body behind.
+  [
+    /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
+    () => `-----BEGIN PRIVATE KEY-----${REDACTED}-----END PRIVATE KEY-----`,
+  ],
+  // Keep this in sync with _url_password_spans in the ingest worker. Flat
+  // character classes bound the match to one URL without a password length cap.
+  [
+    new RegExp(
+      String.raw`((?:${LB}(https?|wss?|ftps?|grpcs?|smtps?))?:(?:\\?/){2}((?!\[[0-9a-f]*:)(?:${COMPOSE_USER_EXPRESSION}|(?!${COMPOSE_USER_EXPRESSION})[^\s/?#:"'\\])*):)([^\s/"\\]+@)`,
+      "gi",
+    ),
+    (
+      match,
+      head: string,
+      scheme: string | undefined,
+      username: string,
+      tail: string,
+      offset: number,
+      text: string,
+    ) => {
+      const port = scheme
+        ? /^[0-9]{1,5}(?:[?#]|'[,:]')/
+        : /^[0-9]{1,5}(?:[?#][A-Za-z0-9_%~.-]+=|'[,:]')/;
+      let schemeStart = offset + (scheme?.length ?? 0);
+      while (schemeStart > 0 && /[A-Za-z0-9+.-]/.test(text[schemeStart - 1])) schemeStart--;
+      const opener = text[schemeStart - 1];
+      const wrappedPort =
+        opener === "<" && !/^https?$/i.test(scheme ?? "") ? undefined : WRAPPED_PORTS.get(opener);
+      if (username && (port.test(tail) || wrappedPort?.test(tail))) return match;
+      // Prefer the last @ in a DSN. HTTP URLs with a complete authority may
+      // have email in their query or fragment. Both can precede a quoted field.
+      const firstAt = tail.indexOf("@");
+      const afterAt = tail.slice(firstAt + 1);
+      const closingQuote = opener === "'" ? afterAt.search(/'[,:;)\]}>]/) : -1;
+      const host = closingQuote < 0 ? afterAt : afterAt.slice(0, closingQuote);
+      const boundary = host.search(
+        /^(?:https?|wss?|ftps?)$/i.test(scheme ?? "") ? /'[,:]'|[?#]/ : /'[,:]'/,
+      );
+      const lastAt = tail.lastIndexOf("@", firstAt + (boundary < 0 ? host.length : boundary));
+      return lastAt === 0 ? match : head + REDACTED + tail.slice(lastAt);
+    },
+  ],
+  [token(String.raw`(gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}`), keepPrefix],
+  // OpenAI-style `sk-…` and Stripe `sk_live_…` / `sk_test_…`, and Stripe's
+  // restricted `rk_live_…` / `rk_test_…`.
+  [token(String.raw`(sk[-_](?:live_|test_)?|rk_(?:live|test)_)[A-Za-z0-9_-]{16,}`), keepPrefix],
+  // AWS access key ids: long-term `AKIA…` and temporary (STS) `ASIA…`.
+  [token(String.raw`(AKIA|ASIA)[0-9A-Z]{12,}`), keepPrefix],
+  // Slack tokens, including the `xoxe-` refresh token.
+  [token(String.raw`(xox[abeposr]-)[A-Za-z0-9-]{10,}`), keepPrefix],
+  // Model-provider keys: `gsk_…`, `xai-…`, `hf_…`, `pplx-…`, `r8_…`. Minimum
+  // lengths keep identifiers such as `hf_hub_download` and `xai-sdk` readable.
+  [token(String.raw`(gsk_)[A-Za-z0-9]{20,}`), keepPrefix],
+  [token(String.raw`(xai-)[A-Za-z0-9_]{20,}`), keepPrefix],
+  [token(String.raw`(hf_)[A-Za-z0-9]{30,}`), keepPrefix],
+  [token(String.raw`(pplx-)[A-Za-z0-9]{32,}`), keepPrefix],
+  [token(String.raw`(r8_)[A-Za-z0-9]{32,}`), keepPrefix],
   // Case-insensitive: an `authorization: bearer …` header is as much a
   // credential as `Bearer …`, and tools echo headers in whatever case they got.
-  [/(bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, (_m, prefix) => `${prefix}${REDACTED}`],
-  // `Authorization: Basic <base64>`, only after the header name: "Basic" alone
-  // is an ordinary word.
+  // The separator may be URL-encoded (`bearer%20…`, form `bearer+…`), and a
+  // JSON-serialised token may carry `\/` escapes, which must not end it early;
+  // nor may a URL-encoded `+`, `/`, `=` or `~` (`%2B`, `%2F`, `%3D`, `%7E`).
+  // A token stops where another `bearer <token>` starts, so a run that glues
+  // two together (`…stbearer FAKE…`) leaves neither second token behind.
   [
-    /(authorization["']?\s*[:=]\s*["']?basic\s+)[A-Za-z0-9+/]{4,}={0,2}/gi,
+    /(bearer(?:\s+|%20|\+))(?:(?!bearer(?:\s|%20|\+))(?:[A-Za-z0-9._~+=-]|\\?\/|%(?:2[BF]|3D|7E))){8,}/gi,
+    keepPrefix,
+  ],
+  // `Authorization: Basic <base64>`, only after the header name: "Basic" alone
+  // is an ordinary word. Also as the first item of an OpenTelemetry header array
+  // (`"http.request.header.authorization": ["Basic …"]`). The whitespace after
+  // `[` is matched only with the `[`, so a whitespace run has one way to match
+  // (two adjacent repeats would try every split of it).
+  [
+    /(authorization["']?\s*[:=]\s*(?:\[\s*)?["']?basic\s+)[A-Za-z0-9+/]{4,}={0,2}/gi,
     (_m, prefix) => `${prefix}${REDACTED}`,
   ],
   // A TraceRoot API key (`tr-<uuid>`) and a Google API key (`AIza…`), bare.
-  [/\btr-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, () => `tr-${REDACTED}`],
-  [/\bAIza[0-9A-Za-z_-]{35}/g, () => REDACTED],
+  [
+    token(String.raw`tr-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`, "gi"),
+    () => `tr-${REDACTED}`,
+  ],
+  [token(String.raw`AIza[0-9A-Za-z_-]{35}`), () => REDACTED],
   // A JWT outside a bearer header.
-  [/\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, () => REDACTED],
+  [
+    token(String.raw`eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`),
+    () => REDACTED,
+  ],
   [
     new RegExp(`([?&](?:${SECRET_QUERY_PARAM})=)([^&#\\s"'<>]+)`, "gi"),
     (match, head, value) => (isRedacted(value) ? match : `${head}${REDACTED}`),
@@ -87,14 +178,6 @@ const PATTERNS: Array<[RegExp, Replacer]> = [
     new RegExp(`\\b${SECRET_NAME}(["']?)(\\s*:\\s*)(${SECRET_VALUE})`, "gi"),
     (match, prefix, word, quote, sep, value) =>
       isRedacted(value) ? match : `${prefix ?? ""}${word}${quote}${sep}${REDACTED}`,
-  ],
-  // `scheme://user:pass@host` — the password segment of a connection URL.
-  [/(:\/\/[^\s/:@]+:)[^@\s/]+@/g, (_m, head) => `${head}${REDACTED}@`],
-  // A PEM private key, header to footer (or to the end of the text if the
-  // footer is missing — the block is never worth keeping partially).
-  [
-    /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
-    () => `-----BEGIN PRIVATE KEY-----${REDACTED}-----END PRIVATE KEY-----`,
   ],
 ];
 
@@ -129,8 +212,8 @@ export interface RedactOptions {
 export function redactSecrets(text: string, tally?: RedactionTally): string {
   let out = text;
   for (const [re, replace] of PATTERNS) {
-    out = out.replace(re, (match: string, ...groups: string[]) => {
-      const replaced = replace(match, ...groups);
+    out = out.replace(re, (match, ...args) => {
+      const replaced = replace(match, ...args);
       if (tally && replaced !== match) tally.redactions++;
       return replaced;
     });

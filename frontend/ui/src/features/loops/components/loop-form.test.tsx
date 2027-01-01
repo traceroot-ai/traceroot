@@ -78,6 +78,31 @@ vi.mock("./schedule-section", async (importOriginal) => {
   };
 });
 
+// Radix Select renders through a portal; a native <select> drives onValueChange.
+vi.mock("@/components/ui/select", () => ({
+  Select: ({
+    value,
+    onValueChange,
+    disabled,
+    children,
+  }: {
+    value: string;
+    onValueChange: (v: string) => void;
+    disabled?: boolean;
+    children: React.ReactNode;
+  }) => (
+    <select value={value} disabled={disabled} onChange={(e) => onValueChange(e.target.value)}>
+      {children}
+    </select>
+  ),
+  SelectTrigger: () => null,
+  SelectValue: () => null,
+  SelectContent: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  SelectItem: ({ value, children }: { value: string; children: React.ReactNode }) => (
+    <option value={value}>{children}</option>
+  ),
+}));
+
 import { LOOP_INSTRUCTIONS_REQUIRED, LOOP_NAME_TAKEN } from "@traceroot/core/loops/pure";
 import { LoopForm, type LoopFormValues } from "./loop-form";
 import { loopModelDefaults } from "../hooks/use-loops";
@@ -113,6 +138,12 @@ function setup(props: Partial<React.ComponentProps<typeof LoopForm>> = {}) {
 const submit = () =>
   fireEvent.click(screen.getByRole("button", { name: /^(Create loop|Save loop)$/ }));
 
+/** The Root cause analysis select: "automatic" or "manual". */
+const rcaMode = () =>
+  [...document.querySelectorAll("select")].find((s) =>
+    [...s.options].some((o) => o.value === "automatic"),
+  ) as HTMLSelectElement;
+
 const loop = (over: Partial<Loop> = {}): Loop =>
   ({
     id: "l1",
@@ -122,6 +153,7 @@ const loop = (over: Partial<Loop> = {}): Loop =>
     schedule: { kind: "weekly", weekday: 2, hour: 7, timezone: "UTC" },
     dryRun: true,
     lookbackHours: 36,
+    enableRca: false,
     model: null,
     provider: null,
     source: null,
@@ -383,6 +415,41 @@ describe("create", () => {
     );
     const message = screen.getByText("A project can have at most 5 loops");
     expect(message.closest("div")?.querySelector("input")).toBeNull(); // not inside the Name section
+  });
+});
+
+describe("root cause analysis", () => {
+  it("starts a new Loop on Manual and sends it", () => {
+    const onSubmit = setup();
+    expect(rcaMode().value).toBe("manual");
+    expect(rcaMode().disabled).toBe(false);
+    expect(screen.getByText("Run the agent from a signal when you need it.")).toBeTruthy();
+    submit();
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ enableRca: false });
+  });
+
+  it("sends Automatic when chosen", () => {
+    const onSubmit = setup();
+    fireEvent.change(rcaMode(), { target: { value: "automatic" } });
+    expect(screen.getByText("Run the agent when a signal is created or reopened.")).toBeTruthy();
+    submit();
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ enableRca: true });
+  });
+
+  it("starts an edit from the Loop's setting", () => {
+    const onSubmit = setup({ loop: loop({ dryRun: false, enableRca: true }) });
+    expect(rcaMode().value).toBe("automatic");
+    submit();
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ enableRca: true });
+  });
+
+  it("is disabled while Dry run is on, which writes no findings", () => {
+    setup();
+    fireEvent.click(screen.getByRole("switch"));
+    expect(rcaMode().disabled).toBe(true);
+    expect(
+      screen.getByText("A dry run writes no findings, so no signals to analyse."),
+    ).toBeTruthy();
   });
 });
 

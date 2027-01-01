@@ -2,6 +2,7 @@ import {
   assertPublicProviderUrl,
   InvalidProviderUrlError,
   providerFetch,
+  trimTrailingSlashes,
 } from "@traceroot/core/provider-url";
 import { withImpersonationPolicy } from "@/lib/support/route-guard";
 import { NextRequest } from "next/server";
@@ -14,6 +15,7 @@ import {
   successResponse,
 } from "@/lib/auth-helpers";
 import { withTimeout } from "./timeout";
+import { baseUrlSchema } from "../base-url";
 import { withWorkspaceRateLimit } from "@/lib/workspace-rate-limit";
 
 const ADAPTER_VALUES = [
@@ -33,7 +35,7 @@ const ADAPTER_VALUES = [
 const testSchema = z.object({
   adapter: z.enum(ADAPTER_VALUES),
   apiKey: z.string().trim().optional(),
-  baseUrl: z.string().optional(),
+  baseUrl: baseUrlSchema.optional(),
   config: z.record(z.string(), z.unknown()).optional(),
   // Bedrock-specific
   awsAccessKeyId: z.string().optional(),
@@ -48,7 +50,7 @@ type RouteParams = { params: Promise<{ workspaceId: string }> };
 function checkUrl(adapter: LLMAdapter, baseUrl?: string): string {
   const url = new URL(baseUrl || ADAPTER_DEFAULT_BASE_URL[adapter]);
   url.hash = "";
-  let path = url.pathname.replace(/\/+$/, "");
+  let path = trimTrailingSlashes(url.pathname);
   if (adapter === "azure") {
     // Match the Azure rewrite used by the model client.
     const azureHost = [".openai.azure.com", ".cognitiveservices.azure.com", ".ai.azure.com"].some(

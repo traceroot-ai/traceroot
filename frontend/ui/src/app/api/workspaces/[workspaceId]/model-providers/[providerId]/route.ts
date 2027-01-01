@@ -17,6 +17,7 @@ import {
   successResponse,
 } from "@/lib/auth-helpers";
 import { auditProviderEndpoint } from "../audit";
+import { baseUrlSchema } from "../base-url";
 import { isPrismaKnownError } from "@/lib/eval/prisma-errors";
 
 const AGENT_SERVICE_URL = process.env.AGENT_SERVICE_URL || "http://localhost:8100";
@@ -36,7 +37,7 @@ async function invalidateAgentProviderCache(workspaceId: string, providerName: s
 const updateSchema = z.object({
   provider: z.string().min(1).max(100).optional(), // rename label
   apiKey: z.string().trim().min(1, "API key is required").optional(),
-  baseUrl: z.string().url().nullable().optional(),
+  baseUrl: baseUrlSchema.url().nullable().optional(),
   customModels: z.array(z.string().min(1)).optional(),
   withDefaultModels: z.boolean().optional(),
   config: z.record(z.string(), z.unknown()).optional(),
