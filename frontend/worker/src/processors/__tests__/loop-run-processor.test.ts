@@ -12,12 +12,8 @@ vi.mock("../../queues/loop-run-queue.js", async (importOriginal) => ({
   createRedisConnection: vi.fn(() => ({ redis: true })),
 }));
 
-import {
-  LOOP_NO_SUMMARY,
-  outcomeOf,
-  processLoopRun,
-  startLoopRunWorker,
-} from "../loop-run-processor.js";
+import { processLoopRun, startLoopRunWorker } from "../loop-run-processor.js";
+import { LOOP_NO_SUMMARY, outcomeOf } from "../../loops/settle.js";
 
 const TIMEOUT_MS = 20 * 60_000;
 

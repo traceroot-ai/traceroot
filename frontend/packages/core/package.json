@@ -100,6 +100,7 @@
   },
   "dependencies": {
     "@earendil-works/pi-ai": "0.80.3",
+    "@napi-rs/canvas": "1.2.1",
     "@prisma/client": "^5.22.0",
     "nodemailer": "^10.1.4",
     "undici": "^7.30.1",

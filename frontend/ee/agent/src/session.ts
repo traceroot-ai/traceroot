@@ -1,4 +1,5 @@
-import { prisma, type TurnKind } from "@traceroot/core";
+import { prisma, type Prisma, type TurnKind } from "@traceroot/core";
+import { withLoopAttempt } from "@traceroot/core/loops";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { automatedRcaMessage } from "./automated-rca.js";
 import type {
@@ -251,8 +252,23 @@ export function restoreToolStep(metadata: unknown, rowId: string): RestoredToolS
   };
 }
 
+/** Where a session's writes go; durable loop turns guard them with their attempt. */
+export type Persist = <T>(write: (tx: Prisma.TransactionClient) => Promise<T>) => Promise<T>;
+export const directPersist: Persist = (write) => write(prisma);
+
+export function attemptPersist(owner: string): Persist {
+  return async (write) => {
+    const written = await withLoopAttempt(prisma, owner, write);
+    if (written === null) throw new Error("Loop attempt no longer owns this session");
+    return written;
+  };
+}
+
 export class SessionManager {
-  constructor(private sessionId: string) {}
+  constructor(
+    private sessionId: string,
+    private persist: Persist = directPersist,
+  ) {}
 
   /**
    * Build conversation context for the Agent.
@@ -388,34 +404,36 @@ export class SessionManager {
     metadata?: Record<string, unknown>,
     tokenUsage?: TokenUsageData,
   ): Promise<Awaited<ReturnType<typeof prisma.aIMessage.create>>> {
-    const session = await prisma.aISession.findUnique({
-      where: { id: this.sessionId },
-      select: { workspaceId: true },
-    });
-    if (!session) {
-      throw new Error(`AISession not found: ${this.sessionId}`);
-    }
+    return this.persist(async (tx) => {
+      const session = await tx.aISession.findUnique({
+        where: { id: this.sessionId },
+        select: { workspaceId: true },
+      });
+      if (!session) {
+        throw new Error(`AISession not found: ${this.sessionId}`);
+      }
 
-    return prisma.aIMessage.create({
-      data: {
-        sessionId: this.sessionId,
-        workspaceId: session.workspaceId,
-        kind: LEGACY_KIND[attribution.turnKind],
-        turnKind: attribution.turnKind,
-        role,
-        content,
-        metadata: (role === "user" && attribution.initiatorUserId
-          ? { ...metadata, initiatorUserId: attribution.initiatorUserId }
-          : metadata) as any,
-        ...(tokenUsage && {
-          model: tokenUsage.model,
-          provider: tokenUsage.provider,
-          isByok: tokenUsage.isByok,
-          inputTokens: tokenUsage.inputTokens,
-          outputTokens: tokenUsage.outputTokens,
-          cost: tokenUsage.cost,
-        }),
-      },
+      return tx.aIMessage.create({
+        data: {
+          sessionId: this.sessionId,
+          workspaceId: session.workspaceId,
+          kind: LEGACY_KIND[attribution.turnKind],
+          turnKind: attribution.turnKind,
+          role,
+          content,
+          metadata: (role === "user" && attribution.initiatorUserId
+            ? { ...metadata, initiatorUserId: attribution.initiatorUserId }
+            : metadata) as any,
+          ...(tokenUsage && {
+            model: tokenUsage.model,
+            provider: tokenUsage.provider,
+            isByok: tokenUsage.isByok,
+            inputTokens: tokenUsage.inputTokens,
+            outputTokens: tokenUsage.outputTokens,
+            cost: tokenUsage.cost,
+          }),
+        },
+      });
     });
   }
 }
