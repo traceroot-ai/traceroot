@@ -14,6 +14,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from botocore.exceptions import ClientError
+
 from rest.services.repair_evidence import AttemptRecord, NewReceipt, ReceiptRecord
 
 NOW = datetime(2026, 12, 10, 12, 0, 0)
@@ -32,9 +34,26 @@ class FakeS3:
         self.puts: list[str] = []
         self.deletes: list[str] = []
         self.fail_delete_prefix: str | None = None
+        # Listing a prefix starting with this fails, after yielding this many keys.
+        self.fail_list_prefix: str | None = None
+        self.fail_list_after = 0
+        self.conflicts: list[bytes | None] = []
 
     def put_object_if_absent(self, s3_key: str, body: bytes, content_type: str) -> bool:
         self.puts.append(s3_key)
+        if self.conflicts:
+            # S3's answer when another conditional write to the key is still in
+            # flight; ``conflicts`` holds what that other write leaves behind, if any.
+            landed = self.conflicts.pop(0)
+            if landed is not None:
+                self.objects[s3_key] = (landed, content_type)
+            raise ClientError(
+                {
+                    "Error": {"Code": "ConditionalRequestConflict"},
+                    "ResponseMetadata": {"HTTPStatusCode": 409},
+                },
+                "PutObject",
+            )
         if s3_key in self.objects:
             return False
         self.objects[s3_key] = (bytes(body), content_type)
@@ -55,8 +74,17 @@ class FakeS3:
         self.deletes.append(s3_key)
         self.objects.pop(s3_key, None)
 
-    def list_keys(self, prefix: str) -> Iterator[str]:
-        yield from sorted(key for key in self.objects if key.startswith(prefix))
+    def list_keys(self, prefix: str, start_after: str | None = None) -> Iterator[str]:
+        keys = sorted(key for key in self.objects if key.startswith(prefix))
+        if start_after is not None:
+            keys = [key for key in keys if key > start_after]
+        failing = self.fail_list_prefix is not None and prefix.startswith(self.fail_list_prefix)
+        for listed, key in enumerate(keys):
+            if failing and listed >= self.fail_list_after:
+                raise RuntimeError("listing failed")
+            yield key
+        if failing and len(keys) <= self.fail_list_after:
+            raise RuntimeError("listing failed")
 
     def tamper(self, s3_key: str, data: bytes) -> None:
         self.objects[s3_key] = (data, self.objects[s3_key][1])
@@ -71,11 +99,15 @@ class FakeStore:
     receipts: dict[tuple[str, str], ReceiptRecord] = field(default_factory=dict)
     expired: list[str] = field(default_factory=list)
     due: list[tuple[str, str]] = field(default_factory=list)
+    # Attempts another, overlapping sweep has already marked.
+    marked_elsewhere: set[str] = field(default_factory=set)
+    receipts_expired_for: list[str] = field(default_factory=list)
 
     def add_attempt(self, project_id="proj-1", attempt_id="att_1", **kwargs) -> None:
         record = {
             "evidence_expired_at": None,
             "last_state_change_at": NOW,
+            "source_trace_start_time": NOW,
             "trace_ttl_days": None,
         }
         record.update(kwargs)
@@ -111,12 +143,22 @@ class FakeStore:
             return None
         return receipt, attempt
 
-    def due_attempts(self, now, limit):
-        return self.due[:limit]
+    def due_attempts(self, now, limit, skip=()):
+        skipped = set(skip)
+        waiting = [pair for pair in self.due if pair[1] not in skipped]
+        return waiting[:limit]
 
     def mark_evidence_expired(self, attempt_id, now) -> bool:
+        # The first sweep to mark an attempt wins; it is due no longer.
+        self.due = [pair for pair in self.due if pair[1] != attempt_id]
+        if attempt_id in self.expired or attempt_id in self.marked_elsewhere:
+            return False
         self.expired.append(attempt_id)
         return True
+
+    def mark_receipts_expired(self, attempt_ids, now) -> int:
+        self.receipts_expired_for.extend(attempt_ids)
+        return len(attempt_ids)
 
     def live_attempts(self, pairs):
         return {
@@ -126,3 +168,19 @@ class FakeStore:
             and pair[0] not in self.deleted_projects
             and self.attempts[pair].evidence_expired_at is None
         }
+
+
+class FakeCursor:
+    """The orphan pass's resume key, in memory."""
+
+    def __init__(self, value: str | None = None) -> None:
+        self.value = value
+
+    def get(self) -> str | None:
+        return self.value
+
+    def set(self, key: str) -> None:
+        self.value = key
+
+    def clear(self) -> None:
+        self.value = None
