@@ -274,6 +274,13 @@ describe("SaveResultToDatasetDrawer", () => {
       expect(expected).not.toHaveProperty("input");
     });
 
+    it("omits an older run's recorded answer when updating only the input", async () => {
+      const recorded = { ...STRUCTURED, expectedOutput: '{"route":"billing"}' };
+      const body = await saved("update_existing_case", recorded, type("Input", "refund now?"));
+      expect(body.input).toBe("refund now?");
+      expect(body).not.toHaveProperty("expected");
+    });
+
     it("gives a variant the recorded expected answer, and none when there is none", async () => {
       const none = await saved("duplicate_as_variant", STRUCTURED);
       expect(none).not.toHaveProperty("input");
