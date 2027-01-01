@@ -96,7 +96,10 @@ class JwksCache:
             async with httpx.AsyncClient(timeout=10.0) as client:
                 response = await client.get(self._jwks_url)
             response.raise_for_status()
-            jwk_set = PyJWKSet.from_dict(response.json())
+            body = response.json()
+            if not isinstance(body, dict):
+                raise ValueError("JWKS response must be a JSON object")
+            jwk_set = PyJWKSet.from_dict(body)
             # Built inside the try: a key set that parses but carries a
             # malformed key id (e.g. a non-hashable kid) must fail closed like
             # any other bad JWKS, not escape as an uncaught 500.

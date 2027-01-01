@@ -3,6 +3,8 @@
 Uses a real Ed25519 keypair + respx-mocked JWKS endpoint.
 """
 
+import json
+
 import httpx
 import pytest
 import respx
@@ -104,6 +106,16 @@ class TestJwksCache:
         respx.get(JWKS_URL).mock(return_value=Response(200, json={"not": "a jwks"}))
 
         cache = JwksCache(JWKS_URL)
+        with pytest.raises(JwksUnavailableError):
+            await cache.get_signing_key("kid-1")
+
+    @pytest.mark.parametrize("body", [[], "not a JWKS", 42, True, None])
+    @respx.mock
+    async def test_non_object_body_fails_closed(self, body):
+        """Valid JSON that is not an object is still a malformed JWKS."""
+        respx.get(JWKS_URL).mock(return_value=Response(200, content=json.dumps(body)))
+        cache = JwksCache(JWKS_URL)
+
         with pytest.raises(JwksUnavailableError):
             await cache.get_signing_key("kid-1")
 
