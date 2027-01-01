@@ -31,7 +31,7 @@ A boolean score passes or fails on its own value. A numeric score needs a `thres
   </Tab>
 </Tabs>
 
-Token counts and cost aren't in the local summary — the platform prices them from the run's spans and shows them in the UI.
+Token counts and cost aren't in the summary. traceroot prices a reported run from its spans and shows the cost in the UI, and [`traceroot evals runs get`](/evals/cli#read-a-run) prints the run's cost and its token means per case. A run under [`traceroot evals run`](/evals/cli#run-an-evaluation) also counts its own LLM calls, as below.
 
 ## Per-case results
 
@@ -109,7 +109,7 @@ Save a run and upload it afterwards, for when the run happens somewhere without 
 
 ```bash
 traceroot evals runs list --evaluation-id <evaluation-id>   # find the run id
-traceroot evals runs get <run-id>   # counts, per-scorer means, cost and duration
+traceroot evals runs get <run-id>   # counts, per-scorer means, duration, tokens and cost
 ```
 
 ## Next steps
