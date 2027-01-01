@@ -115,7 +115,10 @@ def test_rest_receives_the_readonly_identity():
     "field", [name for name in ClickHouseSettings.model_fields if name.startswith("sql_max_")]
 )
 def test_rest_receives_the_sql_cap_with_the_code_default(field):
-    """A cap the prod compose file does not list keeps its default whatever .env says."""
+    """rest passes each cap through with the code default as its .env fallback.
+
+    A cap the compose file leaves out keeps its default whatever .env says.
+    """
     prod = yaml.safe_load((_ROOT / "docker-compose.prod.yml").read_text())
     name = f"CLICKHOUSE_{field.upper()}"
     default = ClickHouseSettings.model_fields[field].default
