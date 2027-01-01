@@ -19,7 +19,6 @@ import { useCaseTrace, type CaseTrace } from "./case-traces";
 import type { OutputMode } from "./output-modes";
 import { PairPicker } from "./pair-picker";
 import { PairMeasures, type UsageSide } from "./pair-usage";
-import { SaveToDatasetDrawer, SaveToDatasetMenu, type DatasetSave } from "./save-to-dataset";
 import type { CaseInspectorState } from "./use-case-inspector";
 
 export interface CaseInspectorProps {
@@ -81,7 +80,7 @@ function diffTraceOf(
 /**
  * One case of the comparison in the trace panel: the candidate's trace, in diff mode
  * against the baseline's. The root holds the case: both outputs compared, the expected
- * output, the scores and each run's usage, with Save to dataset for the candidate's result.
+ * output, the scores and each run's usage.
  * The table stays usable behind it; clicking another row shows that case here instead.
  */
 export function CaseInspector({
@@ -100,9 +99,6 @@ export function CaseInspector({
   const [fullscreen, setFullscreen] = React.useState(false);
   // What the root compares the candidate's output with, kept from case to case.
   const [outputMode, setOutputMode] = React.useState<OutputMode>("vs_baseline");
-  // A save opened from the root stays open while the panel moves on.
-  const [save, setSave] = React.useState<DatasetSave | null>(null);
-  const saveTrigger = React.useRef<HTMLButtonElement>(null);
   const contentRef = React.useRef<HTMLDivElement>(null);
 
   // Claim the assistant's slot while open, as the trace viewer does, so the page's assistant
@@ -191,25 +187,13 @@ export function CaseInspector({
   );
 
   const caseTags = <PairMeasures baseline={usage[0]} candidate={usage[1]} />;
-  // The save acts on the candidate's result, not its trace, so it's offered whenever there
-  // is a result: on the trace's root, or beside the case when its trace can't be shown.
-  const saveMenu = candidateResult ? (
-    <SaveToDatasetMenu
-      ref={saveTrigger}
-      tag={candidateTag}
-      onPick={(action) => setSave({ action, result: candidateResult, run: candidateRun })}
-    />
-  ) : null;
   // With no trace of the candidate's to show, the panel says why, above the case: the run
   // has no result, or its trace failed to load for a reason other than being missing (a
   // missing trace shows the result rebuilt, as run detail does).
   const traceFailure = candidateTrace.kind === "reported" ? candidateTrace.error : null;
   const caseWithoutTrace = (
     <div className="space-y-3 p-4 text-[12px]">
-      <div className="flex flex-wrap items-center gap-2">
-        {caseTags}
-        {saveMenu && <div className="ml-auto">{saveMenu}</div>}
-      </div>
+      <div className="flex flex-wrap items-center gap-2">{caseTags}</div>
       {caseDetail}
     </div>
   );
@@ -350,36 +334,16 @@ export function CaseInspector({
               />
             </>
           }
-          // At the trace's root, the save; on a missing trace, a way to check for it again,
-          // as on run detail.
-          spanHeaderAction={(selection) => {
-            const retry =
-              candidateTrace.kind === "missing" ? (
-                <TryTraceAgain trace={candidateFetch} focusAfter={contentRef} />
-              ) : null;
-            const save = selection.type === "trace" ? saveMenu : null;
-            return retry && save ? (
-              <div className="flex flex-wrap items-center gap-2">
-                {retry}
-                {save}
-              </div>
-            ) : (
-              (retry ?? save)
-            );
-          }}
+          // On a missing trace, a way to check for it again, as on run detail.
+          spanHeaderAction={() =>
+            candidateTrace.kind === "missing" ? (
+              <TryTraceAgain trace={candidateFetch} focusAfter={contentRef} />
+            ) : null
+          }
           spanExtraTags={() =>
             override ? <ReconstructedTraceTag missing={candidateTrace.kind === "missing"} /> : null
           }
         />
-        {save && (
-          <SaveToDatasetDrawer
-            projectId={projectId}
-            save={save}
-            onClose={() => setSave(null)}
-            trigger={saveTrigger}
-            fallback={contentRef}
-          />
-        )}
       </DrawerContent>
     </Drawer>
   );
