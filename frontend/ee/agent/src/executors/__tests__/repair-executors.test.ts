@@ -641,19 +641,15 @@ describe("this deployment's id", () => {
     );
   });
 
-  it("otherwise comes from the database's host, port and name, never its credentials", () => {
-    const id = (url: string) => repairDeploymentId({ DATABASE_URL: url });
-    const prod = id("postgresql://app:pw1@db.prod.internal:5432/traceroot?schema=public");
-    expect(prod).toMatch(/^db-[0-9a-f]{16}$/);
-    expect(id("postgresql://other:pw2@db.prod.internal:5432/traceroot")).toBe(prod);
-    expect(id("postgresql://app:pw1@db.staging.internal:5432/traceroot")).not.toBe(prod);
-    expect(id("postgresql://app:pw1@db.prod.internal:5432/traceroot_2")).not.toBe(prod);
-    expect(prod).not.toContain("pw1");
-  });
-
-  it("is refused when there is neither", () => {
-    expect(() => repairDeploymentId({})).toThrow(/REPAIR_DEPLOYMENT_ID or a DATABASE_URL/);
-    expect(() => repairDeploymentId({ DATABASE_URL: "not a url" })).toThrow(RepairUnsupportedError);
+  it("is refused when unset, and never derived from the database, which can look the same elsewhere", () => {
+    for (const env of [
+      {},
+      { REPAIR_DEPLOYMENT_ID: " " },
+      { DATABASE_URL: "postgresql://postgres:pw@localhost:5432/postgres" },
+    ]) {
+      expect(() => repairDeploymentId(env)).toThrow(RepairUnsupportedError);
+      expect(() => repairDeploymentId(env)).toThrow(/need REPAIR_DEPLOYMENT_ID/);
+    }
   });
 });
 

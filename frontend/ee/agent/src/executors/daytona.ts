@@ -47,6 +47,8 @@ export class DaytonaExecutor implements Executor, ByteTransfer {
   private workDir = "";
   readonly repair: RepairSandboxProfile | undefined;
   private readonly heartbeatMs: number | undefined;
+  /** Ends a repair sandbox's requests in flight once it is destroyed. */
+  private readonly requests = new AbortController();
 
   constructor(options: DaytonaExecutorOptions = {}) {
     this.repair = options.repair;
@@ -114,7 +116,10 @@ export class DaytonaExecutor implements Executor, ByteTransfer {
     // Repository code runs as root next to the toolbox and can replace the
     // commands it runs, and neither the toolbox nor the SDK limits an answer.
     // The sandbox's own HTTP client stops reading one past the limit.
-    this.sandbox["axiosInstance"].defaults.maxContentLength = MAX_REPAIR_ANSWER_BYTES;
+    const requestDefaults = this.sandbox["axiosInstance"].defaults;
+    requestDefaults.maxContentLength = MAX_REPAIR_ANSWER_BYTES;
+    // The SDK would otherwise wait up to a day for a deleted sandbox to answer.
+    requestDefaults.signal = this.requests.signal;
     this.workDir = "/workspace";
     const result = await this.sandbox.process.executeCommand("mkdir -p /workspace");
     if (result.exitCode !== 0) {
@@ -228,6 +233,7 @@ export class DaytonaExecutor implements Executor, ByteTransfer {
   async destroy(): Promise<void> {
     if (!this.sandbox) return;
     console.log("[DaytonaExecutor] Destroying sandbox...");
+    this.requests.abort();
     try {
       await this.sandbox.delete();
     } catch {
