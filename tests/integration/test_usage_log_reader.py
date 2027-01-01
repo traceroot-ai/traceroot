@@ -22,7 +22,7 @@ import pytest
 import rest.routers.internal.usage as usage
 from db.clickhouse.client import ClickHouseClient
 
-from .conftest import Gateway, _insert, _span
+from .conftest import Gateway, _insert, _span, _trace
 
 pytestmark = pytest.mark.integration
 
@@ -89,6 +89,45 @@ def _hourly_repeats(gateway, monkeypatch, project: str, day: datetime) -> dict[i
 
 def _total(hourly: list[tuple]) -> tuple[int, int]:
     return sum(t for t, _ in hourly), sum(s for _, s in hourly)
+
+
+def test_fractional_window_uses_stored_log_seconds(gateway, monkeypatch):
+    project = "it_usage_fractional_log"
+    start = H + timedelta(microseconds=1)
+    end = start + timedelta(seconds=1)
+    # The first row precedes the window. Only the second and third belong to it.
+    _insert(
+        gateway.admin,
+        "usage_log",
+        [
+            _log(project, "before", "s0", H),
+            _log(project, "a", "s1", H + timedelta(seconds=1)),
+            _log(project, "b", "s2", H + timedelta(seconds=1)),
+        ],
+    )
+    assert _read(gateway, monkeypatch, start, end, project) == {(project, "user"): (2, 2)}
+
+
+def test_fractional_usage_window_includes_only_matching_milliseconds(gateway, monkeypatch):
+    project = "it_usage_fractional"
+    _use(gateway, monkeypatch)
+    for ms in (199, 200, 399, 400):
+        at = H + timedelta(milliseconds=ms)
+        tid = str(ms)
+        trace = _trace(project, tid, at)
+        span = _span(project, tid, tid, at)
+        _insert(gateway.admin, "traces", [dict(trace, ch_create_time=at)])
+        _insert(gateway.admin, "spans", [dict(span, ch_create_time=at)])
+        run = dict(project_id=project, detector_id="d", run_id=tid, trace_id=tid, timestamp=at)
+        _insert(gateway.admin, "detector_runs", [run])
+
+    start = H + timedelta(microseconds=199999)
+    end = H + timedelta(milliseconds=400)
+    total = asyncio.run(usage.get_usage_total(project, start, end))
+    details = asyncio.run(usage.get_usage_details(project, start, end))
+    assert (details.traces, details.spans, details.detector_runs) == (2, 2, 2)
+    assert total.total_events == 4
+    assert (details.by_source["user"].traces, details.by_source["user"].spans) == (2, 2)
 
 
 def test_a_retry_inside_an_hour_counts_once(gateway, monkeypatch):

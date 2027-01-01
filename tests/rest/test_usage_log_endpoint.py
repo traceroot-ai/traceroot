@@ -90,6 +90,37 @@ def test_counts_are_merged_per_project_and_source(monkeypatch):
     ]
 
 
+def test_fractional_start_moves_the_lookback_with_the_window(monkeypatch):
+    ch = _FakeClickHouse()
+    start = START + timedelta(microseconds=1)
+    _counts(monkeypatch, ch, start, start + timedelta(seconds=1))
+    assert len(ch.calls) == 2
+    for call in ch.calls:
+        assert call["start"] == "2026-12-03 10:00:01"
+        assert call["end"] == "2026-12-03 10:00:02"
+        assert call["lookback"] == "2026-12-02 10:00:01"
+
+
+@READS
+@pytest.mark.parametrize(
+    "start", [datetime.min, datetime.min.replace(tzinfo=timezone(timedelta(hours=1)))]
+)
+def test_unrepresentable_log_history_is_rejected_before_query(monkeypatch, read, start):
+    ch = _FakeClickHouse()
+    with pytest.raises(HTTPException) as raised:
+        read(monkeypatch, ch, start, START)
+    assert raised.value.status_code == 400
+    assert ch.calls == []
+
+
+def test_unrepresentable_log_end_is_rejected_before_query(monkeypatch):
+    ch = _FakeClickHouse()
+    with pytest.raises(HTTPException) as raised:
+        _counts(monkeypatch, ch, START, datetime.max)
+    assert raised.value.status_code == 400
+    assert ch.calls == []
+
+
 def test_the_lookback_ends_where_the_window_starts_in_utc(monkeypatch):
     ch = _FakeClickHouse()
     # 05:00 at UTC-5 is 10:00 UTC.

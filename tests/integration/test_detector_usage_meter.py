@@ -83,8 +83,7 @@ def _run_row(
     }
 
 
-@pytest.fixture(scope="module")
-def seeded(gateway: Gateway) -> Gateway:
+def _seed(gateway: Gateway) -> None:
     _insert(
         gateway.admin,
         "detector_runs",
@@ -110,7 +109,6 @@ def seeded(gateway: Gateway) -> Gateway:
             for i in range(LOOP_RUNS)
         ],
     )
-    return gateway
 
 
 def _meter_count(gateway: Gateway, monkeypatch) -> int:
@@ -126,24 +124,24 @@ def _physical_rows(gateway: Gateway) -> int:
     ).result_rows[0][0]
 
 
-def test_the_real_query_counts_completed_and_billed_failed_runs(seeded, monkeypatch):
-    """Before any merge: the query's own argMax must collapse across parts."""
-    assert _physical_rows(seeded) == ROWS_BEFORE_MERGE
-    assert _meter_count(seeded, monkeypatch) == EXPECTED
+def test_detector_meter_before_and_after_a_physical_merge(gateway, monkeypatch):
+    """The query must collapse retry versions even while they live in separate parts."""
+    # Keep both observations in one test. An earlier OPTIMIZE or a background
+    # merge could otherwise remove the retry versions before the first read.
+    gateway.admin.command("SYSTEM STOP MERGES detector_runs")
+    try:
+        _seed(gateway)
+        assert _physical_rows(gateway) == ROWS_BEFORE_MERGE
+        assert _meter_count(gateway, monkeypatch) == EXPECTED
+    finally:
+        gateway.admin.command("SYSTEM START MERGES detector_runs")
 
-
-def test_the_count_is_unchanged_by_a_physical_merge(seeded, monkeypatch):
-    """After OPTIMIZE FINAL the versions physically collapse; the count must not move."""
-    seeded.admin.command("OPTIMIZE TABLE detector_runs FINAL")
-    assert _physical_rows(seeded) == DISTINCT_RUNS, "the merge did not collapse the versions"
-    assert _meter_count(seeded, monkeypatch) == EXPECTED
-
-
-def test_a_loops_runs_are_not_counted(seeded, monkeypatch):
-    """The Loop's completed runs are in the table, under source 'loop', and not metered."""
-    loop_rows = seeded.admin.query(
+    gateway.admin.command("OPTIMIZE TABLE detector_runs FINAL")
+    assert _physical_rows(gateway) == DISTINCT_RUNS, "the merge did not collapse the versions"
+    # Loop runs are still present after the merge and must never be metered.
+    loop_rows = gateway.admin.query(
         "SELECT count() FROM detector_runs WHERE project_id = {p:String} AND source = 'loop'",
         parameters={"p": PROJECT},
     ).result_rows[0][0]
     assert loop_rows == LOOP_RUNS
-    assert _meter_count(seeded, monkeypatch) == EXPECTED
+    assert _meter_count(gateway, monkeypatch) == EXPECTED
