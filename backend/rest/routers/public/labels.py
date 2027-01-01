@@ -1,4 +1,4 @@
-"""Write-only label ingestion for existing project labels."""
+"""Public label ingestion."""
 
 from typing import Annotated
 
@@ -12,14 +12,12 @@ from rest.rate_limit import (
     limiter,
     resolve_limit,
 )
-from rest.routers.labels_common import MAX_LABEL_LENGTH, require_label_target
+from rest.routers.labels_common import MAX_LABEL_LENGTH, LabelTargetId, require_label_target
 from rest.routers.public.account_write import _send_internal_write, _write_service_error
 from rest.routers.public.deps import KeyStampedAuth
 from rest.schemas.eval import ErrorResponse
 
 router = APIRouter(prefix="/public", tags=["Labels"])
-
-TargetId = Annotated[str, StringConstraints(min_length=1, max_length=128)]
 
 
 class WriteLabelRequest(BaseModel):
@@ -27,8 +25,8 @@ class WriteLabelRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    trace_id: TargetId
-    span_id: TargetId | None = None
+    trace_id: LabelTargetId
+    span_id: LabelTargetId | None = None
     author_id: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)
     ] = Field(description="Project-scoped ID of the end user who applied the label.")
