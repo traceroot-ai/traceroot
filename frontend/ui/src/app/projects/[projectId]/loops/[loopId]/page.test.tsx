@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, cleanup, screen, fireEvent, within } from "@testing-library/react";
+import { ApiError } from "@/lib/api/errors";
 import type { Loop } from "@/features/loops/hooks/use-loops";
 import { FIRST_LOOK_NOTICE, type LoopRunDto } from "@traceroot/core/loops/pure";
 
@@ -10,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   workspace: { data: undefined as unknown },
   search: new URLSearchParams(),
   runById: { data: undefined as unknown, error: null as Error | null },
+  refetchLinkedRun: vi.fn(),
   useLoopRun: vi.fn(),
   useLoopRuns: vi.fn(),
   setStatus: vi.fn(),
@@ -54,7 +56,7 @@ vi.mock("@/features/loops/hooks/use-loops", async (importActual) => ({
   },
   useLoopRun: (...args: unknown[]) => {
     mocks.useLoopRun(...args);
-    return mocks.runById;
+    return { ...mocks.runById, refetch: mocks.refetchLinkedRun };
   },
   useSetLoopStatus: () => ({ mutate: mocks.setStatus, isPending: false, error: mocks.statusError }),
   useRunLoop: () => ({ mutate: mocks.runNow, isPending: false, error: mocks.runError }),
@@ -463,11 +465,29 @@ describe("Loop detail", () => {
 
     it("says when the linked run is not found", () => {
       mocks.search = new URLSearchParams("run=gone");
-      mocks.runById = { data: undefined, error: new Error("Run not found") };
+      mocks.runById = { data: undefined, error: new ApiError(404, "Run not found") };
       render(<LoopDetailPage />);
       expect(screen.getByText("The linked run was not found.")).toBeTruthy();
       expect(mocks.layout.openAiSession).not.toHaveBeenCalled();
     });
+
+    it.each([new ApiError(503, "Service unavailable"), new TypeError("Failed to fetch")])(
+      "can retry a failed linked run lookup (%s)",
+      (error) => {
+        mocks.search = new URLSearchParams("run=r2");
+        mocks.runById = { data: undefined, error };
+        const { rerender } = render(<LoopDetailPage />);
+        expect(screen.getByRole("alert").textContent).toContain("Could not load the linked run.");
+        expect(screen.queryByText("The linked run was not found.")).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+        expect(mocks.refetchLinkedRun).toHaveBeenCalledTimes(1);
+
+        mocks.runById = { data: run({ id: "r2", sessionId: "sess-2" }), error: null };
+        rerender(<LoopDetailPage />);
+        expect(screen.queryByRole("alert")).toBeNull();
+        expect(mocks.layout.openAiSession).toHaveBeenCalledWith("sess-2");
+      },
+    );
 
     it("fetches nothing without a link", () => {
       render(<LoopDetailPage />);

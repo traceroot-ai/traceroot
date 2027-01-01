@@ -1,3 +1,4 @@
+import { ApiError } from "@/lib/api/errors";
 import Link from "next/link";
 import type { Loop } from "@/features/loops/hooks/use-loops";
 import type { LoopNotice } from "@/features/loops/components/loop-notice-list";
@@ -14,14 +15,16 @@ export function loopNotices({
   planBlocked,
   workspaceId,
   linkedRun,
-  linkedRunNotFound,
+  linkedRunError,
+  retryLinkedRun,
   errors,
 }: {
   loop: Loop | undefined;
   planBlocked: boolean;
   workspaceId: string | undefined;
   linkedRun: LoopRunDto | undefined;
-  linkedRunNotFound: boolean;
+  linkedRunError: Error | null;
+  retryLinkedRun: () => void;
   errors: (Error | null)[];
 }): LoopNotice[] {
   const warnings: LoopNotice[] = [];
@@ -66,8 +69,20 @@ export function loopNotices({
   }
   if (linkedRun && !linkedRun.sessionId) {
     notes.push({ tone: "note", content: `Run #${linkedRun.seq} has no transcript yet.` });
-  } else if (linkedRunNotFound) {
+  } else if (linkedRunError instanceof ApiError && linkedRunError.status === 404) {
     notes.push({ tone: "note", content: "The linked run was not found." });
+  } else if (linkedRunError) {
+    notes.push({
+      tone: "error",
+      content: (
+        <>
+          Could not load the linked run.{" "}
+          <button type="button" className="font-medium underline" onClick={retryLinkedRun}>
+            Retry
+          </button>
+        </>
+      ),
+    });
   }
   const failed = errors.flatMap((e) => (e ? [{ tone: "error" as const, content: e.message }] : []));
   return [...warnings, ...notes, ...failed];
