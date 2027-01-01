@@ -58,7 +58,8 @@ function within(ms: number, signal?: AbortSignal): AbortSignal {
 
 /**
  * The installation token the web app issues for a repository of this workspace,
- * through its internal route (the same one the chat agent's GitHub tools use).
+ * through its internal route (the same one the chat agent's GitHub tools use),
+ * with a repair's access: read code, metadata and the repository's workflows.
  */
 export function webAppInstallationTokens(
   workspaceId: string,
@@ -67,7 +68,7 @@ export function webAppInstallationTokens(
   return async (repository, signal) => {
     const url = `${internalUiUrl()}/api/github/token?repo=${encodeURIComponent(
       `${repository.owner}/${repository.name}`,
-    )}`;
+    )}&access=repair`;
     let res: Response;
     try {
       res = await fetchImpl(url, {
@@ -81,9 +82,21 @@ export function webAppInstallationTokens(
       );
     }
     if (res.status === 404) {
+      const body = (await res.json().catch(() => null)) as { reason?: unknown } | null;
+      throw body?.reason === "repository_not_accessible"
+        ? new GithubReadError(
+            "repository_missing",
+            `${repository.owner}/${repository.name} is not visible to the GitHub App`,
+          )
+        : new GithubReadError(
+            "installation_missing",
+            `No GitHub App installation of this workspace covers ${repository.owner}`,
+          );
+    }
+    if (res.status === 403) {
       throw new GithubReadError(
-        "installation_missing",
-        `No GitHub App installation of this workspace covers ${repository.owner}`,
+        "workflow_id_unavailable",
+        "The GitHub App installation has not accepted Actions: read, which the start check needs to read the repository's workflows",
       );
     }
     if (!res.ok) {
