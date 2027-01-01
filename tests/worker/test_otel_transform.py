@@ -1620,6 +1620,221 @@ class TestAggregateUsageSpans:
         assert spans[0]["model_name"] == "claude-haiku-4-5-20251001"
 
 
+# ── Google ADK model-call spans ──────────────────────────────────────────
+
+_ADK_SCOPE = "gcp.vertex.agent"
+_ADK_MODEL = "fake-model"
+
+
+def _adk_call_llm_span():
+    """Attributes ADK 1.24 to 2.12 writes on `call_llm`, from a real trace."""
+    return make_span(
+        "aa" * 16,
+        "bb" * 8,
+        name="call_llm",
+        attributes=[
+            make_attr("gen_ai.system", "gcp.vertex.agent"),
+            make_attr("gen_ai.request.model", _ADK_MODEL),
+            make_attr("gen_ai.usage.input_tokens", 1000),
+            make_attr("gen_ai.usage.output_tokens", 100),
+        ],
+    )
+
+
+def _adk_generate_content_span(*, legacy_attrs: bool, extra_attrs=()):
+    """Attributes ADK writes on `generate_content <model>`, from real traces.
+
+    Up to 2.12 the span carries gen_ai.system=gemini; from 2.17 it carries
+    gen_ai.provider.name and gen_ai.response.model instead.
+    """
+    attributes = [
+        make_attr("gen_ai.operation.name", "generate_content"),
+        make_attr("gen_ai.request.model", _ADK_MODEL),
+        make_attr("gen_ai.agent.name", "weather_agent"),
+        make_attr("gen_ai.conversation.id", "s1"),
+        make_attr("gen_ai.usage.input_tokens", 1000),
+        make_attr("gen_ai.usage.output_tokens", 100),
+    ]
+    if legacy_attrs:
+        attributes.insert(0, make_attr("gen_ai.system", "gemini"))
+    else:
+        attributes += [
+            make_attr("gen_ai.provider.name", "gcp.gemini"),
+            make_attr("gen_ai.response.model", _ADK_MODEL),
+        ]
+    return make_span(
+        "aa" * 16,
+        "cc" * 8,
+        name=f"generate_content {_ADK_MODEL}",
+        parent_span_id_hex="bb" * 8,
+        attributes=attributes + list(extra_attrs),
+    )
+
+
+class TestGoogleAdkDuplicateModelSpans:
+    """ADK 1.24 to 2.12 writes one model call as a `call_llm` span with a nested
+    `generate_content <model>` child, both from scope `gcp.vertex.agent` and
+    both carrying the same usage. `generate_content` is the model call; in
+    that range `call_llm` is only the step around it: kind SPAN, model name
+    kept, no tokens, no cost, no text estimate. ADK 2.13 dropped `call_llm`,
+    and `generate_content` stays the LLM call on every version."""
+
+    PRICES: ClassVar[dict[str, float]] = {
+        "input": 0.000003,
+        "output": 0.000015,
+        "cacheRead": 0.0,
+        "cacheWrite": 0.0,
+    }
+    CALL_COST = 1000 * 0.000003 + 100 * 0.000015
+
+    def _transform(self, *payloads):
+        from unittest.mock import patch
+
+        spans = []
+        with patch("worker.tokens.pricing.get_model_price", return_value=self.PRICES):
+            for payload in payloads:
+                _, transformed = transform_otel_to_clickhouse(payload, "proj-1")
+                spans.extend(transformed)
+        return spans
+
+    def _payload(self, spans, scope_version):
+        return make_otel_payload(spans, scope_name=_ADK_SCOPE, scope_version=scope_version)
+
+    def _assert_model_call_counted_once(self, spans):
+        by_name = {s["name"]: s for s in spans}
+        call_llm = by_name["call_llm"]
+        assert call_llm["span_kind"] == "SPAN"
+        assert call_llm["model_name"] == _ADK_MODEL
+        assert call_llm.get("input_tokens") is None
+        assert call_llm.get("output_tokens") is None
+        assert call_llm.get("total_tokens") is None
+        assert call_llm.get("cost") is None
+        generate = by_name[f"generate_content {_ADK_MODEL}"]
+        assert generate["span_kind"] == "LLM"
+        assert generate["model_name"] == _ADK_MODEL
+        assert generate["input_tokens"] == 1000
+        assert generate["output_tokens"] == 100
+        assert generate["total_tokens"] == 1100
+        assert generate["cost"] == pytest.approx(self.CALL_COST)
+        assert sum(s.get("input_tokens") or 0 for s in spans) == 1000
+        assert sum(s.get("output_tokens") or 0 for s in spans) == 100
+        assert sum(s.get("total_tokens") or 0 for s in spans) == 1100
+        assert sum(float(s.get("cost") or 0) for s in spans) == pytest.approx(self.CALL_COST)
+
+    @pytest.mark.parametrize("scope_version", ["1.24.0", "1.39.1", "2.0.0a1", "2.9.2", "2.12.0"])
+    def test_call_llm_is_a_step_and_generate_content_is_the_model_call(self, scope_version):
+        spans = self._transform(
+            self._payload(
+                [_adk_call_llm_span(), _adk_generate_content_span(legacy_attrs=True)],
+                scope_version=scope_version,
+            )
+        )
+        self._assert_model_call_counted_once(spans)
+
+    def test_counted_once_when_spans_arrive_in_separate_payloads(self):
+        spans = self._transform(
+            self._payload([_adk_call_llm_span()], scope_version="2.9.2"),
+            self._payload([_adk_generate_content_span(legacy_attrs=True)], scope_version="2.9.2"),
+        )
+        self._assert_model_call_counted_once(spans)
+
+    def test_google_genai_library_generate_content_with_adk_call_llm_is_counted_once(self):
+        """When opentelemetry-instrumentation-google-genai is installed, ADK skips
+        its own `generate_content`; the library writes it from its own scope and
+        `call_llm` still repeats the usage."""
+        spans = self._transform(
+            make_otel_payload([_adk_call_llm_span()], scope_name=_ADK_SCOPE, scope_version="2.9.2"),
+            make_otel_payload(
+                [_adk_generate_content_span(legacy_attrs=False)],
+                scope_name="opentelemetry.instrumentation.google_genai",
+                scope_version="0.1.0",
+            ),
+        )
+        self._assert_model_call_counted_once(spans)
+
+    @pytest.mark.parametrize("scope_version", ["1.20.0", "1.23.0"])
+    def test_call_llm_before_1_24_is_still_the_llm_call(self, scope_version):
+        spans = self._transform(self._payload([_adk_call_llm_span()], scope_version=scope_version))
+        (call_llm,) = spans
+        assert call_llm["span_kind"] == "LLM"
+        assert call_llm["model_name"] == _ADK_MODEL
+        assert call_llm["input_tokens"] == 1000
+        assert call_llm["output_tokens"] == 100
+        assert call_llm["total_tokens"] == 1100
+        assert call_llm["cost"] == pytest.approx(self.CALL_COST)
+
+    @pytest.mark.parametrize(
+        "scope_version",
+        [None, "", "latest", pytest.param("1." + "9" * 5000, id="oversized")],
+    )
+    def test_call_llm_with_unusable_scope_version_is_still_counted(self, scope_version):
+        spans = self._transform(self._payload([_adk_call_llm_span()], scope_version=scope_version))
+        (call_llm,) = spans
+        assert call_llm["span_kind"] == "LLM"
+        assert call_llm["input_tokens"] == 1000
+        assert call_llm["output_tokens"] == 100
+        assert call_llm["total_tokens"] == 1100
+        assert call_llm["cost"] == pytest.approx(self.CALL_COST)
+
+    @pytest.mark.parametrize(
+        ("scope_name", "scope_version"),
+        [
+            ("opentelemetry.instrumentation.google_genai", "2.9.2"),
+            ("some-other-emitter", "2.9.2"),
+        ],
+    )
+    def test_call_llm_from_another_scope_is_still_counted(self, scope_name, scope_version):
+        spans = self._transform(
+            make_otel_payload(
+                [_adk_call_llm_span()], scope_name=scope_name, scope_version=scope_version
+            )
+        )
+        (call_llm,) = spans
+        assert call_llm["span_kind"] == "LLM"
+        assert call_llm["input_tokens"] == 1000
+        assert call_llm["output_tokens"] == 100
+        assert call_llm["total_tokens"] == 1100
+        assert call_llm["cost"] == pytest.approx(self.CALL_COST)
+
+    @pytest.mark.parametrize("scope_version", ["2.13.0", "2.17.1"])
+    def test_generate_content_from_2_13_on_is_still_counted(self, scope_version):
+        spans = self._transform(
+            self._payload(
+                [_adk_generate_content_span(legacy_attrs=False)],
+                scope_version=scope_version,
+            )
+        )
+        (generate,) = spans
+        assert generate["span_kind"] == "LLM"
+        assert generate["model_name"] == _ADK_MODEL
+        assert generate["input_tokens"] == 1000
+        assert generate["output_tokens"] == 100
+        assert generate["total_tokens"] == 1100
+        assert generate["cost"] == pytest.approx(self.CALL_COST)
+
+    def test_call_llm_text_without_counts_is_not_estimated_into_tokens(self):
+        """The step span carries the prompt and response text; with its counts
+        withheld it must not fall back to estimating from that text."""
+        span = make_span(
+            "aa" * 16,
+            "bb" * 8,
+            name="call_llm",
+            attributes=[
+                make_attr("gen_ai.system", "gcp.vertex.agent"),
+                make_attr("gen_ai.request.model", _ADK_MODEL),
+                make_attr("gen_ai.input.messages", "some prompt text " * 40),
+                make_attr("gen_ai.output.messages", "a fairly long response " * 20),
+            ],
+        )
+        spans = self._transform(self._payload([span], scope_version="2.12.0"))
+        (call_llm,) = spans
+        assert call_llm["span_kind"] == "SPAN"
+        assert call_llm.get("input_tokens") is None
+        assert call_llm.get("output_tokens") is None
+        assert call_llm.get("total_tokens") is None
+        assert call_llm.get("cost") is None
+
+
 # ── GenAI semconv input/output fallback ────────────────────────────────
 
 
