@@ -139,6 +139,7 @@ describe("one case through the sandbox adapter", () => {
   it.each([
     ["an integer beyond 2^53", '{"id":9007199254740993}'],
     ["a number that parses to Infinity", '{"v":1e400}'],
+    ["a number too small for a double", '{"v":1e-400}'],
     ["nesting deeper than 64 levels", "[".repeat(65) + "]".repeat(65)],
   ])("refuses output with %s", async (_label, text) => {
     const entry = adapter("odd.cjs", `process.stdout.write(${JSON.stringify(text)});`);

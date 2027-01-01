@@ -53,6 +53,8 @@ export class LocalTestExecutor implements RepairExecutor {
       const child = spawn("/bin/sh", ["-c", command], {
         env: { PATH: this.pathPrefix + (process.env.PATH ?? "/usr/bin:/bin"), ...options?.env },
         stdio: ["ignore", "pipe", "pipe"],
+        timeout: options?.timeout ? options.timeout * 1000 : undefined,
+        killSignal: "SIGKILL",
       });
       const out: Buffer[] = [];
       const err: Buffer[] = [];

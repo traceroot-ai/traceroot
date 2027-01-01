@@ -159,7 +159,7 @@ export function repairProvider(provider: string): RepairProvider {
     return provider as RepairProvider;
   }
   throw new RepairUnsupportedError(
-    `Sandbox provider "${provider}" is not supported for repair attempts (supported: ${REPAIR_PROVIDERS.join(", ")})`,
+    `Repair attempts need the Daytona sandbox provider; "${provider}" is not supported`,
   );
 }
 

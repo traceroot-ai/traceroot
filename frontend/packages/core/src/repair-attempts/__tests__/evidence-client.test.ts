@@ -142,12 +142,12 @@ describe("writeRepairEvidence", () => {
     }
   });
 
-  it("does not call without a secret", async () => {
+  it.each(["", "  ", "changeme"])("does not call with %j as the secret", async (secret) => {
     const fetchMock = vi.fn();
     await expect(
       writeRepairEvidence(
         { projectId: "proj-1", attemptId: "att_1", kind: "reproduction_run", body: BYTES },
-        { backendUrl: "http://x", secret: "", fetch: fetchMock as unknown as typeof fetch },
+        { backendUrl: "http://x", secret, fetch: fetchMock as unknown as typeof fetch },
       ),
     ).rejects.toThrow(/INTERNAL_API_SECRET/);
     expect(fetchMock).not.toHaveBeenCalled();

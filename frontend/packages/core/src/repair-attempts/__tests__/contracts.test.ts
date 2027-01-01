@@ -83,6 +83,17 @@ describe("pinned input", () => {
     }
   });
 
+  it("takes a base branch only as Git would name it", () => {
+    const parse = (baseRef: string) =>
+      RepairAttemptInputSchema.safeParse(
+        withInput((i) => ((i.repository as Mutable).baseRef = baseRef)),
+      ).success;
+    for (const ref of ["main", "release/1.x", "feature/a_b-c"]) expect(parse(ref), ref).toBe(true);
+    for (const ref of [".", "feature/./base", ".a", "a/.b", "a.", "a.lock", "a//b", "a..b", "/a"]) {
+      expect(parse(ref), ref).toBe(false);
+    }
+  });
+
   it("refuses paths that leave the repository or name its root", () => {
     for (const path of [
       "../etc/passwd",
@@ -166,6 +177,15 @@ describe("shared field schemas", () => {
     }
   });
 
+  it("follows semver's grammar for an exact version", () => {
+    for (const version of ["0.0.0", "1.2.3-0", "1.2.3-x-y.7.z", "1.2.3-0a"]) {
+      expect(ExactVersionSchema.safeParse(version).success, version).toBe(true);
+    }
+    for (const version of ["01.2.3", "1.02.3", "1.2.3-", "1.2.3-rc..1", "1.2.3-rc.01", "1.2.3+b"]) {
+      expect(ExactVersionSchema.safeParse(version).success, version).toBe(false);
+    }
+  });
+
   it("bounds a row version to what Postgres stores", () => {
     expect(RowVersionSchema.safeParse(0).success).toBe(true);
     expect(RowVersionSchema.safeParse(-1).success).toBe(false);
@@ -226,6 +246,8 @@ describe("read and evidence shapes", () => {
 
 describe("chat link", () => {
   it("keeps only the id, the state and the status path", () => {
+    const colon = repairAttemptLink({ id: "att:1", projectId: "proj:1", state: "pending" });
+    expect(colon.statusPath).toBe("/api/projects/proj:1/repair-attempts/att:1");
     const link = repairAttemptLink({ id: "att_1", projectId: "proj-1", state: "reproduced" });
     expect(link).toEqual({
       attemptId: "att_1",
