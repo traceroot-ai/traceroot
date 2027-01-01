@@ -990,3 +990,11 @@ def test_non_finite_string_rejected_on_number_fields_only(raw_value):
     sql, params = compile_(make_spec(filters=[text, keyed], breakdown=None))
     assert params["f0"] == params["f1"] == raw_value
     assert "model_name = {f0:String}" in sql
+
+
+def test_out_of_range_decimal_exponent_is_a_filter_error():
+    # float() underflows this string to zero, but Decimal cannot represent its exponent.
+    threshold = {"field": "cost", "op": ">", "value": "1e-999999999999999999999"}
+    with pytest.raises(WidgetSpecError) as exc_info:
+        compile_(make_spec(filters=[threshold], breakdown=None))
+    assert exc_info.value.step == "filters"

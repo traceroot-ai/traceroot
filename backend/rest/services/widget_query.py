@@ -8,12 +8,13 @@ never appear in SQL text, so injection is structurally impossible.
 import math
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from decimal import InvalidOperation
 from typing import Any
 
 from db.clickhouse import get_clickhouse_client
 from db.clickhouse.query_settings import READ_QUERY_SETTINGS
 from rest.schemas.dashboards import WidgetFilter, WidgetSpec
-from rest.services.filters.translate import MAX_KEY_LENGTH, keyed_map_match
+from rest.services.filters.translate import MAX_KEY_LENGTH, cost_filter_param, keyed_map_match
 from rest.services.widget_registry import KEYED_COLUMN_SLOT, REGISTRY, FieldDef, ViewDef
 from rest.sql_utils import escape_ilike, to_utc_naive
 
@@ -289,6 +290,11 @@ def compile_widget_query(
                 ) from None
             if not math.isfinite(param_value):
                 raise WidgetSpecError("filters", f"Value for '{flt.field}' must be finite")
+            if flt.field == "cost":
+                try:
+                    ch_type, param_value = cost_filter_param(flt.value)
+                except InvalidOperation:
+                    raise WidgetSpecError("filters", "Cost threshold is out of range") from None
         conditions.append(_OP_SQL[flt.op].format(expr=f.expr, p=pname, t=ch_type))
         params[pname] = param_value
 
