@@ -155,12 +155,21 @@ export class DockerExecutor implements Executor, ByteTransfer {
       // Env values are passed to `docker exec` by NAME only (`-e KEY`), so the
       // value is inherited from this process's environment and never appears in
       // argv or `ps` output — matching the guarantee ExecOptions.env documents.
-      const envNames = Object.keys(options?.env ?? {});
+      // The exception is the few names the docker client reads for itself
+      // (HOME, PATH, DOCKER_*): setting those in the client's environment would
+      // change how the client finds its config and daemon, so they travel as
+      // `-e KEY=value` and the client keeps its own.
+      const env = options?.env ?? {};
+      const forClient = (name: string) =>
+        name === "HOME" || name === "PATH" || name.startsWith("DOCKER_");
+      const byName = Object.keys(env).filter((name) => !forClient(name));
+      const byValue = Object.entries(env).filter(([name]) => forClient(name));
       const child = spawn(
         "docker",
         [
           "exec",
-          ...envNames.flatMap((name) => ["-e", name]),
+          ...byName.flatMap((name) => ["-e", name]),
+          ...byValue.flatMap(([name, value]) => ["-e", `${name}=${value}`]),
           this.containerId!,
           "sh",
           "-c",
@@ -168,7 +177,9 @@ export class DockerExecutor implements Executor, ByteTransfer {
         ],
         {
           stdio: ["ignore", "pipe", "pipe"],
-          env: options?.env ? { ...process.env, ...options.env } : process.env,
+          env: byName.length
+            ? { ...process.env, ...Object.fromEntries(byName.map((name) => [name, env[name]])) }
+            : process.env,
         },
       );
 

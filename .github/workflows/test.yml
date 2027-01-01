@@ -269,6 +269,8 @@ jobs:
           {
             echo "INTERNAL_API_SECRET=$(openssl rand -hex 32)"
             echo "TRACEROOT_E2E_API_KEY=tr-$(uuidgen | tr "[:upper:]" "[:lower:]")"
+            # MinIO (compose) starts with this; the repair evidence check signs in with it.
+            echo "MINIO_ROOT_PASSWORD=$(openssl rand -hex 32)"
           } >> "$GITHUB_ENV"
 
       - name: Install uv
@@ -292,8 +294,8 @@ jobs:
       - name: Install frontend dependencies (Prisma)
         run: cd frontend && pnpm install --frozen-lockfile
 
-      - name: Start Postgres, ClickHouse and Redis
-        run: docker compose up -d --wait postgres clickhouse redis
+      - name: Start Postgres, ClickHouse, Redis and MinIO
+        run: docker compose up -d --wait postgres clickhouse redis minio
 
       - name: Migrate Postgres
         run: cd frontend/packages/core && pnpm exec prisma migrate deploy
@@ -312,6 +314,14 @@ jobs:
         env:
           REPAIR_EVIDENCE_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
         run: uv run pytest tests/integration/test_repair_evidence_postgres.py -v
+
+      - name: Check repair evidence storage against MinIO
+        env:
+          # The compose MinIO, published on 9090; the test makes its own buckets.
+          REPAIR_EVIDENCE_TEST_S3_ENDPOINT: http://localhost:9090
+          REPAIR_EVIDENCE_TEST_S3_ACCESS_KEY: minio
+          REPAIR_EVIDENCE_TEST_S3_SECRET_KEY: ${{ env.MINIO_ROOT_PASSWORD }}
+        run: uv run pytest tests/integration/test_repair_evidence_minio.py -v
 
       - name: Migrate ClickHouse
         run: docker compose run --rm migrate-clickhouse up
@@ -352,7 +362,7 @@ jobs:
         run: |
           echo "::group::REST"; cat rest.log; echo "::endgroup::"
           echo "::group::stub"; cat stub.log; echo "::endgroup::"
-          docker compose logs --tail=100 clickhouse postgres redis
+          docker compose logs --tail=100 clickhouse postgres redis minio
 
   # ---------------------------------------------------------------------------
   # Postgres tests
