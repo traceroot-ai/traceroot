@@ -2,9 +2,10 @@
  * The daily repair evidence sweep.
  *
  * Once a day this service asks the backend to delete repair evidence that has
- * expired (the shorter of 90 days after its attempt's last state change and the
- * project's trace_ttl_days, or at once for a deleted project) and objects no live
- * attempt owns (`POST /api/v1/internal/repair-evidence/sweep`). The schedule lives
+ * expired (90 days after its attempt's last state change, or when the trace it was
+ * copied from expires under the project's trace_ttl_days, whichever is first; at
+ * once for a deleted project) and objects no live attempt owns
+ * (`POST /api/v1/internal/repair-evidence/sweep`). The schedule lives
  * here because this service already runs BullMQ; the deletion lives in the backend,
  * which owns the object store.
  *

@@ -12,7 +12,8 @@ import json
 import os
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import psycopg2
 import pytest
@@ -27,6 +28,12 @@ from rest.services.repair_evidence import (
 from rest.services.repair_evidence_sweep import sweep
 from tests.fixtures.repair_evidence import FakeS3
 
+PARITY = json.loads(
+    (
+        Path(__file__).parents[2]
+        / "frontend/packages/core/src/repair-attempts/__tests__/retention-parity.json"
+    ).read_text()
+)
 DATABASE = os.environ.get("REPAIR_EVIDENCE_TEST_DATABASE_URL")
 pytestmark = [
     pytest.mark.integration,
@@ -66,20 +73,30 @@ class Seed:
         self.conn.commit()
         return project
 
-    def attempt(self, project: str, state: str = "pending", changed: datetime | None = None) -> str:
+    def attempt(
+        self,
+        project: str,
+        state: str = "pending",
+        changed: datetime | None = None,
+        trace_start: datetime | None = None,
+    ) -> str:
+        """An attempt last changed at ``changed``, copied from a trace started at
+        ``trace_start`` (by default the same instant)."""
         attempt = f"att_{uuid.uuid4().hex[:12]}"
         changed = changed or utc_now()
         with self.conn.cursor() as cur:
             cur.execute(
                 "INSERT INTO repair_attempts (id, project_id, initiator_user_id, idempotency_key, "
-                "input_version, input, input_sha256, state, last_state_change_at, create_time) "
-                "VALUES (%s, %s, 'u1', %s, 1, %s, %s, %s, %s, %s)",
+                "input_version, input, input_sha256, source_trace_start_time, state, "
+                "last_state_change_at, create_time) "
+                "VALUES (%s, %s, 'u1', %s, 1, %s, %s, %s, %s, %s, %s)",
                 (
                     attempt,
                     project,
                     attempt,
                     json.dumps({"version": 1}),
                     "f" * 64,
+                    trace_start or changed,
                     state,
                     changed,
                     changed,
@@ -221,6 +238,19 @@ def test_soft_deleted_project_evidence_is_unreadable_at_once(seed, store):
         with pytest.raises(RepairEvidenceError) as raised:
             call()
         assert raised.value.status == 404
+
+
+def test_evidence_expires_with_the_trace_it_was_copied_from(seed, store):
+    # A case copied 29 days into a trace's life under a 7-day TTL: the trace's copy
+    # is already past the trace's own expiry, however recent the attempt is.
+    s3 = FakeS3()
+    now = utc_now()
+    project = seed.project(seed.workspace(), ttl=7)
+    attempt = seed.attempt(project, changed=now, trace_start=now - timedelta(days=29))
+    with pytest.raises(RepairEvidenceError) as raised:
+        write_evidence(store, s3, project, attempt, "original_case", b"{}\n", None, now)
+    assert raised.value.status == 410
+    assert s3.objects == {}
 
 
 def test_project_retention_below_thirty_days_expires_reads_and_writes(seed, store):
@@ -409,10 +439,55 @@ def test_a_write_that_raced_the_expiry_is_removed_by_the_next_sweep(seed, store)
     project = seed.project(seed.workspace())
     attempt = seed.attempt(project, changed=utc_now() - timedelta(days=91))
     sweep(store, s3, utc_now())
-    # The object lands after the sweep deleted the prefix and marked the attempt.
-    s3.objects[f"repair-evidence/{project}/{attempt}/gate_output"] = (b"late", "x")
+    # The object and its receipt land after the sweep deleted the prefix and marked
+    # the attempt.
+    key = f"repair-evidence/{project}/{attempt}/gate_output"
+    s3.objects[key] = (b"late", "x")
+    with seed.conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO repair_receipts (id, attempt_id, kind, sha256, size_bytes, "
+            "content_type, object_key, exit_code) VALUES (%s, %s, 'gate_output', %s, 4, "
+            "'application/octet-stream', %s, 18)",
+            (uuid.uuid4().hex, attempt, "a" * 64, key),
+        )
+    seed.conn.commit()
     sweep(store, s3, utc_now())
     assert [key for key in s3.objects if project in key] == []
+    assert _receipts_expired(seed, attempt) == [True]
+
+
+def _utc(value: str) -> datetime:
+    return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(UTC).replace(tzinfo=None)
+
+
+@pytest.mark.parametrize("vector", PARITY["expiryVectors"])
+def test_the_sweep_finds_evidence_due_at_the_same_instant_as_the_web_app(seed, store, vector):
+    # The shared vector the web app's repairEvidenceExpiresAt and the evidence
+    # routes' evidence_expires_at are also tested against.
+    project = seed.project(seed.workspace(), ttl=vector["traceTtlDays"])
+    attempt = seed.attempt(
+        project,
+        changed=_utc(vector["lastStateChangeAt"]),
+        trace_start=_utc(vector["sourceTraceStartTime"]),
+    )
+    expires = _utc(vector["expiresAt"])
+
+    def due(now: datetime) -> bool:
+        return (project, attempt) in store.due_attempts(now, 10_000)
+
+    assert not due(expires - timedelta(microseconds=1))
+    assert due(expires)
+
+
+def test_a_soft_deleted_project_is_swept_before_older_expired_evidence(seed, store):
+    now = utc_now()
+    old = seed.attempt(seed.project(seed.workspace()), changed=now - timedelta(days=400))
+    soft_project = seed.project(seed.workspace())
+    soft = seed.attempt(soft_project, changed=now)
+    seed.soft_delete(soft_project)
+    due = [attempt for _, attempt in store.due_attempts(now, 10_000)]
+    assert due.index(soft) < due.index(old)
+    assert soft not in [attempt for _, attempt in store.due_attempts(now, 10_000, skip=[soft])]
 
 
 @pytest.mark.parametrize("plan", ["free", "pro"])

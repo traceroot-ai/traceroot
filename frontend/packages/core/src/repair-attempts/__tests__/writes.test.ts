@@ -42,7 +42,12 @@ const create = (world: World, request: unknown = validCreateRequest()) => {
   const fake = fakeDb(world);
   return {
     fake,
-    result: createRepairAttempt(fake.db, { projectId: "proj-1", initiatorUserId: "u1", request }),
+    result: createRepairAttempt(fake.db, {
+      projectId: "proj-1",
+      initiatorUserId: "u1",
+      sourceTraceStartTime: new Date("2026-12-10T00:00:00Z"),
+      request,
+    }),
   };
 };
 
