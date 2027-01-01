@@ -14,12 +14,14 @@
  * under a SCORER subtree — so application (task) cost is separated from evaluation-judge
  * (scorer) cost, and a wrapper is never summed on top of its children (no double count).
  *
- * The attribution rule matches the backend's `_task_cost_by_trace`
+ * The attribution rule matches the backend's `_eval_metrics_by_trace`
  * (backend/worker/ingest_tasks.py): a span under a SCORER (an LLM judge or a hand-rolled
  * scorer that calls a provider directly) is scorer cost; everything else is task cost.
  * There is no third "neither" bucket on either side — an LLM span with no TASK wrapper
- * (e.g. emitted directly under the EVALUATION root) is task cost, not excluded, on both
- * surfaces, so the two numbers rendered side by side on the compare views never disagree.
+ * (e.g. emitted directly under the EVALUATION root) is task cost, not excluded. Only the
+ * split rule is shared: this fold sums every usage-bearing span and has neither the
+ * worker's count-once rule nor its zero-token rule, so its figures can differ from the
+ * stored ones.
  *
  * States: `pending` (no trace yet — it may still be ingesting), `unknown` (a trace with
  * no provider usage anywhere), `present` (real usage found). A real zero is only reported
@@ -61,6 +63,10 @@ export interface UsageBucket {
    *  is "cost not attributed yet" (show Unknown); with `costKnown` true it's a genuine
    *  zero. Ingest can attach token usage before it computes cost, so the two differ. */
   costKnown: boolean;
+  /** Whether ANY leaf summed here reported a token count. A leaf that reported only a cost
+   *  leaves the tokens unknown, so `totalTokens === 0` reads as a genuine zero only when this
+   *  is true. */
+  tokensKnown: boolean;
   /** How many usage-bearing leaf spans were summed into this bucket. */
   spanCount: number;
   /** Distinct OBSERVED model names among the leaves summed here (sorted). Empty when
@@ -89,40 +95,54 @@ function emptyBucket(): UsageBucket {
     totalTokens: 0,
     cost: 0,
     costKnown: false,
+    tokensKnown: false,
     spanCount: 0,
     models: [],
   };
 }
 
-/** A span carries provider usage if any token count or a cost is present. */
+/** A span carries provider usage if any token count or a cost is present. A streamed span
+ *  that hasn't reported usage lacks the keys altogether, so a missing key reads like a null one. */
 function hasUsage(s: UsageSpan): boolean {
   return (
-    s.input_tokens !== null ||
-    s.output_tokens !== null ||
-    s.total_tokens !== null ||
-    s.cost !== null
+    s.input_tokens != null || s.output_tokens != null || s.total_tokens != null || s.cost != null
   );
+}
+
+/** A span's token total: the reported total, else input + output; null when it reported
+ *  no tokens at all, never 0. A streamed span with no usage lacks the keys altogether, so
+ *  a missing key reads like a null one. */
+export function spanTotalTokens(
+  s: Pick<UsageSpan, "input_tokens" | "output_tokens" | "total_tokens">,
+): number | null {
+  if (s.total_tokens != null) return s.total_tokens;
+  if (s.input_tokens == null && s.output_tokens == null) return null;
+  return (s.input_tokens ?? 0) + (s.output_tokens ?? 0);
 }
 
 function addUsage(bucket: UsageBucket, s: UsageSpan, models: Set<string>): void {
   bucket.inputTokens += s.input_tokens ?? 0;
   bucket.outputTokens += s.output_tokens ?? 0;
-  bucket.totalTokens += s.total_tokens ?? (s.input_tokens ?? 0) + (s.output_tokens ?? 0);
+  const total = spanTotalTokens(s);
+  bucket.totalTokens += total ?? 0;
+  if (total !== null) bucket.tokensKnown = true;
   bucket.cost += s.cost ?? 0;
-  if (s.cost !== null) bucket.costKnown = true;
+  if (s.cost != null) bucket.costKnown = true;
   bucket.spanCount += 1;
   if (s.model_name) models.add(s.model_name);
 }
 
 /**
  * Walk from a span up its parent chain: if any ancestor is a SCORER, the span is
- * judge (scorer) usage; otherwise it's candidate-task usage. This mirrors the
- * backend's `_task_cost_by_trace`, which excludes every span under a SCORER subtree
- * and counts everything else as task cost — there is no third "neither" bucket, so
- * a span with no TASK wrapper in its ancestry still counts as task, on both surfaces.
- * Guards against cycles.
+ * judge (scorer) usage; otherwise it's candidate-task usage. The split mirrors the
+ * backend's `_eval_metrics_by_trace`: a span under a SCORER subtree is the scorer's, and
+ * every other span is the task's. There is no third "neither" bucket, so a span with no
+ * TASK wrapper in its ancestry still counts as task. Guards against cycles.
  */
-function attributionOf(span: UsageSpan, byId: Map<string, UsageSpan>): "task" | "scorer" {
+export function attributionOf(
+  span: UsageSpan,
+  byId: ReadonlyMap<string, UsageSpan>,
+): "task" | "scorer" {
   const seen = new Set<string>();
   let cur: UsageSpan | undefined = span;
   while (cur) {
@@ -165,5 +185,10 @@ export function attributeTraceUsage(spans: UsageSpan[] | null | undefined): Trac
   scorer.models = [...scorerModels].sort();
   combined.models = [...combinedModels].sort();
 
+  // `present` once any span reported usage, on either side. A side none of whose spans
+  // reported a token count (`tokensKnown` false) has unknown tokens, not 0: a task that made
+  // no instrumented model call reads unknown next to a judge that reported usage, as an
+  // uninstrumented call can't be told from none, and a span that reported only a cost says
+  // nothing about its tokens.
   return { task, scorer, combined, state: found ? "present" : "unknown" };
 }

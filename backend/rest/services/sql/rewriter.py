@@ -47,6 +47,7 @@ dependency, no I/O, no side effects.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 
 import sqlglot.expressions as exp
@@ -331,6 +332,23 @@ def _desugar_equivalents(
     return where.transform(expand)
 
 
+def _conjuncts(where: exp.Expression) -> Iterator[exp.Expression]:
+    """Yield the top-level ``AND`` conjuncts left to right, looking through parentheses.
+
+    Iterative: sqlglot nests one ``And`` per condition, so a long WHERE clause
+    would otherwise run past Python's recursion limit.
+    """
+    pending = [where]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, exp.And):
+            pending += (node.expression, node.this)
+        elif isinstance(node, exp.Paren):
+            pending.append(node.this)
+        else:
+            yield node
+
+
 def _extract_time_bounds(
     where: exp.Expression | None, column: str, aliases: set[str], qualified: bool
 ) -> tuple[exp.Expression | None, exp.Expression | None]:
@@ -383,14 +401,7 @@ def _extract_time_bounds(
             side.append(_as_bound(_next_millisecond(value) if exclusive else value))
             consumed.add(id(column_node))
 
-    def visit(node: exp.Expression) -> None:
-        if isinstance(node, exp.And):
-            visit(node.this)
-            visit(node.expression)
-            return
-        if isinstance(node, exp.Paren):
-            visit(node.this)
-            return
+    for node in _conjuncts(where):
         # col >= X, or the mirrored X <= col
         if isinstance(node, exp.GTE) and _is_time_column(node.this, column, aliases, qualified):
             keep(starts, node.expression, node.this)
@@ -421,8 +432,6 @@ def _extract_time_bounds(
             node.expression, column, aliases, qualified
         ):
             keep(ends, node.this, node.expression, exclusive=True)
-
-    visit(where)
 
     # Every mention of the time column in this WHERE has to have become a bound.
     # One that did not is a filter the view cannot be told about, so the view
@@ -490,21 +499,13 @@ def _extract_trace_ids(
             return node.expressions
         return None
 
-    def visit(node: exp.Expression) -> None:
-        if isinstance(node, exp.And):
-            visit(node.this)
-            visit(node.expression)
-            return
-        if isinstance(node, exp.Paren):
-            visit(node.this)
-            return
+    for node in _conjuncts(where):
         found = values(node) or []
         literals = [value for value in found if isinstance(value, exp.Literal) and value.is_string]
         if found and len(literals) == len(found):
             # Keyed by value: repeats collapse, first-seen order is kept.
             candidates.append(list({literal.this: literal for literal in literals}.values()))
 
-    visit(where)
     return min(candidates, key=len, default=[])
 
 

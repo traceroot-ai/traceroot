@@ -96,7 +96,7 @@ class TestExpiryGroups:
         time.tzset()
         try:
             [group] = expiry_groups([("p1", 30)], NOW)
-            _, parameters = expired_rows_filter("span_start_time", [group])
+            _, parameters = expired_rows_filter(("span_start_time",), [group])
 
             assert format_bind_value(parameters["cutoff_0"]) == "2026-11-01 03:00:00"
         finally:
@@ -111,13 +111,15 @@ class TestExpiredRowsFilter:
     def test_one_bound_clause_per_group_joined_with_or(self):
         groups = expiry_groups([("p1", 30), ("p2", 60)], NOW)
 
-        condition, parameters = expired_rows_filter("span_start_time", groups)
+        condition, parameters = expired_rows_filter(("span_start_time", "ch_create_time"), groups)
 
         assert condition == (
             "(project_id IN {projects_0:Array(String)} "
-            "AND span_start_time < {cutoff_0:DateTime64(3)}) OR "
+            "AND (span_start_time < {cutoff_0:DateTime64(3)} "
+            "OR ch_create_time < {cutoff_0:DateTime64(3)})) OR "
             "(project_id IN {projects_1:Array(String)} "
-            "AND span_start_time < {cutoff_1:DateTime64(3)})"
+            "AND (span_start_time < {cutoff_1:DateTime64(3)} "
+            "OR ch_create_time < {cutoff_1:DateTime64(3)}))"
         )
         assert parameters == {
             "projects_0": ["p1"],
@@ -136,8 +138,9 @@ class TestSweep:
         assert [sql.split(" DELETE ")[0] for sql, _ in ch.commands] == [
             f"ALTER TABLE {table}" for table in TTL_TABLES
         ]
-        for (sql, parameters), column in zip(ch.commands, TTL_TABLES.values(), strict=True):
-            assert f"{column} < {{cutoff_0:DateTime64(3)}}" in sql
+        for (sql, parameters), columns in zip(ch.commands, TTL_TABLES.values(), strict=True):
+            for column in columns:
+                assert f"{column} < {{cutoff_0:DateTime64(3)}}" in sql
             assert parameters["projects_0"] == ["p1"]
             assert parameters["projects_1"] == ["p2"]
         assert report.projects == 2
