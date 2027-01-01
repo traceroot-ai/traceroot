@@ -348,5 +348,7 @@ describe("harness allowlist and toolchain", () => {
     await expect(toolchainPreflight(join(root, "missing"))).rejects.toThrow(
       /No toolchain lockfile/,
     );
+    rmSync(join(fake, "node_modules", "traceroot-cli"), { recursive: true, force: true });
+    await expect(toolchainPreflight(fake)).rejects.toThrow(/traceroot-cli is not installed/);
   });
 });

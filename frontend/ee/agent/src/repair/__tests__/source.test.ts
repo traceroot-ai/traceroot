@@ -8,6 +8,7 @@ import { packTar, type PackEntry } from "../tar.js";
 import {
   acquireBaseSource,
   buildSourceTree,
+  DEFAULT_SOURCE_LIMITS,
   SourceBlockedError,
   type SourceDeps,
   type SourceRequest,
@@ -91,6 +92,68 @@ describe("building the sandbox tree from a base archive", () => {
       () => tree([...fixtureFiles(), { path, type: "file", data: Buffer.from("x") }]),
       "unsafe_entry",
     );
+  });
+
+  /** Append raw headers (as another tar writer would make them) before the archive's end blocks. */
+  function withRawEntries(headers: Array<{ path: string; typeflag: string }>): Buffer {
+    const packed = packTar(fixtureFiles(), { comment: BASE_SHA });
+    const body = packed.subarray(0, packed.length - 1024);
+    const blocks = headers.map(({ path, typeflag }) => {
+      const block = Buffer.alloc(512);
+      block.write(path, 0, 100, "latin1");
+      block.write("0000644\0", 100, "latin1");
+      block.write("00000000000\0", 124, "latin1");
+      block.write(typeflag, 156, "latin1");
+      block.write("ustar\u000000", 257, "latin1");
+      block.fill(0x20, 148, 156);
+      let sum = 0;
+      for (const byte of block) sum += byte;
+      block.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148, "latin1");
+      return block;
+    });
+    return Buffer.concat([body, ...blocks, Buffer.alloc(1024)]);
+  }
+
+  it.each([
+    ["a character device", "3"],
+    ["a block device", "4"],
+    ["a FIFO", "6"],
+  ])("refuses %s", (_label, typeflag) => {
+    const error = blocked(
+      () => buildSourceTree(withRawEntries([{ path: `${TOP}/src/dev`, typeflag }]), request),
+      "unsafe_entry",
+    );
+    expect(error.message).toMatch(new RegExp(`type ${typeflag}\\)`));
+  });
+
+  it("refuses a path over 1,024 bytes with the default limits", () => {
+    const longest = `${TOP}/src/${"x".repeat(1024 - "src/".length)}`;
+    const ok = tree([...fixtureFiles(), { path: longest, type: "file", data: Buffer.from("x") }]);
+    expect(ok.entries.some((e) => Buffer.byteLength(e.path) === 1024)).toBe(true);
+    const error = blocked(
+      () =>
+        tree([...fixtureFiles(), { path: `${longest}y`, type: "file", data: Buffer.from("x") }]),
+      "unsafe_entry",
+    );
+    expect(error.message).toMatch(/too long/);
+  });
+
+  it("refuses an archive with more entries than the limit, which defaults to 100,000", () => {
+    expect(DEFAULT_SOURCE_LIMITS.maxEntries).toBe(100_000);
+    expect(DEFAULT_SOURCE_LIMITS.maxPathBytes).toBe(1024);
+    const entries = fixtureFiles();
+    const limits = { ...DEFAULT_SOURCE_LIMITS, maxEntries: entries.length - 1 };
+    const error = blocked(
+      () => buildSourceTree(packTar(entries, { comment: BASE_SHA }), request, limits),
+      "unsafe_entry",
+    );
+    expect(error.message).toMatch(/more than \d+ entries/);
+    expect(() =>
+      buildSourceTree(packTar(entries, { comment: BASE_SHA }), request, {
+        ...limits,
+        maxEntries: entries.length,
+      }),
+    ).not.toThrow();
   });
 
   it("refuses a hard link", () => {
