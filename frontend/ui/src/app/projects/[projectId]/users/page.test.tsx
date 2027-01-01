@@ -6,6 +6,8 @@ const mocks = vi.hoisted(() => ({
   usersError: null as unknown,
   usersData: undefined as unknown,
   usersPending: false,
+  usersFetching: false,
+  clampToTotal: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -25,6 +27,7 @@ vi.mock("@/features/traces/hooks", () => ({
   useUsers: () => ({
     data: mocks.usersData,
     isPending: mocks.usersPending,
+    isFetching: mocks.usersFetching,
     error: mocks.usersError,
   }),
 }));
@@ -38,6 +41,7 @@ vi.mock("@/lib/hooks/use-list-page-state", () => ({
     updateKeyword: vi.fn(),
     updateLimit: vi.fn(),
     goToPage: vi.fn(),
+    clampToTotal: mocks.clampToTotal,
   }),
 }));
 
@@ -55,6 +59,8 @@ afterEach(() => {
   mocks.usersError = null;
   mocks.usersData = undefined;
   mocks.usersPending = false;
+  mocks.usersFetching = false;
+  mocks.clampToTotal.mockReset();
 });
 
 describe("UsersPage", () => {
@@ -72,5 +78,27 @@ describe("UsersPage", () => {
     expect(screen.getByText("Users")).toBeTruthy();
     expect(screen.getByText("Sessions")).toBeTruthy();
     expect(screen.getByText("No users found")).toBeTruthy();
+  });
+
+  it("clamps a page past the end of the list once the data has loaded", () => {
+    // e.g. a bookmarked ?page_index=4 when only 30 users remain: the page has no rows
+    // but the total says the list is not empty, so the page must be pulled back.
+    mocks.usersData = { data: [], meta: { total: 30 } };
+    render(<UsersPage />);
+    expect(mocks.clampToTotal).toHaveBeenCalledWith(30);
+  });
+
+  it("does not clamp while the users are still loading", () => {
+    mocks.usersPending = true;
+    render(<UsersPage />);
+    expect(mocks.clampToTotal).not.toHaveBeenCalled();
+  });
+
+  it("does not clamp on cached data while a refetch is in flight", () => {
+    // A revisited page shows its cached response first; its total may be stale.
+    mocks.usersData = { data: [], meta: { total: 30 } };
+    mocks.usersFetching = true;
+    render(<UsersPage />);
+    expect(mocks.clampToTotal).not.toHaveBeenCalled();
   });
 });

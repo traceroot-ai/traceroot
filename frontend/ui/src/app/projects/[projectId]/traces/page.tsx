@@ -86,6 +86,7 @@ export default function TracesPage() {
     updateFilters,
     updateLimit,
     goToPage,
+    clampToTotal,
     queryOptions,
   } = useListPageState({ retentionDays: retention.retentionDays });
 
@@ -123,7 +124,7 @@ export default function TracesPage() {
   );
   // Fetch traces with combined query options + user filter from URL.
   // Evaluation traces are excluded from this default list.
-  const { data, isLoading, isFetching, dataUpdatedAt, error } = useTraces(
+  const { data, isLoading, isFetching, isPlaceholderData, dataUpdatedAt, error } = useTraces(
     projectId,
     {
       ...queryOptions,
@@ -175,6 +176,14 @@ export default function TracesPage() {
 
   const traces = data?.data || [];
   const total = data?.meta?.total ?? 0;
+
+  // A deep link or bookmark (`?page_index=`) can point past the end of the list; pull it
+  // back to the last page with rows instead of showing an empty "No ... found" page.
+  // Skipped until this query's own data has arrived, so a stale total can't clamp a valid page.
+  useEffect(() => {
+    if (isLoading || isPlaceholderData || !data) return;
+    clampToTotal(total);
+  }, [clampToTotal, total, data, isLoading, isPlaceholderData]);
   // Read only while the Signal IDs column is shown.
   const traceIds = useMemo(() => (data?.data ?? []).map((t) => t.trace_id), [data]);
   const { data: signalIds, isError: signalIdsFailed } = useTraceSignalIds(
