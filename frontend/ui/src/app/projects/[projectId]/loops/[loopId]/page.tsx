@@ -40,7 +40,7 @@ export default function LoopDetailPage() {
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   // Page and page size live in the URL.
-  const { state, updateLimit, goToPage } = useListPageState();
+  const { state, updateLimit, goToPage, clampToTotal } = useListPageState();
 
   // Back to the list on the page it was left on.
   const listPath = `/projects/${projectId}/loops`;
@@ -55,6 +55,11 @@ export default function LoopDetailPage() {
     limit: state.limit,
     poll: active,
   });
+  const totalRuns = runs.data?.meta.total ?? 0;
+  useEffect(() => {
+    if (!runs.isPlaceholderData && !runs.error) clampToTotal(totalRuns);
+  }, [clampToTotal, totalRuns, runs.isPlaceholderData, runs.error]);
+
   // Whether the Free plan's Loop runs are used up: runs are skipped as blocked until it upgrades.
   // Only a Free workspace is held to the flag, as the run route and the worker do.
   const { data: workspace } = useWorkspace(project?.workspace_id ?? "");
@@ -147,7 +152,7 @@ export default function LoopDetailPage() {
             <LoopNoticeList notices={notices} />
 
             <div className="flex-1 overflow-auto bg-background">
-              {runs.isLoading ? (
+              {runs.isLoading || (!runs.error && runRows.length === 0 && totalRuns > 0) ? (
                 <div className="flex h-64 items-center justify-center">
                   <LoadingState label="Loading runs..." />
                 </div>
@@ -180,7 +185,7 @@ export default function LoopDetailPage() {
             <ListPagination
               page={state.page}
               limit={state.limit}
-              total={runs.data?.meta.total ?? 0}
+              total={totalRuns}
               onPageChange={goToPage}
               onLimitChange={updateLimit}
             />
