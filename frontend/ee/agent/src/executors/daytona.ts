@@ -3,6 +3,7 @@ import type { Sandbox } from "@daytonaio/sdk";
 import type { ByteTransfer, Executor, ExecResult, ExecOptions } from "./interface.js";
 import {
   REPAIR_ATTEMPT_LABEL,
+  REPAIR_DEPLOYMENT_LABEL,
   REPAIR_KIND_LABEL,
   REPAIR_LABEL,
   repairAutoStopMinutes,
@@ -313,14 +314,26 @@ export interface RepairSandboxRef {
   sandbox: Sandbox;
 }
 
-/** Every repair sandbox, found by the repair label (all pages). */
-export async function listRepairSandboxes(daytona: Daytona): Promise<RepairSandboxRef[]> {
+/**
+ * This deployment's repair sandboxes in the organisation, found by the repair
+ * and deployment labels (all pages) and re-checked, so another deployment's
+ * sandboxes in a shared organisation are never listed.
+ */
+export async function listRepairSandboxes(
+  daytona: Daytona,
+  deploymentId: string,
+): Promise<RepairSandboxRef[]> {
   const found: RepairSandboxRef[] = [];
   for (let page = 1; ; page += 1) {
-    const result = await daytona.list({ [REPAIR_LABEL]: "1" }, page, 100);
+    const result = await daytona.list(
+      { [REPAIR_LABEL]: "1", [REPAIR_DEPLOYMENT_LABEL]: deploymentId },
+      page,
+      100,
+    );
     for (const sandbox of result.items) {
       const labels = sandbox.labels ?? {};
-      if (labels[REPAIR_LABEL] !== "1") continue;
+      if (labels[REPAIR_LABEL] !== "1" || labels[REPAIR_DEPLOYMENT_LABEL] !== deploymentId)
+        continue;
       found.push({
         id: sandbox.id,
         attemptId: labels[REPAIR_ATTEMPT_LABEL] ?? null,

@@ -6,14 +6,16 @@
  * and is removed at the end; nothing else on the Docker host is touched, and no
  * host folder or Docker socket is mounted. Tests that run an adversarial adapter
  * use `--network none`. The harness tests need the pinned toolchain installed
- * (`npm ci` in repair-toolchain), which the same CI step does.
+ * (`npm ci` in repair-toolchain), which the same CI step does. Repair attempts
+ * use Docker only with REPAIR_DOCKER_ALLOWED=test, which these tests pass in
+ * the environment they give the runtime; the deployment label is the run id.
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { createExecutor } from "../../executors/index.js";
+import { createRepairExecutor, REPAIR_DOCKER_ALLOWED } from "../../executors/index.js";
 import type { RepairExecutor } from "../../executors/interface.js";
 import {
   REPAIR_CONTAINER_PREFIX,
@@ -44,6 +46,13 @@ import {
 const ENABLED = process.env.REPAIR_DOCKER_TESTS === "1";
 const RUN_ID = process.env.REPAIR_DOCKER_RUN_ID || "tr-repair-s2-ci";
 const RUN_LABELS = { "traceroot.run": RUN_ID };
+/** This test run's deployment id, and the environment a repair attempt on Docker needs. */
+const DEPLOYMENT = RUN_ID;
+const DOCKER_ENV = {
+  SANDBOX_PROVIDER: "docker",
+  [REPAIR_DOCKER_ALLOWED]: "test",
+  REPAIR_DEPLOYMENT_ID: DEPLOYMENT,
+};
 /** Ubuntu without Node, pinned: preflight must block it. */
 const NO_NODE_IMAGE =
   "ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391";
@@ -78,14 +87,15 @@ function profile(overrides: Partial<RepairSandboxProfile> = {}): RepairSandboxPr
     deadlineMs: 10 * MINUTES,
     network: "none",
     networkTier: "not-applicable",
+    deploymentId: DEPLOYMENT,
     ...overrides,
   };
 }
 
 async function sandbox(overrides: Partial<RepairSandboxProfile> = {}): Promise<RepairExecutor> {
-  const executor = createExecutor(
+  const executor = createRepairExecutor(
     { repair: profile(overrides), extraLabels: RUN_LABELS },
-    { SANDBOX_PROVIDER: "docker" },
+    DOCKER_ENV,
   );
   await executor.init();
   return executor;
@@ -121,7 +131,7 @@ describe.skipIf(!ENABLED)("repair runtimes on real Docker", () => {
   function deps(overrides: Partial<RepairRuntimeDeps> = {}): RepairRuntimeDeps {
     return {
       source: mockGithub(recipeArchive(IMAGE_NPM_MAJOR)),
-      env: { SANDBOX_PROVIDER: "docker" },
+      env: DOCKER_ENV,
       toolchainDir: fakeToolchain(root),
       extraLabels: RUN_LABELS,
       profile: { network: "none" },
@@ -201,12 +211,17 @@ describe.skipIf(!ENABLED)("repair runtimes on real Docker", () => {
     );
 
     it(
-      "reclaims the sandbox of an expired attempt and keeps a live one's",
+      "reclaims the sandbox of an expired attempt and keeps a live one's and another deployment's",
       async () => {
         const live = await sandbox({ attemptId: "att_live" });
         const expired = await sandbox({ attemptId: "att_expired" });
+        // Another deployment on the same Docker host, whose attempt this store does not know.
+        const other = await sandbox({
+          attemptId: "att_other",
+          deploymentId: `${DEPLOYMENT}-other`,
+        });
         const mine = new Set(ourContainers());
-        const all = dockerRepairSandboxes();
+        const all = dockerRepairSandboxes(DEPLOYMENT);
         const source = {
           ...all,
           list: async () => (await all.list()).filter((s) => mine.has(s.id)),
@@ -223,10 +238,22 @@ describe.skipIf(!ENABLED)("repair runtimes on real Docker", () => {
         expect(reclaimed).toEqual(["att_expired"]);
         expect((await live.exec("true")).code).toBe(0);
         expect((await expired.exec("true")).code).not.toBe(0);
+        expect((await other.exec("true")).code).toBe(0);
         await live.destroy();
+        await other.destroy();
       },
       5 * MINUTES,
     );
+
+    it("refuses a repair attempt on Docker without the test-only setting", async () => {
+      const before = ourContainers().length;
+      const outcome = await prepareRepairRuntime(
+        request(),
+        deps({ env: { SANDBOX_PROVIDER: "docker", REPAIR_DEPLOYMENT_ID: DEPLOYMENT } }),
+      );
+      expect(outcome).toMatchObject({ status: "blocked", reason: "unsupported" });
+      expect(ourContainers()).toHaveLength(before);
+    });
   });
 
   describe("preparation blocks and cleans up", () => {
@@ -287,10 +314,10 @@ describe.skipIf(!ENABLED)("repair runtimes on real Docker", () => {
       10 * MINUTES,
     );
 
-    it("blocks a wrong base before any container exists", async () => {
+    it("blocks a base GitHub cannot serve before any container exists", async () => {
       const before = ourContainers().length;
       const outcome = await prepareRepairRuntime(request({ baseSha: "e".repeat(40) }), deps());
-      expect(outcome).toMatchObject({ status: "blocked", reason: "pin_mismatch" });
+      expect(outcome).toMatchObject({ status: "blocked", reason: "fetch_failed" });
       expect(ourContainers().length).toBe(before);
     });
   });

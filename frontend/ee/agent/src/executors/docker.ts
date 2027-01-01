@@ -4,6 +4,7 @@ import type { ByteTransfer, Executor, ExecResult, ExecOptions } from "./interfac
 import { ASKPASS_PATH, ASKPASS_SCRIPT, buildCloneCommand } from "./git-clone-command.js";
 import {
   REPAIR_ATTEMPT_LABEL,
+  REPAIR_DEPLOYMENT_LABEL,
   REPAIR_CONTAINER_PREFIX,
   REPAIR_KIND_LABEL,
   REPAIR_LABEL,
@@ -416,28 +417,41 @@ export interface RepairContainer {
 }
 
 /**
- * Every repair container on this Docker host. Listed by the repair label, then
- * re-checked by exact name prefix, so a container someone else labelled is
- * never treated as ours.
+ * This deployment's repair containers on this Docker host. Listed by the
+ * repair and deployment labels, then re-checked by exact name prefix and
+ * deployment value, so a container someone else labelled, or another
+ * deployment's on a shared host, is never treated as ours.
  */
-export async function listRepairContainers(): Promise<RepairContainer[]> {
+export async function listRepairContainers(deploymentId: string): Promise<RepairContainer[]> {
   const { stdout } = await execFileAsync("docker", [
     "ps",
     "-a",
     "--filter",
     `label=${REPAIR_LABEL}=1`,
+    "--filter",
+    `label=${REPAIR_DEPLOYMENT_LABEL}=${deploymentId}`,
     "--format",
-    `{{.ID}}\t{{.Names}}\t{{.Label "${REPAIR_ATTEMPT_LABEL}"}}\t{{.Label "${REPAIR_KIND_LABEL}"}}`,
+    `{{.ID}}\t{{.Names}}\t{{.Label "${REPAIR_ATTEMPT_LABEL}"}}\t{{.Label "${REPAIR_KIND_LABEL}"}}\t{{.Label "${REPAIR_DEPLOYMENT_LABEL}"}}`,
   ]);
   return stdout
     .split("\n")
     .filter((line) => line.trim() !== "")
     .map((line) => {
-      const [id = "", names = "", attemptId = "", kind = ""] = line.split("\t");
+      const [id = "", names = "", attemptId = "", kind = "", deployment = ""] = line.split("\t");
       const name = names.split(",").find((n) => n.startsWith(REPAIR_CONTAINER_PREFIX)) ?? "";
-      return { id: id.trim(), name, attemptId: attemptId || null, kind: kind || null };
+      return {
+        id: id.trim(),
+        name,
+        attemptId: attemptId || null,
+        kind: kind || null,
+        deployment: deployment.trim(),
+      };
     })
-    .filter((container) => container.id !== "" && container.name !== "");
+    .filter(
+      (container) =>
+        container.id !== "" && container.name !== "" && container.deployment === deploymentId,
+    )
+    .map(({ deployment: _deployment, ...container }) => container);
 }
 
 /** Force-remove one repair container. */

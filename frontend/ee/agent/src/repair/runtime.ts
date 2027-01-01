@@ -8,26 +8,33 @@
  * used on the host to fetch the base, and the harness runs on the host.
  *
  * Preparation order, each step blocking the attempt when it fails:
- *   1. the request matches the attempt's pinned project, repository and base;
- *   2. the configured provider supports the repair profile (Docker or Daytona);
- *   3. the host toolchain and harness are the pinned, allowlisted ones;
- *   4. the host fetches the base and builds the sandbox tree;
- *   5. the base's lockfile and registries are allowed;
- *   6. the sandbox starts from the pinned image;
- *   7. preflight: exact Node, npm major and required shell tools;
- *   8. the tree is uploaded and checked;
- *   9. `npm ci` runs from the base lockfile.
+ *   1. the configured provider supports the repair profile (Daytona; Docker in tests);
+ *   2. the host toolchain and harness are the pinned, allowlisted ones;
+ *   3. the host fetches the base and builds the sandbox tree;
+ *   4. the base's lockfile and registries are allowed;
+ *   5. the sandbox starts from the pinned image;
+ *   6. preflight: exact Node, npm major and required shell tools;
+ *   7. the tree is uploaded and checked;
+ *   8. `npm ci` runs from the base lockfile.
  * Anything that fails after the sandbox exists destroys it before returning.
+ * The request is built by the attempt controller from the attempt's stored
+ * pins, never from client input.
  */
 import type { RepairExecutor } from "../executors/interface.js";
-import { createExecutor, sandboxProvider, type RepairExecutorOptions } from "../executors/index.js";
+import {
+  createRepairExecutor,
+  sandboxProvider,
+  type RepairExecutorOptions,
+} from "../executors/index.js";
 import {
   REPAIR_NODE_IMAGE,
   REPAIR_NODE_VERSION,
+  repairDeploymentId,
   RepairUnsupportedError,
   type RepairSandboxKind,
   type RepairSandboxProfile,
 } from "../executors/repair-profile.js";
+import { RepairBlocked } from "./blocked.js";
 import { runAdapterCase, type BridgeAnswer } from "./bridge.js";
 import {
   DEFAULT_TOOLCHAIN_DIR,
@@ -40,19 +47,17 @@ import { runHarnessOnHost, type HostHarnessRun } from "./host-runner.js";
 import {
   checkInstallPolicy,
   installDependencies,
-  InstallBlockedError,
   sandboxToolVersions,
   type InstallBlockedReason,
   type InstallReceipt,
 } from "./install.js";
+import type { RepairRecipeConfig } from "./recipe.js";
 import {
   acquireBaseSource,
-  SourceBlockedError,
   type RepositoryRef,
   type SourceBlockedReason,
   type SourceDeps,
   type SourceLimits,
-  type SourceTree,
 } from "./source.js";
 import { packTar } from "./tar.js";
 import { SANDBOX_SCRATCH, uploadTreeVerified } from "./verified-transfer.js";
@@ -66,15 +71,16 @@ export interface RepairRuntimeRequest {
   kind: RepairSandboxKind;
   repository: RepositoryRef;
   baseSha: string;
-  /** What the attempt pinned at start. The request must name exactly this. */
-  pinned: { projectId: string; repository: RepositoryRef; baseSha: string };
   /** The attempt controller's deadline for this runtime, from now. */
   deadlineMs: number;
 }
 
 export interface RepairRuntimeDeps {
   source: SourceDeps;
-  /** Deployment environment: SANDBOX_PROVIDER and DAYTONA_ORGANIZATION_TIER. */
+  /**
+   * Deployment environment: SANDBOX_PROVIDER, DAYTONA_ORGANIZATION_TIER, and
+   * REPAIR_DEPLOYMENT_ID or DATABASE_URL for the deployment label.
+   */
   env?: NodeJS.ProcessEnv;
   ownerId?: string;
   toolchainDir?: string;
@@ -94,7 +100,6 @@ export interface RepairRuntimeDeps {
 }
 
 export type RepairBlockedReason =
-  | "pin_mismatch"
   | "unsupported"
   | "toolchain_unavailable"
   | SourceBlockedReason
@@ -127,13 +132,12 @@ export type PrepareOutcome =
   | { status: "ready"; runtime: RepairRuntime; receipts: RepairRuntimeReceipts }
   | { status: "blocked"; reason: RepairBlockedReason; detail: string };
 
-class Blocked extends Error {
-  constructor(
-    readonly reason: RepairBlockedReason,
-    message: string,
-  ) {
-    super(message);
-  }
+function blocked(reason: RepairBlockedReason, message: string): RepairBlocked<RepairBlockedReason> {
+  return new RepairBlocked(reason, message);
+}
+
+function stoppedReason(signal: AbortSignal): "deadline" | "cancelled" {
+  return signal.reason === "deadline" ? "deadline" : "cancelled";
 }
 
 const REQUIRED_TOOLS = [
@@ -149,22 +153,19 @@ const REQUIRED_TOOLS = [
   "npm",
 ];
 
-function sameRepository(a: RepositoryRef, b: RepositoryRef): boolean {
-  return (
-    a.owner.toLowerCase() === b.owner.toLowerCase() &&
-    a.name.toLowerCase() === b.name.toLowerCase() &&
-    a.id === b.id
-  );
-}
-
 /** A prepared attempt sandbox. Host-only: no model tool or route ever holds one. */
 export class RepairRuntime {
   private destroyed = false;
 
+  /**
+   * Only the recipe is kept from the base tree: its file bytes are in the
+   * sandbox now, and holding them for the attempt's whole run would keep the
+   * base in the agent's memory.
+   */
   constructor(
     readonly executor: RepairExecutor,
     readonly workdir: string,
-    readonly tree: SourceTree,
+    readonly recipe: RepairRecipeConfig,
     private readonly options: { toolchainDir: string; scratchDir: string; caseTimeoutSec: number },
   ) {}
 
@@ -173,7 +174,7 @@ export class RepairRuntime {
     if (this.destroyed) throw new Error("Repair runtime is destroyed");
     return runAdapterCase(this.executor, input, {
       workdir: this.workdir,
-      entry: this.tree.recipe.entry,
+      entry: this.recipe.entry,
       timeoutSec: this.options.caseTimeoutSec,
       scratchDir: this.options.scratchDir,
     });
@@ -204,36 +205,58 @@ export class RepairRuntime {
   }
 }
 
-/** Prepare an attempt's runtime, or say why the attempt is blocked. */
+/**
+ * Prepare an attempt's runtime, or say why the attempt is blocked. When
+ * `signal` fires, this returns at once: the sandbox, if any, is destroyed
+ * first, and a step still waiting on something that does not watch the signal
+ * is left to finish, with anything it produces torn down.
+ */
 export async function prepareRepairRuntime(
   request: RepairRuntimeRequest,
   deps: RepairRuntimeDeps,
+  signal?: AbortSignal,
+): Promise<PrepareOutcome> {
+  const teardown: { destroying?: Promise<void> } = {};
+  const preparing = prepare(request, deps, teardown, signal);
+  if (!signal) return preparing;
+  let onStop: (() => void) | undefined;
+  const stopped = new Promise<"stopped">((resolve) => {
+    onStop = () => resolve("stopped");
+    if (signal.aborted) onStop();
+    else signal.addEventListener("abort", onStop, { once: true });
+  });
+  try {
+    const first = await Promise.race([preparing, stopped]);
+    if (first !== "stopped") return first;
+  } finally {
+    if (onStop) signal.removeEventListener("abort", onStop);
+  }
+  void preparing
+    .then((outcome) => (outcome.status === "ready" ? outcome.runtime.destroy() : undefined))
+    .catch(() => undefined);
+  await teardown.destroying;
+  return {
+    status: "blocked",
+    reason: stoppedReason(signal),
+    detail: "The attempt was stopped before its runtime was ready",
+  };
+}
+
+async function prepare(
+  request: RepairRuntimeRequest,
+  deps: RepairRuntimeDeps,
+  teardown: { destroying?: Promise<void> },
   signal?: AbortSignal,
 ): Promise<PrepareOutcome> {
   const env = deps.env ?? process.env;
   let executor: RepairExecutor | null = null;
   let onAbort: (() => void) | null = null;
   const checkSignal = () => {
-    if (signal?.aborted) {
-      throw new Blocked(
-        signal.reason === "deadline" ? "deadline" : "cancelled",
-        "The attempt was stopped",
-      );
-    }
+    if (signal?.aborted) throw blocked(stoppedReason(signal), "The attempt was stopped");
   };
 
   try {
-    if (
-      request.projectId !== request.pinned.projectId ||
-      request.baseSha !== request.pinned.baseSha ||
-      !sameRepository(request.repository, request.pinned.repository)
-    ) {
-      throw new Blocked(
-        "pin_mismatch",
-        "The request does not match the attempt's pinned project, repository or base",
-      );
-    }
-
+    checkSignal();
     const provider = sandboxProvider(env);
     const profile: RepairSandboxProfile = {
       attemptId: request.attemptId,
@@ -248,14 +271,17 @@ export async function prepareRepairRuntime(
           ? env.DAYTONA_ORGANIZATION_TIER?.trim() || "unknown"
           : "not-applicable",
       ownerId: deps.ownerId,
+      deploymentId: repairDeploymentId(env),
       limits: deps.profile?.limits,
     };
-    const make = deps.createExecutor ?? ((options, e) => createExecutor(options, e));
-    executor = make({ repair: profile, ownerId: deps.ownerId, extraLabels: deps.extraLabels }, env);
+    const make = deps.createExecutor ?? createRepairExecutor;
+    executor = make({ repair: profile, extraLabels: deps.extraLabels }, env);
     // Stopping the attempt destroys the sandbox at once, which also ends a
     // long step (an install, an extraction) that is still running in it.
     const created = executor;
-    onAbort = () => void created.destroy().catch(() => undefined);
+    onAbort = () => {
+      teardown.destroying = created.destroy().catch(() => undefined);
+    };
     signal?.addEventListener("abort", onAbort, { once: true });
 
     const toolchainDir = deps.toolchainDir ?? DEFAULT_TOOLCHAIN_DIR;
@@ -269,6 +295,7 @@ export async function prepareRepairRuntime(
       { repository: request.repository, baseSha: request.baseSha },
       deps.source,
       deps.sourceLimits,
+      signal,
     );
     const policy = checkInstallPolicy(tree);
     checkSignal();
@@ -276,7 +303,7 @@ export async function prepareRepairRuntime(
     try {
       await executor.init();
     } catch (error) {
-      throw new Blocked(
+      throw blocked(
         "image_unavailable",
         `The repair sandbox did not start: ${(error as Error).message}`,
       );
@@ -284,16 +311,16 @@ export async function prepareRepairRuntime(
     checkSignal();
 
     const versions = await sandboxToolVersions(executor).catch((error: Error) => {
-      throw new Blocked("preflight_failed", error.message);
+      throw blocked("preflight_failed", error.message);
     });
     if (versions.node !== profile.nodeVersion) {
-      throw new Blocked(
+      throw blocked(
         "preflight_failed",
         `The image has Node ${versions.node}; the recipe pins ${profile.nodeVersion}`,
       );
     }
     if (Number(versions.npm.split(".")[0]) !== profile.npmMajor) {
-      throw new Blocked(
+      throw blocked(
         "preflight_failed",
         `The image has npm ${versions.npm}; the recipe pins npm ${profile.npmMajor}`,
       );
@@ -304,7 +331,7 @@ export async function prepareRepairRuntime(
     );
     const missing = tools.stdout.split(/\s+/).filter(Boolean);
     if (tools.code !== 0 || missing.length > 0) {
-      throw new Blocked(
+      throw blocked(
         "preflight_failed",
         `The image lacks required tools: ${missing.join(", ") || "unknown"}`,
       );
@@ -316,7 +343,7 @@ export async function prepareRepairRuntime(
     try {
       await uploadTreeVerified(executor, packTar(tree.entries), workdir, tree.manifest, scratchDir);
     } catch (error) {
-      throw new Blocked("transfer_failed", (error as Error).message);
+      throw blocked("transfer_failed", (error as Error).message);
     }
     checkSignal();
 
@@ -324,12 +351,13 @@ export async function prepareRepairRuntime(
       workdir,
       install: tree.recipe.install,
       policy,
+      versions,
       timeoutSec: deps.installTimeoutSec,
       scratchDir,
     });
     checkSignal();
 
-    const runtime = new RepairRuntime(executor, workdir, tree, {
+    const runtime = new RepairRuntime(executor, workdir, tree.recipe, {
       toolchainDir,
       scratchDir,
       caseTimeoutSec: deps.caseTimeoutSec ?? 60,
@@ -357,10 +385,9 @@ export async function prepareRepairRuntime(
   } catch (error) {
     await executor?.destroy().catch(() => undefined);
     if (signal?.aborted) {
-      const reason = signal.reason === "deadline" ? "deadline" : "cancelled";
       return {
         status: "blocked",
-        reason,
+        reason: stoppedReason(signal),
         detail: "The attempt was stopped before its runtime was ready",
       };
     }
@@ -372,13 +399,13 @@ export async function prepareRepairRuntime(
 }
 
 function blockedFrom(error: unknown): { reason: RepairBlockedReason; detail: string } {
-  if (error instanceof Blocked) return { reason: error.reason, detail: error.message };
+  // Source, install and the steps above all throw RepairBlocked with one of these reasons.
+  if (error instanceof RepairBlocked)
+    return { reason: error.reason as RepairBlockedReason, detail: error.message };
   if (error instanceof RepairUnsupportedError)
     return { reason: "unsupported", detail: error.message };
   if (error instanceof ToolchainError)
     return { reason: "toolchain_unavailable", detail: error.message };
-  if (error instanceof SourceBlockedError) return { reason: error.reason, detail: error.message };
-  if (error instanceof InstallBlockedError) return { reason: error.reason, detail: error.message };
   return {
     reason: "preflight_failed",
     detail: error instanceof Error ? error.message : String(error),
@@ -413,12 +440,7 @@ export async function withRepairRuntime<T>(
     runtime = prepared.runtime;
     const stopped = new Promise<never>((_, reject) => {
       const fail = () =>
-        reject(
-          new Blocked(
-            controller.signal.reason === "deadline" ? "deadline" : "cancelled",
-            "The attempt was stopped",
-          ),
-        );
+        reject(blocked(stoppedReason(controller.signal), "The attempt was stopped"));
       if (controller.signal.aborted) fail();
       controller.signal.addEventListener("abort", fail, { once: true });
     });
@@ -426,8 +448,12 @@ export async function withRepairRuntime<T>(
     const value = await Promise.race([fn(runtime, prepared.receipts, controller.signal), stopped]);
     return { status: "done", value, receipts: prepared.receipts };
   } catch (error) {
-    if (error instanceof Blocked)
-      return { status: "blocked", reason: error.reason, detail: error.message };
+    if (error instanceof RepairBlocked)
+      return {
+        status: "blocked",
+        reason: error.reason as RepairBlockedReason,
+        detail: error.message,
+      };
     throw error;
   } finally {
     clearTimeout(deadline);
