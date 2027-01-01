@@ -194,12 +194,13 @@ async function main(): Promise<void> {
 
   // Loops: the tick that claims and enqueues runs, the worker that runs them, and
   // the hourly First look sweep. Off unless LOOP_SCHEDULER_ENABLED is set (LOOPS_ENABLED
-  // only shows the UI); while off, a sweep schedule left in Redis is removed.
+  // only shows the UI); while off, a sweep schedule left in Redis is removed. The sweep
+  // also checks a switch of its own, FIRST_LOOK_SCHEDULER_ENABLED.
   if (isLoopSchedulerEnabled()) {
     loopRunWorker = startLoopRunWorker();
     loopScheduler = startLoopScheduler();
     firstLookWorker = startFirstLookWorker();
-    console.log("[Detector Worker] Loop run worker, tick and First look sweep started");
+    console.log("[Detector Worker] Loop run worker and tick started");
   } else {
     void removeFirstLookScheduler();
     console.log('[Detector Worker] Loops disabled (set LOOP_SCHEDULER_ENABLED="true" to run them)');
