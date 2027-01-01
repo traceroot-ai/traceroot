@@ -84,7 +84,8 @@ Once initialized, every `generateText` / `streamText` call, model call, and tool
     });
 
     console.log(result.text);
-    await TraceRoot.flush();
+    // `onError: 'log'`: a failed trace export must not fail this run after it succeeded.
+    await TraceRoot.flush({ onError: 'log' });
     ```
   </Tab>
   <Tab title="AI SDK 6 (legacy)">
@@ -114,7 +115,8 @@ Once initialized, every `generateText` / `streamText` call, model call, and tool
     });
 
     console.log(result.text);
-    await TraceRoot.flush();
+    // `onError: 'log'`: a failed trace export must not fail this run after it succeeded.
+    await TraceRoot.flush({ onError: 'log' });
     ```
   </Tab>
 </Tabs>
