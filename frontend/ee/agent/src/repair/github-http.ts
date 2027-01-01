@@ -20,27 +20,37 @@ export function githubHeaders(
 }
 
 /**
- * Read a response body into memory, refusing it as soon as it passes
- * `maxBytes`: the stream is cancelled and `tooLarge()` is thrown, so an
- * oversized answer never sits in memory whole.
+ * A response body's chunks, as they arrive. As soon as the body passes
+ * `maxBytes` the stream is cancelled and `tooLarge()` is thrown.
  */
+export async function* boundedChunks(
+  body: ReadableStream<Uint8Array>,
+  maxBytes: number,
+  tooLarge: () => Error,
+): AsyncGenerator<Buffer, void, undefined> {
+  const reader = body.getReader();
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      size += value.length;
+      if (size > maxBytes) throw tooLarge();
+      yield Buffer.from(value.buffer, value.byteOffset, value.length);
+    }
+  } finally {
+    // Also when the consumer stops early; nothing happens once the body has ended.
+    await reader.cancel().catch(() => undefined);
+  }
+}
+
+/** Read a response body into memory, refusing it as soon as it passes `maxBytes`. */
 export async function readBounded(
   body: ReadableStream<Uint8Array>,
   maxBytes: number,
   tooLarge: () => Error,
 ): Promise<Buffer> {
-  const reader = body.getReader();
   const chunks: Buffer[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.length;
-    if (size > maxBytes) {
-      await reader.cancel().catch(() => undefined);
-      throw tooLarge();
-    }
-    chunks.push(Buffer.from(value.buffer, value.byteOffset, value.length));
-  }
-  return Buffer.concat(chunks, size);
+  for await (const chunk of boundedChunks(body, maxBytes, tooLarge)) chunks.push(chunk);
+  return Buffer.concat(chunks);
 }

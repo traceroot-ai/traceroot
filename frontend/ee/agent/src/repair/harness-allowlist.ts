@@ -23,7 +23,7 @@ export const HARNESS_ALLOWLIST: Readonly<Record<string, HarnessVersion>> = {
   "1": {
     version: "1",
     file: "harness/repair-harness-v1.eval.ts",
-    sha256: "c05fac7d87a89fc2535847d6dcd1643205dc257a254c3e0dfbbc57cb01ffec97",
+    sha256: "d036a8fc260f3395dc3060e30231607dc02675752b257f12469639af2f423260",
   },
 };
 

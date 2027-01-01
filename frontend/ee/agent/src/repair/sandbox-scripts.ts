@@ -155,7 +155,8 @@ for (const [key, meta] of Object.entries(lock.packages || {})) {
     }
     continue;
   }
-  if (!/(^|\/)node_modules\//.test(key) || meta.inBundle) continue;
+  if (!/(^|\/)node_modules\//.test(key)) continue;
+  if (meta.inBundle && meta.resolved === undefined) continue; // shipped inside its parent
   if (typeof meta.resolved !== "string" || !meta.resolved.startsWith(REGISTRY)) continue;
   if (!fs.existsSync(dir)) {
     result.packages[key] = "absent";

@@ -15,7 +15,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const sim = vi.hoisted(() => ({
   pathPrefix: "",
-  noise: "",
+  /** A notice the provider adds to the answers of commands on the output file that match. */
+  noiseOn: null as RegExp | null,
   truncateReadsTo: null as number | null,
   reencodeReads: false,
   uploads: [] as string[],
@@ -37,6 +38,8 @@ vi.mock("@daytonaio/sdk", () => {
           });
           let out = "";
           let err = "";
+          const onOutput = env?.TR_PATH?.endsWith("/output.json") && sim.noiseOn?.test(command);
+          const noise = onOutput ? "\nDaytona: sandbox activity refreshed\n" : "";
           child.stdout.on("data", (d: Buffer) => (out += d.toString("utf8")));
           child.stderr.on("data", (d: Buffer) => (err += d.toString("utf8")));
           // A file read: base64 chunks of the file through the sandbox's shell.
@@ -47,14 +50,12 @@ vi.mock("@daytonaio/sdk", () => {
               if (sim.reencodeReads) data = Buffer.from(data.toString("utf8"), "utf8");
               if (sim.truncateReadsTo !== null) data = data.subarray(0, sim.truncateReadsTo);
               sim.bytesRead += data.length;
-              resolve({ exitCode: code ?? 1, result: data.toString("base64") + err + sim.noise });
+              resolve({ exitCode: code ?? 1, result: data.toString("base64") + err + noise });
             });
             return;
           }
           // Daytona returns one `result` string; this one merges stderr and adds its own notice.
-          child.on("close", (code) =>
-            resolve({ exitCode: code ?? 1, result: out + err + sim.noise }),
-          );
+          child.on("close", (code) => resolve({ exitCode: code ?? 1, result: out + err + noise }));
         }),
     },
     fs: {
@@ -68,6 +69,7 @@ vi.mock("@daytonaio/sdk", () => {
     },
     refreshActivity: async () => undefined,
     delete: async () => undefined,
+    axiosInstance: { defaults: {} },
   };
   return {
     Daytona: vi.fn(function Daytona() {
@@ -95,7 +97,7 @@ beforeEach(() => {
   workdir = join(root, "workspace");
   mkdirSync(workdir);
   sim.pathPrefix = timeoutShim(root);
-  sim.noise = "";
+  sim.noiseOn = null;
   sim.truncateReadsTo = null;
   sim.reencodeReads = false;
   sim.uploads.length = 0;
@@ -163,11 +165,15 @@ describe("the adapter bridge on the Daytona driver (simulated SDK)", () => {
     });
   });
 
-  it("rejects a provider that merges its own notices into command output", async () => {
-    sim.noise = "\nDaytona: sandbox activity refreshed\n";
+  it.each([
+    ["size check", /sha256sum/, /Could not stat .*output\.json/],
+    ["read", /head -c/, /Read of .*output\.json failed/],
+  ])("rejects a provider notice merged into the output's %s", async (_label, noiseOn, error) => {
+    sim.noiseOn = noiseOn;
     expect(await run('process.stdout.write("{}");')).toMatchObject({
       ok: false,
       reason: "transfer",
+      error: expect.stringMatching(error),
     });
   });
 

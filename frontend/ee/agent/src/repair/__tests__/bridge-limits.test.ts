@@ -1,6 +1,6 @@
 /**
  * The per-case limits `runAdapterCase` puts on the adapter: `timeout -s KILL`
- * for time and `ulimit -f` for the size of its output file.
+ * for time, the size of its output, and `ulimit -f` for any one file it writes.
  *
  * Runs on the host shell. The host has no GNU `timeout`, so a stand-in with
  * the same arguments, exit status (137 after SIGKILL) and `-v` message is put
@@ -94,16 +94,38 @@ describe("adapter limits", () => {
     expect(answer).toMatchObject({ ok: true, output: { ok: 1 } });
   });
 
-  it("caps the output file with ulimit -f, so an oversized write never lands whole", async () => {
-    // The adapter writes 64 KiB in one call and ignores the error once the
-    // file-size limit stops it. Without the limit the file would hold all of it.
+  it.each([
+    ["ends well", ""],
+    ["then fails", "process.exit(1);"],
+    ["then never finishes", "setInterval(() => {}, 1000);"],
+  ])("reports output over the limit as oversized when the adapter %s", async (_label, then) => {
+    const answer = await run(`require("fs").writeSync(1, Buffer.alloc(65536, 0x31)); ${then}`, {
+      maxOutputBytes: 1000,
+      timeoutSec: 1,
+    });
+    expect(answer).toEqual({
+      ok: false,
+      reason: "oversized",
+      error: "The adapter wrote more than 1000 bytes",
+    });
+  });
+
+  it("lets the adapter write other files larger than its output may be", async () => {
     const answer = await run(
-      'const fs = require("fs"); try { fs.writeSync(1, Buffer.alloc(65536, 0x31)); } catch {}',
-      { maxOutputBytes: 1000 },
+      'require("fs").writeFileSync("cache.bin", Buffer.alloc(5 * 1024 * 1024)); process.stdout.write("{}");',
+      {},
     );
-    expect(answer).toMatchObject({ ok: false, reason: "oversized" });
-    const written = Number(/wrote (\d+) bytes/.exec((answer as { error: string }).error)?.[1]);
-    expect(written).toBeGreaterThan(1000);
-    expect(written).toBeLessThan(65536);
+    expect(answer).toMatchObject({ ok: true, output: {} });
+  });
+
+  it("still limits the size of any one file", async () => {
+    // Growing an empty file past the limit fails without using any disk.
+    const answer = await run(
+      `const fs = require("fs"); fs.writeFileSync("big", "");
+       let code = null; try { fs.truncateSync("big", 1024 ** 3); } catch (error) { code = error.code; }
+       process.stdout.write(JSON.stringify({ code }));`,
+      {},
+    );
+    expect(answer).toMatchObject({ ok: true, output: { code: "EFBIG" } });
   });
 });
