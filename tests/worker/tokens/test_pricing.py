@@ -1406,15 +1406,14 @@ class TestGeminiRoboticsEr2PreviewPublishedPrices:
     """Assert the provider-published rates directly
     (https://ai.google.dev/gemini-api/docs/pricing).
 
-    Standard tier through December 31, 2026: $1 input and $5 output, $0.10 cache read per 1M tokens;
-    the page lists $2, $10 and $0.20 from January 1, 2027.
+    Standard tier from January 1, 2027: $2 input and $10 output, $0.20 cache read per 1M tokens.
     """
 
     def test_published_rates(self, real_cache):
         entry = next(e for e in real_cache if e["model_name"] == "gemini-robotics-er-2-preview")
-        assert entry["prices"]["input"] == pytest.approx(1e-06)  # $1 / 1M tokens
-        assert entry["prices"]["output"] == pytest.approx(5e-06)  # $5 / 1M tokens
-        assert entry["prices"]["cacheRead"] == pytest.approx(1e-07)  # $0.1 / 1M tokens
+        assert entry["prices"]["input"] == pytest.approx(2e-06)  # $2 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(1e-05)  # $10 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(2e-07)  # $0.20 / 1M tokens
 
 
 class TestGeminiRoboticsEr2StreamingPreviewPublishedPrices:
