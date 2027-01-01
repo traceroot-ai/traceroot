@@ -35,12 +35,14 @@ let http: Server;
 /** Folders the toolbox stand-in puts before the system's on PATH. */
 let shadow: string;
 let sentBytes: number;
+let commands: number;
 
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "repair-daytona-"));
   shadow = join(root, "bin");
   mkdirSync(shadow);
   sentBytes = 0;
+  commands = 0;
   http = createServer((req, res) => {
     const body: Buffer[] = [];
     req.on("data", (chunk: Buffer) => body.push(chunk));
@@ -57,7 +59,9 @@ beforeEach(async () => {
         res.end(JSON.stringify({ exitCode: 0, result: "" }));
         return;
       }
-      const child = spawn("/bin/sh", ["-c", command], {
+      const script = join(root, `command-${(commands += 1)}.sh`);
+      writeFileSync(script, command);
+      const child = spawn("/bin/sh", [script], {
         env: { PATH: `${shadow}:/usr/bin:/bin` },
         stdio: ["ignore", "pipe", "ignore"],
         detached: true,
