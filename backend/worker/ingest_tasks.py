@@ -6,6 +6,7 @@ This module defines the async tasks that process trace data from S3 to ClickHous
 import json
 import logging
 import threading
+import time
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -860,9 +861,23 @@ def process_s3_traces(self, s3_key: str, project_id: str, received_at: str | Non
     from rest.services.s3 import get_s3_service
     from worker.otel_transform import transform_otel_to_clickhouse
 
-    logger.info(f"Processing S3 traces: {s3_key} for project {project_id}")
-
+    attempt_started_at = datetime.now(UTC)
     try:
+        # None falls back to the insert time; #2863 removes this by storing it on the object.
+        version = datetime.fromisoformat(received_at) if received_at else None
+        batch_age_ms = None
+        if version is not None:
+            # This includes staging and any retry delay as well as time in Redis.
+            age = to_utc_naive(attempt_started_at) - to_utc_naive(version)
+            if age >= timedelta(0):
+                batch_age_ms = round(age.total_seconds() * 1000)
+        logger.info(
+            "Processing S3 traces: %s for project %s batch_age_ms=%s",
+            s3_key,
+            project_id,
+            batch_age_ms,
+        )
+
         # 1. Download from S3
         s3_service = get_s3_service()
         otel_data = load_staged_batch(s3_service, s3_key)
@@ -882,9 +897,6 @@ def process_s3_traces(self, s3_key: str, project_id: str, received_at: str | Non
             extract_attachments(s3_service, project_id, traces, spans)
 
         root_bearing_trace_ids = {s["trace_id"] for s in spans if s.get("parent_span_id") is None}
-        # None falls back to the insert time; #2863 removes this by storing it on the object.
-        version = datetime.fromisoformat(received_at) if received_at else None
-
         # 3. Insert into ClickHouse
         if traces or spans:
             ch_client = get_clickhouse_client()
@@ -925,13 +937,25 @@ def process_s3_traces(self, s3_key: str, project_id: str, received_at: str | Non
                             if t["trace_id"] in root_bearing_trace_ids
                             else PLACEHOLDER_TRACE_VERSION
                         )
+                    insert_started = time.monotonic()
                     ch_client.insert_traces_batch(traces)
-                    logger.info(f"Inserted {len(traces)} traces into ClickHouse")
+                    logger.info(
+                        "Inserted %d traces into ClickHouse for %s insert_ms=%.1f",
+                        len(traces),
+                        s3_key,
+                        (time.monotonic() - insert_started) * 1000,
+                    )
 
             if spans:
                 # Copies, so the spans published to the live view below don't gain the field.
+                insert_started = time.monotonic()
                 ch_client.insert_spans_batch([{**s, "ch_update_time": version} for s in spans])
-                logger.info(f"Inserted {len(spans)} spans into ClickHouse")
+                logger.info(
+                    "Inserted %d spans into ClickHouse for %s insert_ms=%.1f",
+                    len(spans),
+                    s3_key,
+                    (time.monotonic() - insert_started) * 1000,
+                )
 
                 # Denormalize eval-trace cost onto EvaluationResult (runs-table Cost).
                 #
