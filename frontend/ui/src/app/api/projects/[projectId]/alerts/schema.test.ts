@@ -230,6 +230,48 @@ describe("alertCreateSchema", () => {
       expect(result.success).toBe(false);
     });
 
+    it("accepts a span_kind and a status that ingest writes", () => {
+      for (const filter of [
+        { field: "span_kind", op: "=", value: "TOOL" },
+        { field: "span_kind", op: "=", value: "LLM" },
+        { field: "status", op: "=", value: "OK" },
+        { field: "status", op: "=", value: "ERROR" },
+      ]) {
+        expect(alertCreateSchema.safeParse(createBody({ filters: [filter] })).success).toBe(true);
+      }
+    });
+
+    it("rejects a span_kind or status value no span has, naming the allowed values", () => {
+      const cases = [
+        [
+          { field: "span_kind", op: "=", value: "GENERATION" },
+          'Filter on "span_kind" must be one of: LLM, AGENT, TOOL, SPAN, DECISION, EVALUATION, TASK, SCORER',
+        ],
+        [
+          { field: "span_kind", op: "=", value: "llm" },
+          'Filter on "span_kind" must be one of: LLM, AGENT, TOOL, SPAN, DECISION, EVALUATION, TASK, SCORER',
+        ],
+        [
+          { field: "status", op: "=", value: "SUCCESS" },
+          'Filter on "status" must be one of: OK, ERROR',
+        ],
+      ];
+      for (const [filter, message] of cases) {
+        const result = alertCreateSchema.safeParse(createBody({ filters: [filter] }));
+
+        expect(firstMessage(result)).toBe(message);
+      }
+    });
+
+    it("leaves a substring filter on span_kind and status unchecked", () => {
+      for (const filter of [
+        { field: "span_kind", op: "contains", value: "LL" },
+        { field: "status", op: "contains", value: "rr" },
+      ]) {
+        expect(alertCreateSchema.safeParse(createBody({ filters: [filter] })).success).toBe(true);
+      }
+    });
+
     it("accepts a finite numeric value and rejects a non-finite one", () => {
       expect(
         alertCreateSchema.safeParse(
@@ -275,6 +317,22 @@ describe("alertUpdateSchema", () => {
       alertUpdateSchema.safeParse({ filters: [{ field: "metadata", op: "=", value: "x" }] })
         .success,
     ).toBe(false);
+  });
+
+  it("rejects an unknown span_kind or status in a patch's filters", () => {
+    expect(
+      alertUpdateSchema.safeParse({
+        filters: [{ field: "span_kind", op: "=", value: "GENERATION" }],
+      }).success,
+    ).toBe(false);
+    expect(
+      alertUpdateSchema.safeParse({ filters: [{ field: "status", op: "=", value: "SUCCESS" }] })
+        .success,
+    ).toBe(false);
+    expect(
+      alertUpdateSchema.safeParse({ filters: [{ field: "status", op: "=", value: "ERROR" }] })
+        .success,
+    ).toBe(true);
   });
 });
 
