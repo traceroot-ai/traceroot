@@ -328,6 +328,105 @@ class TestTopLevelGuard:
         dt.enqueue_detector_runs(PROJECT, {TRACE})
 
 
+# ── Retryable enqueue task (#4053) ──────────────────────────────────────
+
+
+class TestRetryableEnqueue:
+    """A brief Postgres/Redis/ClickHouse outage at root-span arrival must not
+    lose detection: the enqueue runs as its own retrying Celery task."""
+
+    def test_core_raises_when_detectors_unreachable(self, fake_redis, monkeypatch):
+        monkeypatch.setattr(
+            dt, "_get_active_detectors", MagicMock(side_effect=ConnectionError("postgres down"))
+        )
+        with pytest.raises(ConnectionError, match="postgres down"):
+            dt._enqueue_detector_runs_or_raise(PROJECT, {TRACE})
+
+    def test_task_recovers_after_transient_outage(self, fake_redis, mock_add_job, monkeypatch):
+        """First attempt fails while Postgres is down; the retry (after it
+        recovers) enqueues exactly one job."""
+        _patch_summaries(monkeypatch, {TRACE: {}})
+        calls = {"n": 0}
+
+        def flaky_detectors(project_id):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise ConnectionError("postgres down")
+            return [_detector("d1")]
+
+        monkeypatch.setattr(dt, "_get_active_detectors", flaky_detectors)
+
+        with pytest.raises(ConnectionError):
+            dt.enqueue_detector_runs_task.run(PROJECT, [TRACE])
+        mock_add_job.assert_not_called()
+
+        dt.enqueue_detector_runs_task.run(PROJECT, [TRACE])
+        mock_add_job.assert_called_once()
+        assert _lock_state(fake_redis)["state"] == "pending"
+
+    def test_task_is_configured_to_retry_with_backoff(self):
+        task = dt.enqueue_detector_runs_task
+        assert task.name == "worker.detector_tasks.enqueue_detector_runs"
+        assert task.autoretry_for == (Exception,)
+        assert task.retry_backoff is True
+        assert task.max_retries == 5
+
+    def test_per_trace_failure_raises_after_rest_of_batch(
+        self, fake_redis, mock_add_job, monkeypatch
+    ):
+        """One trace's enqueue failure still enqueues the others, then raises
+        so the task retries; the replay dedups the trace already handled."""
+        other = "bb" * 16
+        _patch_detectors(monkeypatch, [_detector("d1")])
+        _patch_summaries(monkeypatch, {TRACE: {}, other: {}})
+
+        real_add = mock_add_job.side_effect
+
+        def fail_first(job_id, data):
+            if job_id.endswith(TRACE):
+                raise RuntimeError("bullmq down")
+            return real_add(job_id, data) if real_add else None
+
+        mock_add_job.side_effect = fail_first
+        with pytest.raises(RuntimeError, match="bullmq down"):
+            dt._enqueue_detector_runs_or_raise(PROJECT, {TRACE, other})
+        assert _lock_state(fake_redis, trace_id=other)["state"] == "pending"
+        assert dt._lock_key(PROJECT, TRACE) not in fake_redis.store
+
+        mock_add_job.side_effect = None
+        dt._enqueue_detector_runs_or_raise(PROJECT, {TRACE, other})
+        # other deduped by its NX claim; only TRACE was added on replay.
+        added = [call.args[0] for call in mock_add_job.call_args_list]
+        assert added.count(f"{PROJECT}--{other}") == 1
+        assert _lock_state(fake_redis)["state"] == "pending"
+
+    def test_schedule_queues_task_with_sorted_trace_ids(self, monkeypatch):
+        delay = MagicMock()
+        monkeypatch.setattr(dt.enqueue_detector_runs_task, "delay", delay)
+        dt.schedule_detector_enqueue(PROJECT, {"bb" * 16, TRACE})
+        delay.assert_called_once_with(PROJECT, [TRACE, "bb" * 16])
+
+    def test_schedule_empty_is_noop(self, monkeypatch):
+        delay = MagicMock(side_effect=AssertionError("should not queue"))
+        monkeypatch.setattr(dt.enqueue_detector_runs_task, "delay", delay)
+        dt.schedule_detector_enqueue(PROJECT, set())
+
+    def test_schedule_falls_back_inline_when_broker_down(
+        self, fake_redis, mock_add_job, monkeypatch
+    ):
+        """Queueing failure must not drop detection or raise into ingestion."""
+        _patch_detectors(monkeypatch, [_detector("d1")])
+        _patch_summaries(monkeypatch, {TRACE: {}})
+        monkeypatch.setattr(
+            dt.enqueue_detector_runs_task,
+            "delay",
+            MagicMock(side_effect=ConnectionError("broker down")),
+        )
+        dt.schedule_detector_enqueue(PROJECT, {TRACE})
+        mock_add_job.assert_called_once()
+        assert _lock_state(fake_redis)["state"] == "pending"
+
+
 # ── _eval_condition: environment field semantics ────────────────────────
 
 

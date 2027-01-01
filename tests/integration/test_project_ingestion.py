@@ -159,7 +159,7 @@ def test_task_persists_receive_time_for_existing_trace_snapshots(pg, monkeypatch
     ch.query.return_value.result_rows = [("aa" * 16,)]
     monkeypatch.setattr("rest.services.s3.get_s3_service", lambda: s3)
     monkeypatch.setattr("db.clickhouse.client.get_clickhouse_client", lambda: ch)
-    monkeypatch.setattr("worker.detector_tasks.enqueue_detector_runs", MagicMock())
+    monkeypatch.setattr("worker.ingest_tasks.schedule_detector_enqueue", MagicMock())
     monkeypatch.setattr("worker.ingest_tasks._publish_live_spans", MagicMock())
 
     # The child-only batch arrives more than 30s later, outside the write window.

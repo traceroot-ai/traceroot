@@ -19,7 +19,7 @@ def ch(monkeypatch):
     client = MagicMock()
     client.query.return_value.result_rows = [("aa" * 16,)]
     monkeypatch.setattr("db.clickhouse.client.get_clickhouse_client", lambda: client)
-    monkeypatch.setattr("worker.detector_tasks.enqueue_detector_runs", MagicMock())
+    monkeypatch.setattr("worker.ingest_tasks.schedule_detector_enqueue", MagicMock())
     monkeypatch.setattr("worker.ingest_tasks._publish_live_spans", MagicMock())
     return client
 
@@ -56,14 +56,13 @@ def test_failed_span_storage_has_no_activity(mock_s3, ch, mock_project_ingestion
 def test_failed_activity_write_keeps_delivery_and_live_updates_running(
     mock_s3, ch, mock_project_ingestion, caplog
 ):
-    from worker.detector_tasks import enqueue_detector_runs
-    from worker.ingest_tasks import _publish_live_spans
+    from worker.ingest_tasks import _publish_live_spans, schedule_detector_enqueue
 
     mock_s3.download_json.return_value = make_otel_payload([make_span("aa" * 16, "bb" * 8)])
     mock_project_ingestion.side_effect = RuntimeError("activity unavailable")
     result = process_s3_traces(s3_key="batch.json", project_id="p1", received_at=RECEIVED)
     assert result["spans"] == 1
-    enqueue_detector_runs.assert_called_once_with("p1", {"aa" * 16})
+    schedule_detector_enqueue.assert_called_once_with("p1", {"aa" * 16})
     _publish_live_spans.assert_called_once()
     assert "Failed to record ingestion time for project p1 from batch.json" in caplog.text
 
@@ -71,8 +70,7 @@ def test_failed_activity_write_keeps_delivery_and_live_updates_running(
 def test_blocked_activity_write_does_not_hold_detection_or_live_publication(
     mock_s3, ch, mock_project_ingestion
 ):
-    from worker.detector_tasks import enqueue_detector_runs
-    from worker.ingest_tasks import _publish_live_spans
+    from worker.ingest_tasks import _publish_live_spans, schedule_detector_enqueue
 
     mock_s3.download_json.return_value = make_otel_payload([make_span("aa" * 16, "bb" * 8)])
     started, release = Event(), Event()
@@ -89,7 +87,7 @@ def test_blocked_activity_write_does_not_hold_detection_or_live_publication(
         try:
             assert started.wait(timeout=5)
             assert not task.done()
-            enqueue_detector_runs.assert_called_once_with("p1", {"aa" * 16})
+            schedule_detector_enqueue.assert_called_once_with("p1", {"aa" * 16})
             _publish_live_spans.assert_called_once()
         finally:
             release.set()
