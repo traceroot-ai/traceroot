@@ -91,9 +91,63 @@ describe("embedTexts", () => {
     await expect(embedTexts(["a"], "k")).rejects.toThrow("missing or repeated index 0.5");
   });
 
-  it("reports a network failure", async () => {
-    mockFetch.mockRejectedValueOnce(new Error("ECONNRESET"));
-    await expect(embedTexts(["a"], "k")).rejects.toThrow("embedding request failed: ECONNRESET");
+  it("retries transient network errors and gives up after MAX_RETRIES", async () => {
+    vi.useFakeTimers();
+    try {
+      mockFetch
+        .mockRejectedValueOnce(new Error("ECONNRESET"))
+        .mockResolvedValueOnce(jsonResponse(200, { data: [{ index: 0, embedding: [42] }] }));
+      const okPromise = embedTexts(["a"], "k");
+      await vi.runAllTimersAsync();
+      expect((await okPromise).vectors).toEqual([[42]]);
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+
+      mockFetch.mockReset();
+      mockFetch.mockRejectedValue(new Error("ECONNRESET"));
+      const failPromise = embedTexts(["a"], "k").catch((e: Error) => e);
+      await vi.runAllTimersAsync();
+      expect(String(await failPromise)).toContain("embedding request failed: ECONNRESET");
+      expect(mockFetch).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("retries a request timeout and gives up after MAX_RETRIES", async () => {
+    vi.useFakeTimers();
+    try {
+      let calls = 0;
+      mockFetch.mockImplementation((_url: string, init: { signal: AbortSignal }) => {
+        calls++;
+        if (calls === 1) {
+          return new Promise((_resolve, reject) => {
+            init.signal.addEventListener("abort", () =>
+              reject(new DOMException("aborted", "AbortError")),
+            );
+          });
+        }
+        return Promise.resolve(jsonResponse(200, { data: [{ index: 0, embedding: [7] }] }));
+      });
+      const okPromise = embedTexts(["a"], "k", { timeoutMs: 50 });
+      await vi.runAllTimersAsync();
+      expect((await okPromise).vectors).toEqual([[7]]);
+      expect(calls).toBe(2);
+
+      mockFetch.mockReset();
+      mockFetch.mockImplementation((_url: string, init: { signal: AbortSignal }) => {
+        return new Promise((_resolve, reject) => {
+          init.signal.addEventListener("abort", () =>
+            reject(new DOMException("aborted", "AbortError")),
+          );
+        });
+      });
+      const failPromise = embedTexts(["a"], "k", { timeoutMs: 50 }).catch((e: Error) => e);
+      await vi.runAllTimersAsync();
+      expect(String(await failPromise)).toContain("embedding request timed out");
+      expect(mockFetch).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
