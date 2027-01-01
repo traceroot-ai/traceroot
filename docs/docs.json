@@ -65,6 +65,10 @@
       "destination": "/alerts/overview#slack-notifications"
     },
     {
+      "source": "/developer/self-hosting",
+      "destination": "/self-hosting/overview"
+    },
+    {
       "source": "/api",
       "destination": "/api-reference/authentication"
     },
@@ -94,7 +98,7 @@
     },
     {
       "source": "/self-hosting",
-      "destination": "/developer/self-hosting"
+      "destination": "/self-hosting/overview"
     },
     {
       "source": "/quickstart",
@@ -142,7 +146,7 @@
     },
     {
       "source": "/developer",
-      "destination": "/developer/self-hosting"
+      "destination": "/self-hosting/overview"
     },
     {
       "source": "/api-reference",
@@ -197,8 +201,19 @@
               "getting-started/coding-agents",
               "getting-started/concepts",
               "getting-started/pricing-and-limits",
-              "getting-started/faq",
-              "developer/self-hosting"
+              "getting-started/faq"
+            ]
+          },
+          {
+            "group": "Self-Hosting",
+            "pages": [
+              "self-hosting/overview",
+              "self-hosting/docker-compose",
+              "self-hosting/kubernetes",
+              "self-hosting/terraform-aws",
+              "self-hosting/configuration",
+              "self-hosting/migrations",
+              "self-hosting/sql-gateway"
             ]
           },
           {
