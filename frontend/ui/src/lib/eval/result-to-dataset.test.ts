@@ -42,8 +42,7 @@ beforeEach(() => {
     datasetId: "ds1",
     datasetVersionId: "dv-run",
   });
-  // Default: no live originating case (so save_new_case never hits the circular guard).
-  prismaMock.dataset.findFirst.mockResolvedValue({ currentVersionId: null });
+  prismaMock.dataset.findFirst.mockResolvedValue({ key: "support" });
   prismaMock.testCase.findFirst.mockResolvedValue(null);
 });
 
@@ -101,8 +100,6 @@ describe("saveResultToDataset — values are JSON-encoded on write", () => {
       input: "x",
       candidateOutput: null,
     });
-    prismaMock.dataset.findFirst.mockResolvedValue({ currentVersionId: "dv1" });
-    prismaMock.testCase.findFirst.mockResolvedValue({ testCaseId: "tc_src" }); // live case
 
     await saveResultToDataset({
       projectId: "p1",
