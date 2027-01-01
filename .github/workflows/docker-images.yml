@@ -115,6 +115,7 @@ jobs:
             BETTER_AUTH_URL=${{ inputs.environment == 'production' && 'https://app.traceroot.ai' || 'https://staging.traceroot.ai' }}
             NEXT_PUBLIC_POSTHOG_KEY=${{ inputs.environment == 'production' && secrets.NEXT_PUBLIC_POSTHOG_KEY || '' }}
             NEXT_PUBLIC_POSTHOG_HOST=${{ inputs.environment == 'production' && secrets.NEXT_PUBLIC_POSTHOG_HOST || '' }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Match build validation; prevent other services overwriting this cache.
+          cache-from: type=gha,scope=traceroot-${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=traceroot-${{ matrix.service }}
           platforms: linux/amd64
