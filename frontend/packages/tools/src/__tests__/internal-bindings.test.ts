@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 import { INTERNAL_BINDINGS, INTERNAL_WRITE_BINDINGS } from "../internal.js";
 import { REGISTRY } from "../registry.generated.js";
 
-describe("agent bindings for signals", () => {
+describe("agent registry bindings", () => {
+  it("binds get_trace to the project-scoped internal read", () => {
+    expect(INTERNAL_BINDINGS.get_trace).toBe("/api/v1/projects/{project_id}/traces/{trace_id}");
+    expect(REGISTRY.some((entry) => entry.name === "get_trace")).toBe(true);
+  });
+
   it("exposes the signal tools to the CLI through the registry", () => {
     const names = REGISTRY.map((entry) => entry.name);
     expect(names).toEqual(
