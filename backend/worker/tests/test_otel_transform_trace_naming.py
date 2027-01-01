@@ -260,3 +260,28 @@ def test_sdk_name_version_preserved_in_metadata():
     assert meta.get("traceroot.sdk.name") == "traceroot-py"
     assert meta.get("traceroot.sdk.version") == "1.2.3"
     assert meta.get("my.custom.attr") == "keep-me"
+
+
+def test_pathless_child_cannot_hide_known_root_name():
+    """A third-party span can arrive before or after the SDK span in a live trace."""
+    sdk = _span(
+        "model",
+        trace_id=_tid(),
+        span_id=_sid(3),
+        parent_span_id=_sid(2),
+        attributes=[
+            _arr_attr("traceroot.span.path", ["research", "agent", "model"]),
+            _arr_attr("traceroot.span.ids_path", ["01" * 8, "02" * 8]),
+        ],
+    )
+    http = _span("POST", trace_id=_tid(), span_id=_sid(4), parent_span_id=_sid(3))
+
+    for first, second in ((http, sdk), (sdk, http)):
+        payload = _payload(first)
+        payload["resourceSpans"][0]["scopeSpans"].append(
+            {"scope": {"name": "other"}, "spans": [second]}
+        )
+        traces, spans = transform_otel_to_clickhouse(payload, project_id="proj-1")
+
+        assert len(spans) == 2
+        assert [trace["name"] for trace in traces] == ["research"]
