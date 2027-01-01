@@ -301,8 +301,12 @@ async def get_filter_values(
         )
 
     service = get_trace_discovery_service()
-    values = service.get_distinct_span_values(
-        project_id=project_id, column=column.name, start_after=start_after, end_before=end_before
+    values = await asyncio.to_thread(
+        service.get_distinct_span_values,
+        project_id=project_id,
+        column=column.name,
+        start_after=start_after,
+        end_before=end_before,
     )
     return {"field": field, "values": values}
 
@@ -450,7 +454,7 @@ async def get_span_io(
     """Get full input/output/metadata for a single span on demand."""
     service = get_trace_reader_service()
     try:
-        trace_start = service.get_trace_start_time(project_id, trace_id)
+        trace_start = await asyncio.to_thread(service.get_trace_start_time, project_id, trace_id)
         if trace_start is None:
             # No root span yet: judge retention by the trace's earliest span, so a
             # missing root never lets expired I/O through. Unscoped, like this read.
@@ -459,7 +463,8 @@ async def get_span_io(
             )
         enforce_retention_by_time(_access.billing_plan, trace_start)
 
-        result = service.get_span_io(
+        result = await asyncio.to_thread(
+            service.get_span_io,
             project_id=project_id,
             trace_id=trace_id,
             span_id=span_id,
