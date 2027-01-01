@@ -70,6 +70,13 @@ MCP_URL=http://localhost:8200/mcp TRACEROOT_API_KEY=tr-… \
   over 10,000 characters end in `…[truncated N chars]`, then the largest lists
   lose their tails, counted in `_truncated` by path, until it fits. `_hint` says
   which arguments of that tool ask for less.
+
+  For `run_sql`, the server first drops whole rows from the end and updates
+  `row_count` and `truncated`. If a single row is still too large, it shortens
+  strings in that row. The columns and cell positions stay intact. If the
+  schema and one row still cannot fit, the server returns a truncation notice.
+  Select fewer columns or shorten values in the query to reduce the row size.
+
 - **Credentials are redacted from every result**, whatever `fields` asked for:
   values under credential-like keys (`authorization`, `api_key`, `password`,
   `secret`, `token`, `cookie`, …; token counts such as `prompt_tokens` are kept),

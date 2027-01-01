@@ -113,6 +113,7 @@ export function narrowingHint(schema: InputSchema, limit: number): string {
   const ways: string[] = [];
   if (has("limit")) ways.push("a smaller limit");
   if (has("max_rows")) ways.push("a lower max_rows");
+  if (has("max_rows") && has("query")) ways.push("fewer columns or shorter values in SELECT");
   if (has("start_after") && has("end_before")) {
     ways.push("a shorter time window (start_after, end_before)");
   } else if (has("start_time") && has("end_time")) {
@@ -176,7 +177,11 @@ export function toMcpTool(entry: RegistryEntry, options: ToMcpToolOptions = {}):
         const result = await dispatch(entry, sent, client, { signal });
         const { value, redactions } = redact(transformResult(result, sent));
         const hint = narrowingHint(inputSchema, maxResultChars);
-        return success(fitToBudget(value, maxResultChars, { hint }), redactions);
+        const fitted = fitToBudget(value, maxResultChars, {
+          hint,
+          sqlResult: entry.name === "run_sql",
+        });
+        return success(fitted, redactions);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         return failure(`Error calling ${entry.name}: ${message}`, classify(error, signal));

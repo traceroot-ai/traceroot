@@ -12,12 +12,15 @@
  *    from which path;
  * 3. when no array can shrink, the string cap halves and the steps repeat.
  *
+ * For run_sql, only whole rows can be dropped, then strings in the last
+ * remaining row can be cut. The column schema always stays intact.
+ *
  * The output always parses, and `_hint` says how to ask for less. When items
  * were dropped, a `next_cursor` would page past them, so it is withheld (set to
  * null) and the hint says to call the same page again with a smaller limit.
  */
 
-/** Strings longer than this are cut first, whatever the budget. */
+/** Initial cap when shortening strings in an oversized result. */
 export const DEFAULT_MAX_VALUE_CHARS = 10_000;
 
 /** Added to the hint when a page lost items and its cursor was withheld. */
@@ -36,8 +39,10 @@ export interface FittedResult {
 }
 
 export interface FitOptions {
-  /** Per-string cap applied before anything is dropped. */
+  /** Initial per-string cap. */
   maxValueChars?: number;
+  /** Preserve run_sql's schema and positional rows. */
+  sqlResult?: boolean;
   /** Says how to ask for less; stored as `_hint` when anything was cut. */
   hint?: string;
 }
@@ -72,8 +77,35 @@ export function fitToBudget(value: unknown, limit: number, options: FitOptions =
     return { value: fitted, text: JSON.stringify(fitted), truncated: true };
   };
 
+  let sqlRows: Json[] | undefined;
+  if (
+    options.sqlResult &&
+    isObject(root) &&
+    Array.isArray(root.columns) &&
+    Array.isArray(root.rows)
+  ) {
+    // A row's positions correspond to columns, and a cell can itself contain
+    // arrays. Only the outer rows list can safely lose items.
+    const rows = root.rows;
+    const total = rows.length;
+    let overflow = text.length - limit;
+    while (rows.length > 1) {
+      dropTail(rows, overflow);
+      dropped.rows = total - rows.length;
+      root.row_count = rows.length;
+      root.truncated = true;
+      const attempt = finish();
+      if (attempt.text.length <= limit) return attempt;
+      overflow = attempt.text.length - limit;
+    }
+    // Recut from the original cells so each marker counts the actual loss.
+    sqlRows = rows;
+  }
+
+  const capped = (cap: number) =>
+    sqlRows && isObject(root) ? { ...root, rows: capStrings(sqlRows, cap) } : capStrings(root, cap);
   let cap = Math.max(options.maxValueChars ?? DEFAULT_MAX_VALUE_CHARS, MIN_VALUE_CHARS);
-  root = capStrings(root, cap);
+  root = capped(cap);
   // Each round either drops array items or halves the cap, so it terminates;
   // the bound is a guard, not the expected exit.
   for (let round = 0; round < 200; round++) {
@@ -82,17 +114,17 @@ export function fitToBudget(value: unknown, limit: number, options: FitOptions =
       return attempt;
     }
     const overflow = attempt.text.length - limit;
-    const largest = largestArray(root);
+    const largest = sqlRows ? undefined : largestArray(root);
     if (largest) {
       // The attempt already carries the markers; a new path adds its own entry.
       const entry = largest.path in dropped ? 0 : JSON.stringify(largest.path).length + 8;
-      const removed = dropTail(largest, overflow + entry);
+      const removed = dropTail(largest.array, overflow + entry, largest.sizes);
       dropped[largest.path] = (dropped[largest.path] ?? 0) + removed;
       continue;
     }
     if (cap > MIN_VALUE_CHARS) {
       cap = Math.max(Math.floor(cap / 2), MIN_VALUE_CHARS);
-      root = capStrings(root, cap);
+      root = capped(cap);
       continue;
     }
     break;
@@ -173,13 +205,13 @@ function largestArray(root: Json): ArrayAt | undefined {
 }
 
 /** Remove tail items worth at least `chars`, keeping the first; returns how many went. */
-function dropTail(target: ArrayAt, chars: number): number {
+function dropTail(array: Json[], chars: number, sizes?: number[]): number {
   let removed = 0;
   let freed = 0;
-  while (target.array.length > 1 && freed < chars) {
-    target.array.pop();
+  while (array.length > 1 && freed < chars) {
+    const item = array.pop();
     // The item and the comma before it.
-    freed += target.sizes[target.array.length]! + 1;
+    freed += (sizes?.[array.length] ?? JSON.stringify(item).length) + 1;
     removed++;
   }
   return removed;

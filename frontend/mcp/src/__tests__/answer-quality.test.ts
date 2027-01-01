@@ -110,6 +110,33 @@ describe("argument errors", () => {
 });
 
 describe("structuredContent", () => {
+  it("keeps every run_sql cell aligned with its column at the default budget", async () => {
+    const columns = Array.from({ length: 9 }, (_, i) => ({ name: `c${i}`, type: "String" }));
+    const rows = [columns.map((_, i) => String(i).repeat(12_000))];
+    const { app, records } = appWith(() => ({
+      status: 200,
+      body: { columns, rows, row_count: 1, truncated: false, elapsed_ms: 7 },
+    }));
+    const client = await connect(app);
+    const result = await client.callTool({ name: "run_sql", arguments: { query: "SELECT 1" } });
+    const text = textOf(result);
+    const parsed = JSON.parse(text);
+    expect(text.length).toBeLessThanOrEqual(80_000);
+    expect(parsed).toEqual(result.structuredContent);
+    expect(parsed.columns).toEqual(columns);
+    expect(parsed.rows).toHaveLength(1);
+    expect(parsed.rows[0]).toHaveLength(columns.length);
+    for (const [i, cell] of parsed.rows[0].entries()) {
+      const kept = cell.indexOf("…");
+      expect(kept).toBeGreaterThan(0);
+      expect(cell).toBe(String(i).repeat(kept) + `…[truncated ${12_000 - kept} chars]`);
+    }
+    expect(parsed).not.toHaveProperty("_truncated");
+    expect(parsed._hint).toContain("max_rows");
+    expect(parsed._hint).toContain("fewer columns");
+    expect(records[0]).toMatchObject({ truncated: true, resultChars: text.length });
+  });
+
   for (const modern of [false, true]) {
     it(`carries the result object next to the text (${modern ? "2026-07-28" : "2025"} client)`, async () => {
       const { app } = appWith(() => ({ status: 200, body: { data: [{ trace_id: "t1" }] } }));

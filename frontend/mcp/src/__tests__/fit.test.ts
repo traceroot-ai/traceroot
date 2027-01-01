@@ -84,6 +84,77 @@ describe("fitToBudget", () => {
   });
 });
 
+describe("run_sql results", () => {
+  const options = { sqlResult: true, hint };
+  const columns = [
+    { name: "id", type: "UInt64" },
+    { name: "notes", type: "Array(String)" },
+  ];
+
+  it("leaves other tools' columns and rows under the generic fitting rules", () => {
+    const table = { columns, rows: [[1, Array(100).fill("end")]] };
+    const fitted = fitToBudget(table, 400, { hint });
+    const parsed = JSON.parse(fitted.text);
+    expect(parsed._truncated).toEqual({ "rows[0]": 1 });
+    expect(parsed.rows).toEqual([[1]]);
+  });
+
+  it("drops whole rows before shortening cells and counts only the missing rows", () => {
+    const rows = Array.from({ length: 5 }, (_, i) => [i, ["x".repeat(500), "end"]]);
+    const table = {
+      columns,
+      rows,
+      row_count: 5,
+      truncated: false,
+      elapsed_ms: 4,
+      next_cursor: "c",
+    };
+    const fitted = fitToBudget(table, 1_500, { ...options, maxValueChars: 200 });
+    expect(fitted.text.length).toBeLessThanOrEqual(1_500);
+    expect(JSON.parse(fitted.text)).toEqual({
+      ...table,
+      rows: rows.slice(0, 2),
+      row_count: 2,
+      truncated: true,
+      next_cursor: null,
+      _truncated: { rows: 3 },
+      _hint: `${hint} ${CURSOR_WITHHELD}`,
+    });
+    expect(rows).toHaveLength(5);
+  });
+
+  it("cuts strings inside cells without trimming nested arrays or long column names", () => {
+    const table = {
+      columns: [columns[0], { name: "n".repeat(300), type: "Array(String)" }],
+      rows: [[1, ["x".repeat(2_000), "end"]]],
+      row_count: 1,
+      truncated: true,
+      next_cursor: "c",
+    };
+    const fitted = fitToBudget(table, 800, { ...options, maxValueChars: 200 });
+    expect(fitted.text.length).toBeLessThanOrEqual(800);
+    expect(JSON.parse(fitted.text)).toEqual({
+      ...table,
+      rows: [[1, ["x".repeat(200) + "…[truncated 1800 chars]", "end"]]],
+      _hint: hint,
+    });
+  });
+
+  it("uses the oversized fallback when even the schema or one intact row cannot fit", () => {
+    for (const table of [
+      { columns: Array(100).fill(columns[0]), rows: [] },
+      { columns, rows: [[1, Array(100).fill("end")]] },
+    ]) {
+      const fitted = fitToBudget(table, 400, options);
+      expect(fitted.text.length).toBeLessThanOrEqual(400);
+      expect(JSON.parse(fitted.text)).toEqual({
+        _truncated: true,
+        _hint: expect.stringContaining("too large"),
+      });
+    }
+  });
+});
+
 describe("a page that lost items", () => {
   const page = {
     items: Array.from({ length: 20 }, (_, i) => ({ id: `c${i}`, body: "x".repeat(500) })),
