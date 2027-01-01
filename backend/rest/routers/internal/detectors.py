@@ -24,6 +24,7 @@ from rest.schemas.detectors import (
 from rest.services.detector_reader import DETECTOR_ROWS, detector_rows
 from rest.services.trace_reader import _evaluation_exclusion, customer_traffic_only
 from rest.sql_utils import escape_ilike, to_utc_naive
+from shared.secret_redaction import redact_records
 
 logger = logging.getLogger(__name__)
 
@@ -223,6 +224,8 @@ async def write_detector_finding(body: DetectorFindingPayload):
         "payload": body.payload,
         "source": body.source,
     }
+    # A finding quotes the trace it judged, so it gets the trace's credential redaction.
+    redact_records([params], ("summary", "payload"), project_id=body.project_id, kind="findings")
     _maybe_stamp_timestamp(cols, vals, params, body.timestamp_ms)
     ch.query(
         f"INSERT INTO detector_findings ({', '.join(cols)}) VALUES ({', '.join(vals)})",

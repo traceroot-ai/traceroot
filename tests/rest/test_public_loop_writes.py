@@ -182,6 +182,9 @@ def test_create_loop_omits_absent_optionals():
         # Unknown fields: a misspelt dry_run would otherwise create a Loop that records findings.
         {"dryRun": True},
         {"template": "coding-agents"},
+        # RCA is not in the public API yet.
+        {"enable_rca": True},
+        {"enableRca": True},
     ],
 )
 def test_create_loop_rejects_bad_shapes_with_422(override):
@@ -327,6 +330,8 @@ def test_update_loop_forwards_only_the_sent_field():
         {"lookback_hours": True},  # nor a boolean, which would read 1 hour
         {"schedule": {"kind": "interval", "interval_hours": True}},
         {"schedule": {"kind": "weekly", "weekday": 1, "hour": "9", "timezone": "UTC"}},
+        {"enable_rca": True},  # RCA is not in the public API yet
+        {"enableRca": False},
     ],
 )
 def test_update_loop_rejects_null_on_non_nullable_fields_and_bad_shapes_with_422(body):
