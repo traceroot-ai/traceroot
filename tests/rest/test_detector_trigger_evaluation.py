@@ -337,3 +337,26 @@ def test_no_metadata_condition_means_the_traces_table_is_never_read(monkeypatch)
 
     assert len(ch.calls) == 1
     assert summaries["t1"]["metadata"] == {"tier": ["gold"]}
+
+
+def test_trigger_conditions_do_not_coerce_booleans_or_non_string_contains():
+    """Booleans must not match numeric 0/1 or ordering comparisons, and `contains`
+    must reject non-string needles instead of matching str(None) / str(True)."""
+    cases = [
+        (1, "=", True, False),
+        (False, "=", 0, False),
+        (1, "!=", True, True),
+        (True, "=", True, True),
+        (False, "=", False, True),
+        ([1], "=", True, False),
+        ([1], "!=", True, True),
+        (True, ">=", 1, False),
+        (5, ">", True, False),
+        ("Returned None", "contains", "none", True),
+    ]
+    for needle in (None, True, False, 123, {}, []):
+        text = f"Returned {needle}"
+        cases += [(text, "contains", needle, False), ([text], "contains", needle, False)]
+    for actual, op, value, expected in cases:
+        result = _eval_condition({"f": actual}, {"field": "f", "op": op, "value": value})
+        assert result is expected, f"{actual!r} {op} {value!r} evaluated {result}"

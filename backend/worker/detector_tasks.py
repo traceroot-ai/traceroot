@@ -177,14 +177,11 @@ _ORDERING_COMPARATORS = {
 
 def _scalar_equals(actual, value) -> bool:
     """Equality with numeric coercion, so a Decimal cost matches a JSON number the
-    way ClickHouse's ``sum(cost) = X`` would."""
+    way ClickHouse's ``sum(cost) = X`` would. Never treats bool as 0/1."""
+    if isinstance(actual, bool) or isinstance(value, bool):
+        return actual is value
     numeric_types = (int, float, Decimal)
-    if (
-        isinstance(actual, numeric_types)
-        and isinstance(value, numeric_types)
-        and not isinstance(actual, bool)
-        and not isinstance(value, bool)
-    ):
+    if isinstance(actual, numeric_types) and isinstance(value, numeric_types):
         try:
             return float(actual) == float(value)
         except (TypeError, ValueError, OverflowError):
@@ -198,11 +195,13 @@ def _eval_membership(values, op, value) -> bool:
     does, ``contains`` is a case-insensitive substring over the carried values —
     mirroring the trace-list filter's SPAN_MEMBERSHIP / keyed-map lowering."""
     if op == "=":
-        return value in values
+        return any(_scalar_equals(v, value) for v in values)
     if op == "!=":
-        return value not in values
+        return not any(_scalar_equals(v, value) for v in values)
     if op == "contains":
-        needle = str(value).lower()
+        if not isinstance(value, str):
+            return False
+        needle = value.lower()
         return any(isinstance(v, str) and needle in v.lower() for v in values)
     return False
 
@@ -214,7 +213,7 @@ def _eval_condition(trace_summary: dict, condition: dict) -> bool:
     condition disables its own detector for the trace instead of dropping every
     detector's evaluation. Malformed covers the element itself (a legacy row can
     hold a bare string or null where a dict belongs) as well as its field, key
-    and value.
+    and value, except that under ``!=`` a value of the wrong type is just not equal.
     """
     if not isinstance(condition, dict):
         return False
@@ -244,9 +243,11 @@ def _eval_condition(trace_summary: dict, condition: dict) -> bool:
     if op == "!=":
         return not _scalar_equals(actual, value)
     if op == "contains":
-        return isinstance(actual, str) and str(value).lower() in actual.lower()
+        return (
+            isinstance(actual, str) and isinstance(value, str) and value.lower() in actual.lower()
+        )
     comparator = _ORDERING_COMPARATORS.get(op)
-    if comparator is None:
+    if comparator is None or isinstance(actual, bool) or isinstance(value, bool):
         return False
     try:
         return comparator(float(actual), float(value))
