@@ -49,6 +49,10 @@ describe("parseAsUTC", () => {
     );
   });
 
+  it("respects a compact negative offset", () => {
+    expect(parseAsUTC("2026-06-04T06:37:30-0700").getTime()).toBe(Date.UTC(2026, 5, 4, 13, 37, 30));
+  });
+
   it("respects an explicit positive offset", () => {
     // 06:37:30 at +05:30 is 01:07:30 UTC.
     expect(parseAsUTC("2026-06-04T06:37:30+05:30").getTime()).toBe(Date.UTC(2026, 5, 4, 1, 7, 30));
