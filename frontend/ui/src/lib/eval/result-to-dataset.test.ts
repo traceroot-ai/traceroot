@@ -117,6 +117,32 @@ describe("saveResultToDataset — values are JSON-encoded on write", () => {
     ]).find((c) => c.testCaseId === "tc_src")!;
     expect(updated.input).toBe('"99"');
   });
+
+  it("updates an unlabeled case with its first structured expected answer", async () => {
+    const expected = { action: "ask_user", field: "effective_date" };
+    prismaMock.evaluationResult.findFirst.mockResolvedValue({
+      id: "r1",
+      runId: "run1",
+      testCaseId: "tc_src",
+      traceId: null,
+      input: "Fill the effective date from the source documents",
+      candidateOutput: '{"action":"fill","value":"2030-01-10"}',
+    });
+    prismaMock.dataset.findFirst.mockResolvedValue({ currentVersionId: "dv1" });
+    prismaMock.testCase.findFirst.mockResolvedValue({ testCaseId: "tc_src" });
+
+    await saveResultToDataset({
+      projectId: "p1",
+      resultId: "r1",
+      action: "update_existing_case",
+      expected: JSON.stringify(expected),
+    });
+
+    const [updated] = casesFrom([
+      { testCaseId: "tc_src", input: '"fill the date"', expected: null, metadata: null },
+    ]);
+    expect(JSON.parse(updated.expected!)).toEqual(expected);
+  });
 });
 
 describe("saveResultToDataset — a new case keeps the values of the case the result ran", () => {
@@ -190,6 +216,15 @@ describe("saveResultToDataset — a new case keeps the values of the case the re
     const added = await save(null, { input: OBJECT_INPUT }, { expected: '["a"]' });
     expect(JSON.parse(added.input)).toEqual({ question: "refund?", lang: "en" });
     expect(JSON.parse(added.expected!)).toEqual(["a"]);
+  });
+
+  it.each([
+    { text: '["notice-a","notice-b"]', value: ["notice-a", "notice-b"] },
+    { text: "true", value: "true" },
+  ])("adds the first expected answer $text to a variant", async ({ text, value }) => {
+    const source = { input: OBJECT_INPUT, expected: null, metadata: null };
+    const added = await save(source, { input: OBJECT_INPUT }, { expected: text });
+    expect(JSON.parse(added.expected!)).toEqual(value);
   });
 
   it("reads the candidate output as the type the expected answer had", async () => {

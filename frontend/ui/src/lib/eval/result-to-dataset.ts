@@ -118,7 +118,7 @@ export async function saveResultToDataset(opts: {
     }
     if (expectedProvided) {
       if (opts.expected == null) return null;
-      return current === undefined
+      return current == null
         ? encodeResultText(opts.expected)
         : encodeEditedText(current, opts.expected);
     }
