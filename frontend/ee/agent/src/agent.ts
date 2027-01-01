@@ -103,6 +103,9 @@ async function fetchProviderKey(workspaceId: string, provider: string): Promise<
 // without rebuilding live conversation context when the config is unchanged.
 const SESSION_IDLE_TTL_MS = 30 * 60_000;
 const PROVIDER_RECHECK_MS = 60_000;
+// While provider checks fail, a live agent keeps its last confirmed
+// configuration for at most this long after the last check that worked.
+const PROVIDER_STALE_LIMIT_MS = 5 * 60_000;
 const CACHE_SWEEP_MS = 60_000;
 interface CachedSessionAgent {
   agent: Agent;
@@ -200,8 +203,13 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
       } catch (error) {
         // A failed read (the database, say) says nothing about the provider. A
         // live agent whose provider wasn't just changed keeps its configuration
-        // and checks again next turn; without one, the turn fails.
-        if (!reusable || cached.invalidated || error instanceof InvalidProviderUrlError) {
+        // and checks again next turn, until the stale limit; otherwise the turn fails.
+        if (
+          !reusable ||
+          cached.invalidated ||
+          now - cached.providerCheckedAt >= PROVIDER_STALE_LIMIT_MS ||
+          error instanceof InvalidProviderUrlError
+        ) {
           throw error;
         }
         console.warn(

@@ -183,6 +183,21 @@ describe("session agent cache expiry", () => {
     expect(fetchProviderConfig).toHaveBeenLastCalledWith("w", "custom-provider", { strict: true });
   });
 
+  it("stops using the last confirmed configuration five minutes after a check last worked", async () => {
+    const c = config("check-failed-long", true);
+    const first = await getOrCreateAgent(c);
+    vi.advanceTimersByTime(4 * 60_000);
+    vi.mocked(fetchProviderConfig).mockRejectedValueOnce(new Error("connection lost"));
+    expect((await getOrCreateAgent(c)).agent).toBe(first.agent);
+    vi.advanceTimersByTime(60_000);
+    vi.mocked(fetchProviderConfig).mockRejectedValueOnce(new Error("connection lost"));
+    const failed = getOrCreateAgent(c);
+    await expect(failed).rejects.toThrow("connection lost");
+    await expect(failed).rejects.not.toBeInstanceOf(ProviderUnavailableError);
+    // Once a check works again, the unchanged agent and its history carry on.
+    expect((await getOrCreateAgent(c)).agent).toBe(first.agent);
+  });
+
   it("fails the turn, without a provider refusal, when a check fails with no live agent", async () => {
     const c = config("check-failed-new", true);
     vi.mocked(fetchProviderConfig).mockRejectedValueOnce(new Error("connection lost"));
