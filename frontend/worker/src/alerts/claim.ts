@@ -1,6 +1,7 @@
 import {
   ALERT_WINDOWS,
   Prisma,
+  hasOutstandingAlertPage,
   parseAlertPendingClose,
   prisma,
   type AlertPendingClose,
@@ -365,7 +366,7 @@ export async function parkAlertRule(failure: AlertFailureRecord): Promise<boolea
 export interface AlertEmissionRevert {
   readonly alertId: string;
   readonly emittedSeverity: AlertSeverity;
-  /** The `alertedAt` the emission wrote, which with the severity is the CAS. */
+  /** The `alertedAt` the emission wrote, which the CAS matches on. */
   readonly emittedAt: Date;
   readonly priorState: AlertRuntimeState;
   readonly error: AlertErrorRecord;
@@ -389,26 +390,46 @@ function withoutEmissionReceipt(emittedAt: Date): Prisma.AlertWhereInput {
  * re-claims every ACTIVE rule, so that token goes stale within the minute while
  * delivery retries for half an hour. `lastEvaluatedAt` is left where the later ticks
  * put it — those runs happened.
+ *
+ * An ALERT page can also be taken back from the gap that carries it. A window that
+ * reads NO_DATA moves the rule there and keeps the page's `alertedAt`, so the row
+ * still holds this page open under a severity the emission did not write. The gap
+ * stays, as the evaluations since read it, and is left as if it had followed the
+ * prior state directly: holding open only a page that state already had.
  */
 export async function revertAlertEmissionState(revert: AlertEmissionRevert): Promise<boolean> {
+  const emitted = {
+    id: revert.alertId,
+    status: ACTIVE,
+    alertedAt: revert.emittedAt,
+    // A queue acknowledgement can be lost after a consumer already delivered.
+    ...withoutEmissionReceipt(revert.emittedAt),
+  };
+  const error = { lastError: truncate(revert.error.message), lastErrorAt: revert.error.at };
   const { count } = await prisma.alert.updateMany({
-    where: {
-      id: revert.alertId,
-      status: ACTIVE,
-      severity: revert.emittedSeverity,
-      alertedAt: revert.emittedAt,
-      // A queue acknowledgement can be lost after a consumer already delivered.
-      ...withoutEmissionReceipt(revert.emittedAt),
-    },
+    where: { ...emitted, severity: revert.emittedSeverity },
     data: {
       severity: revert.priorState.severity,
       severityChangedAt: revert.priorState.severityChangedAt,
       alertedAt: revert.priorState.alertedAt,
-      lastError: truncate(revert.error.message),
-      lastErrorAt: revert.error.at,
+      ...error,
     },
   });
-  return count === 1;
+  if (count === 1 || revert.emittedSeverity !== "ALERT") return count === 1;
+  // As the state machine carries a gap: a page the prior state held open stays open
+  // and any other stamp is dropped. Kept, an earlier recovery's stamp would read as an
+  // open page nobody received. A gap the prior state was already in goes on from its
+  // own start.
+  const prior = revert.priorState;
+  const carried = await prisma.alert.updateMany({
+    where: { ...emitted, severity: "NO_DATA" },
+    data: {
+      alertedAt: hasOutstandingAlertPage(prior) ? prior.alertedAt : null,
+      ...(prior.severity === "NO_DATA" && { severityChangedAt: prior.severityChangedAt }),
+      ...error,
+    },
+  });
+  return carried.count === 1;
 }
 
 /**

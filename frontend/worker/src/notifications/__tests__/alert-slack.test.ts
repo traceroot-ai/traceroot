@@ -564,6 +564,48 @@ describe("sendAlertNotification", () => {
     expect(notifyWrites()[0].data.lastNotifyStatus).toBe("DELIVERED");
   });
 
+  it("sends a page that an empty window has carried into NO_DATA", async () => {
+    // The window after the breach read nothing: the rule moved to NO_DATA and kept
+    // this page's stamp, without emitting. The state machine still holds the page as
+    // outstanding, so with renotify off nothing else will announce the breach.
+    alertFindUnique.mockResolvedValue(alertRow({ severity: "NO_DATA" }));
+    const { sendAlertNotification } = await importModule();
+    await sendAlertNotification(compensableJob);
+
+    expect(postMessage).toHaveBeenCalledTimes(1);
+    expect(notifyWrites()).toHaveLength(1);
+    expect(notifyWrites()[0].data.lastNotifyStatus).toBe("DELIVERED");
+    expect(notifyWrites()[0].where).toEqual({
+      id: "al_1",
+      alertedAt: new Date(emission.evaluatedAt),
+    });
+    // Placed by the stamp, so the channel is recorded as having seen the breach.
+    expect(deliveryWrites()).toHaveLength(1);
+    expect(stateWrites()).toHaveLength(0);
+  });
+
+  it.each([
+    [
+      "a page whose gap a later emission re-stamped",
+      compensableJob,
+      alertRow({ severity: "NO_DATA", alertedAt: new Date(emission.evaluatedAt + 5 * 60_000) }),
+    ],
+    [
+      "a recovery once the rule reads NO_DATA, even on the recovery's own stamp",
+      { ...compensableJob, severity: "OK" as const, previousSeverity: "ALERT" as const },
+      alertRow({ severity: "NO_DATA" }),
+    ],
+  ])("still drops %s", async (_label, payload, row) => {
+    alertFindUnique.mockResolvedValue(row);
+    const { sendAlertNotification } = await importModule();
+    await sendAlertNotification(payload);
+
+    expect(postMessage).not.toHaveBeenCalled();
+    expect(stateWrites()).toHaveLength(0);
+    expect(notifyWrites()).toHaveLength(1);
+    expect(notifyWrites()[0].data.lastNotifyStatus).toBe("SUPERSEDED");
+  });
+
   it("gives the page back to a rule the half hour of retries kept re-claiming", async () => {
     // The regression: the delivery budget outruns the claim token many times
     // over, so a compensation keyed to that token matched no row on exactly the
@@ -598,6 +640,8 @@ describe("sendAlertNotification", () => {
 
   it.each([
     ["paused", { status: "PAUSED" }, "alert-paused"],
+    // A gap carrying the page does not outrank the pause.
+    ["paused during a gap", alertRow({ status: "PAUSED", severity: "NO_DATA" }), "alert-paused"],
     ["deleted", null, "alert-deleted"],
   ])("sends nothing for a rule %s while the job waited", async (_label, row, reason) => {
     alertFindUnique.mockResolvedValue(row);
@@ -715,6 +759,50 @@ describe("startAlertNotificationWorker", () => {
 
     expect(notifyWrites()[0].data.lastNotifyStatus).toBe("COMPENSATED");
     expect(notifyWrites()[0].data.lastNotifyError).toBe("retries-exhausted");
+  });
+
+  it("gives the page back from the gap that carried it once its attempts run out", async () => {
+    // Slack stayed down past the budget, and a window that read nothing has since
+    // moved the rule to NO_DATA on this page's stamp. Left as it is, the rule reads
+    // as paged and the breach is never announced.
+    const gapSince = new Date(emission.evaluatedAt + 60_000);
+    const stored: Record<string, unknown> = alertRow({
+      severity: "NO_DATA",
+      severityChangedAt: gapSince,
+    });
+    alertUpdateMany.mockImplementation(async ({ where, data }) => {
+      const matches = matchesAlertWhere(stored, where);
+      if (matches) Object.assign(stored, data);
+      return { count: matches ? 1 : 0 };
+    });
+    const { startAlertNotificationWorker } = await importModule();
+    const { applyAlertStateMachine } = await import("../../alerts/severity-state-machine.js");
+    startAlertNotificationWorker();
+
+    workerHandlers.get("failed")?.(
+      { id: "j-gap", attemptsMade: 12, opts: { attempts: 12 }, data: compensableJob },
+      new Error("service_unavailable"),
+    );
+    await vi.waitFor(() => expect(stored.lastNotifyError).toBe("retries-exhausted"));
+
+    // Only the stamp goes back: NO_DATA and its clock are what the evaluations since read.
+    expect(stored).toMatchObject({
+      lastNotifyStatus: "COMPENSATED",
+      severity: "NO_DATA",
+      severityChangedAt: gapSince,
+      alertedAt: null,
+    });
+    // With no page outstanding, the next breaching reading pages again, renotify off.
+    const state = {
+      severity: "NO_DATA" as const,
+      severityChangedAt: stored.severityChangedAt as Date,
+      alertedAt: stored.alertedAt as Date | null,
+    };
+    expect(
+      applyAlertStateMachine(state, "ALERT", new Date(emission.evaluatedAt + 2 * 60_000), {
+        mode: "OFF",
+      }).emit,
+    ).toBe(true);
   });
 
   it("leaves a replay whose attempts ran out due again, as the severity it announced", async () => {
