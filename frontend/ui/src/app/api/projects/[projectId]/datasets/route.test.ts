@@ -160,6 +160,16 @@ describe("GET", () => {
     });
   });
 
+  it("matches search punctuation literally in dataset names and descriptions", async () => {
+    const query = new URLSearchParams({ search_query: " C:\\QA_32% " });
+    await GET(getReq(query.toString()), params);
+
+    const filter = { contains: "C:\\\\QA\\_32\\%", mode: "insensitive" };
+    const where = { projectId: "p1", OR: [{ name: filter }, { description: filter }] };
+    expect(listArgs().where).toEqual(where);
+    expect(prismaMock.dataset.count).toHaveBeenCalledWith({ where });
+  });
+
   it("ignores a whitespace-only search query", async () => {
     await GET(getReq("search_query=%20%20"), params);
     expect(listArgs().where).toEqual({ projectId: "p1" });

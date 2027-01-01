@@ -2,6 +2,7 @@ import { withImpersonationPolicy } from "@/lib/support/route-guard";
 import { NextRequest } from "next/server";
 import { prisma, Role, detectorModelProblem, listWorkspaceModels } from "@traceroot/core";
 import { USER_DETECTOR_WHERE } from "@traceroot/core/detectors";
+import { literalSearchFilter } from "@traceroot/core/literal-search";
 import { isPrismaKnownError } from "@/lib/eval/prisma-errors";
 import { captureDetectorCreated } from "@/lib/detector-created-event";
 import { validateOutputSchema } from "@/features/detectors/output-schema";
@@ -33,18 +34,15 @@ async function handleGET(req: NextRequest, { params }: RouteParams) {
   const rawPage = parseInt(searchParams.get("page") ?? "0", 10);
   const limit = isNaN(rawLimit) ? 50 : Math.min(Math.max(rawLimit, 1), 200);
   const page = isNaN(rawPage) ? 0 : Math.max(rawPage, 0);
-  const searchQuery = searchParams.get("search_query")?.trim() || null;
+  const query = searchParams.get("search_query")?.trim();
+  const search = query ? literalSearchFilter(query) : null;
 
   // A Loop's hidden detector is not a detector the user manages.
-  const where = searchQuery
+  const where = search
     ? {
         projectId,
         ...USER_DETECTOR_WHERE,
-        OR: [
-          { name: { contains: searchQuery, mode: "insensitive" as const } },
-          { template: { contains: searchQuery, mode: "insensitive" as const } },
-          { prompt: { contains: searchQuery, mode: "insensitive" as const } },
-        ],
+        OR: [{ name: search }, { template: search }, { prompt: search }],
       }
     : { projectId, ...USER_DETECTOR_WHERE };
 

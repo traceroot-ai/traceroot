@@ -146,6 +146,16 @@ describe("listLoopRuns", () => {
 });
 
 describe("listLoops", () => {
+  it("treats punctuation in a Loop name as literal text for rows and totals", async () => {
+    const loop = { findMany: vi.fn().mockResolvedValue([]), count: vi.fn().mockResolvedValue(0) };
+    const db = { loop } as unknown as Prisma.TransactionClient;
+    await listLoops(db, { projectId: "p1", search: "QA_32%", page: 0, limit: 50 });
+
+    const where = { projectId: "p1", name: { contains: "QA\\_32\\%", mode: "insensitive" } };
+    expect(loop.findMany.mock.calls[0][0].where).toEqual(where);
+    expect(loop.count).toHaveBeenCalledWith({ where });
+  });
+
   it("breaks ties in creation time by id, so paging never repeats or skips a Loop", async () => {
     const findMany = vi.fn(async () => []);
     const db = {

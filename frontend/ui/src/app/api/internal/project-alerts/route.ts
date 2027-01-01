@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma, Role } from "@traceroot/core";
+import { literalSearchFilter } from "@traceroot/core/literal-search";
 import { getWorkspaceMembership, verifyInternalSecret } from "@/lib/auth-helpers";
 import { isDemoViewer, isDemoWorkspace } from "@/lib/demo-workspace";
 import { MAX_ALERTS_PER_PROJECT } from "@/app/api/projects/[projectId]/alerts/schema";
@@ -82,9 +83,7 @@ export async function POST(request: NextRequest) {
   const page = Math.min(Math.max(result.data.page ?? 0, 0), MAX_PAGE);
   const searchQuery = result.data.searchQuery?.trim() || null;
 
-  const where = searchQuery
-    ? { projectId, name: { contains: searchQuery, mode: "insensitive" as const } }
-    : { projectId };
+  const where = searchQuery ? { projectId, name: literalSearchFilter(searchQuery) } : { projectId };
 
   const [rows, total] = await prisma.$transaction([
     prisma.alert.findMany({

@@ -9,6 +9,7 @@ import {
 } from "@/lib/auth-helpers";
 import { isPrismaKnownError } from "@/lib/eval/prisma-errors";
 import { stableDatasetId } from "@/lib/eval/dataset-id";
+import { literalSearchFilter } from "@traceroot/core/literal-search";
 
 type RouteParams = { params: Promise<{ projectId: string }> };
 
@@ -25,16 +26,11 @@ async function handleGET(req: NextRequest, { params }: RouteParams) {
   const rawPage = parseInt(searchParams.get("page") ?? "0", 10);
   const limit = isNaN(rawLimit) ? 50 : Math.min(Math.max(rawLimit, 1), 200);
   const page = isNaN(rawPage) ? 0 : Math.max(rawPage, 0);
-  const searchQuery = searchParams.get("search_query")?.trim() || null;
+  const query = searchParams.get("search_query")?.trim();
+  const search = query ? literalSearchFilter(query) : null;
 
-  const where = searchQuery
-    ? {
-        projectId,
-        OR: [
-          { name: { contains: searchQuery, mode: "insensitive" as const } },
-          { description: { contains: searchQuery, mode: "insensitive" as const } },
-        ],
-      }
+  const where = search
+    ? { projectId, OR: [{ name: search }, { description: search }] }
     : { projectId };
 
   const [datasets, total] = await prisma.$transaction([

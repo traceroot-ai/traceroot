@@ -300,6 +300,18 @@ describe("a Loop's signals", () => {
     expect(signals[1].source).toEqual({ kind: "detector" });
   });
 
+  it("matches title punctuation literally in both the list and count", async () => {
+    const db = listDb();
+    await listSignals(db as never, { ...base, title: "QA_32%" });
+    const where = {
+      projectId: "p",
+      mergedIntoId: null,
+      title: { contains: "QA\\_32\\%", mode: "insensitive" },
+    };
+    expect(whereOf(db)).toEqual(where);
+    expect(db.signal.count).toHaveBeenCalledWith({ where });
+  });
+
   it("does not narrow without a filter", async () => {
     const db = listDb();
     await listSignals(db as never, base);

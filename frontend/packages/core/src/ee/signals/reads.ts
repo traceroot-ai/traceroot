@@ -1,6 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { pickCanonicalRca } from "./canonical-rca.ts";
 import { USER_DETECTOR_WHERE } from "../../lib/detectors.ts";
+import { literalSearchFilter } from "../../lib/literal-search.ts";
 import { tzOffsetMinutes } from "../../lib/timezone.ts";
 import { isFirstLookLoop } from "../../loops/first-look.ts";
 
@@ -100,7 +101,7 @@ export async function listSignals(
     mergedIntoId: null,
     ...(detectorIds ? { detectorId: { in: detectorIds } } : {}),
     ...(params.statuses ? { status: { in: params.statuses } } : {}),
-    ...(params.title ? { title: { contains: params.title, mode: "insensitive" as const } } : {}),
+    ...(params.title ? { title: literalSearchFilter(params.title) } : {}),
     ...(params.signalId ? { id: params.signalId } : {}),
   };
   const [rows, total] = await Promise.all([
