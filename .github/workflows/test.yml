@@ -179,7 +179,7 @@ jobs:
       # from the pinned repair image (no network for adversarial adapters) and
       # the pinned repair toolchain, installed here with npm ci. The JSON
       # report must show tests passed and none skipped.
-      - name: Run the agent's real-Docker repair tests
+      - name: Run the agent's real-Docker and toolchain repair tests
         timeout-minutes: 25
         env:
           REPAIR_DOCKER_TESTS: "1"
@@ -189,8 +189,9 @@ jobs:
           set -euo pipefail
           (cd frontend/ee/agent/repair-toolchain && npm ci --ignore-scripts --no-audit --no-fund)
           cd frontend/ee/agent
-          pnpm exec vitest run repair.docker.test.ts --reporter=verbose --reporter=json --outputFile=repair-docker-results.json
-          node -e 'const r = require("./repair-docker-results.json"); console.log(`repair Docker tests: ${r.numPassedTests} passed, ${r.numFailedTests} failed, ${r.numPendingTests} skipped`); if (r.numPassedTests === 0 || r.numPendingTests > 0) process.exit(1);'
+          # The real-Docker suite, and the tests that skip without the pinned toolchain.
+          pnpm exec vitest run repair.docker.test.ts host-runner.test.ts runtime.test.ts --reporter=verbose --reporter=json --outputFile=repair-docker-results.json
+          node -e 'const r = require("./repair-docker-results.json"); console.log(`repair Docker and toolchain tests: ${r.numPassedTests} passed, ${r.numFailedTests} failed, ${r.numPendingTests} skipped`); if (r.numPassedTests === 0 || r.numPendingTests > 0) process.exit(1);'
 
       - name: Fix lcov source paths and merge
         if: always()
