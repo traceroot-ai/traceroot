@@ -1,0 +1,107 @@
+{
+  "schema_version": "1",
+  "kind": "eval_run",
+  "local_run_id": "run_01M9FAJAZ819R1FVA57Z95J608",
+  "run_id": null,
+  "created_at": "2026-12-10T06:34:34.660Z",
+  "evaluation_name": "traceroot-repair-harness",
+  "status": "completed",
+  "candidate_version": null,
+  "run_mode": "full",
+  "is_final": true,
+  "sample": {
+    "count": null,
+    "seed": null
+  },
+  "dataset": {
+    "dataset_id": "ds_inline",
+    "revision": "local-3",
+    "dataset_version_id": null,
+    "case_count": 3
+  },
+  "scorers": [
+    {
+      "name": "repair_subset_match",
+      "version": "1"
+    }
+  ],
+  "counts": {
+    "cases": 3,
+    "errored": 0,
+    "task_errors": 0,
+    "scorer_errors": 0,
+    "not_scored": 3
+  },
+  "scores": {
+    "repair_subset_match": {
+      "name": "repair_subset_match",
+      "mean": 1,
+      "count": 3
+    }
+  },
+  "upload": {
+    "status": "uploaded",
+    "dashboard_url": null,
+    "failed_result_count": 0,
+    "unconfirmed_result_count": 0,
+    "close_confirmed": true
+  },
+  "artifact": {
+    "run": ".traceroot/eval/runs/run_01M9FAJAZ819R1FVA57Z95J608.json",
+    "cases": ".traceroot/eval/runs/run_01M9FAJAZ819R1FVA57Z95J608.cases.jsonl",
+    "payloads": "complete"
+  },
+  "cases": [
+    {
+      "case_id": "faq-shipping",
+      "status": "not_scored",
+      "scores": [
+        {
+          "scorer_name": "repair_subset_match",
+          "scorer_version": "1",
+          "value": true,
+          "passed": true,
+          "explanation": null
+        }
+      ],
+      "task_error": null,
+      "scorer_errors": [],
+      "trace_id": null,
+      "duration_ms": 48.59254099999998
+    },
+    {
+      "case_id": "order-status",
+      "status": "not_scored",
+      "scores": [
+        {
+          "scorer_name": "repair_subset_match",
+          "scorer_version": "1",
+          "value": true,
+          "passed": true,
+          "explanation": null
+        }
+      ],
+      "task_error": null,
+      "scorer_errors": [],
+      "trace_id": null,
+      "duration_ms": 46.43270899999993
+    },
+    {
+      "case_id": "greeting",
+      "status": "not_scored",
+      "scores": [
+        {
+          "scorer_name": "repair_subset_match",
+          "scorer_version": "1",
+          "value": true,
+          "passed": true,
+          "explanation": null
+        }
+      ],
+      "task_error": null,
+      "scorer_errors": [],
+      "trace_id": null,
+      "duration_ms": 47.24045899999999
+    }
+  ]
+}
