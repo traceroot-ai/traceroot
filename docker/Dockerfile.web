@@ -73,28 +73,20 @@ ENV NEXT_PUBLIC_POSTHOG_HOST=${NEXT_PUBLIC_POSTHOG_HOST}
 ENV INTERNAL_API_SECRET=build-time-placeholder
 RUN cd ui && pnpm build
 
-# --- Migrate stage (used by docker-compose migrate service) ---
-FROM base AS migrate
+# Migration and key rotation share a non-root image. Compose overrides the
+# entrypoint only for the opt-in rotation service.
+FROM node:24-alpine AS migrate
 WORKDIR /app
+RUN apk upgrade --no-cache && apk add --no-cache openssl && \
+    rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/packages/core/node_modules ./packages/core/node_modules
-# pnpm skips dependency postinstall scripts. Fetch the native engines at build time.
-RUN ./packages/core/node_modules/.bin/prisma --version
-COPY frontend/packages/core/prisma ./packages/core/prisma
+COPY frontend/packages/core ./packages/core
+RUN cd packages/core && ./node_modules/.bin/prisma generate
 COPY docker/postgres-migration-options.cjs ./
 ENV NODE_OPTIONS="--require=/app/postgres-migration-options.cjs"
 USER node
 ENTRYPOINT ["./packages/core/node_modules/.bin/prisma", "migrate", "deploy", "--schema", "packages/core/prisma/schema.prisma"]
-
-# --- Rotate stage (used by the rotate-encryption-key compose service) ---
-FROM base AS rotate
-WORKDIR /app
-COPY --from=deps /app/node_modules ./node_modules
-COPY --from=deps /app/packages/core/node_modules ./packages/core/node_modules
-COPY frontend/packages/core ./packages/core
-RUN cd packages/core && npx prisma generate
-WORKDIR /app/packages/core
-ENTRYPOINT ["/app/node_modules/.bin/tsx", "scripts/rotate-encryption-key.ts"]
 
 # --- Runner stage ---
 FROM node:24-alpine AS runner

@@ -234,7 +234,9 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile.web
-      target: rotate
+      target: migrate
+    working_dir: /app/packages/core
+    entrypoint: ["/app/node_modules/.bin/tsx", "scripts/rotate-encryption-key.ts"]
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-postgres}
       OLD_ENCRYPTION_KEY: ${OLD_ENCRYPTION_KEY:-}
