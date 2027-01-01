@@ -16,7 +16,7 @@ const mockSandbox = {
   delete: vi.fn(),
   axiosInstance: { defaults: {} as { maxContentLength?: number } },
 };
-const mockDaytona = { create: vi.fn(), list: vi.fn() };
+const mockDaytona = { create: vi.fn() };
 vi.mock("@daytonaio/sdk", () => ({
   Daytona: vi.fn(function Daytona() {
     return mockDaytona;
@@ -699,7 +699,7 @@ describe("repair sandbox listing", () => {
     await expect(removeRepairContainer("c9")).rejects.toThrow(/No such container/);
   });
 
-  it("Daytona: walks every page of this deployment's repair sandboxes", async () => {
+  it("Daytona: lists this deployment's repair sandboxes over every page", async () => {
     const sandbox = (id: string, attempt?: string, deployment = "dep-a") => ({
       id,
       labels: {
@@ -708,19 +708,23 @@ describe("repair sandbox listing", () => {
         ...(attempt ? { "traceroot.repair.attempt": attempt } : {}),
       },
     });
-    mockDaytona.list
-      .mockResolvedValueOnce({ items: [sandbox("a", "att_1")], totalPages: 2 })
-      .mockResolvedValueOnce({
-        items: [sandbox("b"), sandbox("c", "att_2", "dep-b")],
-        totalPages: 2,
-      });
-    const found = await listRepairSandboxes(mockDaytona as never, "dep-a");
+    // The client's list is one iterator over every cursor page.
+    const listing = {
+      list: vi.fn(async function* () {
+        yield sandbox("a", "att_1");
+        yield sandbox("b");
+        yield sandbox("c", "att_2", "dep-b");
+      }),
+    };
+    const found = await listRepairSandboxes(listing as never, "dep-a");
     expect(found.map((f) => [f.id, f.attemptId])).toEqual([
       ["a", "att_1"],
       ["b", null],
     ]);
-    const filter = { "traceroot.repair": "1", "traceroot.repair.deployment": "dep-a" };
-    expect(mockDaytona.list).toHaveBeenCalledWith(filter, 1, 100);
-    expect(mockDaytona.list).toHaveBeenCalledWith(filter, 2, 100);
+    expect(listing.list).toHaveBeenCalledTimes(1);
+    expect(listing.list).toHaveBeenCalledWith({
+      labels: { "traceroot.repair": "1", "traceroot.repair.deployment": "dep-a" },
+      limit: 100,
+    });
   });
 });
