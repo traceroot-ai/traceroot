@@ -978,3 +978,30 @@ def test_sample_clause_rejected(sql: str) -> None:
     with pytest.raises(SqlValidationError) as exc_info:
         validate(sql)
     assert str(exc_info.value) == "SAMPLE clause is not allowed"
+
+
+# ---------------------------------------------------------------------------
+# ClickHouse standard-deviation aliases (stddevPop / stddevSamp).
+# ---------------------------------------------------------------------------
+STDDEV_ALIAS_CASES = [
+    pytest.param("SELECT stddevPop(cost) FROM spans", id="stddevPop"),
+    pytest.param("SELECT stddev_pop(cost) FROM spans", id="stddev_pop"),
+    pytest.param("SELECT STDDEV_POP(cost) FROM spans", id="STDDEV_POP"),
+    pytest.param("SELECT std(cost) FROM spans", id="std"),
+    pytest.param("SELECT STD(cost) FROM spans", id="STD"),
+    pytest.param("SELECT stddevSamp(cost) FROM spans", id="stddevSamp"),
+    pytest.param("SELECT stddev_samp(cost) FROM spans", id="stddev_samp"),
+    pytest.param("SELECT STDDEV_SAMP(cost) FROM spans", id="STDDEV_SAMP"),
+    pytest.param("SELECT stddev(cost) FROM spans", id="stddev"),
+    pytest.param("SELECT STDDEV(cost) FROM spans", id="STDDEV"),
+]
+
+
+@pytest.mark.parametrize("sql", STDDEV_ALIAS_CASES)
+def test_stddev_aliases_are_allowed(sql: str) -> None:
+    assert isinstance(validate(sql), exp.Query)
+
+
+def test_stddev_renders_as_stddevsamp_in_clickhouse() -> None:
+    tree = validate("SELECT stddev(cost) FROM spans")
+    assert tree.sql(dialect="clickhouse") == "SELECT stddevSamp(cost) FROM spans"

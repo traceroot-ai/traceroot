@@ -127,7 +127,11 @@ ALLOWED_FUNCTIONS: frozenset[str] = frozenset(
         "arg_min",  # ClickHouse argMin() -> exp.ArgMin
         "grouparray",  # exp.AnonymousAggFunc, name preserved
         "stddevpop",  # exp.AnonymousAggFunc, name preserved
+        "stddev_pop",  # ClickHouse alias of stddevPop -> exp.StddevPop
+        "std",  # ClickHouse alias of stddevPop -> exp.Anonymous
         "stddevsamp",  # exp.AnonymousAggFunc, name preserved
+        "stddev_samp",  # ClickHouse alias of stddevSamp -> exp.StddevSamp
+        "stddev",  # ClickHouse alias of stddevSamp -> exp.Stddev
         "row_number",  # ClickHouse row_number() -> exp.RowNumber
         "rank",
         "dense_rank",
