@@ -3364,6 +3364,12 @@ ONE_M_PREFIXES = (
     "anthropic.",
     "global.anthropic.",
     "us.anthropic.",
+    "eu.anthropic.",
+    "apac.anthropic.",
+    "jp.anthropic.",
+    "au.anthropic.",
+    "in.anthropic.",
+    "ca.anthropic.",
     "us-gov.anthropic.",
 )
 
