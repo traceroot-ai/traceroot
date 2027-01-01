@@ -3,7 +3,29 @@
  * zone name, its canonical spelling, and its UTC offset at an instant.
  */
 
-/** Whether the runtime (and so Postgres and ClickHouse) knows `name` as an IANA timezone. */
+/** Old names `Intl` still returns as canonical, but Postgres without `tzdata-legacy` (`postgres:17`) rejects. */
+const LEGACY_TIMEZONE_ALIASES: Readonly<Record<string, string>> = {
+  "Africa/Asmera": "Africa/Asmara",
+  "America/Buenos_Aires": "America/Argentina/Buenos_Aires",
+  "America/Catamarca": "America/Argentina/Catamarca",
+  "America/Cordoba": "America/Argentina/Cordoba",
+  "America/Godthab": "America/Nuuk",
+  "America/Indianapolis": "America/Indiana/Indianapolis",
+  "America/Jujuy": "America/Argentina/Jujuy",
+  "America/Louisville": "America/Kentucky/Louisville",
+  "America/Mendoza": "America/Argentina/Mendoza",
+  "Asia/Calcutta": "Asia/Kolkata",
+  "Asia/Katmandu": "Asia/Kathmandu",
+  "Asia/Rangoon": "Asia/Yangon",
+  "Asia/Saigon": "Asia/Ho_Chi_Minh",
+  "Atlantic/Faeroe": "Atlantic/Faroe",
+  "Europe/Kiev": "Europe/Kyiv",
+  "Pacific/Enderbury": "Pacific/Kanton",
+  "Pacific/Ponape": "Pacific/Pohnpei",
+  "Pacific/Truk": "Pacific/Chuuk",
+};
+
+/** Whether the runtime knows `name` as an IANA timezone. Postgres may not: pass it `canonicalTimeZone(name)`. */
 export function isValidTimeZone(name: unknown): name is string {
   if (typeof name !== "string" || name.trim() === "") return false;
   try {
@@ -15,12 +37,14 @@ export function isValidTimeZone(name: unknown): name is string {
 }
 
 /**
- * The canonical spelling of a timezone ("europe/berlin" -> "Europe/Berlin"),
- * so one zone is stored one way, or null when the name is not a timezone.
+ * The canonical, current name of a timezone ("europe/berlin" -> "Europe/Berlin",
+ * "Asia/Calcutta" -> "Asia/Kolkata"), so one zone is stored one way, or null when
+ * the name is not a timezone.
  */
 export function canonicalTimeZone(name: unknown): string | null {
   if (!isValidTimeZone(name)) return null;
-  return new Intl.DateTimeFormat("en-US", { timeZone: name }).resolvedOptions().timeZone;
+  const resolved = new Intl.DateTimeFormat("en-US", { timeZone: name }).resolvedOptions().timeZone;
+  return LEGACY_TIMEZONE_ALIASES[resolved] ?? resolved;
 }
 
 /**

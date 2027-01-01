@@ -381,7 +381,7 @@ export async function getSignal(
     from?: Date;
     to?: Date;
     now?: Date;
-    /** An IANA zone name the caller has already validated; local buckets follow it. */
+    /** An IANA zone name from `canonicalTimeZone`; local buckets follow it. */
     tz?: string;
   },
 ) {
