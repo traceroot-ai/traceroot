@@ -65,6 +65,21 @@ describe("seedFormat — non-JSON is never mangled", () => {
     expect(out.text).toBe(broken);
   });
 
+  it("leaves JSON wrapped in a BOM or a Unicode space as text, as JSON.parse reads it", () => {
+    for (const text of ['\uFEFF{"a":1}', "\u00A0[1]", '{"a":1}\u00A0', '\u2003{"a":1}']) {
+      for (const prefer of ["expanded", "compact"] as const) {
+        expect(seedFormat(text, prefer)).toEqual({ kind: "text", text });
+      }
+    }
+  });
+
+  it("still lays out JSON wrapped in JSON whitespace", () => {
+    expect(seedFormat(' \t\r\n{"a":1}\n', "expanded")).toEqual({
+      kind: "pretty",
+      text: '{\n  "a": 1\n}',
+    });
+  });
+
   it("leaves an empty value alone", () => {
     expect(seedFormat("", "compact")).toEqual({ kind: "text", text: "" });
   });

@@ -177,6 +177,11 @@ function tokenizeJsonByLine(text: string): { text: string; cls: string }[][] | n
   return lines;
 }
 
+/** How many newlines `text` ends with. */
+function trailingNewlines(text: string): number {
+  return text.length - text.replace(/\n+$/, "").length;
+}
+
 /**
  * Editable code field with a line-number gutter on the left.
  *
@@ -227,6 +232,9 @@ export function LineNumberedTextarea({
 }) {
   const isCollapsed = collapsed && value.length > collapseAt;
   const shown = isCollapsed ? value.slice(0, collapseAt) : value;
+  // How many trailing newlines the value had when it took focus, so blur trims back to those
+  // and never removes the value's own.
+  const focusTrailingNewlines = React.useRef(0);
   // The display splits the RAW value — NO appended trailing newline. (Appending one previously
   // let the caret sit past it, so a keystroke on the "next line" baked a real \n and stacked the
   // text one character per line.) Line numbers still pad up to `minRows`, so an empty field shows
@@ -328,16 +336,18 @@ export function LineNumberedTextarea({
             }}
             // While focused, the field genuinely holds `minRows` lines, so every reserved row is
             // navigable NATIVELY — click and arrow keys just work, no custom hit-testing. On blur the
-            // padding (trailing blank lines) is trimmed so the saved value stays clean.
+            // padding, and any blank lines typed at the end, are trimmed so the saved value stays
+            // clean; the trailing newlines the value came with stay.
             onFocus={() => {
               if (readOnly) return;
+              focusTrailingNewlines.current = trailingNewlines(value);
               const lines = value.split("\n").length;
               if (lines < minRows) onChange(value + "\n".repeat(minRows - lines));
             }}
             onBlur={() => {
               if (readOnly) return;
-              const trimmed = value.replace(/\n+$/, "");
-              if (trimmed !== value) onChange(trimmed);
+              const extra = trailingNewlines(value) - focusTrailingNewlines.current;
+              if (extra > 0) onChange(value.slice(0, value.length - extra));
             }}
             readOnly={readOnly}
             spellCheck={false}
@@ -475,13 +485,15 @@ export type SeedJsonPreference = "expanded" | "compact";
  *
  * `compact` is honoured only while the value actually fits on a line — a large
  * or nested value falls back to Pretty, since a one-liner is only better while
- * it stays one line. Non-JSON text is returned untouched (never mangled).
+ * it stays one line. Non-JSON text is returned untouched (never mangled), and so is JSON
+ * wrapped in a BOM or a Unicode space: only JSON's own whitespace is trimmed, so a value is
+ * laid out only when `JSON.parse` reads it, as the save does.
  */
 export function seedFormat(
   text: string,
   prefer: SeedJsonPreference,
 ): { kind: ValueKind; text: string } {
-  const trimmed = text.trim();
+  const trimmed = text.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "");
   if (trimmed === "" || !(trimmed.startsWith("{") || trimmed.startsWith("["))) {
     return { kind: "text", text };
   }
