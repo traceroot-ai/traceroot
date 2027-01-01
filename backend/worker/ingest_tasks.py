@@ -406,17 +406,23 @@ def _price_is_estimated(span: dict) -> bool:
     catalog's price for the model has changed since, an estimate's price no longer matches
     and is kept as if it had been reported.
 
+    A span that names a host with a price row of its own (PRICE_HOSTS) has its estimate
+    priced by that row. The span's row doesn't say who served the call, so each host's
+    estimate is tried after the model's own.
+
     A span whose response reported Fast or Flex has its estimate priced on that tier. The
     columns read here leave out the metadata ingest records the tier in, so each tier's
-    estimate is tried after Standard's."""
+    estimate is tried after Standard's, on the model's own row and on each host's."""
     if span["reported"] or not _has_usage(span) or span["cost"] is None:
         return False
-    from worker.tokens.pricing import estimated_cost
+    from worker.tokens.pricing import PRICE_HOSTS, estimated_cost
 
     model = span["model"] or ""
     tokens = (int(span["input_tokens"] or 0), int(span["output_tokens"] or 0))
     estimates = (
-        estimated_cost(model, *tokens, service_tier=tier) for tier in (None, "priority", "flex")
+        estimated_cost(model, *tokens, host=host, service_tier=tier)
+        for host in (None, *PRICE_HOSTS)
+        for tier in (None, "priority", "flex")
     )
     # The column keeps nine decimals and cuts off the rest.
     return any(e is not None and abs(float(span["cost"]) - e) < 2e-9 for e in estimates)

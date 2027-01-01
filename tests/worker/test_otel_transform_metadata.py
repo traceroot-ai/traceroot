@@ -299,7 +299,7 @@ def test_reasoning_tokens_do_not_change_cost(monkeypatch, reasoning_key):
     must be display-only — the cost must be identical with and without it."""
     monkeypatch.setattr(
         "worker.tokens.pricing.get_model_price",
-        lambda model: {"input": 0.000003, "output": 0.000015},
+        lambda model, host=None: {"input": 0.000003, "output": 0.000015},
     )
     base_attrs = [
         _attr("llm.model_name", "claude-3-5-sonnet-20241022"),

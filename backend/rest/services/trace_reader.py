@@ -18,6 +18,7 @@ from shared.span_attributes import (
 )
 from worker.tokens.buckets import TokenBuckets, reconcile_cache_write_1h
 from worker.tokens.pricing import (
+    PRICE_HOSTS,
     SERVICE_TIER_METADATA_KEY,
     cost_breakdown_from_buckets,
     get_model_price,
@@ -303,6 +304,8 @@ def span_cost_details(
     when none was recorded. When the metadata could not hold a tier
     (``TIER_NOT_RECORDABLE``), Standard, Fast and Flex are each tried, and the
     breakdown is shown only if every one that adds up splits the cost the same way.
+    The model's own rows are tried first, then each host's own row (PRICE_HOSTS), as
+    the stored span doesn't say which host served it.
     Display-only: returned only when the values sum to the span's stored `cost`, so a
     caller-reported cost or a since-changed rate yields {}. Returns {} when the model
     has no known prices or the span has no cost.
@@ -325,20 +328,27 @@ def span_cost_details(
         cache_write=cache_write,
         cache_write_1h=cache_write_1h,
     )
-    prices = get_model_price(model_name)
     if service_tier != TIER_NOT_RECORDABLE:
         # The recorded tier, or Standard (None) when none was recorded.
-        tier = normalize_service_tier(service_tier)
-        return _breakdown_that_adds_up(prices, buckets, cost, tier) or {}
-    found = [
-        details
-        for tier in (None, "priority", "flex")
-        if (details := _breakdown_that_adds_up(prices, buckets, cost, tier))
-    ]
-    # Two cards that add up to the same cost can still split it differently; then the
-    # span's real split is unknown, so none is shown.
-    if found and all(_same_split(found[0], details) for details in found[1:]):
-        return found[0]
+        tiers = (normalize_service_tier(service_tier),)
+    else:
+        tiers = (None, "priority", "flex")
+    # A host's row prices only that host's spans, so trying it after the model's own
+    # rows changes nothing for a span those rows add up for.
+    for host in (None, *PRICE_HOSTS):
+        prices = get_model_price(model_name, host)
+        found = [
+            details
+            for tier in tiers
+            if (details := _breakdown_that_adds_up(prices, buckets, cost, tier))
+        ]
+        if not found:
+            continue
+        # Two cards that add up to the same cost can still split it differently; then the
+        # span's real split is unknown, so none is shown.
+        if all(_same_split(found[0], details) for details in found[1:]):
+            return found[0]
+        return {}
     return {}
 
 

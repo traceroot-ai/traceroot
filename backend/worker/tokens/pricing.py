@@ -30,6 +30,12 @@ _REGIONAL_PROFILE = re.compile(
     re.IGNORECASE,
 )
 
+# Hosts with price rows of their own, for models they serve at their own prices. Such a
+# row is named "<host>/<model ID>", e.g. groq/openai/gpt-oss-120b, and prices a span
+# only when the span names that host. The same model ID from any other host never
+# reaches it.
+PRICE_HOSTS = ("groq",)
+
 # OpenAI service tiers billed at their own rates. Responses report Fast mode as
 # "priority", or as "fast" on models released after gpt-5.6, and Flex as "flex". Any
 # other value, such as "default", "auto", "scale" or "ultrafast", is priced at Standard
@@ -153,24 +159,28 @@ def _rates_for(entry: dict, model: str) -> dict:
     }
 
 
-def get_model_price(model: str) -> dict[str, float] | None:
+def get_model_price(model: str, host: str | None = None) -> dict[str, float] | None:
     """Lookup price for model. Tries exact match, then regex fallback.
+
+    With ``host`` (one of PRICE_HOSTS), only that host's own row for the model is
+    used, looked up as ``<host>/<model>``. The regional premium is read from ``model``.
 
     Returns dict with keys like ``input``, ``output``, ``cacheRead``, ``cacheWrite``
     (values in USD per token), or None if not found. A row's service-tier rates ride
     along (``inputPriority``, ``cacheReadFlex``); the cost functions pick them.
     """
     cache = _load_cache()
+    name = f"{host}/{model}" if host else model
 
     # Exact match on model_name
     for entry in cache:
-        if entry["model_name"] == model:
+        if entry["model_name"] == name:
             return _rates_for(entry, model)
 
     # Regex fallback using match_pattern
     for entry in cache:
         try:
-            if re.search(entry["match_pattern"], model, re.IGNORECASE):
+            if re.search(entry["match_pattern"], name, re.IGNORECASE):
                 return _rates_for(entry, model)
         except re.error:
             continue
@@ -361,16 +371,21 @@ def cost_breakdown_from_buckets(
 
 
 def estimated_cost(
-    model: str, input_tokens: int, output_tokens: int, *, service_tier: object = None
+    model: str,
+    input_tokens: int,
+    output_tokens: int,
+    *,
+    host: str | None = None,
+    service_tier: object = None,
 ) -> float | None:
     """The catalog price of token counts estimated from text, or None for an unlisted model.
 
     Text estimation has no cache visibility, so cache buckets are zero. Routing through
-    cost_from_buckets keeps one cost formula across paths. ``service_tier`` is passed to
-    cost_from_buckets.
+    cost_from_buckets keeps one cost formula across paths. ``host`` is passed to
+    get_model_price, and ``service_tier`` to cost_from_buckets.
     """
     return cost_from_buckets(
-        get_model_price(model),
+        get_model_price(model, host),
         TokenBuckets(input_uncached=input_tokens, output=output_tokens),
         service_tier=service_tier,
     )
@@ -380,11 +395,12 @@ def calculate_cost(
     model: str,
     input_text: str | None,
     output_text: str | None,
+    host: str | None = None,
     service_tier: object = None,
 ) -> dict[str, int | float | None]:
     """Calculate token usage and cost.
 
-    ``service_tier`` is passed to cost_from_buckets.
+    ``host`` is passed to get_model_price, and ``service_tier`` to cost_from_buckets.
 
     Returns:
         Dict with input_tokens, output_tokens, total_tokens, cost.
@@ -408,6 +424,8 @@ def calculate_cost(
     result["output_tokens"] = output_tokens
     result["total_tokens"] = total_tokens
 
-    result["cost"] = estimated_cost(model, input_tokens, output_tokens, service_tier=service_tier)
+    result["cost"] = estimated_cost(
+        model, input_tokens, output_tokens, host=host, service_tier=service_tier
+    )
 
     return result
