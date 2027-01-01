@@ -2,6 +2,7 @@ import type { Span } from "@/types/api";
 import {
   buildChildrenMap,
   compareSpansForStableDisplay,
+  findParentCycleRoots,
   getSpanDuration,
   parseTimestamp,
 } from "../utils";
@@ -70,12 +71,14 @@ export function flattenTreeWithMetrics(
     children.sort(compareSpansForStableDisplay);
   }
 
-  // True roots + orphan spans (parent not yet arrived), same stable order.
+  // True roots + orphan spans (parent not yet arrived) + cycle roots, same stable order.
   const trueRoots = childrenMap.get(null) ?? [];
   const orphans = spans.filter((s) => s.parent_span_id !== null && !spanIds.has(s.parent_span_id));
-  const topLevel = [...trueRoots, ...orphans].sort(compareSpansForStableDisplay);
+  const cycleRoots = findParentCycleRoots(spans);
+  const topLevel = [...trueRoots, ...orphans, ...cycleRoots].sort(compareSpansForStableDisplay);
 
   const flatList: FlatTimelineItem[] = [];
+  const visited = new Set<string>();
   const safeTraceDuration = Math.max(1, traceDurationMs);
 
   // Iterative DFS — avoids stack overflow on deeply-nested traces (recursive
@@ -88,6 +91,8 @@ export function flattenTreeWithMetrics(
 
   while (stack.length > 0) {
     const span = stack.pop()!;
+    if (visited.has(span.span_id)) continue;
+    visited.add(span.span_id);
 
     const offsetMs = startTimes.get(span.span_id)! - traceStartMs;
     const durationMs = getSpanDuration(span) ?? 0;

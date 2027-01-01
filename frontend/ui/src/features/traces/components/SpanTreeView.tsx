@@ -67,18 +67,27 @@ export interface SpanTreeDiff {
  */
 export function getVisibleSpanRows(
   spanRows: SpanTreeRow[],
-  spanById: Map<string, Span>,
+  _spanById: Map<string, Span>,
   collapsedIds: Set<string>,
 ): SpanTreeRow[] {
   if (collapsedIds.size === 0) return spanRows;
-  return spanRows.filter(({ span }) => {
-    let currentId = span.parent_span_id;
-    while (currentId) {
-      if (collapsedIds.has(currentId)) return false;
-      currentId = spanById.get(currentId)?.parent_span_id || null;
+  // Walk the DFS-ordered rows by rendered depth rather than chasing raw
+  // parent_span_id pointers: that is O(n), never infinite-loops on a parent
+  // cycle, and matches flattenTreeWithMetrics's collapse semantics even when a
+  // span inside a cycle is collapsed.
+  const visible: SpanTreeRow[] = [];
+  let hiddenAboveLevel: number | null = null;
+  for (const row of spanRows) {
+    if (hiddenAboveLevel !== null) {
+      if (row.level > hiddenAboveLevel) continue;
+      hiddenAboveLevel = null;
     }
-    return true;
-  });
+    visible.push(row);
+    if (collapsedIds.has(row.span.span_id)) {
+      hiddenAboveLevel = row.level;
+    }
+  }
+  return visible;
 }
 
 /**

@@ -227,6 +227,46 @@ export function getTraceDuration(trace: TraceDetail): number | null {
 }
 
 /**
+ * Find one deterministic root per parent-pointer cycle in `spans` (the earliest
+ * span on the cycle by `compareSpansForStableDisplay`).
+ *
+ * Malformed OTLP data can contain self-parenting spans or multi-span cycles
+ * (`A -> B -> A`). Those spans are neither roots (`parent_span_id === null`) nor
+ * orphans (`parent_span_id` missing from `spans`), so without this they — and all
+ * of their descendants — are silently dropped by both `buildSpanTree` and
+ * `flattenTreeWithMetrics`. Shared by both flatteners so tree and timeline stay
+ * row-aligned.
+ */
+export function findParentCycleRoots(spans: Span[]): Span[] {
+  const spanById = new Map(spans.map((s) => [s.span_id, s]));
+  // 1 = on the current ancestor walk, 2 = already resolved
+  const state = new Map<string, 1 | 2>();
+  const cycleRoots: Span[] = [];
+
+  for (const span of spans) {
+    if (state.has(span.span_id)) continue;
+    const path: Span[] = [];
+    let cur: Span | undefined = span;
+    while (cur && !state.has(cur.span_id)) {
+      state.set(cur.span_id, 1);
+      path.push(cur);
+      cur = cur.parent_span_id !== null ? spanById.get(cur.parent_span_id) : undefined;
+    }
+    if (cur && state.get(cur.span_id) === 1) {
+      const cycle = path.slice(path.indexOf(cur));
+      let best = cycle[0];
+      for (let i = 1; i < cycle.length; i++) {
+        if (compareSpansForStableDisplay(cycle[i], best) < 0) best = cycle[i];
+      }
+      cycleRoots.push(best);
+    }
+    for (const s of path) state.set(s.span_id, 2);
+  }
+
+  return cycleRoots;
+}
+
+/**
  * Build a linearized tree structure from spans for rendering
  */
 export function buildSpanTree(spans: Span[]): SpanTreeRow[] {
@@ -248,10 +288,15 @@ export function buildSpanTree(spans: Span[]): SpanTreeRow[] {
   }
 
   const rows: SpanTreeRow[] = [];
+  const visited = new Set<string>();
 
   function traverse(span: Span, level: number, isTerminal: boolean, parentLevels: number[]) {
+    if (visited.has(span.span_id)) return;
+    visited.add(span.span_id);
     rows.push({ span, level, isTerminal, parentLevels });
-    const children = childrenByParent.get(span.span_id) || [];
+    const children = (childrenByParent.get(span.span_id) || []).filter(
+      (child) => !visited.has(child.span_id),
+    );
     children.forEach((child, idx) => {
       const childIsTerminal = idx === children.length - 1;
       const nextParentLevels = childIsTerminal ? parentLevels : [...parentLevels, level];
@@ -259,12 +304,14 @@ export function buildSpanTree(spans: Span[]): SpanTreeRow[] {
     });
   }
 
-  // Combine true roots with orphan spans (parent not yet arrived) into a single
-  // top-level list, stably sorted (start → end → span_id). This ensures:
+  // Combine true roots, orphan spans (parent not yet arrived), and one
+  // deterministic root per parent cycle into a single top-level list, stably
+  // sorted (start → end → span_id). This ensures:
   // 1. Connector lines are correct across all top-level items.
-  // 2. Orphans are always visible, not silently dropped when root exists.
+  // 2. Orphans and cyclic spans are always visible, never silently dropped.
   const orphans = spans.filter((s) => s.parent_span_id !== null && !spanIds.has(s.parent_span_id));
-  const topLevel = [...(childrenByParent.get(null) ?? []), ...orphans].sort(
+  const cycleRoots = findParentCycleRoots(spans);
+  const topLevel = [...(childrenByParent.get(null) ?? []), ...orphans, ...cycleRoots].sort(
     compareSpansForStableDisplay,
   );
   topLevel.forEach((span, idx) => {
