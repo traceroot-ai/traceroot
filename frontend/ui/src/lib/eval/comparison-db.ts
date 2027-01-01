@@ -22,6 +22,7 @@ interface DbScore {
 
 interface DbResult {
   testCaseId: string;
+  sourceTestCaseId?: string | null;
   status: string;
   candidateOutput: string | null;
   durationMs: number | null;
@@ -129,6 +130,7 @@ export function toComparisonRun(r: DbRun): ComparisonRun {
 export function toComparisonResults(rows: DbResult[]): ComparisonResult[] {
   return rows.map((r) => ({
     testCaseId: r.testCaseId,
+    ...(r.sourceTestCaseId !== undefined ? { sourceTestCaseId: r.sourceTestCaseId } : {}),
     status: r.status,
     candidateOutput: r.candidateOutput,
     durationMs: r.durationMs,

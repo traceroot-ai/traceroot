@@ -112,6 +112,8 @@ export interface ResultRow {
   runId: string;
   evaluationId: string;
   testCaseId: string;
+  /** Optional logical dataset test-case id when a run stores multiple attempts per case. */
+  sourceTestCaseId?: string | null;
   traceId: string | null;
   input: string;
   expectedOutput: string | null;

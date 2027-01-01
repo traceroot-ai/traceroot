@@ -1401,6 +1401,10 @@ model EvaluationResult {
   evaluationId         String    @map("evaluation_id") @db.VarChar
   projectId            String    @map("project_id") @db.VarChar
   testCaseId           String    @map("test_case_id") @db.VarChar // stable source-case id
+  // Optional logical dataset test-case id when a run stores multiple attempts per case
+  // under distinct `testCaseId` keys (e.g. `<case_id>~<trial_hash>`). NULL for single-attempt
+  // results whose `testCaseId` is already the dataset case id.
+  sourceTestCaseId     String?   @map("source_test_case_id") @db.VarChar
   traceId              String?   @map("trace_id") @db.VarChar
   input                String    @db.Text
   expectedOutput       String?   @map("expected_output") @db.Text
@@ -1466,6 +1470,8 @@ model EvaluationResult {
   // The lineage aggregate sums cost and duration grouped by evaluation_id; without
   // this it is a project-wide scan of the results table.
   @@index([evaluationId], map: "ix_evaluation_result_evaluation_id")
+  // Partial index `ix_evaluation_result_run_source_case` (run_id, source_test_case_id
+  // WHERE source_test_case_id IS NOT NULL) lives in the migration as raw SQL.
   @@map("evaluation_results")
 }
 

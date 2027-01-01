@@ -19,6 +19,12 @@
  * its runs have, whatever the other selected runs hold.
  */
 import {
+  aggregateResultAttempts,
+  groupByLogicalCase,
+  logicalCaseId,
+  normalizeBooleanScoresForPair,
+} from "@/lib/eval/attempts";
+import {
   compareRuns,
   defaultDirection,
   readScore,
@@ -57,6 +63,9 @@ export interface CaseRow {
   order: number;
   /** runId → that run's result; absent = the run has no result for this case. */
   byRun: ReadonlyMap<string, ResultRow>;
+  /** runId → raw attempts when a run recorded more than one attempt for this case
+   *  (grouped by `sourceTestCaseId`). Absent for single-attempt cases. */
+  attemptsByRun?: ReadonlyMap<string, ResultRow[]>;
 }
 
 /** One baseline–candidate pair, computed by `compareRuns` over the aligned keys. */
@@ -100,6 +109,10 @@ export interface CompareModel {
   /** What the runs declared for each scorer. A pair reads its own two runs' declarations
    *  first, then these; whatever is left undeclared, it reads from its two runs' values. */
   declared: ReadonlyMap<string, DeclaredScorer>;
+  /** Per run, scorer names whose boolean attempts were aggregated into `[0, 1]` numeric
+   *  pass rates, so a paired single-attempt boolean coerces to `0`/`1` numeric instead of
+   *  emitting a spurious `type_mismatch`. */
+  booleanAggregatedScorers?: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 // Canonicalizing an input parses and re-serializes it; results are immutable query data,
@@ -267,46 +280,97 @@ export function buildCompareModel(
   const runs = [baseline, ...byAge.filter((b) => b !== baseline)];
   const onBaselineDataset = (b: RunBundle) => b.run.datasetId === baseline.run.datasetId;
 
-  const rows = new Map<string, { key: string; order: number; byRun: Map<string, ResultRow> }>();
+  const rows = new Map<
+    string,
+    {
+      key: string;
+      order: number;
+      byRun: Map<string, ResultRow>;
+      attemptsByRun: Map<string, ResultRow[]>;
+    }
+  >();
   const rowAt = (key: string) => {
     let row = rows.get(key);
     if (!row) {
-      row = { key, order: rows.size, byRun: new Map() };
+      row = { key, order: rows.size, byRun: new Map(), attemptsByRun: new Map() };
       rows.set(key, row);
     }
     return row;
   };
+  const booleanAggregatedByRun = new Map<string, Set<string>>();
+  const recordBoolAgg = (runId: string, names: ReadonlySet<string>) => {
+    if (names.size === 0) return;
+    let set = booleanAggregatedByRun.get(runId);
+    if (!set) {
+      set = new Set();
+      booleanAggregatedByRun.set(runId, set);
+    }
+    for (const n of names) set.add(n);
+  };
 
-  // Case-id rows, from every run on the baseline's dataset (the baseline first). A row's
-  // input is the input of the run that first brought it, the baseline for its own rows.
+  // Case-id rows, from every run on the baseline's dataset (the baseline first). Results
+  // sharing a logical case id (`sourceTestCaseId ?? testCaseId`) are aggregated into one
+  // representative row per case. A row's input is the input of the run that first brought
+  // it, the baseline for its own rows.
+  const declared = declaredScorers(byAge);
   const idRowsByInput = new Map<string, ReturnType<typeof rowAt>[]>();
   for (const b of runs.filter(onBaselineDataset)) {
-    for (const [id, r] of keepFirst(b.results, (x) => x.testCaseId)) {
+    for (const [id, attempts] of groupByLogicalCase(b.results, logicalCaseId)) {
       const key = `id:${id}`;
       const isNew = !rows.has(key);
       const row = rowAt(key);
+      const { result: r, booleanAggregatedScorers } = aggregateResultAttempts(
+        attempts,
+        id,
+        declared,
+      );
+      recordBoolAgg(b.run.id, booleanAggregatedScorers);
       if (isNew) {
         const input = inputKeyOf(r);
         idRowsByInput.set(input, [...(idRowsByInput.get(input) ?? []), row]);
       }
       row.byRun.set(b.run.id, r);
+      if (attempts.length > 1) row.attemptsByRun.set(b.run.id, attempts);
     }
   }
   // Cross-dataset runs fill every case-id row carrying the input, else an input row.
+  // When a cross-dataset run links repeated attempts via `sourceTestCaseId`, group and
+  // aggregate those attempts per logical case before aligning by canonical input.
   const repeatedInputs = new Map<string, number>();
   for (const b of runs.filter((x) => !onBaselineDataset(x))) {
-    const byInput = keepFirst(b.results, inputKeyOf);
-    const repeated = b.results.length - byInput.size;
+    const hasSourceIds = b.results.some((r) => r.sourceTestCaseId != null);
+    let logicalRows: ResultRow[];
+    const attemptsByResult = new Map<ResultRow, ResultRow[]>();
+    if (hasSourceIds) {
+      logicalRows = [];
+      for (const [id, attempts] of groupByLogicalCase(b.results, logicalCaseId)) {
+        const { result: agg, booleanAggregatedScorers } = aggregateResultAttempts(
+          attempts,
+          id,
+          declared,
+        );
+        recordBoolAgg(b.run.id, booleanAggregatedScorers);
+        logicalRows.push(agg);
+        if (attempts.length > 1) attemptsByResult.set(agg, attempts);
+      }
+    } else {
+      logicalRows = b.results;
+    }
+    const byInput = keepFirst(logicalRows, inputKeyOf);
+    const repeated = logicalRows.length - byInput.size;
     if (repeated > 0) repeatedInputs.set(b.run.id, repeated);
     for (const [input, r] of byInput) {
+      const attempts = attemptsByResult.get(r);
       for (const row of idRowsByInput.get(input) ?? [rowAt(`input:${input}`)]) {
         row.byRun.set(b.run.id, r);
+        if (attempts) row.attemptsByRun.set(b.run.id, attempts);
       }
     }
   }
 
-  const cases: CaseRow[] = [...rows.values()];
-  const declared = declaredScorers(byAge);
+  const cases: CaseRow[] = [...rows.values()].map(({ attemptsByRun, ...rest }) =>
+    attemptsByRun.size > 0 ? { ...rest, attemptsByRun } : rest,
+  );
   return {
     runs,
     baselineRunId: baseline.run.id,
@@ -316,6 +380,9 @@ export function buildCompareModel(
     repeatedInputs,
     scorers: scorerColumns(cases, declared),
     declared,
+    ...(booleanAggregatedByRun.size > 0
+      ? { booleanAggregatedScorers: booleanAggregatedByRun }
+      : {}),
   };
 }
 
@@ -374,11 +441,15 @@ export function comparePairs(
       version: "",
       ...scorerPolicy(declared.get(name), observed.get(name)?.kinds ?? new Set()),
     }));
+    const coerced = new Set<string>([
+      ...(model.booleanAggregatedScorers?.get(baseline.run.id) ?? []),
+      ...(model.booleanAggregatedScorers?.get(candidate.run.id) ?? []),
+    ]);
     const { comparison, results } = compareRuns({
       candidate: { ...toComparisonRun(candidate.run), scorers: policy },
-      candidateResults: resultsOf(candidate.run.id),
+      candidateResults: normalizeBooleanScoresForPair(resultsOf(candidate.run.id), coerced),
       baseline: { ...baselineRun, scorers: policy },
-      baselineResults,
+      baselineResults: normalizeBooleanScoresForPair(baselineResults, coerced),
     });
     pairs.set(candidate.run.id, {
       candidateRunId: candidate.run.id,

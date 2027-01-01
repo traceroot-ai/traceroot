@@ -54,6 +54,7 @@ export async function POST(request: Request, { params }: RouteParams) {
   // First report of this test case: nothing is stored yet, so an absent field
   // really is null.
   const createFields = {
+    sourceTestCaseId: r.source_test_case_id ?? null,
     input: r.input,
     expectedOutput: r.expected_output ?? null,
     candidateOutput: r.candidate_output ?? null,
@@ -71,6 +72,7 @@ export async function POST(request: Request, { params }: RouteParams) {
   const updateFields = {
     input: r.input,
     status: r.status,
+    ...setIfSent("sourceTestCaseId", r.source_test_case_id),
     ...setIfSent("expectedOutput", r.expected_output),
     ...setIfSent("candidateOutput", r.candidate_output),
     ...setIfSent("baselineOutput", r.baseline_output),

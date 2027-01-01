@@ -104,6 +104,55 @@ describe("selectCases — filters", () => {
     expect(only(filter("errors", null, "run-1"))).toEqual([]);
   });
 
+  it("picks multi-attempt cases with a partial task or scorer error", () => {
+    const a = fixtureRun("a", 1, "v1", "2026-11-01T00:00:00Z");
+    const b = fixtureRun("b", 2, "v2", "2026-11-02T00:00:00Z");
+    const multiModel = buildCompareModel(
+      [
+        {
+          run: a,
+          results: [fixtureResult("a", "tc-1", "Task 1", [fixtureScore(QUALITY, 0.8)])],
+        },
+        {
+          run: b,
+          results: [
+            fixtureResult("b", "tc-1~1", "Task 1", [], {
+              sourceTestCaseId: "tc-1",
+              status: "errored",
+              candidateOutput: null,
+              taskError: "timeout",
+            }),
+            fixtureResult("b", "tc-1~2", "Task 1", [fixtureScore(QUALITY, 1)], {
+              sourceTestCaseId: "tc-1",
+              status: "passed",
+            }),
+          ],
+        },
+      ],
+      "a",
+    );
+    const multiPairs = comparePairs(multiModel);
+    expect(
+      selectCases(multiModel, multiPairs, {
+        ...NO_ANALYSIS,
+        filters: [filter("errors", null, "b")],
+      }).map((c) => c.key),
+    ).toEqual(["id:tc-1"]);
+    expect(
+      selectCases(multiModel, multiPairs, {
+        ...NO_ANALYSIS,
+        filters: [filter("errors", QUALITY, "b")],
+      }).map((c) => c.key),
+    ).toEqual(["id:tc-1"]);
+    // Baseline had no errors on tc-1.
+    expect(
+      selectCases(multiModel, multiPairs, {
+        ...NO_ANALYSIS,
+        filters: [filter("errors", null, "a")],
+      }),
+    ).toEqual([]);
+  });
+
   it("picks cases some run, or the run named, has no result for", () => {
     expect(only(filter("unmatched"))).toEqual([9, 10]);
     expect(only(filter("unmatched", null, "run-1"))).toEqual([10]);

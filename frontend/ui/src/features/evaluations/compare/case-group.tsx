@@ -162,6 +162,7 @@ export const CaseGroup = React.memo(function CaseGroup({
             dot={dotFor(runId)}
             tag={tagOf(runId)}
             label={labelOf(runId)}
+            attempts={row.attemptsByRun?.get(runId)}
             first={i === 0}
             last={i === ordered.length - 1}
             input={i === 0 ? input : undefined}

@@ -7,8 +7,9 @@ import {
   errorResponse,
   successResponse,
 } from "@/lib/auth-helpers";
+import { groupPairAttempts, logicalCaseId, scorerPolicyMap } from "@/lib/eval/attempts";
 import { compareRuns } from "@/lib/eval/comparison";
-import { toComparisonRun, toComparisonResults } from "@/lib/eval/comparison-db";
+import { parseScorers, toComparisonRun, toComparisonResults } from "@/lib/eval/comparison-db";
 import { countResultStatuses } from "@/lib/eval/result-status-counts";
 import { MAX_RUN_DETAIL_RESULTS } from "@/lib/eval/run-detail-results";
 
@@ -49,11 +50,19 @@ async function handleGET(_req: NextRequest, { params }: RouteParams) {
   });
   if (!run) return errorResponse("Evaluation run not found", 404);
 
-  // The baseline's raw results + scores (no per-row N+1), capped the same way.
+  // The baseline's raw results + scores (no per-row N+1), capped and ordered
+  // deterministically the same way as the candidate run so repeated-attempt
+  // representative selection is stable across reads.
   const baselineRun = run.baselineRunId
     ? await prisma.evaluationRun.findFirst({
         where: { id: run.baselineRunId, projectId },
-        include: { results: { take: MAX_RUN_DETAIL_RESULTS, include: { scores: true } } },
+        include: {
+          results: {
+            orderBy: { createTime: "asc" },
+            take: MAX_RUN_DETAIL_RESULTS,
+            include: { scores: true },
+          },
+        },
       })
     : null;
 
@@ -63,21 +72,36 @@ async function handleGET(_req: NextRequest, { params }: RouteParams) {
   });
 
   // Derive the comparison from the two runs' raw results/scores — never the stored
-  // change/baselineOutput columns.
+  // change/baselineOutput columns. Repeated attempts sharing `sourceTestCaseId` are
+  // grouped and averaged per logical case so multi-attempt runs compare task-to-task.
+  const policy = scorerPolicyMap(
+    baselineRun ? parseScorers(baselineRun.scorers) : [],
+    parseScorers(run.scorers),
+  );
+  const grouped = groupPairAttempts(
+    toComparisonResults(run.results),
+    baselineRun ? toComparisonResults(baselineRun.results) : [],
+    policy,
+  );
   const { comparison, results: resultComparisons } = compareRuns({
     candidate: toComparisonRun(run),
-    candidateResults: toComparisonResults(run.results),
+    candidateResults: grouped.candidateResults,
     baseline: baselineRun ? toComparisonRun(baselineRun) : null,
-    baselineResults: baselineRun ? toComparisonResults(baselineRun.results) : [],
+    baselineResults: grouped.baselineResults,
   });
   const cmpByCase = new Map(resultComparisons.map((c) => [c.testCaseId, c]));
-  // The baseline case's trace id, so the UI can fetch it to diff tokens/cost/latency.
-  const baselineTraceByCase = new Map(
-    (baselineRun?.results ?? []).map((r) => [r.testCaseId, r.traceId]),
-  );
+  // Use the exact same representative baseline attempt selected by aggregation so the
+  // linked trace never points to an earlier errored attempt when a later one succeeded.
+  const baselineTraceByCase = new Map<string, string | null>();
+  if (baselineRun) {
+    for (const [key, idx] of grouped.baselineRepresentativeIndexByCase) {
+      baselineTraceByCase.set(key, baselineRun.results[idx]?.traceId ?? null);
+    }
+  }
 
   const results = run.results.map((r) => {
-    const cmp = cmpByCase.get(r.testCaseId);
+    const caseId = logicalCaseId(r);
+    const cmp = cmpByCase.get(caseId);
     return {
       ...r,
       // Metric-first: no single per-case improved/regressed verdict.
@@ -92,7 +116,7 @@ async function handleGET(_req: NextRequest, { params }: RouteParams) {
               pairing: cmp.pairing,
               baselineDurationMs: cmp.baselineDurationMs,
               durationDeltaMs: cmp.durationDeltaMs,
-              baselineTraceId: baselineTraceByCase.get(r.testCaseId) ?? null,
+              baselineTraceId: baselineTraceByCase.get(caseId) ?? null,
               scorerCells: cmp.scorerCells,
               regressedCellCount: cmp.regressedCellCount,
               comparableCellCount: cmp.comparableCellCount,

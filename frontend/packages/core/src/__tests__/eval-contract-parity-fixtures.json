@@ -528,6 +528,24 @@
           "duration_ms": 1200,
           "cost": 0
         }
+      },
+      {
+        "name": "with_source_test_case_id",
+        "payload": {
+          "test_case_id": "case-8~trial1",
+          "source_test_case_id": "case-8",
+          "input": "q",
+          "status": "passed"
+        }
+      },
+      {
+        "name": "null_source_test_case_id",
+        "payload": {
+          "test_case_id": "case-8",
+          "source_test_case_id": null,
+          "input": "q",
+          "status": "passed"
+        }
       }
     ],
     "invalid": [
@@ -599,6 +617,15 @@
         "name": "empty_test_case_id",
         "payload": {
           "test_case_id": "",
+          "input": "x",
+          "status": "passed"
+        }
+      },
+      {
+        "name": "empty_source_test_case_id",
+        "payload": {
+          "test_case_id": "case-1",
+          "source_test_case_id": "",
           "input": "x",
           "status": "passed"
         }

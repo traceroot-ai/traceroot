@@ -621,6 +621,10 @@ class UpsertResultRequest(BaseModel):
     """
 
     test_case_id: str = Field(min_length=1, max_length=64)
+    # Logical dataset test-case id when a run stores multiple attempts per case under
+    # distinct ``test_case_id`` keys. Optional and nullable; omitting keeps the stored
+    # value on partial updates, explicit null clears it.
+    source_test_case_id: str | None = Field(default=None, min_length=1, max_length=64)
     trace_id: str | None = Field(default=None, min_length=1, max_length=64)
     input: str = Field(max_length=EVAL_PAYLOAD_TEXT_MAX)
     expected_output: str | None = Field(default=None, max_length=EVAL_PAYLOAD_TEXT_MAX)

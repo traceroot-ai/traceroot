@@ -276,7 +276,7 @@ describe("buildComparisonExport — rows", () => {
       classification: "not_comparable",
       notCompared: "Version mismatch",
     });
-    expect(toCsv(exp)).toContain("\r\nid:c1,Q1,,b1 output,,passed,1000,0.01,true,,,,");
+    expect(toCsv(exp)).toContain("\r\nid:c1,Q1,,b1 output,,passed,1000,0.01,,true,,,,");
   });
 });
 
@@ -590,7 +590,7 @@ describe("toCsv", () => {
     const header = lines[0].replace("\uFEFF", "").split(",");
     const baseline = labelOf("run-1");
     const candidate = labelOf("run-2");
-    expect(header.slice(0, 8)).toEqual([
+    expect(header.slice(0, 9)).toEqual([
       "case",
       "input",
       "expected",
@@ -599,21 +599,22 @@ describe("toCsv", () => {
       `${baseline} · status`,
       `${baseline} · latency ms`,
       `${baseline} · cost`,
+      `${baseline} · attempts`,
     ]);
     expect(header).toContain(`${candidate} · expected`);
     expect(header).toContain(`${candidate} · quality · value`);
     expect(header).toContain(`${candidate} · quality · change`);
     expect(header).toContain(`${candidate} · quality · classification`);
     expect(header).toContain(`${candidate} · quality · not compared`);
-    // 3 + 3 runs × (5 + 3 scorers × 4)
-    expect(header).toHaveLength(3 + 3 * (5 + 3 * 4));
+    // 3 + 3 runs × (6 + 3 scorers × 4)
+    expect(header).toHaveLength(3 + 3 * (6 + 3 * 4));
   });
 
   it("has one line per case, ending with a line break, and nothing else", () => {
     expect(lines).toHaveLength(4);
     expect(lines[3]).toBe("");
-    expect(lines[1].startsWith("id:case-1,Ticket 1,,run-1 output,,passed,1000,0.01,")).toBe(true);
-    expect(lines[2]).toContain(",errored,1200,0.02,");
+    expect(lines[1].startsWith("id:case-1,Ticket 1,,run-1 output,,passed,1000,0.01,,")).toBe(true);
+    expect(lines[2]).toContain(",errored,1200,0.02,,");
     expect(lines[2]).toContain(",Task error");
   });
 
@@ -721,6 +722,40 @@ describe("toCsv — numbers and formulas", () => {
       rows: [{ case: "id:x", input: "\tnote", expected: "\nnote", runs: [] }],
     };
     expect(toCsv(plain).split("\r\n")[1]).toBe(`id:x,'\tnote,"'\nnote"`);
+  });
+
+  it("includes the attempts count in CSV for aggregated multi-attempt runs", () => {
+    const bundles: RunBundle[] = [
+      {
+        run: fixtureRun("b1", 1, "v1", "2026-11-01T10:00:00.000Z"),
+        results: [
+          fixtureResult("b1", "tc-1~1", "Task 1", [fixtureScore(QUALITY, 0.4)], {
+            sourceTestCaseId: "tc-1",
+          }),
+          fixtureResult("b1", "tc-1~2", "Task 1", [fixtureScore(QUALITY, 0.8)], {
+            sourceTestCaseId: "tc-1",
+          }),
+        ],
+      },
+      {
+        run: fixtureRun("b2", 2, "v2", "2026-11-02T10:00:00.000Z"),
+        results: [fixtureResult("b2", "tc-1", "Task 1", [fixtureScore(QUALITY, 0.9)])],
+      },
+    ];
+    const multiModel = buildCompareModel(bundles, "b1");
+    const runLabel = runLabeler(multiModel.runs, runTagger(multiModel.runs));
+    const multiExp = buildComparisonExport(multiModel, {
+      projectId: "p1",
+      rows: multiModel.cases,
+      analysis: NO_ANALYSIS,
+      generatedAt: GENERATED_AT,
+    });
+    const [header, line] = toCsv(multiExp)
+      .replace("\uFEFF", "")
+      .split("\r\n")
+      .map((l) => l.split(","));
+    expect(line[header.indexOf(`${runLabel("b1")} · attempts`)]).toBe("2");
+    expect(line[header.indexOf(`${runLabel("b2")} · attempts`)]).toBe("");
   });
 });
 

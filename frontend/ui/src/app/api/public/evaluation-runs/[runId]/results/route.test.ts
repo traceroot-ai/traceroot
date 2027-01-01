@@ -513,3 +513,47 @@ describe("POST … /results — validation", () => {
     expect(store.evaluationResult.rows).toHaveLength(0);
   });
 });
+
+describe("POST … /results — source_test_case_id", () => {
+  it("stores source_test_case_id on create, preserves it when omitted, and clears it on null", async () => {
+    await POST(
+      makeRequest({
+        ...firstReport(),
+        test_case_id: "case-1~trial1",
+        source_test_case_id: "case-1",
+      }),
+      params,
+    );
+    expect(storedResult()).toMatchObject({
+      testCaseId: "case-1~trial1",
+      sourceTestCaseId: "case-1",
+    });
+
+    // Omitting source_test_case_id on a follow-up trace link leaves it intact.
+    await POST(
+      makeRequest({
+        test_case_id: "case-1~trial1",
+        input: "what is 2+2?",
+        status: "passed",
+        trace_id: "trace-ccc",
+      }),
+      params,
+    );
+    expect(storedResult()).toMatchObject({
+      sourceTestCaseId: "case-1",
+      traceId: "trace-ccc",
+    });
+
+    // Explicit null clears it.
+    await POST(
+      makeRequest({
+        test_case_id: "case-1~trial1",
+        input: "what is 2+2?",
+        status: "passed",
+        source_test_case_id: null,
+      }),
+      params,
+    );
+    expect(storedResult()).toMatchObject({ sourceTestCaseId: null });
+  });
+});

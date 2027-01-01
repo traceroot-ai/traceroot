@@ -66,6 +66,8 @@ export interface ExportRunValues {
   status: EvalResultStatus | "no_result" | "not_loaded";
   latencyMs: number | null;
   cost: number | null;
+  /** Number of raw attempts aggregated into this row, when greater than 1. */
+  attempts?: number;
   /** One per scorer, in `meta.scorers` order. */
   scores: ExportScore[];
 }
@@ -231,6 +233,7 @@ export function buildComparisonExport(
       runs: runs.map((bundle) => {
         const { run } = bundle;
         const r = row.byRun.get(run.id);
+        const attemptCount = row.attemptsByRun?.get(run.id)?.length;
         return {
           runId: run.id,
           output: r?.candidateOutput ?? null,
@@ -238,6 +241,7 @@ export function buildComparisonExport(
           status: r?.status ?? (cutAtLimit(bundle) ? "not_loaded" : "no_result"),
           latencyMs: r?.durationMs ?? null,
           cost: r?.cost ?? null,
+          ...(attemptCount && attemptCount > 1 ? { attempts: attemptCount } : {}),
           scores: scorers.map((column) => scoreOf(row, run.id, column)),
         };
       }),
@@ -339,6 +343,7 @@ export function toCsv({ meta, rows }: ComparisonExport): string {
       `${label} · status`,
       `${label} · latency ms`,
       `${label} · cost`,
+      `${label} · attempts`,
       ...meta.scorers.flatMap(({ name }) =>
         SCORE_PARTS.map((part) => `${label} · ${name} · ${part}`),
       ),
@@ -354,6 +359,7 @@ export function toCsv({ meta, rows }: ComparisonExport): string {
       r.status,
       r.latencyMs,
       r.cost,
+      r.attempts ?? null,
       ...r.scores.flatMap((s) => [s.value, s.change, s.classification, s.notCompared]),
     ]),
   ]);
