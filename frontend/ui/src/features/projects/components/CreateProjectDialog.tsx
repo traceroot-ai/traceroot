@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { createProject } from "@/lib/api";
@@ -34,10 +34,6 @@ export function CreateProjectDialog({
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const isControlled = controlledOpen !== undefined;
   const open = isControlled ? controlledOpen : uncontrolledOpen;
-  const setOpen = (next: boolean) => {
-    if (!isControlled) setUncontrolledOpen(next);
-    onOpenChange?.(next);
-  };
   const [name, setName] = useState("");
   const queryClient = useQueryClient();
   const router = useRouter();
@@ -49,10 +45,31 @@ export function CreateProjectDialog({
       queryClient.invalidateQueries({ queryKey: ["workspaces"] });
       queryClient.invalidateQueries({ queryKey: ["projects", workspaceId] });
       setOpen(false);
-      setName("");
       router.push(`/projects/${project.id}/traces`);
     },
   });
+
+  // Keyed on `open` so a controlled parent that closes the dialog resets it too.
+  const { reset: resetCreate } = createMutation;
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    if (wasOpen.current && !open) {
+      setName("");
+      resetCreate();
+    }
+    wasOpen.current = open;
+  }, [open, resetCreate]);
+
+  const setOpen = (next: boolean) => {
+    if (!isControlled) setUncontrolledOpen(next);
+    onOpenChange?.(next);
+  };
+
+  // Dismissing mid-request would allow a second create while the first can still succeed.
+  const handleOpenChange = (next: boolean) => {
+    if (!next && createMutation.isPending) return;
+    setOpen(next);
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -62,7 +79,7 @@ export function CreateProjectDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       {!isControlled && (
         <DialogTrigger asChild>{trigger || <AddButton>New project</AddButton>}</DialogTrigger>
       )}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { createWorkspace } from "@/lib/api";
@@ -32,10 +32,6 @@ export function CreateWorkspaceDialog({
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const isControlled = controlledOpen !== undefined;
   const open = isControlled ? controlledOpen : uncontrolledOpen;
-  const setOpen = (next: boolean) => {
-    if (!isControlled) setUncontrolledOpen(next);
-    onOpenChange?.(next);
-  };
   const [name, setName] = useState("");
   const queryClient = useQueryClient();
   const router = useRouter();
@@ -45,10 +41,31 @@ export function CreateWorkspaceDialog({
     onSuccess: (workspace) => {
       queryClient.invalidateQueries({ queryKey: ["workspaces"] });
       setOpen(false);
-      setName("");
       router.push(`/workspaces/${workspace.id}/projects`);
     },
   });
+
+  // Keyed on `open` so a controlled parent that closes the dialog resets it too.
+  const { reset: resetCreate } = createMutation;
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    if (wasOpen.current && !open) {
+      setName("");
+      resetCreate();
+    }
+    wasOpen.current = open;
+  }, [open, resetCreate]);
+
+  const setOpen = (next: boolean) => {
+    if (!isControlled) setUncontrolledOpen(next);
+    onOpenChange?.(next);
+  };
+
+  // Dismissing mid-request would allow a second create while the first can still succeed.
+  const handleOpenChange = (next: boolean) => {
+    if (!next && createMutation.isPending) return;
+    setOpen(next);
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -58,7 +75,7 @@ export function CreateWorkspaceDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       {!isControlled && (
         <DialogTrigger asChild>{trigger || <AddButton>New workspace</AddButton>}</DialogTrigger>
       )}
