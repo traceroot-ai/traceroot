@@ -69,12 +69,13 @@ const WRAPPED_PORTS = new Map([
 
 const PATTERNS: Array<[RegExp, Replacer]> = [
   // A PEM private key, header to footer (or to the end of the text if the
-  // footer is missing — the block is never worth keeping partially). First, so
-  // a name-based rule (`API_KEY=-----BEGIN …`) cannot take its header and
-  // leave the body behind.
+  // footer is missing — the block is never worth keeping partially). An
+  // unterminated block also stops before a closing quote so surrounding JSON
+  // stays valid. First, so a name-based rule (`API_KEY=-----BEGIN …`) cannot
+  // take its header and leave the body behind.
   [
-    /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
-    () => `-----BEGIN PRIVATE KEY-----${REDACTED}-----END PRIVATE KEY-----`,
+    /-----BEGIN ([A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?)-----[\s\S]*?(?:-----END \1-----|(?=\\*")|$)/g,
+    (_m, label: string) => `-----BEGIN ${label}-----[REDACTED]-----END ${label}-----`,
   ],
   // Keep this in sync with _url_password_spans in the ingest worker. Flat
   // character classes bound the match to one URL without a password length cap.
@@ -120,8 +121,12 @@ const PATTERNS: Array<[RegExp, Replacer]> = [
   [token(String.raw`(sk[-_](?:live_|test_)?|rk_(?:live|test)_)[A-Za-z0-9_-]{16,}`), keepPrefix],
   // AWS access key ids: long-term `AKIA…` and temporary (STS) `ASIA…`.
   [token(String.raw`(AKIA|ASIA)[0-9A-Z]{12,}`), keepPrefix],
-  // Slack tokens, including the `xoxe-` refresh token.
-  [token(String.raw`(xox[abeposr]-)[A-Za-z0-9-]{10,}`), keepPrefix],
+  // Slack tokens: user and bot tokens, `xoxe-` refresh tokens, app-level `xapp-`
+  // tokens, and rotating app-level `xoxe.xapp-` tokens.
+  [
+    token(String.raw`(x(?:ox[abeposr]|app)-|xoxe\.xapp-)[A-Za-z0-9_-]{10,}(?![A-Za-z0-9_-])`),
+    keepPrefix,
+  ],
   // Model-provider keys: `gsk_…`, `xai-…`, `hf_…`, `pplx-…`, `r8_…`. Minimum
   // lengths keep identifiers such as `hf_hub_download` and `xai-sdk` readable.
   [token(String.raw`(gsk_)[A-Za-z0-9]{20,}`), keepPrefix],
@@ -149,11 +154,13 @@ const PATTERNS: Array<[RegExp, Replacer]> = [
     /(authorization["']?\s*[:=]\s*(?:\[\s*)?["']?basic\s+)[A-Za-z0-9+/]{4,}={0,2}/gi,
     (_m, prefix) => `${prefix}${REDACTED}`,
   ],
-  // A TraceRoot API key (`tr-<uuid>`) and a Google API key (`AIza…`), bare.
+  // A TraceRoot API key (`tr-<uuid>`), webhook signing secret (`trwhsec_` + 64 hex)
+  // and a Google API key (`AIza…`), bare.
   [
     token(String.raw`tr-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`, "gi"),
     () => `tr-${REDACTED}`,
   ],
+  [token(String.raw`(trwhsec_)[0-9a-fA-F]{64}(?![A-Za-z0-9_-])`), keepPrefix],
   [token(String.raw`AIza[0-9A-Za-z_-]{35}`), () => REDACTED],
   // A JWT outside a bearer header. The part after the header is optional, so a
   // run that is not a JWT is matched once and kept, not retried at each `-eyJ`

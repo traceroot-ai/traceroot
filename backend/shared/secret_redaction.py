@@ -453,13 +453,14 @@ _PATTERNS: tuple[_Pattern, ...] = (
         ("github_pat_",),
         boundary=_left_boundary_or_slash_ok,
     ),
-    # Slack: `xoxb-` / `xoxp-` / `xoxa-` / `xoxe-` / … followed by the digits every
-    # Slack token starts with (keeps `xoxo-<word>` prose out).
+    # Slack: `xoxb-` / `xoxp-` / `xoxa-` / `xoxe-` / …, app-level `xapp-` and
+    # rotating app-level `xoxe.xapp-`, followed by the digits every Slack token
+    # starts with (keeps `xoxo-<word>` prose and `xapp-<word>` identifiers out).
     _Pattern(
         "slack",
-        re.compile(r"(xox[abeoprs]-)[0-9][A-Za-z0-9_-]{9,}+"),
+        re.compile(r"(x(?:ox[abeoprs]|app)-|xoxe\.xapp-)[0-9][A-Za-z0-9_-]{9,}+"),
         _keep_prefix,
-        ("xoxa-", "xoxb-", "xoxe-", "xoxo-", "xoxp-", "xoxr-", "xoxs-"),
+        ("xapp-", "xoxa-", "xoxb-", "xoxe-", "xoxe.", "xoxo-", "xoxp-", "xoxr-", "xoxs-"),
         boundary=_left_boundary_or_slash_ok,
     ),
     # AWS access key id: `AKIA` (long-term) / `ASIA` (temporary) + 16 upper alnum.
@@ -523,6 +524,14 @@ _PATTERNS: tuple[_Pattern, ...] = (
         _keep_prefix,
         ("tr-",),
         ci=True,
+        boundary=_left_boundary_or_slash_ok,
+    ),
+    # TraceRoot signal webhook signing secret: `trwhsec_` + 64 hex (32 random bytes).
+    _Pattern(
+        "traceroot_webhook",
+        re.compile(r"(trwhsec_)[0-9a-fA-F]{64}" + _RB),
+        _keep_prefix,
+        ("trwhsec_",),
         boundary=_left_boundary_or_slash_ok,
     ),
 )

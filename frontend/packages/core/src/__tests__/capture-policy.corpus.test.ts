@@ -51,13 +51,6 @@ const NEGATIVES_READ_SIDE_REDACTS: ReadonlySet<string> = new Set([
   "negative/bearer_across_newlines", // `\s+` after `Bearer` spans newlines here
   "negative/aws_after_path_slash", // `/` counts as a left boundary here
 ]);
-// JSON inputs whose redaction no longer parses: an unterminated PEM block runs
-// to the end of the text here, taking the closing quotes and braces with it.
-const JSON_READ_SIDE_BREAKS: ReadonlySet<string> = new Set([
-  "private_key/unterminated_json",
-  "private_key/unterminated_json_in_json",
-  "private_key/escaped_quote_double_encoded",
-]);
 
 describe("redactSecrets against the shared credential corpus", () => {
   it("masks the whole password in a connection URL over one KiB", () => {
@@ -85,9 +78,7 @@ describe("redactSecrets against the shared credential corpus", () => {
 
   it("lists known divergences by ids the corpus still has", () => {
     const negativeIds = new Set(negatives.map((c) => c.id));
-    const jsonIds = new Set(jsonCases.map((c) => c.id));
     expect([...NEGATIVES_READ_SIDE_REDACTS].filter((id) => !negativeIds.has(id))).toEqual([]);
-    expect([...JSON_READ_SIDE_BREAKS].filter((id) => !jsonIds.has(id))).toEqual([]);
   });
 
   it.each(positives.map((c) => [c.id, c] as const))("%s: the raw secret is gone", (_id, c) => {
@@ -103,10 +94,7 @@ describe("redactSecrets against the shared credential corpus", () => {
     }
   });
 
-  it.each(jsonCases.map((c) => [c.id, c] as const))("%s: still parses as JSON", (id, c) => {
-    const ok = parses(redactSecrets(c.input));
-    expect(ok, JSON_READ_SIDE_BREAKS.has(id) ? "fixed: remove it from the list" : "").toBe(
-      !JSON_READ_SIDE_BREAKS.has(id),
-    );
+  it.each(jsonCases.map((c) => [c.id, c] as const))("%s: still parses as JSON", (_id, c) => {
+    expect(parses(redactSecrets(c.input))).toBe(true);
   });
 });
