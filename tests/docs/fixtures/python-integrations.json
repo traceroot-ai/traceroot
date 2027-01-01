@@ -16,6 +16,7 @@
     "mistral",
     "pydantic_ai",
     "bedrock",
-    "agent_framework"
+    "agent_framework",
+    "mcp"
   ]
 }

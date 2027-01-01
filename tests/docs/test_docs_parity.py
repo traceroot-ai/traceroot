@@ -98,8 +98,10 @@ def test_integrations_overview_parity() -> None:
     picker_integrations = set(re.findall(r'id:\s*"([a-zA-Z0-9-]+)"', picker_content))
 
     missing_in_docs = picker_integrations - docs_integrations
-    # Overview pages with no in-app picker card:
+    # Overview pages with no in-app picker card. mcp is here because every picker
+    # entry names a provider key, and an MCP client and server call no model:
     no_picker_card_docs = {
+        "mcp",
         "agentid",
         "docker",
         "daytona",
