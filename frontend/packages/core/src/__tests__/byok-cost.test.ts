@@ -134,10 +134,11 @@ describe("BYOK run cost on an AWS GovCloud Bedrock endpoint", () => {
   ])("streams and records an in-region id at %s as its us-gov. id", async (endpoint) => {
     const model = resolvePiModel("openai.gpt-5.4", at("openai", endpoint));
     const { streamed, recorded } = await priceCallAt(model, COUNTS);
-    // The us-gov. row's cost, or 0 while the price file has no such row.
+    // The cost at the price file's us-gov.openai.gpt-5.4 row.
     const govcloud = await priceReportedCall("us-gov.openai.gpt-5.4", UNPRICED);
     const commercial = await priceReportedCall("openai.gpt-5.4", UNPRICED);
 
+    expect(govcloud).toBeGreaterThan(0);
     expect(commercial).toBeGreaterThan(0);
     expect(recorded).not.toBeCloseTo(commercial, 9);
     expect(recorded).toBeCloseTo(govcloud, 12);

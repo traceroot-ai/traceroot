@@ -345,34 +345,29 @@ describe("getModelPricing — Bedrock in-region ids in the real catalogue", () =
 
 describe("priceReportedCall — an in-region id served by an AWS GovCloud Bedrock endpoint", () => {
   type Rates = Record<string, number | null | undefined>;
-  const gpt54 = (
-    standardModels as Array<{
-      modelName: string;
-      matchPattern: string;
-      regionalPremium?: number;
-      prices: Rates;
-    }>
-  ).find((r) => r.modelName === "gpt-5.4")!;
-  const GPT_54 = {
-    modelName: gpt54.modelName,
-    matchPattern: gpt54.matchPattern,
-    regionalPremium: gpt54.regionalPremium ?? null,
-    prices: Object.entries(gpt54.prices).flatMap(([usageType, price]) =>
-      price == null ? [] : [{ usageType, price }],
-    ),
+  /** The price file's row of this name, as the price table holds it. */
+  const shippedRow = (modelName: string) => {
+    const row = (
+      standardModels as Array<{
+        modelName: string;
+        matchPattern: string;
+        regionalPremium?: number | null;
+        prices: Rates;
+      }>
+    ).find((r) => r.modelName === modelName)!;
+    return {
+      modelName: row.modelName,
+      matchPattern: row.matchPattern,
+      regionalPremium: row.regionalPremium ?? null,
+      prices: Object.entries(row.prices).flatMap(([usageType, price]) =>
+        price == null ? [] : [{ usageType, price }],
+      ),
+    };
   };
-  // Shaped like the price file's us-gov. rows. AWS's GPT-5.4 model card lists GovCloud
-  // (US-West) in-region (bedrock-mantle) at 3.375 / 20.25 / 0.3375 per 1M.
-  const GPT_54_GOVCLOUD = {
-    modelName: "us-gov.openai.gpt-5.4",
-    matchPattern: "(?i)^us-gov\\.openai\\.gpt-5\\.4$",
-    regionalPremium: null,
-    prices: [
-      { usageType: "input", price: 3.375e-6 },
-      { usageType: "output", price: 2.025e-5 },
-      { usageType: "cacheRead", price: 3.375e-7 },
-    ],
-  };
+  const GPT_54 = shippedRow("gpt-5.4");
+  // AWS's GPT-5.4 model card lists GovCloud (US-West) in-region (bedrock-mantle) at
+  // 3.375 / 20.25 / 0.3375 per 1M.
+  const GPT_54_GOVCLOUD = shippedRow("us-gov.openai.gpt-5.4");
   const CALL = { input: 1_000, output: 100, cacheRead: 200, cost: 0 };
   const COMMERCIAL = (1_000 * 2.75 + 100 * 16.5 + 200 * 0.275) / 1e6;
   const GOVCLOUD = (1_000 * 3.375 + 100 * 20.25 + 200 * 0.3375) / 1e6;
@@ -389,8 +384,13 @@ describe("priceReportedCall — an in-region id served by an AWS GovCloud Bedroc
   });
 
   it("records no cost when the price file has no us-gov. row, never the commercial rate", async () => {
-    const { priceReportedCall: price } = await loadWithCatalogue([GPT_54]);
-    expect(await price("openai.gpt-5.4", CALL, GOVCLOUD_MANTLE)).toBe(0);
+    // GPT-6 Sol has no us-gov. row: AWS sells it in-region only in us-east-1.
+    const { priceReportedCall: price } = await loadWithCatalogue([
+      shippedRow("gpt-6-sol"),
+      GPT_54_GOVCLOUD,
+    ]);
+    expect(await price("openai.gpt-6-sol", CALL)).toBeGreaterThan(0);
+    expect(await price("openai.gpt-6-sol", CALL, GOVCLOUD_MANTLE)).toBe(0);
   });
 
   it.each([
