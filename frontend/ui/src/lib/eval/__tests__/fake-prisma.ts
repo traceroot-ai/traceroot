@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { isPrismaKnownError } from "../prisma-errors";
 
 /**
  * A tiny in-memory stand-in for the subset of the Prisma client the offline-eval
@@ -281,9 +282,20 @@ class Model {
     log?.push({ kind: "insert", model: this, id: row.id });
     return row;
   }
-  async createMany(args: { data: Row[] }, log?: UndoEntry[]) {
-    for (const d of args.data) await this.create({ data: d }, log);
-    return { count: args.data.length };
+  async createMany(args: { data: Row[]; skipDuplicates?: boolean }, log?: UndoEntry[]) {
+    let count = 0;
+    for (const data of args.data) {
+      // Dataset versions supply a global primary key in addition to the model's unique keys.
+      if (args.skipDuplicates && data.id != null && this.rows.some((r) => r.id === data.id))
+        continue;
+      try {
+        await this.create({ data }, log);
+        count++;
+      } catch (err) {
+        if (!args.skipDuplicates || !isPrismaKnownError(err, "P2002")) throw err;
+      }
+    }
+    return { count };
   }
   async update(args: { where: Row; data: Row }, log?: UndoEntry[]) {
     const row = this.rows.find((r) => this.matches(r, args.where));

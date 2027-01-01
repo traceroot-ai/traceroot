@@ -9,6 +9,7 @@
  * rather than relying on real transaction timing.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { versionSnowflakeFromMs } from "./snowflake";
 
 type FakeDataset = { id: string; projectId: string; currentVersionId: string | null };
 type FakeVersion = {
@@ -16,6 +17,7 @@ type FakeVersion = {
   datasetId: string;
   versionNumber: number;
   idempotencyKey?: string | null;
+  createTime?: Date;
 };
 type FakeTestCase = { id: string; datasetVersionId: string; testCaseId: string; createTime: Date };
 
@@ -23,11 +25,11 @@ function makeFakeDb() {
   const dataset: FakeDataset = { id: "ds1", projectId: "p1", currentVersionId: "v0" };
   const versions: FakeVersion[] = [{ id: "v0", datasetId: "ds1", versionNumber: 1 }];
   const testCases: FakeTestCase[] = [];
-  let nextVersionN = 1;
 
   // Lets a test pause a specific call's `dataset.findFirst` mid-flight, to force
   // a stale-read race deterministically instead of hoping for real timing.
   let findFirstGate: Promise<void> | null = null;
+  const beforeInsert = vi.fn<(version: FakeVersion) => Promise<void>>();
 
   const tx = {
     dataset: {
@@ -64,28 +66,47 @@ function makeFakeDb() {
     datasetVersion: {
       findFirst: vi.fn(
         async ({ where, orderBy }: { where: Record<string, unknown>; orderBy?: unknown }) => {
+          const scoped = versions.filter((v) => v.datasetId === where.datasetId);
           if ("idempotencyKey" in where) {
-            return versions.find((v) => v.idempotencyKey === where.idempotencyKey) ?? null;
+            return scoped.find((v) => v.idempotencyKey === where.idempotencyKey) ?? null;
+          }
+          if ("versionNumber" in where) {
+            return scoped.find((v) => v.versionNumber === where.versionNumber) ?? null;
           }
           if (orderBy) {
-            const sorted = [...versions].sort((a, b) => b.versionNumber - a.versionNumber);
+            const sorted = scoped.sort((a, b) => b.versionNumber - a.versionNumber);
             return sorted[0] ?? null;
           }
           return null;
         },
       ),
-      // The publish nudges the generated snowflake id until it is free; here every
-      // generated id is unique (never in `versions`), so this always returns null.
       findUnique: vi.fn(
         async ({ where }: { where: { id: string } }) =>
           versions.find((v) => v.id === where.id) ?? null,
       ),
-      create: vi.fn(async ({ data }: { data: Omit<FakeVersion, "id"> & { id?: string } }) => {
-        nextVersionN += 1;
-        const v: FakeVersion = { ...data, id: data.id ?? `v${nextVersionN}` };
-        versions.push(v);
-        return v;
-      }),
+      createMany: vi.fn(
+        async ({
+          data: [version],
+          skipDuplicates,
+        }: {
+          data: FakeVersion[];
+          skipDuplicates?: boolean;
+        }) => {
+          await beforeInsert(version);
+          if (
+            versions.some(
+              (v) =>
+                v.id === version.id ||
+                (v.datasetId === version.datasetId && v.versionNumber === version.versionNumber),
+            )
+          ) {
+            if (skipDuplicates) return { count: 0 };
+            throw Object.assign(new Error("Duplicate version"), { code: "P2002" });
+          }
+          versions.push(version);
+          return { count: 1 };
+        },
+      ),
     },
     testCase: {
       findMany: vi.fn(async ({ where }: { where: { datasetVersionId: string } }) =>
@@ -107,6 +128,7 @@ function makeFakeDb() {
     prisma,
     dataset,
     versions,
+    beforeInsert,
     armFindFirstGate: (gate: Promise<void>) => {
       findFirstGate = gate;
     },
@@ -137,6 +159,49 @@ describe("publishDatasetVersion — pointer compare-and-swap", () => {
     });
     expect(result.versionNumber).toBe(2);
     expect(fakeDb.current!.dataset.currentVersionId).toBe(result.versionId);
+  });
+
+  it("retries a snowflake taken by another dataset after allocation", async () => {
+    const db = fakeDb.current!;
+    db.beforeInsert.mockImplementationOnce(async (version) => {
+      db.versions.push({ ...version, datasetId: "other" });
+    });
+    const published = await publishDatasetVersion({
+      datasetId: "ds1",
+      projectId: "p1",
+      transform: (cases) => ({ cases, focusTestCaseId: "" }),
+    });
+    const nextMs = db.versions[1].createTime!.getTime() + 1;
+    expect(published.versionId).toBe(versionSnowflakeFromMs(nextMs, 2));
+    expect(db.versions[2].createTime).toEqual(new Date(nextMs));
+    expect(db.dataset.currentVersionId).toBe(published.versionId);
+  });
+
+  it.each([true, false])("handles a concurrent version insert (same key: %s)", async (sameKey) => {
+    const db = fakeDb.current!;
+    const publish = (idempotencyKey: string) =>
+      publishDatasetVersion({
+        datasetId: "ds1",
+        projectId: "p1",
+        idempotencyKey,
+        transform: (cases) => ({ cases, focusTestCaseId: "" }),
+      });
+
+    let winner!: Awaited<ReturnType<typeof publish>>;
+    db.beforeInsert.mockImplementationOnce(async () => {
+      winner = await publish("winner");
+    });
+    const pending = publish(sameKey ? "winner" : "other");
+    if (sameKey) {
+      const replay = await pending;
+      expect(replay).toEqual({ ...winner, replayed: true });
+    } else {
+      const error = await pending.catch((err: unknown) => err);
+      expect(error).toBeInstanceOf(VersionConflict);
+      expect(error).toMatchObject({ currentVersionId: winner.versionId });
+    }
+    expect(db.versions).toHaveLength(2);
+    expect(db.dataset.currentVersionId).toBe(winner.versionId);
   });
 
   it("rejects a publish whose base moved between its read and its write, instead of silently overwriting", async () => {

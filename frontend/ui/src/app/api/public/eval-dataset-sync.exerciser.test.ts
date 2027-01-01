@@ -682,10 +682,16 @@ describe("a cursor that is not in the set being paged is refused, never read as 
     expect(res.status).toBe(400);
   });
 
-  it("refuses another dataset's version as a cursor on the version list", async () => {
-    await publish("ds_a", 1);
-    const otherVersion = await publish("ds_b", 1);
-    const res = await listVersions(getReq(`?limit=1&cursor=${otherVersion}`), dsParams("ds_a"));
-    expect(res.status).toBe(400);
+  it("refuses another dataset's version as a cursor even when published in the same millisecond", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    try {
+      const first = await publish("ds_a", 1);
+      const otherVersion = await publish("ds_b", 1);
+      expect(otherVersion).not.toBe(first);
+      const res = await listVersions(getReq(`?limit=1&cursor=${otherVersion}`), dsParams("ds_a"));
+      expect(res.status).toBe(400);
+    } finally {
+      clock.mockRestore();
+    }
   });
 });
