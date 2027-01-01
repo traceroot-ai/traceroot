@@ -34,7 +34,10 @@ vi.mock("@traceroot/core", async (importOriginal) => {
 import { fakePrisma } from "@/lib/eval/__tests__/fake-prisma";
 import { decodeJsonValue, encodeJsonValue } from "@/lib/eval/json-value";
 import { POST as saveTestCase } from "./[datasetId]/test-cases/route";
-import { PATCH as editTestCase } from "./[datasetId]/test-cases/[testCaseId]/route";
+import {
+  PATCH as editTestCase,
+  DELETE as deleteTestCase,
+} from "./[datasetId]/test-cases/[testCaseId]/route";
 import { GET as getDataset, DELETE as deleteDataset } from "./[datasetId]/route";
 
 const PROJECT_ID = "proj_1";
@@ -168,6 +171,41 @@ describe("editing a test case publishes a new version and leaves the old snapsho
     )!;
     expect(decodeJsonValue(v2Case.expected as string)).toBe("account-management");
     expect(v2Case.review).toBe("needs_review"); // content edit demotes ready
+  });
+});
+
+describe.each([
+  ["PATCH", editTestCase],
+  ["DELETE", deleteTestCase],
+] as const)("%s a dataset case", (_, mutate) => {
+  it("returns 409 if another request deletes the case between validation and publish", async () => {
+    const target = p({ testCaseId: "case-1" });
+    const transaction = fakePrisma.$transaction.bind(fakePrisma);
+    const publish = vi.spyOn(fakePrisma, "$transaction").mockImplementationOnce(async (fn) => {
+      const removed = await deleteTestCase(req({}), target);
+      expect(removed.status).toBe(201);
+      return transaction(fn);
+    });
+
+    try {
+      const res = await mutate(req({ expected: "corrected" }), target);
+      expect(res.status).toBe(409);
+      expect(fakePrisma.datasetVersion.rows).toHaveLength(2);
+      expect(fakePrisma.dataset.rows[0].currentVersionId).toBe(
+        fakePrisma.datasetVersion.rows[1].id,
+      );
+      expect(fakePrisma.testCase.rows).toEqual([
+        expect.objectContaining({ datasetVersionId: "dv1" }),
+      ]);
+    } finally {
+      publish.mockRestore();
+    }
+  });
+
+  it("returns 404 if the case is already missing at validation", async () => {
+    const res = await mutate(req({ expected: "corrected" }), p({ testCaseId: "missing" }));
+    expect(res.status).toBe(404);
+    expect(fakePrisma.datasetVersion.rows).toHaveLength(1);
   });
 });
 

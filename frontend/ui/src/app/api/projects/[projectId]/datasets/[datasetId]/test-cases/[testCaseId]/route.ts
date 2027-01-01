@@ -55,6 +55,7 @@ async function handlePATCH(req: NextRequest, { params }: RouteParams) {
     const result = await publishDatasetVersion({
       datasetId,
       projectId,
+      baseVersionId: dataset.currentVersionId,
       createdBy: authResult.user.email ?? null,
       note: `Edited test case ${testCaseId}`,
       transform: (current) => ({
@@ -126,6 +127,7 @@ async function handleDELETE(_req: NextRequest, { params }: RouteParams) {
     const result = await publishDatasetVersion({
       datasetId,
       projectId,
+      baseVersionId: dataset.currentVersionId,
       createdBy: authResult.user.email ?? null,
       note: `Deleted test case ${testCaseId}`,
       transform: (current) => ({
