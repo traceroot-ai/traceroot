@@ -31,7 +31,7 @@ import hashlib
 import logging
 import re
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -320,23 +320,33 @@ class RepairEvidenceStore:
             return None
         return ReceiptRecord(*row[:7]), AttemptRecord(*row[7:])
 
-    def due_attempts(self, now: datetime, limit: int) -> list[tuple[str, str]]:
-        """``(project_id, attempt_id)`` of attempts whose evidence should go, oldest first.
+    def due_attempts(
+        self, now: datetime, limit: int, skip: Iterable[str] = ()
+    ) -> list[tuple[str, str]]:
+        """``(project_id, attempt_id)`` of attempts whose evidence should go.
 
-        Due: evidence not yet expired, and either the project is soft-deleted or the
-        last state change is ``retention_days(trace_ttl_days)`` days old, with
-        ``trace_ttl_days`` read now.
+        Due: evidence not yet expired, and the project is soft-deleted, or the
+        ``evidence_expires_at`` instant has passed: 90 days after the last state
+        change, or the source trace's start plus the project's raw
+        ``trace_ttl_days`` (read now), whichever is first. Soft-deleted projects come
+        first, then the longest expired; ``skip`` leaves out attempts already tried.
         """
         with self.connect() as conn, conn.cursor() as cur:
             cur.execute(
                 "SELECT a.project_id, a.id FROM repair_attempts a "
                 "JOIN projects p ON p.id = a.project_id "
-                "WHERE a.evidence_expired_at IS NULL AND (p.delete_time IS NOT NULL "
-                "OR a.last_state_change_at <= %(now)s - make_interval(days => "
-                "CASE WHEN p.trace_ttl_days > 0 AND p.trace_ttl_days < %(days)s "
-                "THEN p.trace_ttl_days ELSE %(days)s END)) "
-                "ORDER BY a.last_state_change_at, a.id LIMIT %(limit)s",
-                {"now": now, "days": RETENTION_DAYS, "limit": limit},
+                "WHERE a.evidence_expired_at IS NULL "
+                "AND NOT (a.id = ANY(%(skip)s::varchar[])) "
+                "AND (p.delete_time IS NOT NULL "
+                "OR a.last_state_change_at <= %(now)s - make_interval(days => %(days)s) "
+                "OR (p.trace_ttl_days > 0 AND a.source_trace_start_time "
+                "<= %(now)s - make_interval(days => p.trace_ttl_days))) "
+                "ORDER BY p.delete_time IS NULL, "
+                "LEAST(a.last_state_change_at + make_interval(days => %(days)s), "
+                "CASE WHEN p.trace_ttl_days > 0 THEN a.source_trace_start_time "
+                "+ make_interval(days => p.trace_ttl_days) END), a.id "
+                "LIMIT %(limit)s",
+                {"now": now, "days": RETENTION_DAYS, "limit": limit, "skip": list(skip)},
             )
             return [(project_id, attempt_id) for project_id, attempt_id in cur.fetchall()]
 
@@ -369,6 +379,24 @@ class RepairEvidenceStore:
                 {"now": now, "states": list(SWEEP_EXPIRES_STATES), "id": attempt_id},
             )
             marked = cur.rowcount == 1
+            conn.commit()
+        return marked
+
+    def mark_receipts_expired(self, attempt_ids: list[str], now: datetime) -> int:
+        """Mark these attempts' remaining receipts expired, once their objects are gone.
+
+        Returns:
+            int: How many receipts were marked.
+        """
+        if not attempt_ids:
+            return 0
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                "UPDATE repair_receipts SET expired_at = %s "
+                "WHERE attempt_id = ANY(%s::varchar[]) AND expired_at IS NULL",
+                (now, list(attempt_ids)),
+            )
+            marked = cur.rowcount
             conn.commit()
         return marked
 

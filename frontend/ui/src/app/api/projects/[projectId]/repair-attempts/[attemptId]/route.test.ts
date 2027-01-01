@@ -13,7 +13,10 @@ vi.mock("@traceroot/core", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@traceroot/core")>()),
   prisma: core.prisma,
 }));
-vi.mock("@traceroot/core/repair-attempts", () => ({ getRepairAttempt: core.getRepairAttempt }));
+vi.mock("@traceroot/core/repair-attempts", async (importOriginal) => ({
+  isRepairId: (await importOriginal<typeof import("@traceroot/core/repair-attempts")>()).isRepairId,
+  getRepairAttempt: core.getRepairAttempt,
+}));
 
 const auth = vi.hoisted(() => ({
   requireAuth: vi.fn(),
@@ -65,7 +68,8 @@ describe("GET /api/projects/[projectId]/repair-attempts/[attemptId]", () => {
     const res = await call();
     expect(res.status).toBe(200);
     expect(res.data).toEqual({ attempt: ATTEMPT });
-    expect(auth.requireProjectAccess).toHaveBeenCalledWith("user-1", "proj-1");
+    // Any member: no minimum role is asked for.
+    expect(auth.requireProjectAccess).toHaveBeenCalledWith("user-1", "proj-1", undefined);
     expect(core.getRepairAttempt).toHaveBeenCalledWith(core.prisma, {
       projectId: "proj-1",
       attemptId: "att_1",
