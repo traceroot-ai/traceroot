@@ -57,6 +57,22 @@ device login expired before approval — run `traceroot login` again
 
 **Fix:** read the summary the command prints. It names each case that passed in the baseline and doesn't now. Fix the regression and run the command again. Exit code `0` means nothing newly fails or errors.
 
+### `traceroot evals run --baseline latest` exits with code 4
+
+**Cause:** `.traceroot/eval/runs/` in the current directory holds no earlier complete run of the evaluation, so there was nothing to compare with. A run that was sampled or interrupted doesn't count.
+
+**Fix:** none is needed. The new run is printed and saved, so the next run with `--baseline latest` compares with it, as long as this one ran every case.
+
+### `traceroot evals run` says LLM use wasn't captured
+
+```text
+LLM use: not captured, so this run's LLM calls aren't counted.
+```
+
+**Cause:** the SDK couldn't see the evaluation's LLM calls. Its `initialize()` doesn't instrument the LLM client the task or scorers use, or doesn't support the installed version. Or your app sets up its own OpenTelemetry tracer provider, in which case a local run leaves its calls uncounted rather than let your app's pipeline record them. In Python, `OTEL_SDK_DISABLED` also turns capture off.
+
+**Fix:** pass the integration for your LLM client to `initialize()`, as in [Python SDK](/tracing/python-sdk#initialization) or [TypeScript SDK](/tracing/typescript-sdk#instrumentation). The rest of the message names what to check for your SDK. If the summary says LLM use wasn't recorded instead, upgrade to `traceroot` 0.6.0 or `@traceroot-ai/traceroot` 0.9.0 or later.
+
 ## Projects
 
 ### "project_id query parameter is required for user credentials"
