@@ -549,3 +549,36 @@ class TestTraceSummaryEvaluationFlag:
         # ingest flag does not — the trace is NOT an evaluation trace.
         assert summaries[TRACE]["is_evaluation"] is False
         assert summaries[TRACE]["environment"] == ["evaluation"]
+
+
+class TestEvalConditionTypeGuards:
+    """Malformed None/bool operands must evaluate False rather than coercing to
+    'none' or 0.0/1.0."""
+
+    def test_contains_with_none_value_does_not_match_none_substring(self):
+        assert not dt._eval_condition(
+            {"environment": ["component-prod"]},
+            {"field": "environment", "op": "contains", "value": None},
+        )
+        assert not dt._eval_condition(
+            {"environment": "none"},
+            {"field": "environment", "op": "contains", "value": None},
+        )
+        assert not dt._eval_condition(
+            {"environment": ["none"]},
+            {"field": "environment", "op": "contains"},
+        )
+
+    @pytest.mark.parametrize("op", [">", ">=", "<", "<="])
+    @pytest.mark.parametrize(
+        ("summary", "value"),
+        [
+            ({"errors": 1}, False),
+            ({"errors": 0}, True),
+            ({"is_evaluation": True}, 0),
+            ({"is_evaluation": False}, 1),
+        ],
+    )
+    def test_ordering_operators_reject_boolean_operands(self, op, summary, value):
+        field = next(iter(summary))
+        assert not dt._eval_condition(summary, {"field": field, "op": op, "value": value})
