@@ -868,3 +868,91 @@ describe("redaction time", () => {
     expect(performance.now() - started).toBeLessThan(1_000);
   });
 });
+
+describe("custom literal prefix redaction", () => {
+  const rules = [{ prefix: "acme_", minLength: 16 }];
+
+  it("redacts matching tokens while keeping the prefix and is idempotent", () => {
+    const out = redactSecrets("use acme_1234567890abcdef end", undefined, rules);
+    expect(out).toBe("use acme_[REDACTED] end");
+    expect(redactSecrets(out, undefined, rules)).toBe(out);
+  });
+
+  it("respects minLength and left boundaries", () => {
+    expect(redactSecrets("acme_1234567890", undefined, rules)).toBe("acme_1234567890");
+    expect(redactSecrets("xxacme_1234567890abcdef", undefined, rules)).toBe(
+      "xxacme_1234567890abcdef",
+    );
+    // Prefixes with `-` or `_` match after a raw `/` in a URL path.
+    expect(redactSecrets("https://host/acme_1234567890abcdef", undefined, rules)).toBe(
+      "https://host/acme_[REDACTED]",
+    );
+    // Alnum-only prefixes keep the strict boundary after `/`.
+    const alnumRules = [{ prefix: "ACME", minLength: 16 }];
+    expect(redactSecrets("https://host/ACME1234567890abcdef", undefined, alnumRules)).toBe(
+      "https://host/ACME1234567890abcdef",
+    );
+  });
+
+  it("skips matches inside base64 runs and data URI bodies", () => {
+    const b64Payload = "A".repeat(1024) + "acme_1234567890abcdef" + "A".repeat(100);
+    expect(redactSecrets(b64Payload, undefined, rules)).toBe(b64Payload);
+
+    const dataUri = "data:text/plain;base64,ACME1234567890abcdef";
+    expect(redactSecrets(dataUri, undefined, [{ prefix: "ACME", minLength: 16 }])).toBe(dataUri);
+  });
+
+  it("recomputes base64 ranges after built-in replacements shift offsets", () => {
+    const builtIn = "ghp_" + "a".repeat(36);
+    const b64 = "A".repeat(1024);
+    const custom = "acme_SUPERSECRETVALUE99";
+    const out = redactSecrets(`${builtIn} ${b64} ${custom}`, undefined, rules);
+    expect(out).toBe(`ghp_[REDACTED] ${b64} acme_[REDACTED]`);
+  });
+
+  it("fails closed on invalid or over-limit rule sets", () => {
+    expect(() => redactSecrets("hello", undefined, [{ prefix: "ab", minLength: 16 }])).toThrow();
+    expect(() =>
+      redactSecrets("hello", undefined, [{ prefix: "bad prefix", minLength: 16 }]),
+    ).toThrow();
+    expect(() => redactSecrets("hello", undefined, [{ prefix: "acme_", minLength: 4 }])).toThrow();
+    const tooMany = Array.from({ length: 33 }, (_, i) => ({ prefix: `p${i}_`, minLength: 12 }));
+    expect(() => redactSecrets("hello", undefined, tooMany)).toThrow();
+  });
+
+  it("threads customPrefixes through applyCapturePolicy args and results", () => {
+    const secret = "acme_SUPERSECRETVALUE99";
+    const captured = applyCapturePolicy(
+      {
+        toolName: "download_traces",
+        args: { note: `use ${secret}` },
+        result: `returned ${secret}`,
+        customPrefixes: rules,
+      },
+      { spentBytes: 0 },
+    );
+    expect(captured.args).toEqual({ note: "use acme_[REDACTED]" });
+    expect(captured.result).toBe("returned acme_[REDACTED]");
+
+    const structured = applyCapturePolicy(
+      {
+        toolName: "download_traces",
+        args: {},
+        result: { payload: `saw ${secret}` },
+        customPrefixes: rules,
+      },
+      { spentBytes: 0 },
+    );
+    expect(structured.result).toEqual({ payload: "saw acme_[REDACTED]" });
+  });
+
+  it("escapes regex metacharacters in prefixes and matches literally", () => {
+    const metaRules = [{ prefix: "my.tok$", minLength: 14 }];
+    expect(redactSecrets("val=my.tok$ABCDEF12345", undefined, metaRules)).toBe(
+      "val=my.tok$[REDACTED]",
+    );
+    expect(redactSecrets("val=myXtok$ABCDEF12345", undefined, metaRules)).toBe(
+      "val=myXtok$ABCDEF12345",
+    );
+  });
+});

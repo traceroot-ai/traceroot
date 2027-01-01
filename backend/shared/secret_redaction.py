@@ -541,11 +541,102 @@ def _starts_at(haystack: str, literals: tuple[str, ...]) -> list[int]:
     return found
 
 
-def redact_text(text: str) -> tuple[str, dict[str, int]]:
-    """Redact known credential formats in ``text``.
+MIN_CUSTOM_PREFIX_LENGTH = 3
+MAX_CUSTOM_PREFIX_LENGTH = 64
+MAX_CUSTOM_PREFIX_RULES = 32
+MIN_CUSTOM_SECRET_LENGTH = 8
+MAX_CUSTOM_SECRET_LENGTH = 256
+_DISALLOWED_PREFIX_CHARS = re.compile(r"[\s\"'\\]")
+
+
+@dataclass(frozen=True)
+class CustomPrefixRule:
+    """A project-configured literal credential prefix and minimum total token length."""
+
+    prefix: str
+    min_length: int
+
+
+def validate_custom_prefix_rules(raw: object) -> tuple[CustomPrefixRule, ...]:
+    """Validate project-configured literal prefix rules. Rejects unsafe or malformed entries."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, (list, tuple)):
+        raise ValueError("custom_prefixes must be a list of rules")
+    if len(raw) > MAX_CUSTOM_PREFIX_RULES:
+        raise ValueError(f"At most {MAX_CUSTOM_PREFIX_RULES} custom prefix rules are allowed")
+    rules: list[CustomPrefixRule] = []
+    seen: set[str] = set()
+    for item in raw:
+        if isinstance(item, CustomPrefixRule):
+            prefix, min_length = item.prefix, item.min_length
+        elif isinstance(item, dict):
+            prefix = item.get("prefix")
+            min_length = item.get("min_length", item.get("minLength"))
+        else:
+            raise ValueError("Each custom prefix rule must be a mapping or CustomPrefixRule")
+        if not isinstance(prefix, str) or not (
+            MIN_CUSTOM_PREFIX_LENGTH <= len(prefix) <= MAX_CUSTOM_PREFIX_LENGTH
+        ):
+            raise ValueError(
+                f"Prefix length must be between {MIN_CUSTOM_PREFIX_LENGTH}"
+                f" and {MAX_CUSTOM_PREFIX_LENGTH}"
+            )
+        if not prefix.isascii() or _DISALLOWED_PREFIX_CHARS.search(prefix):
+            raise ValueError("Prefix must be ASCII with no whitespace, quotes, or backslashes")
+        if isinstance(min_length, bool) or not isinstance(min_length, int):
+            raise ValueError("min_length must be an integer")
+        if not (MIN_CUSTOM_SECRET_LENGTH <= min_length <= MAX_CUSTOM_SECRET_LENGTH):
+            raise ValueError(
+                f"min_length must be between {MIN_CUSTOM_SECRET_LENGTH}"
+                f" and {MAX_CUSTOM_SECRET_LENGTH}"
+            )
+        if prefix in seen:
+            continue
+        seen.add(prefix)
+        rules.append(CustomPrefixRule(prefix=prefix, min_length=min_length))
+    return tuple(rules)
+
+
+def _compile_custom_patterns(rules: tuple[CustomPrefixRule, ...]) -> tuple[_Pattern, ...]:
+    """Compile validated literal prefix rules into linear-time ``_Pattern`` entries."""
+    patterns: list[_Pattern] = []
+    for rule in rules:
+        body_min = max(rule.min_length - len(rule.prefix), 1)
+        # Possessive quantifier prevents backtracking; literal prefix is found via str.find.
+        regex = re.compile(rf"({re.escape(rule.prefix)})[A-Za-z0-9._~+=-]{{{body_min},}}+{_RB}")
+        # Prefixes containing `-` or `_` cannot appear inside a standard base64 run
+        # (and base64url has no `/`), so allow a raw `/` URL path boundary for them.
+        boundary = (
+            _left_boundary_or_slash_ok
+            if ("-" in rule.prefix or "_" in rule.prefix)
+            else _left_boundary_ok
+        )
+        patterns.append(
+            _Pattern(
+                name=f"custom_prefix:{rule.prefix}",
+                starts=(rule.prefix,),
+                regex=regex,
+                replace=_keep_prefix,
+                ci=False,
+                boundary=boundary,
+                skip_base64=True,
+            )
+        )
+    return tuple(patterns)
+
+
+def redact_text(
+    text: str,
+    *,
+    custom_prefixes: tuple[CustomPrefixRule, ...] = (),
+) -> tuple[str, dict[str, int]]:
+    """Redact known credential formats and optional project literal prefixes in ``text``.
 
     Args:
         text (str): Any text; usually a JSON document or a JSON string.
+        custom_prefixes (tuple[CustomPrefixRule, ...]): Validated project literal
+            prefix rules to apply alongside built-in formats.
 
     Returns:
         tuple[str, dict[str, int]]: The redacted text (``text`` itself when nothing
@@ -557,7 +648,10 @@ def redact_text(text: str) -> tuple[str, dict[str, int]]:
     found: list[tuple[int, int, int, str, str]] = [
         (start, end, -1, ":" + REDACTED, "url_password") for start, end in _url_password_spans(text)
     ]
-    for priority, pattern in enumerate(_PATTERNS):
+    patterns = (
+        _PATTERNS + _compile_custom_patterns(custom_prefixes) if custom_prefixes else _PATTERNS
+    )
+    for priority, pattern in enumerate(patterns):
         if pattern.ci:
             if lower is None:
                 lower = text.lower()
@@ -671,6 +765,7 @@ def redact_records(
     *,
     project_id: str,
     kind: str,
+    custom_prefixes: tuple[CustomPrefixRule, ...] = (),
 ) -> None:
     """Redact ``fields`` of every record in place.
 
@@ -686,7 +781,10 @@ def redact_records(
         fields (tuple[str, ...]): Field names to redact where present.
         project_id (str): For the log lines.
         kind (str): Record kind for the log lines, e.g. ``"spans"``.
+        custom_prefixes (tuple[CustomPrefixRule, ...]): Optional validated project
+            literal prefix rules to apply alongside built-in formats.
     """
+    validated_custom = validate_custom_prefix_rules(custom_prefixes) if custom_prefixes else ()
     memo: dict[str, tuple[str, dict[str, int]]] = {}
     counts: Counter[str] = Counter()
     failed: dict[str, str] = {}  # field -> exception type name
@@ -698,7 +796,11 @@ def redact_records(
             hit = memo.get(value)
             if hit is None:
                 try:
-                    hit = redact_text(value)
+                    hit = (
+                        redact_text(value, custom_prefixes=validated_custom)
+                        if validated_custom
+                        else redact_text(value)
+                    )
                 except Exception as exc:
                     record[field] = _withhold(field, value)
                     failed.setdefault(field, type(exc).__name__)
