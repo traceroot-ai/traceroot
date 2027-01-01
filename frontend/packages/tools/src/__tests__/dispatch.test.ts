@@ -52,6 +52,26 @@ describe("fillPath", () => {
       /path parameter "trace_id"/,
     );
   });
+
+  it.each([".", ".."])("throws when a path param is the dot segment %j", (id) => {
+    // The URL parser resolves "." and ".." segments, so `/traces/.` would
+    // request the list route and `/loops/../runs/r1` a route outside the loop.
+    expect(() => fillPath("/api/v1/public/traces/{trace_id}", { trace_id: id })).toThrow(
+      /Path parameter "trace_id" cannot be/,
+    );
+    expect(() =>
+      fillPath("/api/v1/public/loops/{loop_id}/runs/{run_id}", { loop_id: id, run_id: "r1" }),
+    ).toThrow(/Path parameter "loop_id" cannot be/);
+  });
+
+  it("keeps ids that only contain dots", () => {
+    expect(fillPath("/api/v1/public/traces/{trace_id}", { trace_id: "..." })).toBe(
+      "/api/v1/public/traces/...",
+    );
+    expect(fillPath("/api/v1/public/traces/{trace_id}", { trace_id: "v1.2" })).toBe(
+      "/api/v1/public/traces/v1.2",
+    );
+  });
 });
 
 describe("dispatch", () => {
