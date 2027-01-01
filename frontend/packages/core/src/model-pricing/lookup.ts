@@ -165,7 +165,7 @@ export interface PriceFileRow {
 /**
  * The price file this build ships, read the way syncStandardPrices writes it to the
  * table. For a row with tier rates, priceReportedCall reads the served tier back
- * against the row's short Standard card here. It reprices from this file every call on
+ * against the row's short Standard card here. It reprices calls with token counts on
  * a row with a long-context card and every call read back as Fast or Flex. The model
  * resolver streams that card for a model a long-card row names, for a
  * bring-your-own-key model a row names, and for an OpenAI key's model that only
@@ -452,16 +452,26 @@ function servedTier(row: PriceFileRow, call: ReportedCall): ServiceTier | null {
 }
 
 /**
- * Keep a positive reported cost. Otherwise price this one call from the catalogue.
+ * Keep a positive reported cost when the call has no token counts.
  *
- * The call's row is found as getModelPricing finds it. A row with a long-context card
- * is always priced from the catalogue, and a row with tier rates is whenever a Fast or
- * Flex factor is read back, on the tier the call was served on: the streamed total is
- * only the short Standard card's cost times pi-ai's tier factor, which is wrong past
- * the threshold and for any tier rate that is not that multiple of Standard (gpt-4o's
- * Fast input is 1.7 times Standard, pi-ai's factor 2).
+ * With counts, use the catalogue for unpriced calls, models with a long-context
+ * card, and calls identified as Fast or Flex. Keep other positive totals.
+ * The stream uses the short Standard card times pi-ai's tier factor, which is
+ * wrong past the threshold or when the tier rate differs from that multiple
+ * (gpt-4o's Fast input is 1.7 times Standard, pi-ai's factor is 2).
  */
 export async function priceReportedCall(modelId: string, call: ReportedCall): Promise<number> {
+  if (
+    call.cost > 0 &&
+    call.input === 0 &&
+    call.output === 0 &&
+    (call.cacheRead ?? 0) === 0 &&
+    (call.cacheWrite ?? 0) === 0 &&
+    (call.cacheWrite1h ?? 0) === 0
+  ) {
+    return call.cost;
+  }
+
   const row = priceFileRow(modelId);
   const tier = row && hasTierRates(row) ? servedTier(row, call) : null;
   if (call.cost > 0 && row?.longContext == null && tier == null) return call.cost;
