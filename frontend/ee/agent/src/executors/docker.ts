@@ -2,12 +2,15 @@ import { spawn, execFile } from "child_process";
 import { promisify } from "util";
 import type { Executor, ExecResult, ExecOptions } from "./interface.js";
 import { ASKPASS_PATH, ASKPASS_SCRIPT, buildCloneCommand } from "./git-clone-command.js";
+import { timeoutMs as toTimeoutMs } from "./timeout.js";
 
 const execFileAsync = promisify(execFile);
 
 const DOCKER_IMAGE = "ubuntu:24.04";
 const WORKSPACE_DIR = "/workspace";
 const CONTAINER_NAME_PREFIX = "traceroot-sandbox-";
+/** How long exec() lets a command run when the caller gives no timeout. */
+const DEFAULT_TIMEOUT_MS = 30_000;
 
 /** Marks a container as an agent sandbox. Set on every container we create. */
 export const SANDBOX_LABEL = "traceroot.sandbox";
@@ -111,7 +114,9 @@ export class DockerExecutor implements Executor {
       const MAX_BYTES = 10 * 1024 * 1024; // 10MB, matches Mom
 
       // Timeout handling (like Mom's HostExecutor)
-      const timeoutMs = options?.timeout ? options.timeout * 1000 : 30000;
+      // No timeout given (or 0, negative or non-finite) means the 30 s default;
+      // one too long for a Node timer is capped rather than left to fire at once.
+      const timeoutMs = toTimeoutMs(options?.timeout) ?? DEFAULT_TIMEOUT_MS;
       const timeoutHandle = setTimeout(() => {
         timedOut = true;
         child.kill("SIGKILL");

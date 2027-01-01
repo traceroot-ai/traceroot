@@ -1,6 +1,7 @@
 import type { Boxlite } from "@boxlite-ai/boxlite";
 import type { Executor, ExecResult, ExecOptions } from "./interface.js";
 import { ASKPASS_PATH, ASKPASS_SCRIPT, buildCloneCommand } from "./git-clone-command.js";
+import { normalizeTimeoutSeconds, timeoutMs } from "./timeout.js";
 
 type Box = Awaited<ReturnType<Boxlite["create"]>>;
 type Execution = Awaited<ReturnType<Box["exec"]>>;
@@ -157,12 +158,15 @@ export class BoxliteExecutor implements Executor {
       void execution?.kill().catch(() => {});
       onStopped();
     };
+    // No timeout given (or 0, negative or non-finite) means none; one too long
+    // for a Node timer is capped rather than left to fire at once.
+    const delayMs = timeoutMs(options.timeout);
     const timer =
-      options.timeout === undefined
+      delayMs === undefined
         ? undefined
         : setTimeout(
-            () => stop(`Command timed out after ${options.timeout}s`),
-            options.timeout * 1000,
+            () => stop(`Command timed out after ${normalizeTimeoutSeconds(options.timeout)}s`),
+            delayMs,
           );
     const onAbort = () => stop("Command aborted");
     if (options.signal?.aborted) onAbort();

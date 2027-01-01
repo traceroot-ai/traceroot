@@ -37,6 +37,8 @@ interface Run {
   hang?: boolean;
   /** Children keep stdout and stderr open, even after a kill. */
   holdOutput?: boolean;
+  /** Exits this many milliseconds after it starts, instead of at once. */
+  exitAfterMs?: number;
 }
 
 function stream(text: string | string[], open: boolean) {
@@ -53,10 +55,14 @@ function execution({
   exitCode = 0,
   hang = false,
   holdOutput = false,
+  exitAfterMs,
 }: Run = {}) {
   let exit: (code: number) => void = () => {};
   const exited = new Promise<number>((resolve) => (exit = resolve));
-  if (!hang) exit(exitCode);
+  if (!hang) {
+    if (exitAfterMs === undefined) exit(exitCode);
+    else setTimeout(() => exit(exitCode), exitAfterMs);
+  }
   const stdin = { text: "", writeString: vi.fn(), close: vi.fn() };
   stdin.writeString.mockImplementation(async (t: string) => void (stdin.text += t));
   return {
@@ -320,6 +326,21 @@ describe("BoxliteExecutor", () => {
       code: 1,
     });
   });
+
+  // Node fires a timer at once when its delay is below 1 ms or above 2^31-1 ms.
+  it.each([0, -5, Number.NaN, Number.POSITIVE_INFINITY, 2_147_484, 1e12])(
+    "does not kill a command at once when its timeout is %s",
+    async (timeout) => {
+      await executor.init();
+      const slow = execution({ stdout: "done", exitAfterMs: 20 });
+      sdk.box.exec.mockImplementationOnce(async () => slow);
+
+      const result = await executor.exec("sleep 0.02", { timeout });
+
+      expect(slow.kill).not.toHaveBeenCalled();
+      expect(result).toEqual({ stdout: "done", stderr: "", code: 0 });
+    },
+  );
 
   it("kills a command when its signal aborts, even with its output held open", async () => {
     await executor.init();
