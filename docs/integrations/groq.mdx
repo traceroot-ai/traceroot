@@ -1,0 +1,129 @@
+---
+title: Trace Groq API Calls in Python
+sidebarTitle: Groq
+description: "Auto-instrument Groq chat completions, tool calling, and streaming calls in Python with traceroot to capture messages, tool calls, token counts, and latency."
+---
+
+traceroot traces Groq chat completions made through the `groq` Python SDK, including streamed responses and tool calls. Each call records the model, input messages, response messages with any requested tool calls, token counts, and request latency. Cost is calculated only when the model ID matches traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage), which does not cover Groq-hosted models. The integration is Python-only and built on OpenTelemetry. Use traceroot Cloud (free plan includes 50k events) or [self-host](/developer/self-hosting).
+
+## Install
+
+<Tabs>
+  <Tab title="Python">
+    ```bash
+    pip install traceroot groq
+    ```
+  </Tab>
+</Tabs>
+
+## Set up
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    import traceroot
+    from traceroot import Integration
+
+    traceroot.initialize(integrations=[Integration.GROQ])
+    ```
+  </Tab>
+</Tabs>
+
+## Usage
+
+Once initialized, all Groq chat completion calls are captured automatically:
+
+```python
+import os
+from groq import Groq
+
+import traceroot
+from traceroot import Integration
+
+traceroot.initialize(integrations=[Integration.GROQ])
+
+client = Groq(api_key=os.environ["GROQ_API_KEY"])
+
+# This call is automatically traced
+response = client.chat.completions.create(
+    model="llama-3.3-70b-versatile",
+    messages=[
+        {"role": "user", "content": "What is the capital of France?"},
+    ],
+)
+
+print(response.choices[0].message.content)
+```
+
+## Verify
+
+Run your code and confirm the trace arrives:
+1. **In the traceroot UI**: Navigate to **Tracing > Traces** in [traceroot Cloud](https://app.traceroot.ai). You should see a trace with root span `Completions` (`AsyncCompletions` for async calls).
+2. **Via the CLI**: Run `traceroot traces list` to inspect your recent traces from the terminal.
+
+## What gets captured
+
+| Span type | Created for | What it records |
+|---|---|---|
+| LLM | Each `chat.completions.create` call, sync or async, streamed or not (`Completions`, `AsyncCompletions`) | Model name (`llm.model_name`), input messages, output messages with tool calls, invocation parameters, finish reason (`llm.finish_reason`), token counts (`llm.token_count.prompt`, `llm.token_count.completion`, `llm.token_count.total`), and cached prompt or reasoning tokens when reported (`llm.token_count.prompt_details.cache_read`, `llm.token_count.completion_details.reasoning`) |
+
+Cost is not calculated for Groq-hosted models, because the [pricing table](/tracing/cost-tracking#pricing-coverage) has no entries for them. Token counts are still recorded.
+
+Every span also records its start and end time, so the latency of each step shows in the trace.
+
+## Limitations
+
+None known.
+
+## Troubleshooting
+
+### No traces arrive
+
+Check your application's log output from startup. Without an API key the SDK logs `traceroot: no API key provided` and sends nothing. If the `groq` package isn't installed in the same environment, it logs `traceroot: skipping groq integration` and runs without it. Set `TRACEROOT_API_KEY` and install `groq` next to `traceroot`.
+
+### Spans show tokens but no cost
+
+traceroot has no pricing entries for Groq-hosted models. To show spend, [report the cost directly](/tracing/cost-tracking#report-cost-directly) with `update_current_span(cost=...)` on the span that made the call.
+
+### Spans are missing from short-lived processes
+
+The Python SDK flushes buffered spans when the interpreter exits. Serverless runtimes that freeze the process skip that step, so call `traceroot.flush()` before the handler returns. Notebooks and scripts can call it at the end.
+
+## Run the example
+
+Clone the repo and run a complete ReAct tool agent end-to-end.
+
+<Card title="Python" icon="python" href="https://github.com/traceroot-ai/traceroot/tree/main/examples/python/groq-tool-agent">
+  Run the Python example
+</Card>
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="Is traceroot's Groq tracing based on OpenTelemetry?">
+    Yes. `traceroot.initialize()` creates an OpenTelemetry tracer provider and turns on the OpenInference Groq instrumentation, so each completion becomes an OpenTelemetry LLM span. The SDK batches spans and sends them over OTLP, by default every 5 seconds or every 100 spans. If your application already installed an OpenTelemetry SDK tracer provider, traceroot adds its span processor to that provider.
+  </Accordion>
+  <Accordion title="Does traceroot calculate the cost of Groq calls?">
+    Not by itself. traceroot calculates cost by matching a span's model ID against its [pricing table](/tracing/cost-tracking#pricing-coverage), which does not include Groq-hosted models. Groq spans still record prompt, completion, and total token counts. To see spend, compute the cost of each call yourself and report it with `update_current_span(cost=...)`; a reported cost counts toward the trace total.
+  </Accordion>
+  <Accordion title="Can I trace Groq on the free plan or self-host traceroot?">
+    Yes. The traceroot Cloud free plan includes 50k events in total for the workspace and 2 seats, and the allowance does not reset each month. Usage is checked hourly, and once the 50k is used ingestion returns HTTP 402 `Free plan limit exceeded`. After that, [upgrade](https://traceroot.ai/pricing) or [self-host](/developer/self-hosting) traceroot and set `TRACEROOT_HOST_URL` to your deployment.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [AI agent monitoring: how to catch failures that never throw an error](https://traceroot.ai/blog/ai-agent-monitoring)
+- [Best AI observability tools in 2026](https://traceroot.ai/blog/best-ai-observability-tools)
+- [traceroot pricing](https://traceroot.ai/pricing): plans and included events
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Python SDK Reference" icon="code" href="/tracing/python-sdk">
+    Explore the full Python SDK reference and instrumentation options.
+  </Card>
+  <Card title="Cost Tracking" icon="chart-line" href="/tracing/cost-tracking">
+    Learn how traceroot calculates token costs and tracks model spend.
+  </Card>
+</CardGroup>

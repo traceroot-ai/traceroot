@@ -17,7 +17,9 @@ python main.py
 
 ## What it does
 
-Runs two demo queries that exercise tool use:
+Runs three demo queries that exercise tool use:
 1. Weather comparison (San Francisco vs Tokyo)
+2. Stock price lookup and percentage calculation (NVDA +10%)
+3. Multi-city time and weather lookup (Tokyo and New York)
 
 Tools: `get_weather`, `get_stock_price`, `calculate`, `get_current_time`

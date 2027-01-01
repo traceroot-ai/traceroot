@@ -374,7 +374,9 @@
             "group": "Model Providers",
             "pages": [
               "integrations/anthropic",
+              "integrations/bedrock",
               "integrations/gemini",
+              "integrations/groq",
               "integrations/mistral",
               "integrations/openai",
               "integrations/openai-compatible",
