@@ -17,6 +17,7 @@ The equivalent check for the TypeScript side lives in frontend/ui/src/env.ts.
 
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -135,7 +136,10 @@ def _run_env_secrets(
     # here would mean silently testing against an empty placeholder list.
     leftover = re.search(r"(?<!\$)\$\([^)]*\)", script)
     assert leftover is None, f"unexpanded make variable {leftover.group() if leftover else ''}"
-    script = script.replace("scripts/env-value.sh", str(_ROOT / "scripts" / "env-value.sh"))
+    # Quoted: the recipe runs it through sh, and a checkout path may contain spaces.
+    script = script.replace(
+        "scripts/env-value.sh", shlex.quote(str(_ROOT / "scripts" / "env-value.sh"))
+    )
     script = script.replace("\t", "").replace("$$", "$")
     script = re.sub(r"^@", "", script, flags=re.MULTILINE)
     env = dict(os.environ)
