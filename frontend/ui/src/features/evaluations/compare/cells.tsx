@@ -133,15 +133,31 @@ function ClippedText({ text: t }: { text: string }) {
   );
 }
 
-/** In place of a value: why the run has none, with the error's own message on hover. */
-export function CellStateLabel({ state }: { state: Exclude<CellState, { kind: "value" }> }) {
+/** The traces page's error mark: the traces list's error count on a failed trace's row
+ *  (`TraceListTable`), whose fill, colour, shape and type a span's ERROR tag in the trace
+ *  tree shares. A task or scorer error wears it, so a failure reads as it does on traces. */
+const ERROR_MARK =
+  "inline-flex whitespace-nowrap rounded bg-danger-soft px-1.5 py-0.5 text-[12px] font-medium text-danger";
+
+/** In place of a value: why the run has none, with the error's own message on hover.
+ *  `marked` sets a task or scorer error apart with the traces page's error mark; its words
+ *  still name it, so the colour is never the only cue. */
+export function CellStateLabel({
+  state,
+  marked = false,
+}: {
+  state: Exclude<CellState, { kind: "value" }>;
+  marked?: boolean;
+}) {
   const label = CELL_STATE_LABEL[state.kind];
-  const message = "message" in state ? state.message : "";
-  if (!message) return <span className="text-muted-foreground">{label}</span>;
+  const isError = "message" in state;
+  const message = isError ? state.message : "";
+  const tone = marked && isError ? ERROR_MARK : "text-muted-foreground";
+  if (!message) return <span className={tone}>{label}</span>;
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <span tabIndex={0} data-tooltip-trigger className="cursor-default text-muted-foreground">
+        <span tabIndex={0} data-tooltip-trigger className={cn("cursor-default", tone)}>
           {label}
         </span>
       </TooltipTrigger>
