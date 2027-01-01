@@ -86,7 +86,7 @@ describe("redactCredentials", () => {
     const { value, redactions } = redact({
       input: "use Authorization: Bearer eyJhbGciOi.payload12.sig and sk-proj-abcdefghijklmnop1234",
       output: `key file:\n${pem}\ndone`,
-      aws: "AKIAABCDEFGHIJKLMNOP",
+      aws: `AKIA${"A".repeat(16)}`,
       plain: "nothing to see; sk-short",
     });
     expect(value.input).toBe(`use Authorization: Bearer ${REDACTED} and sk-${REDACTED}`);
