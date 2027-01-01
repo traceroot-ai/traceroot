@@ -6,6 +6,8 @@ description: "Auto-instrument AutoGen (AG2) multi-agent conversations, agent tur
 
 traceroot traces AutoGen conversations in Python through [AG2](https://github.com/ag2ai/ag2), the community-maintained `autogen` package. Each chat records agent turns with their messages, tool calls with arguments and results, and the latency of each step. With your LLM provider integration enabled, model calls and token counts are recorded too, and cost is calculated for models in traceroot's [pricing table](/tracing/cost-tracking#pricing-coverage). traceroot is built on OpenTelemetry. Use traceroot Cloud, whose free plan includes 50k events in total, or [self-host](/developer/self-hosting) it.
 
+Using `from ag2 import Agent`? The setup below uses the older `autogen` API. For AG2 1.x, see [Trace an AG2 request with a user and session](#trace-an-ag2-request-with-a-user-and-session).
+
 ## Install
 
 <Tabs>
@@ -114,9 +116,53 @@ Every span also records its start and end time, so the latency of each step show
 
 ## Limitations
 
-- AutoGen (AG2) requires initializing both `Integration.AUTOGEN` and your underlying LLM provider integration (such as `Integration.GOOGLE_GENAI` or `Integration.OPENAI`) to capture full token usage and pricing.
+- The `autogen` setup above requires both `Integration.AUTOGEN` and your underlying LLM provider integration (such as `Integration.GOOGLE_GENAI` or `Integration.OPENAI`) to capture full token usage and pricing.
 
 ## Troubleshooting
+
+### Trace an AG2 request with a user and session
+
+On AG2 1.x with traceroot 0.5.2, the trace can be missing the user and session set by `using_attributes`. Wrap the call in `@traceroot.observe` and enter `using_attributes` **before** calling the decorated function. The new root span reads both IDs when it starts.
+
+Run this standalone example with `TRACEROOT_API_KEY` and `OPENAI_API_KEY` set. It makes one OpenAI request.
+
+```bash
+pip install traceroot==0.5.2 "ag2[openai]==1.4.2"
+```
+
+```python
+import asyncio
+
+import traceroot
+from ag2 import Agent
+from ag2.config import OpenAICompletionsConfig
+from ag2.middleware import TelemetryMiddleware
+
+# AG2's middleware records the model call. Adding OpenAI tracing can count it twice.
+traceroot.initialize(integrations=[])
+
+@traceroot.observe(name="ag2.request", capture_input=False, capture_output=False)
+async def ask(agent, prompt):
+    print("Trace ID:", traceroot.get_current_trace_id())
+    return await agent.ask(prompt)
+
+async def main():
+    agent = Agent(
+        "assistant",
+        config=OpenAICompletionsConfig(model="gpt-4o-mini"),
+        middleware=[TelemetryMiddleware(agent_name="assistant", capture_content=False)],
+    )
+    with traceroot.using_attributes(user_id="u1", session_id="s1"):
+        reply = await ask(agent, "What is the capital of France?")
+        print(reply.body)
+
+try:
+    asyncio.run(main())
+finally:
+    traceroot.flush()
+```
+
+Look up the printed trace ID under **Tracing > Traces**. The `ag2.request` trace should show user `u1`, session `s1`, and one `chat gpt-4o-mini` model span under `invoke_agent assistant`.
 
 ### Microsoft's `autogen-agentchat` isn't traced
 
@@ -124,7 +170,7 @@ This integration instruments AG2, which provides the `autogen` package. Microsof
 
 ### No token counts or cost
 
-AG2 calls the model through the provider SDK. Initialize that provider's integration next to `Integration.AUTOGEN`, such as `Integration.GOOGLE_GENAI` for Gemini or `Integration.OPENAI`, in the same `traceroot.initialize()` call.
+For the `autogen` setup, initialize your provider's integration next to `Integration.AUTOGEN`, such as `Integration.GOOGLE_GENAI` for Gemini or `Integration.OPENAI`, in the same `traceroot.initialize()` call.
 
 ### Spans are missing from short-lived processes
 
