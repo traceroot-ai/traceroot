@@ -60,7 +60,7 @@ traceroot traces [DeepAgents](https://github.com/langchain-ai/deepagents) (Pytho
     }
 
     supervisor = create_deep_agent(
-        model="claude-sonnet-4-6",
+        model="claude-sonnet-5-5",
         system_prompt="You are a research supervisor. Delegate tasks to sub-agents and synthesise their outputs.",
         subagents=[research_subagent],
     )
@@ -82,7 +82,7 @@ traceroot traces [DeepAgents](https://github.com/langchain-ai/deepagents) (Pytho
     import { ChatAnthropic } from '@langchain/anthropic';
     import { HumanMessage } from '@langchain/core/messages';
 
-    const llm = new ChatAnthropic({ model: 'claude-sonnet-4-20250514', temperature: 0 });
+    const llm = new ChatAnthropic({ model: 'claude-sonnet-5-5' });
 
     const researchSubAgent: SubAgent = {
       name: 'research-agent',
