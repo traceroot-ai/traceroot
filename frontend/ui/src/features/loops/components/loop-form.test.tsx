@@ -483,6 +483,21 @@ describe("edit", () => {
     expect(onSubmit.mock.calls[0][0].instructions).toContain("first thing that went wrong");
   });
 
+  it("blocks saving a stored offset until the schedule is changed to a valid one", () => {
+    const onSubmit = setup({
+      loop: loop({ schedule: { kind: "weekly", weekday: 3, hour: 17, timezone: "+05:30" } }),
+    });
+    const save = screen.getByRole("button", { name: "Save loop" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    submit();
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText("every 4 hours"));
+    expect(save.disabled).toBe(false);
+    submit();
+    expect(onSubmit.mock.calls[0][0].schedule).toEqual({ kind: "interval", intervalHours: 4 });
+  });
+
   it("will not save an edit that blanks the instructions", () => {
     const onSubmit = setup({ loop: loop({ template: "coding-agents" }) });
     fireEvent.change(screen.getByLabelText("Instructions"), { target: { value: "" } });

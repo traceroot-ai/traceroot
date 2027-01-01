@@ -29,7 +29,8 @@ const timezone = z.string("timezone must be a valid IANA timezone name").transfo
   return canonical;
 });
 
-export const loopScheduleSchema = z.discriminatedUnion(
+/** Read and preview saved schedules, including legacy fixed offsets. */
+export const storedScheduleSchema = z.discriminatedUnion(
   "kind",
   [
     z.object({
@@ -55,10 +56,17 @@ export const loopScheduleSchema = z.discriminatedUnion(
   { error: 'schedule.kind must be "interval", "daily" or "weekly"' },
 );
 
+// Intl also accepts numeric offsets. Keep existing rows readable, but require
+// named zones on writes. Canonical offsets always start with a sign.
+export const loopScheduleSchema = storedScheduleSchema.refine(
+  (schedule) => schedule.kind === "interval" || !/^[+-]/.test(schedule.timezone),
+  { path: ["timezone"], message: "timezone must be a valid IANA timezone name" },
+);
+
 /** What a client sends (timezone spelling not yet canonical). */
 export type LoopScheduleInput = z.input<typeof loopScheduleSchema>;
 /** What is stored and returned. */
-export type LoopSchedule = z.output<typeof loopScheduleSchema>;
+export type LoopSchedule = z.output<typeof storedScheduleSchema>;
 
 /** The columns of `loops` that hold a schedule. */
 export interface LoopScheduleColumns {
@@ -99,7 +107,7 @@ export function scheduleToColumns(schedule: LoopSchedule): LoopScheduleColumns {
 }
 
 export function scheduleFromColumns(row: LoopScheduleColumns): LoopSchedule {
-  const parsed = loopScheduleSchema.safeParse({
+  const parsed = storedScheduleSchema.safeParse({
     kind: row.scheduleKind,
     intervalHours: row.intervalHours,
     weekday: row.weekday,

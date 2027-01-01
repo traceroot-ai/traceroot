@@ -4,6 +4,7 @@ import { render, cleanup, screen, fireEvent } from "@testing-library/react";
 import {
   DEFAULT_SCHEDULE_DRAFT,
   ScheduleSection,
+  draftFromSchedule,
   draftToSchedule,
   scheduleProblem,
   type ScheduleDraft,
@@ -89,6 +90,40 @@ describe("ScheduleSection", () => {
   it("shows the next run in the Loop's own zone", () => {
     render(<ScheduleSection value={draft()} onChange={() => {}} now={NOW} />);
     expect(screen.getByTestId("next-run").textContent).toBe("Next run: Thu 12 Nov, 09:00 CET");
+  });
+
+  it("previews a stored offset without allowing it to be saved again", () => {
+    const legacy = draftFromSchedule(
+      { kind: "daily", hour: 9, timezone: "-05:00" },
+      DEFAULT_SCHEDULE_DRAFT,
+    );
+    const { rerender } = render(<ScheduleSection value={legacy} onChange={() => {}} now={NOW} />);
+
+    expect(screen.getByTestId("next-run").textContent).toMatch(/^Next run: Wed 11 Nov, 09:00/);
+    expect(screen.getByText("Choose a named timezone before saving.")).toBeTruthy();
+    expect(scheduleProblem(legacy)).not.toBeNull();
+
+    const updated = { ...legacy, timezone: "UTC" };
+    rerender(<ScheduleSection value={updated} onChange={() => {}} now={NOW} />);
+    expect(screen.queryByText("Choose a named timezone before saving.")).toBeNull();
+    expect(scheduleProblem(updated)).toBeNull();
+  });
+
+  it("previews a stored weekly offset in its own timezone until a named zone is chosen", () => {
+    const legacy = draftFromSchedule(
+      { kind: "weekly", weekday: 3, hour: 17, timezone: "+05:30" },
+      DEFAULT_SCHEDULE_DRAFT,
+    );
+    const { rerender } = render(<ScheduleSection value={legacy} onChange={() => {}} now={NOW} />);
+
+    // At noon UTC it is already 17:30 there, so this Wednesday's slot has passed.
+    expect(screen.getByTestId("next-run").textContent).toMatch(/^Next run: Wed 18 Nov, 17:00/);
+    expect(screen.getByText("Choose a named timezone before saving.")).toBeTruthy();
+
+    rerender(
+      <ScheduleSection value={{ ...legacy, timezone: "UTC" }} onChange={() => {}} now={NOW} />,
+    );
+    expect(screen.getByTestId("next-run").textContent).toBe("Next run: Wed 11 Nov, 17:00 UTC");
   });
 
   it("shows an interval's next run in UTC, counted from now", () => {
