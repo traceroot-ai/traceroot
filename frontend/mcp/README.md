@@ -1,5 +1,7 @@
 # @traceroot/mcp
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/traceroot-ai-docs-mcp-get-started-912809d7/badge.svg)](https://www.tensorblock.co/mcp/servers/traceroot-ai-docs-mcp-get-started-912809d7)
+
 The hosted MCP server. It serves tools from the shared registry
 (`@traceroot-ai/tools`) to any MCP client over Streamable HTTP, and forwards the
 caller's credential to the public API, which validates it. It stores nothing and
