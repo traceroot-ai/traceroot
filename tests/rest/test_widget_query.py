@@ -893,11 +893,31 @@ def test_explicit_bucket_compiles_to_tostartofinterval():
 
 
 def test_explicit_bucket_cap_sits_exactly_at_max_buckets():
-    """The 7-day window is 604800s: 500 buckets of 1210s cover it, 500 of 1209s do not."""
-    sql, _ = compile_bucketed(make_spec(display={"type": "line"}), 1210)
-    assert "INTERVAL 1210 SECOND" in sql
+    """On the epoch-aligned 7-day window, 1211s emits 500 buckets and 1210s emits 501."""
+    sql, _ = compile_bucketed(make_spec(display={"type": "line"}), 1211)
+    assert "INTERVAL 1211 SECOND" in sql
+    with pytest.raises(WidgetSpecError, match="buckets"):
+        compile_bucketed(make_spec(display={"type": "line"}), 1210)
     with pytest.raises(WidgetSpecError, match="buckets"):
         compile_bucketed(make_spec(display={"type": "line"}), 1209)
+
+
+def test_explicit_bucket_cap_counts_misaligned_straddle_bucket():
+    """Aligned 500 * 60s emits 500 buckets; shifting by 30s straddles into 501 and is rejected."""
+    sql, _ = compile_bucketed(
+        make_spec(display={"type": "line"}),
+        60,
+        start=datetime(2026, 6, 1, 0, 0, 0),
+        end=datetime(2026, 6, 1, 8, 20, 0),
+    )
+    assert "INTERVAL 60 SECOND" in sql
+    with pytest.raises(WidgetSpecError, match="buckets"):
+        compile_bucketed(
+            make_spec(display={"type": "line"}),
+            60,
+            start=datetime(2026, 6, 1, 0, 30, 30),
+            end=datetime(2026, 6, 1, 8, 50, 30),
+        )
 
 
 def test_explicit_bucket_on_a_display_without_a_time_axis_is_a_spec_error():
