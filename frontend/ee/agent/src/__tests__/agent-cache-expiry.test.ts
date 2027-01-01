@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => ({
     config: Record<string, unknown> | null;
   } | null,
   buildContext: vi.fn(async () => [{ role: "user", content: "stored history", timestamp: 1 }]),
+  // The resolver's invalidation count, which the agent reads around a config read.
+  generations: new Map<string, number>(),
 }));
 vi.mock("@traceroot/core", () => ({
   ADAPTER_TO_PI_AI: { anthropic: "anthropic" },
@@ -33,7 +35,14 @@ vi.mock("@traceroot/core/model-resolver", () => ({
   })),
   fetchProviderConfig: vi.fn(async () => mocks.provider && { ...mocks.provider }),
   findByokKeyForPiProvider: vi.fn(async () => null),
-  invalidateProviderConfigCache: vi.fn(),
+  invalidateProviderConfigCache: vi.fn((workspaceId: string, providerName: string) => {
+    const key = `${workspaceId}:${providerName}`;
+    mocks.generations.set(key, (mocks.generations.get(key) ?? 0) + 1);
+  }),
+  providerConfigGeneration: vi.fn(
+    (workspaceId: string, providerName: string) =>
+      mocks.generations.get(`${workspaceId}:${providerName}`) ?? 0,
+  ),
 }));
 vi.mock("../session.js", () => ({
   SessionManager: class {

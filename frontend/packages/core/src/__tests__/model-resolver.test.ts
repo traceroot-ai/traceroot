@@ -21,6 +21,7 @@ import {
   fetchProviderConfig,
   findByokKeyForPiProvider,
   invalidateProviderConfigCache,
+  providerConfigGeneration,
   type ProviderModelConfig,
 } from "../model-resolver.ts";
 import { SYSTEM_MODELS, DETECTOR_SYSTEM_DEFAULT_MODEL_ID } from "../llm-providers.ts";
@@ -369,6 +370,14 @@ describe("fetchProviderConfig invalidation order", () => {
     expect((await fetchProviderConfig("ws-order", "custom-provider"))?.baseUrl).toBe(
       "https://after.example",
     );
+  });
+
+  it("counts invalidations for the exact workspace and provider", () => {
+    const before = providerConfigGeneration("ws-count", "custom-provider");
+    invalidateProviderConfigCache("ws-count", "custom-provider");
+    expect(providerConfigGeneration("ws-count", "custom-provider")).toBe(before + 1);
+    expect(providerConfigGeneration("ws-count", "other-provider")).toBe(0);
+    expect(providerConfigGeneration("ws-other", "custom-provider")).toBe(0);
   });
 });
 

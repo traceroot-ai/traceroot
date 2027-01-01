@@ -9,7 +9,8 @@
  *      protocol, `baseUrl`, etc., based on `ADAPTER_API_PROTOCOL` /
  *      `ADAPTER_DEFAULT_BASE_URL` + per-model and BYOK `modelProtocols` overrides.
  *   2. Look up workspace BYOK config from Postgres — `fetchProviderConfig`,
- *      `findByokKeyForPiProvider`, `invalidateProviderConfigCache`. The two halves
+ *      `findByokKeyForPiProvider`, `invalidateProviderConfigCache`,
+ *      `providerConfigGeneration`. The two halves
  *      live together because resolvePiModel takes the BYOK config that
  *      fetchProviderConfig produces; splitting them would just create churn.
  */
@@ -376,6 +377,14 @@ export function invalidateProviderConfigCache(workspaceId: string, providerName:
   const cacheKey = `${workspaceId}:${providerName}`;
   configCache.delete(cacheKey);
   configGenerations.set(cacheKey, (configGenerations.get(cacheKey) ?? 0) + 1);
+}
+
+/**
+ * How many times a provider's config has been invalidated, so a caller can
+ * tell that a read it started may be stale.
+ */
+export function providerConfigGeneration(workspaceId: string, providerName: string): number {
+  return configGenerations.get(`${workspaceId}:${providerName}`) ?? 0;
 }
 
 /**
