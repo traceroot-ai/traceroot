@@ -57,7 +57,14 @@ async function handlePOST(request: NextRequest, { params }: RouteParams) {
   );
   if (denied) return denied;
 
-  const body = await request.json();
+  const rawBody = await request.json().catch(() => null);
+  if (rawBody === null || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+    return new Response(JSON.stringify({ error: "Invalid JSON body" }), {
+      status: 400,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+  const body = rawBody as Record<string, unknown>;
 
   const res = await fetch(
     `${AGENT_SERVICE_URL}/api/v1/projects/${encodeURIComponent(projectId)}/sessions`,
