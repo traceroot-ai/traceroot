@@ -208,6 +208,18 @@ The `sql` commands are documented in [Read-only SQL](/cli/sql).
 | `evals list` | List evaluations, newest first, each with its run count and latest run. |
 | `evals runs list` | List evaluation runs, newest first, optionally one evaluation's or one status's. |
 | `evals runs get <id>` | Read a run's own summary: status, result counts, and per-score and per-metric means over the run's results. |
+| `signals list` | List the signals in the caller's project (newest first). |
+| `signals get <signal-id>` | Get one signal of the caller's project. |
+| `loops list` | List the Loops in the caller's project (oldest first) with its capacity. |
+| `loops get <loop-id>` | Get one Loop of the caller's project with its instructions. |
+| `loops create` | Create a Loop in a project the authenticated user can write to (MEMBER or higher). |
+| `loops update <loop-id>` | Edit a Loop; fields left out are untouched. |
+| `loops status <loop-id>` | Pause or resume a Loop; setting the status it already has changes nothing. |
+| `loops delete <loop-id>` | Delete a Loop and its runs; its hidden detector and signals stay. |
+| `loops run <loop-id>` | Queue a run of a Loop now. |
+| `loops runs list <loop-id>` | List a Loop's runs (newest first). |
+| `loops runs get <loop-id> <run-id>` | Get one run of a Loop of the caller's project. |
+| `loops memory` | List the memory notes the project's Loops share (newest first). |
 
 {/* [end:cli-commands] */}
 
