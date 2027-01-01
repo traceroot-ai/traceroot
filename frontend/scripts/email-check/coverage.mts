@@ -10,6 +10,7 @@ type Sample =
   | FollowUp
   | "invite"
   | "reset"
+  | "verify-email"
   | "signals"
   | "detector"
   | `${"warning" | "blocked"}-${UsageMeter}`
@@ -27,6 +28,7 @@ const cases = {
   last_note: "resend",
   invite: "smtp",
   reset: "smtp",
+  "verify-email": "resend",
   signals: "smtp",
   detector: "smtp",
   "warning-events": "smtp",
@@ -52,6 +54,8 @@ const senders = {
   "ui/src/lib/email/follow-up/render.ts#renderFollowUp": "setup_help",
   "ui/src/lib/lifecycle/follow-up-job.ts#sendFollowUp": "last_note",
   "ui/src/lib/email/send-password-reset-email.ts#sendPasswordResetEmail": "reset",
+  "ui/src/lib/signup/verification-email.ts#renderVerificationEmail": "verify-email",
+  "ui/src/lib/signup/verification-email.ts#sendVerificationEmail": "verify-email",
   "ui/src/lib/email/send-invite-email.ts#sendInviteEmail": "invite",
   "ui/src/lib/email/send-invite-email.ts#buildHtmlEmail": "invite",
   "ui/src/lib/email/send-invite-email.ts#buildTextEmail": "invite",
