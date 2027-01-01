@@ -12,7 +12,8 @@ Usage:
 import asyncio
 import json
 import logging
-from datetime import datetime
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dotenv import find_dotenv, load_dotenv
 
@@ -97,8 +98,19 @@ def calculate(expression: str) -> str:
 
 @function_tool
 def get_current_time(timezone: str = "UTC") -> str:
-    """Get current time."""
-    return json.dumps({"timezone": timezone, "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
+    """Get current time in the requested IANA timezone (e.g. 'UTC', 'America/New_York')."""
+    try:
+        zone = ZoneInfo(timezone)
+    except (ZoneInfoNotFoundError, TypeError, ValueError):
+        return json.dumps(
+            {
+                "timezone": "UTC",
+                "time": datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S"),
+                "warning": f"Unknown timezone {timezone!r}; fell back to UTC.",
+            }
+        )
+    now = datetime.now(zone)
+    return json.dumps({"timezone": timezone, "time": now.strftime("%Y-%m-%d %H:%M:%S")})
 
 
 # ---------------------------------------------------------------------------
