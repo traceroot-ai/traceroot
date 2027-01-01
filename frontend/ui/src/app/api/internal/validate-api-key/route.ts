@@ -2,9 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma, PlanType } from "@traceroot/core";
 import { verifyInternalSecret } from "@/lib/auth-helpers";
-import { parseScope } from "@/lib/public-auth";
-
-const LAST_USE_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
+import { LAST_USE_REFRESH_INTERVAL_MS, parseScope } from "@/lib/public-auth";
 
 const validateKeySchema = z.object({
   keyHash: z.string().min(1, "Key hash is required"),

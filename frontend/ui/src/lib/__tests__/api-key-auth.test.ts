@@ -155,6 +155,17 @@ describe("resolveApiKeyProject", () => {
     );
   });
 
+  it.each([
+    ["skips the write for a key used a minute ago", 60_000, 0],
+    ["stamps a key last used ten minutes ago", 600_000, 1],
+  ])("%s", async (_label, ageMs, writes) => {
+    prismaMock.accessKey.findUnique.mockResolvedValue(
+      keyRow({ lastUseTime: new Date(Date.now() - ageMs) }),
+    );
+    expect((await resolveApiKeyProject(req(`Bearer ${KEY}`))).ok).toBe(true);
+    expect(prismaMock.accessKey.update).toHaveBeenCalledTimes(writes);
+  });
+
   it("does not stamp lastUseTime for a key that never authenticated", async () => {
     prismaMock.accessKey.findUnique.mockResolvedValue(null);
     await resolveApiKeyProject(req(`Bearer ${KEY}`));

@@ -7,6 +7,8 @@ import { parseScope, scopeCovers, type ApiKeyScope } from "@/lib/api-key-scope";
 
 export { parseScope, type ApiKeyScope };
 
+export const LAST_USE_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
+
 /** Shared verbatim across public surfaces and the Python backend. */
 export const READ_ONLY_KEY_MESSAGE =
   "This API key is read-only: it can read project data but cannot send telemetry, make changes, or manage project settings.";
@@ -95,15 +97,22 @@ export async function resolveApiKeyProject(
   }
 
   // Advisory bookkeeping; fire-and-forget so it never adds latency or fails a request.
-  try {
-    void Promise.resolve(
-      prisma.accessKey.update({
-        where: { id: accessKey.id },
-        data: { lastUseTime: new Date() },
-      }),
-    ).catch(() => {});
-  } catch {
-    // Ignore synchronous mock/client failures.
+  // A busy key must not write its row each time.
+  const now = new Date();
+  if (
+    !accessKey.lastUseTime ||
+    now.getTime() - accessKey.lastUseTime.getTime() >= LAST_USE_REFRESH_INTERVAL_MS
+  ) {
+    try {
+      void Promise.resolve(
+        prisma.accessKey.update({
+          where: { id: accessKey.id },
+          data: { lastUseTime: now },
+        }),
+      ).catch(() => {});
+    } catch {
+      // Ignore synchronous mock/client failures.
+    }
   }
 
   const scope = parseScope(accessKey.scope);
