@@ -21,6 +21,7 @@ Later, a worker will process these files and insert into ClickHouse.
 """
 
 import logging
+import threading
 from dataclasses import dataclass
 from typing import Any
 
@@ -55,6 +56,17 @@ def _error_status(e: ClientError) -> tuple[int | None, str | None]:
     )
 
 
+def is_missing_bucket(e: ClientError) -> bool:
+    """Whether a write to the bucket failed because the bucket doesn't exist.
+
+    S3 and MinIO answer ``NoSuchBucket``. A store or proxy that sends a bare 404
+    with no error body parses as code ``"404"``, so the status counts too: a plain
+    write has no other reason to answer 404.
+    """
+    status, code = _error_status(e)
+    return status == 404 or code in ("404", "NoSuchBucket")
+
+
 class S3Service:
     """Service for uploading OTEL data to S3/MinIO."""
 
@@ -83,6 +95,10 @@ class S3Service:
         self._region = region or s3.region
 
         self._client: Any = None
+        # The ingest route calls into one service from several threads at once.
+        self._client_lock = threading.Lock()
+        # Set once the bucket is known to exist, so it's checked once per process.
+        self._bucket_ready = False
 
     def copy_object(self, source_key: str, dest_key: str) -> None:
         """Copy an object to another key in the same bucket, server-side.
@@ -116,21 +132,27 @@ class S3Service:
         logger.debug(f"Deleted s3://{self._bucket_name}/{s3_key}")
 
     def _get_client(self):
-        """Get or create the S3 client."""
+        """Get or create the S3 client.
+
+        Created under a lock: callers run in threads, and boto3's default session
+        isn't safe to create clients from concurrently. The client itself is.
+        """
         if self._client is None:
-            config = Config(
-                retries={"max_attempts": 3, "mode": "adaptive"},
-                connect_timeout=5,
-                read_timeout=30,
-            )
-            self._client = boto3.client(
-                "s3",
-                endpoint_url=self._endpoint_url,
-                aws_access_key_id=self._access_key_id,
-                aws_secret_access_key=self._secret_access_key,
-                region_name=self._region,
-                config=config,
-            )
+            with self._client_lock:
+                if self._client is None:
+                    config = Config(
+                        retries={"max_attempts": 3, "mode": "adaptive"},
+                        connect_timeout=5,
+                        read_timeout=30,
+                    )
+                    self._client = boto3.client(
+                        "s3",
+                        endpoint_url=self._endpoint_url,
+                        aws_access_key_id=self._access_key_id,
+                        aws_secret_access_key=self._secret_access_key,
+                        region_name=self._region,
+                        config=config,
+                    )
         return self._client
 
     def object_exists(self, s3_key: str) -> bool:
@@ -222,8 +244,19 @@ class S3Service:
             content_length=response.get("ContentLength"),
         )
 
-    def ensure_bucket_exists(self) -> None:
-        """Ensure the bucket exists, create if not."""
+    def ensure_bucket_exists(self, *, recheck: bool = False) -> None:
+        """Ensure the bucket exists, create if not.
+
+        The check runs once per service: after it succeeds, later calls return
+        without a request. A failed check isn't remembered, so the next call
+        tries again.
+
+        Args:
+            recheck: Check again even if the bucket was found before, for a
+                caller that just got ``NoSuchBucket`` from it.
+        """
+        if self._bucket_ready and not recheck:
+            return
         client = self._get_client()
         try:
             client.head_bucket(Bucket=self._bucket_name)
@@ -248,6 +281,7 @@ class S3Service:
                         raise
             else:
                 raise
+        self._bucket_ready = True
 
     def download_json(self, s3_key: str) -> dict | list:
         """Download and parse JSON data from S3.
@@ -304,11 +338,14 @@ class S3Service:
 
 # Global singleton instance
 _s3_service: S3Service | None = None
+_s3_service_lock = threading.Lock()
 
 
 def get_s3_service() -> S3Service:
     """Get the global S3 service instance."""
     global _s3_service
     if _s3_service is None:
-        _s3_service = S3Service()
+        with _s3_service_lock:
+            if _s3_service is None:
+                _s3_service = S3Service()
     return _s3_service

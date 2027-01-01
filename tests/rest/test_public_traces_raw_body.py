@@ -126,9 +126,9 @@ class TestStagesTheOriginalBody:
         assert staged == body
         assert s3.upload_bytes.call_args.kwargs == {"content_type": "application/x-protobuf"}
         assert response.json() == {"status": "ok", "file_key": key}
-        task.delay.assert_called_once()
-        assert task.delay.call_args.kwargs["s3_key"] == key
-        assert task.delay.call_args.kwargs["project_id"] == "test-project"
+        task.apply_async.assert_called_once()
+        assert task.apply_async.call_args.kwargs["kwargs"]["s3_key"] == key
+        assert task.apply_async.call_args.kwargs["kwargs"]["project_id"] == "test-project"
         assert [c[0] for c in s3.method_calls] == ["ensure_bucket_exists", "upload_bytes"]
 
     def test_uncompressed_request_is_staged_byte_identical(self, ingest):
@@ -153,7 +153,7 @@ class TestStagesTheOriginalBody:
 
         assert response.status_code == 200
         assert s3.upload_bytes.call_args.args[1] == body
-        task.delay.assert_called_once()
+        task.apply_async.assert_called_once()
 
 
 class TestContentEncoding:
@@ -181,7 +181,7 @@ class TestContentEncoding:
         assert response.status_code == 400
         assert response.json() == {"detail": "Content-Encoding must be gzip or omitted"}
         s3.upload_bytes.assert_not_called()
-        task.delay.assert_not_called()
+        task.apply_async.assert_not_called()
 
     @pytest.mark.parametrize(
         ("encoding", "encode", "suffix"),
@@ -229,7 +229,7 @@ class TestContentEncoding:
         assert response.status_code == 400
         assert response.json() == {"detail": "Content-Encoding must be gzip or omitted"}
         s3.upload_bytes.assert_not_called()
-        task.delay.assert_not_called()
+        task.apply_async.assert_not_called()
 
     def test_an_identity_line_beside_a_gzip_line_is_staged_as_gzip(self, ingest):
         client, s3, _ = ingest
