@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { Agent, type AgentEvent, type AgentTool } from "@earendil-works/pi-agent-core";
 import * as piAgentCore from "@earendil-works/pi-agent-core";
 import { getEnvApiKey } from "@earendil-works/pi-ai/compat";
@@ -98,10 +99,10 @@ async function fetchProviderKey(workspaceId: string, provider: string): Promise<
   return envKey;
 }
 
-// Idle history is rebuilt from storage. Renew BYOK agents between turns so
-// missed invalidations cannot keep credentials alive indefinitely.
+// Idle history is rebuilt from storage. Revalidate BYOK config between turns
+// without rebuilding live conversation context when the config is unchanged.
 const SESSION_IDLE_TTL_MS = 30 * 60_000;
-const BYOK_AGENT_TTL_MS = 60_000;
+const PROVIDER_RECHECK_MS = 60_000;
 const CACHE_SWEEP_MS = 60_000;
 interface CachedSessionAgent {
   agent: Agent;
@@ -109,7 +110,8 @@ interface CachedSessionAgent {
   modelKey: string;
   workspaceId: string;
   providerName?: string;
-  createdAt: number;
+  providerConfig: ProviderModelConfig | null;
+  providerCheckedAt: number;
   lastUsedAt: number;
   invalidated: boolean;
 }
@@ -165,11 +167,29 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
   const cacheKeyModel = `${requestedModel}:${config.providerName || ""}:${config.source || ""}`;
   const cached = sessionAgents.get(config.sessionId);
   const now = Date.now();
-  const expired =
-    cached &&
-    (cached.invalidated ||
-      now - cached.lastUsedAt >= SESSION_IDLE_TTL_MS ||
-      (config.source === ModelSource.BYOK && now - cached.createdAt >= BYOK_AGENT_TTL_MS));
+  const expired = cached && now - cached.lastUsedAt >= SESSION_IDLE_TTL_MS;
+  if (cached?.agent.state.isStreaming) {
+    throw new Error("Session already has an active agent run");
+  }
+
+  const reusable = cached && cached.modelKey === cacheKeyModel && !expired;
+  let providerConfig: ProviderModelConfig | null = null;
+  let providerCheckedAt = cached?.providerCheckedAt ?? now;
+  if (config.source === ModelSource.BYOK && config.providerName) {
+    const needsConfig =
+      !reusable || cached.invalidated || now - cached.providerCheckedAt >= PROVIDER_RECHECK_MS;
+    providerConfig = needsConfig
+      ? await fetchProviderConfig(config.workspaceId, config.providerName)
+      : cached.providerConfig;
+    if (needsConfig) providerCheckedAt = now;
+    if (!providerConfig) {
+      removeAgent(config.sessionId);
+      throw new Error(
+        `BYOK provider "${config.providerName}" not found or disabled. ` +
+          `Check workspace settings.`,
+      );
+    }
+  }
 
   // Return cached agent if model hasn't changed. Tools close over
   // per-request context (projectId from the URL, the current executor), and
@@ -179,30 +199,17 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
   // trace/session/project) and pi-agent-core reads state.systemPrompt at
   // prompt time, so refresh it the same way — a stale prompt would have the
   // model reason about one context while its tools bind to another.
-  if (cached?.agent.state.isStreaming) {
-    throw new Error("Session already has an active agent run");
-  }
-  if (cached && cached.modelKey === cacheKeyModel && !expired) {
+  if (reusable && isDeepStrictEqual(cached.providerConfig, providerConfig)) {
     cached.lastUsedAt = now;
+    cached.providerCheckedAt = providerCheckedAt;
+    cached.invalidated = false;
     cached.agent.state.tools = config.tools;
     cached.agent.state.systemPrompt = config.systemPrompt;
     return { agent: cached.agent, sessionManager: cached.sessionManager };
   }
 
-  // A changed model or expired provider closure needs a fresh history too.
+  // A changed model/config or idle expiry needs a fresh history too.
   removeAgent(config.sessionId);
-
-  // Fetch BYOK provider config if this is a BYOK model
-  let providerConfig: ProviderModelConfig | null = null;
-  if (config.source === ModelSource.BYOK && config.providerName) {
-    providerConfig = await fetchProviderConfig(config.workspaceId, config.providerName);
-    if (!providerConfig) {
-      throw new Error(
-        `BYOK provider "${config.providerName}" not found or disabled. ` +
-          `Check workspace settings.`,
-      );
-    }
-  }
 
   const model = resolvePiModel(config.model, providerConfig);
   console.log(
@@ -258,7 +265,8 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
     modelKey: cacheKeyModel,
     workspaceId: config.workspaceId,
     providerName: config.providerName,
-    createdAt: now,
+    providerConfig,
+    providerCheckedAt: now,
     lastUsedAt: Date.now(),
     invalidated: false,
   });

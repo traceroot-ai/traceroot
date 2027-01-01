@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
     adapter: string;
     key: string;
     baseUrl: string;
-    config: null;
+    config: Record<string, unknown> | null;
   } | null,
   buildContext: vi.fn(async () => [{ role: "user", content: "stored history", timestamp: 1 }]),
 }));
@@ -73,6 +73,75 @@ afterEach(() => {
 });
 
 describe("session agent cache expiry", () => {
+  it("does not postpone provider revalidation when turns arrive within the interval", async () => {
+    const c = config("frequent", true);
+    await getOrCreateAgent(c);
+    for (let i = 0; i < 5; i++) {
+      vi.advanceTimersByTime(10_000);
+      await getOrCreateAgent(c);
+    }
+    mocks.provider = { ...mocks.provider!, key: "rotated-key" };
+    vi.advanceTimersByTime(10_000);
+    expect(await (await getOrCreateAgent(c)).agent.getApiKey!("anthropic")).toBe("rotated-key");
+  });
+  it("revalidates unchanged config without reloading history or losing live tool context", async () => {
+    const c = config("unchanged", true);
+    const first = await getOrCreateAgent(c);
+    const liveHistory = [
+      ...first.agent.state.messages,
+      {
+        role: "toolResult" as const,
+        toolCallId: "full-tool",
+        toolName: "read",
+        content: [{ type: "text" as const, text: "x".repeat(1_000) + "LIVE_TAIL" }],
+        isError: false,
+        timestamp: 1,
+      },
+    ];
+    first.agent.state.messages = liveHistory;
+    for (let i = 0; i < 3; i++) {
+      vi.advanceTimersByTime(60_000);
+      const next = await getOrCreateAgent({ ...c, systemPrompt: "fresh prompt" });
+      expect(next.agent).toBe(first.agent);
+      expect(next.sessionManager).toBe(first.sessionManager);
+      expect(next.agent.state.messages).toEqual(liveHistory);
+      expect(next.agent.state.systemPrompt).toBe("fresh prompt");
+    }
+    expect(mocks.buildContext).toHaveBeenCalledTimes(1);
+  });
+
+  it("compares provider configuration by value including nested options", async () => {
+    const c = config("options", true);
+    mocks.provider = { ...mocks.provider!, config: { headers: { a: "1", b: "2" } } };
+    const first = await getOrCreateAgent(c);
+    vi.advanceTimersByTime(60_000);
+    mocks.provider = { ...mocks.provider!, config: { headers: { b: "2", a: "1" } } };
+    expect((await getOrCreateAgent(c)).agent).toBe(first.agent);
+    vi.advanceTimersByTime(60_000);
+    mocks.provider = { ...mocks.provider!, config: { headers: { a: "changed", b: "2" } } };
+    expect((await getOrCreateAgent(c)).agent).not.toBe(first.agent);
+    expect(mocks.buildContext).toHaveBeenCalledTimes(2);
+  });
+
+  it("invalidates the complete provider configuration when its adapter changes", async () => {
+    const c = config("adapter", true);
+    const first = await getOrCreateAgent(c);
+    vi.advanceTimersByTime(60_000);
+    mocks.provider = { ...mocks.provider!, adapter: "openai" };
+    expect((await getOrCreateAgent(c)).agent).not.toBe(first.agent);
+  });
+
+  it.each([{ key: "key-b" }, { baseUrl: "https://other.example" }])(
+    "rebuilds when an individual credential or endpoint changes: %j",
+    async (change) => {
+      const c = config("individual-change", true);
+      const first = await getOrCreateAgent(c);
+      vi.advanceTimersByTime(60_000);
+      mocks.provider = { ...mocks.provider!, ...change };
+      expect((await getOrCreateAgent(c)).agent).not.toBe(first.agent);
+    },
+  );
+
   it("refreshes a BYOK key and endpoint within a minute without an invalidation", async () => {
     const c = config("rotated", true);
     const first = await getOrCreateAgent(c);
