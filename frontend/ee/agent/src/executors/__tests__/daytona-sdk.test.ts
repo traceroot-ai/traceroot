@@ -27,6 +27,9 @@ vi.mock("@daytonaio/sdk", async (original) => {
 
 const { DaytonaExecutor, MAX_REPAIR_ANSWER_BYTES } = await import("../daytona.js");
 const { REPAIR_NODE_IMAGE, REPAIR_NODE_VERSION } = await import("../repair-profile.js");
+const { prepareRepairRuntime } = await import("../../repair/runtime.js");
+const { DEPLOYMENT_ID, fakeToolchain, mockGithub, recipeArchive, request } =
+  await import("../../repair/__tests__/runtime-fixtures.js");
 
 const SETUP = Buffer.from("mkdir -p /workspace").toString("base64");
 
@@ -37,6 +40,11 @@ let shadow: string;
 let sentBytes: number;
 /** Commands the toolbox stand-in has started. */
 let commands: number;
+/** Sandboxes asked for and deleted. */
+let creates: number;
+let deletes: number;
+/** When set, a sandbox is created only once this settles, and its toolbox never answers. */
+let creating: Promise<void> | null;
 
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "repair-daytona-"));
@@ -44,21 +52,26 @@ beforeEach(async () => {
   mkdirSync(shadow);
   sentBytes = 0;
   commands = 0;
+  creates = 0;
+  deletes = 0;
+  creating = null;
   http = createServer((req, res) => {
     const body: Buffer[] = [];
     req.on("data", (chunk: Buffer) => body.push(chunk));
     req.on("end", () => {
       res.setHeader("Content-Type", "application/json");
       if (req.url === "/api/sandbox") {
-        res.end(
-          JSON.stringify({ id: "sbx", state: "started", toolboxProxyUrl: `${server.url}/toolbox` }),
-        );
+        creates += 1;
+        const created = { id: "sbx", state: "started", toolboxProxyUrl: `${server.url}/toolbox` };
+        void Promise.resolve(creating).then(() => res.end(JSON.stringify(created)));
         return;
       }
       if (req.method === "DELETE") {
+        deletes += 1;
         res.end("{}");
         return;
       }
+      if (creating) return;
       const { command } = JSON.parse(Buffer.concat(body).toString("utf8")) as { command: string };
       if (command.includes(SETUP)) {
         res.end(JSON.stringify({ exitCode: 0, result: "" }));
@@ -156,6 +169,31 @@ describe("a repair sandbox read through the Daytona SDK", () => {
     // The command itself would take longer than this test may.
     await ended;
   });
+
+  it("deletes a sandbox whose attempt stopped while it was being created, and lets the next go", async () => {
+    let created!: () => void;
+    creating = new Promise((resolve) => (created = resolve));
+    const attempt = (attemptId: string, signal: AbortSignal) => {
+      const source = mockGithub(recipeArchive(11));
+      const env = { SANDBOX_PROVIDER: "daytona", REPAIR_DEPLOYMENT_ID: DEPLOYMENT_ID };
+      const deps = { source, env, toolchainDir: fakeToolchain(join(root, attemptId)) };
+      return { source, outcome: prepareRepairRuntime(request({ attemptId }), deps, signal) };
+    };
+    const stopped = new AbortController();
+    const first = attempt("att_1", stopped.signal);
+    await vi.waitFor(() => expect(creates).toBe(1), { timeout: 10_000 });
+    stopped.abort();
+    expect(await first.outcome).toMatchObject({ status: "blocked", reason: "cancelled" });
+
+    const next = new AbortController();
+    const second = attempt("att_2", next.signal);
+    created();
+    await vi.waitFor(() => expect(deletes).toBe(1), { timeout: 10_000 });
+    // The first attempt no longer holds the agent's turn, so the next one fetches its base.
+    await vi.waitFor(() => expect(second.source.calls).toHaveLength(1), { timeout: 10_000 });
+    next.abort();
+    expect(await second.outcome).toMatchObject({ status: "blocked", reason: "cancelled" });
+  }, 60_000);
 
   it.each([
     ["a missing path", (dir: string) => join(dir, "none")],

@@ -16,6 +16,26 @@ const score = (
 });
 
 describe("aggregateScorers", () => {
+  it("keeps scores and definitions separate when a name or version contains @", () => {
+    const scorers = [
+      { name: "judge@en", version: "v1", key: "english", model: "model-a", threshold: 0.7 },
+      { name: "judge", version: "en@v1", key: "general", model: "model-b", threshold: 0.9 },
+    ];
+    const scores = [
+      score({ scorerName: "judge@en", scorerVersion: "v1", numericValue: 1 }),
+      score({ scorerName: "judge", scorerVersion: "en@v1", numericValue: 0 }),
+    ];
+    const rows = aggregateScorers(scores, [{ scorers }]);
+    expect(rows).toMatchObject([
+      { ...scorers[1], scoreCount: 1, numeric: { mean: 0 }, distinctDefinitions: 1 },
+      { ...scorers[0], scoreCount: 1, numeric: { mean: 1 }, distinctDefinitions: 1 },
+    ]);
+    expect(aggregateScorers([], [{ scorers }])).toMatchObject([
+      { ...scorers[1], scoreCount: 0 },
+      { ...scorers[0], scoreCount: 0 },
+    ]);
+  });
+
   it("aggregates one row per (name, version) and preserves all versions", () => {
     const rows = aggregateScorers(
       [
