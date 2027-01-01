@@ -232,3 +232,27 @@ describe("POST /api/billing/checkout — session", () => {
     expect(res.status).toBe(500);
   });
 });
+
+describe("POST /api/billing/checkout — body validation", () => {
+  it("returns 400 on malformed JSON, without touching the workspace", async () => {
+    const res = await POST({
+      json: async () => {
+        throw new SyntaxError("bad");
+      },
+    } as unknown as Parameters<typeof POST>[0]);
+    expect(res.status).toBe(400);
+    expect(workspaceFindFirstMock).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 when workspaceId is missing, instead of matching an arbitrary workspace", async () => {
+    const res = await POST(makeRequest({ plan: "pro" }));
+    expect(res.status).toBe(400);
+    expect(workspaceFindFirstMock).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 when workspaceId is blank", async () => {
+    const res = await POST(makeRequest({ workspaceId: "   ", plan: "pro" }));
+    expect(res.status).toBe(400);
+    expect(workspaceFindFirstMock).not.toHaveBeenCalled();
+  });
+});

@@ -1,6 +1,7 @@
 import { withImpersonationPolicy } from "@/lib/support/route-guard";
 import { NextRequest, NextResponse } from "next/server";
 import { getRequestSession } from "@/lib/request-session";
+import { parseJsonObject } from "@/lib/route-helpers";
 import { prisma, getStripeOrThrow } from "@traceroot/core";
 
 async function handlePOST(req: NextRequest) {
@@ -10,7 +11,12 @@ async function handlePOST(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const { workspaceId } = await req.json();
+    const { body, error } = await parseJsonObject(req);
+    if (error) return error;
+    const workspaceId = body.workspaceId;
+    if (typeof workspaceId !== "string" || workspaceId.trim().length === 0) {
+      return NextResponse.json({ error: "workspaceId required" }, { status: 400 });
+    }
 
     const workspace = await prisma.workspace.findFirst({
       where: {
