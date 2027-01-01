@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CURSOR_WITHHELD, DEFAULT_MAX_VALUE_CHARS, fitToBudget } from "../fit.js";
+import { CURSOR_KEPT, CURSOR_WITHHELD, DEFAULT_MAX_VALUE_CHARS, fitToBudget } from "../fit.js";
 
 const hint = "Ask for less and call again.";
 
@@ -102,6 +102,42 @@ describe("a page that lost items", () => {
     const one = { items: [{ id: "c0", body: "x".repeat(20_000) }], next_cursor: "after-c0" };
     const { value } = fitToBudget(one, 15_000, { hint: "Ask for less." });
     expect((value as { next_cursor: unknown }).next_cursor).toBe("after-c0");
+  });
+
+  // A case whose input is a long conversation.
+  const messages = Array.from({ length: 100 }, (_, i) => ({ role: "user", content: `${i}` }));
+
+  it("keeps next_cursor when only a list inside an item lost items", () => {
+    // A smaller limit cannot help a page of one, so withholding the cursor
+    // would leave the rest of the list unreachable.
+    const one = { items: [{ id: "c0", input: { messages } }], next_cursor: "after-c0" };
+    const { value } = fitToBudget(one, 2_000, { hint: "Ask for less." });
+    const fitted = value as {
+      items: { input: { messages: unknown[] } }[];
+      next_cursor: unknown;
+      _truncated: Record<string, number>;
+      _hint: string;
+    };
+    expect(fitted.items).toHaveLength(1);
+    expect(fitted._truncated).toEqual({
+      "items[0].input.messages": 100 - fitted.items[0]!.input.messages.length,
+    });
+    expect(fitted.next_cursor).toBe("after-c0");
+    expect(fitted._hint).toBe(`Ask for less. ${CURSOR_KEPT}`);
+  });
+
+  it("withholds next_cursor when the page lost items as well as a list inside one", () => {
+    const two = {
+      items: [
+        { id: "c0", input: { messages } },
+        { id: "c1", input: { messages } },
+      ],
+      next_cursor: "after-c1",
+    };
+    const { value } = fitToBudget(two, 2_000, { hint: "Ask for less." });
+    const fitted = value as { next_cursor: unknown; _truncated: Record<string, number> };
+    expect(Object.keys(fitted._truncated).sort()).toEqual(["items", "items[0].input.messages"]);
+    expect(fitted.next_cursor).toBeNull();
   });
 });
 

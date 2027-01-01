@@ -292,7 +292,7 @@ describe("toMcpTool", () => {
         80_000,
       );
       expect(hint).toContain("a smaller limit, a shorter time window (start_after, end_before)");
-      expect(hint).toContain("page through with cursor");
+      expect(hint).toContain("page through with cursor once no items are dropped from the page");
       expect(hint).not.toContain("fields");
     });
 

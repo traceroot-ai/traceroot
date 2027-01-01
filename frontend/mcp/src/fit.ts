@@ -13,8 +13,10 @@
  * 3. when no array can shrink, the string cap halves and the steps repeat.
  *
  * The output always parses, and `_hint` says how to ask for less. When items
- * were dropped, a `next_cursor` would page past them, so it is withheld (set to
- * null) and the hint says to call the same page again with a smaller limit.
+ * were dropped from a list at the root (the page), a `next_cursor` would page
+ * past them, so it is withheld (set to null) and the hint says to call the same
+ * page again with a smaller limit. When only lists inside its items were cut, the
+ * hint says the cursor is still safe to follow.
  */
 
 /** Strings longer than this are cut first, whatever the budget. */
@@ -24,6 +26,11 @@ export const DEFAULT_MAX_VALUE_CHARS = 10_000;
 export const CURSOR_WITHHELD =
   "Items were dropped from this page, so next_cursor is withheld: following it would skip " +
   "them. Call this page again with a smaller limit.";
+
+/** Added to the hint when only lists inside page items lost items, so the cursor was kept. */
+export const CURSOR_KEPT =
+  "Only lists inside this page's items were cut, so next_cursor is kept: follow it for the " +
+  "next items.";
 
 /** The string cap never goes below this; a value cut further says nothing. */
 const MIN_VALUE_CHARS = 200;
@@ -60,13 +67,21 @@ export function fitToBudget(value: unknown, limit: number, options: FitOptions =
   const dropped: Record<string, number> = {};
   const finish = (): FittedResult => {
     const anyDropped = Object.keys(dropped).length > 0;
-    const withheld = anyDropped && isObject(root) && root.next_cursor != null;
+    // The cursor pages a list at the root: only items dropped from one would
+    // be skipped by following it.
+    const page = isObject(root) ? root : {};
+    const withheld =
+      page.next_cursor != null && Object.keys(dropped).some((path) => Array.isArray(page[path]));
     const fitted = isObject(root)
       ? {
           ...root,
           ...(withheld ? { next_cursor: null } : {}),
           ...(anyDropped ? { _truncated: dropped } : {}),
-          _hint: withheld ? `${hint} ${CURSOR_WITHHELD}` : hint,
+          _hint: withheld
+            ? `${hint} ${CURSOR_WITHHELD}`
+            : anyDropped && page.next_cursor != null
+              ? `${hint} ${CURSOR_KEPT}`
+              : hint,
         }
       : root;
     return { value: fitted, text: JSON.stringify(fitted), truncated: true };
