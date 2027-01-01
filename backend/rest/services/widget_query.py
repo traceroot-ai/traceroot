@@ -8,6 +8,7 @@ never appear in SQL text, so injection is structurally impossible.
 import math
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from types import MappingProxyType
 from typing import Any
 
 from db.clickhouse import get_clickhouse_client
@@ -28,21 +29,43 @@ HOUR_BUCKET_MAX = timedelta(days=2)
 # range-derived query — so one tile cannot become an unbounded read.
 MAX_EXPLICIT_BUCKETS = 500
 
+_PERCENTILE_LEVELS = {
+    "p50": "0.5",
+    "p75": "0.75",
+    "p90": "0.9",
+    "p95": "0.95",
+    "p99": "0.99",
+}
+
+EXACT_QUANTILE_MAX_MEMORY_BYTES = 128 * 1024**2
+EXACT_QUANTILE_READ_QUERY_SETTINGS: MappingProxyType[str, Any] = MappingProxyType(
+    {**READ_QUERY_SETTINGS, "max_memory_usage": EXACT_QUANTILE_MAX_MEMORY_BYTES}
+)
+
+
+def is_percentile_agg(agg: str) -> bool:
+    """Return True if agg compiles via a percentile level."""
+    return agg in _PERCENTILE_LEVELS
+
+
 _AGG_SQL = {
     "count": "count({expr})",
     "sum": "sum({expr})",
     "avg": "avg({expr})",
     "min": "min({expr})",
     "max": "max({expr})",
-    "p50": "quantile(0.5)({expr})",
-    "p75": "quantile(0.75)({expr})",
-    "p90": "quantile(0.9)({expr})",
-    "p95": "quantile(0.95)({expr})",
-    "p99": "quantile(0.99)({expr})",
+    **{agg: f"quantile({level})({{expr}})" for agg, level in _PERCENTILE_LEVELS.items()},
     # uniqExact, not uniq: the approximate variant can drift near a threshold,
     # and every existing distinct-count in the backend already uses uniqExact.
     "uniq": "uniqExact({expr})",
 }
+
+
+def _metric_sql(agg: str, expr: str, *, exact_quantiles: bool = False) -> str:
+    if exact_quantiles and agg in _PERCENTILE_LEVELS:
+        return f"quantileExact({_PERCENTILE_LEVELS[agg]})({expr})"
+    return _AGG_SQL[agg].format(expr=expr)
+
 
 # Aggregations where an empty time bucket has no meaningful value: count/sum
 # of nothing is honestly 0, but the average or a percentile of nothing is a
@@ -187,6 +210,7 @@ def compile_widget_query(
     bucket_seconds: int | None = None,
     include_row_count: bool = False,
     max_rows: int | None = None,
+    exact_quantiles: bool = False,
 ) -> tuple[str, dict[str, Any]]:
     """Return (sql, params) for the spec. Raises WidgetSpecError on bad specs.
 
@@ -207,6 +231,8 @@ def compile_widget_query(
             keep fewer rows than the display needs and should not make the
             engine materialize the rest. Ignored by histogram, whose output
             is bounded by its bin count.
+        exact_quantiles: Use ``quantileExact`` instead of approximate
+            reservoir-sampled ``quantile`` for percentile aggregations.
 
     Returns:
         The SQL string and its bound parameters.
@@ -333,7 +359,7 @@ def compile_widget_query(
             f"Agg '{spec.metric.agg}' not allowed for '{spec.metric.measure}'."
             f" Allowed: {list(measure.aggs)}",
         )
-    metric_sql = _AGG_SQL[spec.metric.agg].format(expr=measure.expr)
+    metric_sql = _metric_sql(spec.metric.agg, measure.expr, exact_quantiles=exact_quantiles)
 
     # --- dimensions: optional time bucket + optional breakdown ---
     select_cols: list[str] = []
@@ -451,6 +477,7 @@ def run_widget_query(
     bucket_seconds: int | None = None,
     include_row_count: bool = False,
     max_rows: int | None = None,
+    exact_quantiles: bool = False,
 ) -> dict[str, Any]:
     """Compile and execute, returning the response contract dict.
 
@@ -464,6 +491,8 @@ def run_widget_query(
         include_row_count: Adds ``count() AS row_count`` beside a number
             display's scalar; see compile_widget_query.
         max_rows: Optional ceiling on the row limit; see compile_widget_query.
+        exact_quantiles: Compile percentile aggregations with ``quantileExact``;
+            see compile_widget_query.
 
     Returns:
         A dict with ``columns``, ``rows`` and ``meta``.
@@ -473,13 +502,25 @@ def run_widget_query(
     start_time = to_utc_naive(start_time)
     end_time = to_utc_naive(end_time)
     sql, params = compile_widget_query(
-        spec, project_id, start_time, end_time, bucket_seconds, include_row_count, max_rows=max_rows
+        spec,
+        project_id,
+        start_time,
+        end_time,
+        bucket_seconds,
+        include_row_count,
+        max_rows=max_rows,
+        exact_quantiles=exact_quantiles,
     )
     client = get_clickhouse_client()
     # Execution bounds (readonly, timeout, GROUP BY spill ceiling) are the shared read
     # settings: a dashboard tile is the same interactive, time-windowed GROUP BY as the
     # trace list and the filter-option scans, so it gets the same ceilings.
-    result = client.query(sql, parameters=params, settings=READ_QUERY_SETTINGS)
+    query_settings = (
+        EXACT_QUANTILE_READ_QUERY_SETTINGS
+        if exact_quantiles and is_percentile_agg(spec.metric.agg)
+        else READ_QUERY_SETTINGS
+    )
+    result = client.query(sql, parameters=params, settings=query_settings)
     meta: dict[str, Any] = {}
     if is_series(spec):
         # An explicit bucket has no name in the hour/day vocabulary, so it
