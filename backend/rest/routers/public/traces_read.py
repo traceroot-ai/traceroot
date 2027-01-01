@@ -65,7 +65,17 @@ async def list_traces(
     ),
     end_before: datetime | None = Query(
         None,
-        description="Only traces that started before this time (exclusive, ISO 8601)",
+        description="Only traces that started before this time (exclusive, ISO 8601). "
+        "With end_before_id, traces at exactly this time are included when their "
+        "trace_id is smaller than end_before_id (keyset cursor).",
+    ),
+    end_before_id: str | None = Query(
+        None,
+        min_length=1,
+        description="Keyset cursor companion to end_before: the trace_id of the "
+        "last row of the previous page, whose start time is end_before. Lets "
+        "paging continue through traces that share one start millisecond "
+        "instead of skipping the rest of that tie group.",
     ),
     include_evaluations: bool = Query(
         False,
@@ -92,6 +102,11 @@ async def list_traces(
     """
     # Parse + validate filters before the DB try-block so a bad predicate
     # surfaces as a 400 with an actionable message, not a 500.
+    if end_before_id is not None and end_before is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="end_before_id requires end_before (the cursor row's start time)",
+        )
     try:
         parsed_filters = parse_filters_param(filters)
     except ValueError as e:
@@ -104,6 +119,7 @@ async def list_traces(
             limit=limit,
             start_after=start_after,
             end_before=end_before,
+            end_before_id=end_before_id,
             include_evaluations=include_evaluations,
             name=name,
             user_id=user_id,

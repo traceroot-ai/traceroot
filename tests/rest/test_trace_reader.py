@@ -1112,6 +1112,42 @@ class TestListTracesRows:
         assert page_query.endswith("ORDER BY p.trace_start_time DESC, p.trace_id DESC")
 
 
+class TestListTracesKeysetCursor:
+    def test_end_before_id_keeps_the_rest_of_the_tie_group(self):
+        """With end_before_id, the bound is on the (start_time, trace_id) pair,
+        so tied traces after the cursor row stay reachable (#1747). Both the
+        page and count queries carry it, via the shared where clause."""
+        results = iter([_rows([]), _rows([[0]])])
+        service, client = _make_service(lambda *a, **kw: next(results))
+
+        service.list_traces(
+            project_id="p1",
+            limit=5,
+            end_before=datetime(2026, 6, 1, 12, 0, 0),
+            end_before_id="trace-b",
+        )
+
+        for call in client.query.call_args_list:
+            sql = " ".join(call.args[0].split())
+            assert (
+                "(t.trace_start_time < {end_before:DateTime64(3)} "
+                "OR (t.trace_start_time = {end_before:DateTime64(3)} "
+                "AND t.trace_id < {end_before_id:String}))" in sql
+            )
+            assert call.kwargs["parameters"]["end_before_id"] == "trace-b"
+            assert call.kwargs["parameters"]["end_before"] == datetime(2026, 6, 1, 12, 0, 0)
+
+    def test_end_before_without_id_stays_a_plain_time_bound(self):
+        results = iter([_rows([]), _rows([[0]])])
+        service, client = _make_service(lambda *a, **kw: next(results))
+
+        service.list_traces(project_id="p1", end_before=datetime(2026, 6, 1, 12, 0, 0))
+
+        for call in client.query.call_args_list:
+            assert "end_before_id" not in call.args[0]
+            assert "end_before_id" not in call.kwargs["parameters"]
+
+
 @pytest.mark.parametrize(
     ("method_name", "page_order", "result_order"),
     [
