@@ -128,7 +128,35 @@ Pull a published dataset back down as an ordinary local `Dataset` — iterate it
   </Tab>
 </Tabs>
 
-To reproduce a past run, pull the version that run recorded (`result.dataset.dataset_version_id`) and re-run it with your own task and scorers.
+### Reproduce a past run
+
+The current version can change between runs. Use the version ID from the [run result](/evals/reading-results) to retrieve the cases that run used. A local run against an unpublished dataset has no version ID, so [save a copy](#save-and-load) of its cases at evaluation time. The examples below assume `capitals-qa.jsonl` is that exact copy.
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    from traceroot import Dataset, pull_dataset_version
+
+    version_id = result.dataset.dataset_version_id if result.dataset else None
+    if version_id:
+        replay = pull_dataset_version(version_id)
+    else:
+        replay = Dataset.load("capitals-qa.jsonl")
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript
+    import { Dataset, pullDatasetVersion } from "@traceroot-ai/traceroot";
+
+    const versionId = result.dataset?.datasetVersionId;
+    const replay = versionId
+      ? await pullDatasetVersion(versionId)
+      : Dataset.load("capitals-qa.jsonl");
+    ```
+  </Tab>
+</Tabs>
+
+Pass `replay` as the `dataset` argument to [`evaluate()`](/evals/running-evals). If the original run filtered cases with `select`, apply the same filter again.
 
 To see what's published without pulling it, the [CLI](/evals/cli) lists datasets, their versions, and the cases in one version:
 
