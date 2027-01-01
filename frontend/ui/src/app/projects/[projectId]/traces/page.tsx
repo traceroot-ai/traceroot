@@ -513,6 +513,7 @@ export default function TracesPage() {
         projectId={projectId}
         traceId={selectedTraceId}
         spanId={saveSpanId}
+        source={selectedSource}
         open={saveOpen}
         onOpenChange={setSaveOpen}
       />

@@ -16,8 +16,8 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { CopyButton } from "@/components/ui/copy-button";
 import { cn } from "@/lib/utils";
-import { getTrace } from "@/lib/api/traces";
-import { useSpanIO } from "@/features/traces";
+import { getTrace, type TraceSource } from "@/lib/api/traces";
+import { useSpanIO, traceQueryKey } from "@/features/traces";
 import { FormCard, EditableValueBlock, Timestamp } from "@/features/offline-eval/components";
 import { tokenizeCode } from "@/features/offline-eval/components/syntax";
 import { useProject } from "@/features/projects/hooks";
@@ -55,6 +55,7 @@ export function SaveTestCaseDrawer({
   projectId,
   traceId,
   spanId,
+  source,
   open,
   onOpenChange,
 }: {
@@ -62,6 +63,8 @@ export function SaveTestCaseDrawer({
   traceId: string | null;
   /** Initial span; undefined = the trace root / application scope. */
   spanId?: string;
+  /** Trace source scope (e.g. "agent", "detector", or "user"). */
+  source?: TraceSource;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -74,8 +77,8 @@ export function SaveTestCaseDrawer({
   const datasets = datasetsData?.data ?? [];
 
   const { data: trace } = useQuery({
-    queryKey: ["trace", projectId, traceId],
-    queryFn: () => getTrace(projectId, traceId as string, ""),
+    queryKey: traceQueryKey(projectId, traceId ?? "", source),
+    queryFn: () => getTrace(projectId, traceId as string, "", undefined, source),
     enabled: open && !!traceId,
   });
 
@@ -170,6 +173,22 @@ export function SaveTestCaseDrawer({
 
   const rootRef = React.useRef<HTMLDivElement>(null);
   const headingRef = React.useRef<HTMLHeadingElement>(null);
+  const closeTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Cancel any pending auto-close timer when the drawer closes or unmounts so a
+  // stale timer can't abruptly close a newly reopened drawer.
+  React.useEffect(() => {
+    if (!open && closeTimerRef.current !== null) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    return () => {
+      if (closeTimerRef.current !== null) {
+        clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+    };
+  }, [open]);
 
   // Focus the panel on open (it gets none by default — the opener stays focused)
   // and restore focus to whatever had it (the "Save as test case" button) on close.
@@ -277,7 +296,13 @@ export function SaveTestCaseDrawer({
         return;
       }
       setFeedback({ tone: "success", text: "Saved — published as a new dataset version." });
-      setTimeout(() => onOpenChange(false), 700);
+      if (closeTimerRef.current !== null) {
+        clearTimeout(closeTimerRef.current);
+      }
+      closeTimerRef.current = setTimeout(() => {
+        closeTimerRef.current = null;
+        onOpenChange(false);
+      }, 700);
     } catch {
       setFeedback({ tone: "error", text: "Could not save test case." });
     }

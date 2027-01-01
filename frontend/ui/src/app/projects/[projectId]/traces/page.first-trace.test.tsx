@@ -20,27 +20,31 @@ const listState = vi.hoisted(() => ({
   updateCustomRange: vi.fn(),
 }));
 
-vi.mock("@/features/traces/hooks", () => ({
-  useTraces: () => ({
-    data: {
-      data: store.traces.map((t) => ({
-        ...t,
-        name: "n",
-        trace_start_time: 0,
-        error_count: 0,
-        span_count: 1,
-      })),
-      meta: { page: 1, limit: 50, total: store.traces.length },
-    },
-    isLoading: false,
-    isFetching: store.isFetching,
-    dataUpdatedAt: store.dataUpdatedAt,
-    error: null,
-  }),
-  useSpanIO: () => ({ data: undefined, isLoading: false, error: null }),
-  useTracesExist: () => ({ data: { exists: store.exists }, isPending: false, error: null }),
-  usePrefetchTraces: () => vi.fn(),
-}));
+vi.mock("@/features/traces/hooks", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/features/traces/hooks")>();
+  return {
+    ...actual,
+    useTraces: () => ({
+      data: {
+        data: store.traces.map((t) => ({
+          ...t,
+          name: "n",
+          trace_start_time: 0,
+          error_count: 0,
+          span_count: 1,
+        })),
+        meta: { page: 1, limit: 50, total: store.traces.length },
+      },
+      isLoading: false,
+      isFetching: store.isFetching,
+      dataUpdatedAt: store.dataUpdatedAt,
+      error: null,
+    }),
+    useSpanIO: () => ({ data: undefined, isLoading: false, error: null }),
+    useTracesExist: () => ({ data: { exists: store.exists }, isPending: false, error: null }),
+    usePrefetchTraces: () => vi.fn(),
+  };
+});
 vi.mock("@/lib/hooks/use-list-page-state", () => ({
   useListPageState: () => ({
     state: { dateFilter: "all", customStartDate: null, customEndDate: null, keyword: "" },
