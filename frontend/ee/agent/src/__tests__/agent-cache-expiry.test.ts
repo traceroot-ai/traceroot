@@ -198,6 +198,19 @@ describe("session agent cache expiry", () => {
     expect((await getOrCreateAgent(c)).agent).toBe(first.agent);
   });
 
+  it("applies the five-minute limit when a slow check fails, not when it started", async () => {
+    const c = config("check-failed-slow", true);
+    await getOrCreateAgent(c);
+    vi.advanceTimersByTime(299_000);
+    vi.mocked(fetchProviderConfig).mockImplementationOnce(async () => {
+      vi.advanceTimersByTime(4_000);
+      throw new Error("connection lost");
+    });
+    const failed = getOrCreateAgent(c);
+    await expect(failed).rejects.toThrow("connection lost");
+    await expect(failed).rejects.not.toBeInstanceOf(ProviderUnavailableError);
+  });
+
   it("fails the turn, without a provider refusal, when a check fails with no live agent", async () => {
     const c = config("check-failed-new", true);
     vi.mocked(fetchProviderConfig).mockRejectedValueOnce(new Error("connection lost"));

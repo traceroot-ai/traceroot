@@ -204,10 +204,11 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
         // A failed read (the database, say) says nothing about the provider. A
         // live agent whose provider wasn't just changed keeps its configuration
         // and checks again next turn, until the stale limit; otherwise the turn fails.
+        // The limit is measured when the read fails, since a slow read can cross it.
         if (
           !reusable ||
           cached.invalidated ||
-          now - cached.providerCheckedAt >= PROVIDER_STALE_LIMIT_MS ||
+          Date.now() - cached.providerCheckedAt >= PROVIDER_STALE_LIMIT_MS ||
           error instanceof InvalidProviderUrlError
         ) {
           throw error;
