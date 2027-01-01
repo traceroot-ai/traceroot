@@ -215,7 +215,12 @@ def _should_code(state: AgentState) -> str:
 
 def _should_retry(state: AgentState) -> str:
     er = state["execution_result"]
-    if state["is_coding"] and not er.get("success") and state["retry_count"] < state["max_retries"]:
+    # summarize_node already counted the failed attempt, including the initial one.
+    if (
+        state["is_coding"]
+        and not er.get("success")
+        and state["retry_count"] <= state["max_retries"]
+    ):
         return "retry"
     return "end"
 
