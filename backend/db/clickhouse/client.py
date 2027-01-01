@@ -353,6 +353,7 @@ class ClickHouseClient:
 _client: ClickHouseClient | None = None
 _client_lock = Lock()
 _ro_client: ClickHouseClient | None = None
+_ro_client_lock = Lock()
 
 
 def get_clickhouse_client() -> ClickHouseClient:
@@ -401,44 +402,50 @@ def get_readonly_clickhouse_client() -> ClickHouseClient:
     if _ro_client is not None:
         return _ro_client
 
-    if _readonly_configured():
-        _ro_client = ClickHouseClient.readonly_from_settings()
-        return _ro_client
+    # Dedicated lock (separate from _client_lock) because the self-host fallback
+    # below calls get_clickhouse_client().
+    with _ro_client_lock:
+        if _ro_client is not None:
+            return _ro_client
 
-    # No read-only user configured. Lazy import avoids coupling this module to the
-    # enterprise license gate at import time.
-    from ee.license import is_billing_enabled
+        if _readonly_configured():
+            _ro_client = ClickHouseClient.readonly_from_settings()
+            return _ro_client
 
-    if is_billing_enabled():
-        raise RuntimeError(
-            "CLICKHOUSE_RO_USER and CLICKHOUSE_RO_PASSWORD are required in cloud mode "
-            "(ENABLE_BILLING != 'false') for the public SQL gateway, but they are not both set. "
-            "Refusing to execute user SQL through a privileged ClickHouse client."
+        # No read-only user configured. Lazy import avoids coupling this module to the
+        # enterprise license gate at import time.
+        from ee.license import is_billing_enabled
+
+        if is_billing_enabled():
+            raise RuntimeError(
+                "CLICKHOUSE_RO_USER and CLICKHOUSE_RO_PASSWORD are required in cloud mode "
+                "(ENABLE_BILLING != 'false') for the public SQL gateway, but they are not both set. "
+                "Refusing to execute user SQL through a privileged ClickHouse client."
+            )
+
+        logger.warning(
+            "SQL gateway FALLBACK: CLICKHOUSE_RO_USER / CLICKHOUSE_RO_PASSWORD are not both set; "
+            "using the default (privileged) "
+            "ClickHouse client. This is acceptable for local/dev/self-host only; cloud deployments "
+            "MUST set both CLICKHOUSE_RO_USER and CLICKHOUSE_RO_PASSWORD."
         )
-
-    logger.warning(
-        "SQL gateway FALLBACK: CLICKHOUSE_RO_USER / CLICKHOUSE_RO_PASSWORD are not both set; "
-        "using the default (privileged) "
-        "ClickHouse client. This is acceptable for local/dev/self-host only; cloud deployments "
-        "MUST set both CLICKHOUSE_RO_USER and CLICKHOUSE_RO_PASSWORD."
-    )
-    # The caps normally come from the read-only user's CONST settings profile. Without
-    # that user there is no profile, so without this the fallback runs user SQL with no
-    # execution-time, result-row, result-byte or memory limit at all. A privileged client
-    # is the one kind that CAN take them per query -- readonly = 1 is what forbids it.
-    ch = settings.clickhouse
-    _ro_client = get_clickhouse_client().with_default_settings(
-        {
-            "max_execution_time": ch.sql_max_execution_time,
-            "max_result_rows": ch.sql_max_result_rows,
-            "max_result_bytes": ch.sql_max_result_bytes,
-            "max_memory_usage": ch.sql_max_memory_usage,
-            # Keep the same date parsing as the provisioned read-only profile.
-            "compatibility": "26.4",
-            # The read-only profile pins this off (CONST). The cache keys on SQL text and
-            # settings, not on the query id, so it would serve one tenant's cached view
-            # answer to another past the views' tenant check (migration 020).
-            "use_query_cache": 0,
-        }
-    )
-    return _ro_client
+        # The caps normally come from the read-only user's CONST settings profile. Without
+        # that user there is no profile, so without this the fallback runs user SQL with no
+        # execution-time, result-row, result-byte or memory limit at all. A privileged client
+        # is the one kind that CAN take them per query -- readonly = 1 is what forbids it.
+        ch = settings.clickhouse
+        _ro_client = get_clickhouse_client().with_default_settings(
+            {
+                "max_execution_time": ch.sql_max_execution_time,
+                "max_result_rows": ch.sql_max_result_rows,
+                "max_result_bytes": ch.sql_max_result_bytes,
+                "max_memory_usage": ch.sql_max_memory_usage,
+                # Keep the same date parsing as the provisioned read-only profile.
+                "compatibility": "26.4",
+                # The read-only profile pins this off (CONST). The cache keys on SQL text and
+                # settings, not on the query id, so it would serve one tenant's cached view
+                # answer to another past the views' tenant check (migration 020).
+                "use_query_cache": 0,
+            }
+        )
+        return _ro_client
