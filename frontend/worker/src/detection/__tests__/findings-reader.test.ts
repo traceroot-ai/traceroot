@@ -82,4 +82,11 @@ describe("readDetectorWindowSummary", () => {
     await readDetectorWindowSummary("proj-1", START, END);
     expect(mockFetch.mock.calls[0][0]).not.toContain("include_summaries");
   });
+
+  it("attaches a timeout AbortSignal to the fetch request", async () => {
+    mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ data: {} }) });
+    await readDetectorWindowSummary("proj-1", START, END);
+    const init = mockFetch.mock.calls[0][1] as RequestInit;
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+  });
 });
