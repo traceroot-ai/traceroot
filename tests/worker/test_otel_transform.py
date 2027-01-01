@@ -203,6 +203,16 @@ class TestGetSpanKind:
     def test_chain_maps_to_span(self):
         assert get_span_kind({"openinference.span.kind": "CHAIN"}, None) == "SPAN"
 
+    @pytest.mark.parametrize("kind", ["RETRIEVER", "RERANKER", "GUARDRAIL", "EVALUATOR", "PROMPT"])
+    def test_declared_non_llm_kind_wins_over_model_presence(self, kind):
+        # The sender said what the span is; a model name on it must not turn it into a model call.
+        attrs = {"openinference.span.kind": kind, "llm.model_name": "gpt-4o"}
+        assert get_span_kind(attrs, None) == "SPAN"
+
+    def test_unknown_openinference_kind_still_infers_from_model(self):
+        attrs = {"openinference.span.kind": "UNKNOWN", "llm.model_name": "gpt-4o"}
+        assert get_span_kind(attrs, None) == "LLM"
+
     def test_infer_from_gen_ai_system(self):
         assert get_span_kind({"gen_ai.system": "openai"}, None) == "LLM"
 
@@ -1352,6 +1362,15 @@ class TestGetSpanKindGenAI:
     def test_gen_ai_operation_name_invoke_agent_is_agent(self):
         assert get_span_kind({"gen_ai.operation.name": "invoke_agent"}, None) == "AGENT"
 
+    @pytest.mark.parametrize("operation", ["create_agent", "retrieval"])
+    def test_non_inference_operation_wins_over_model_presence(self, operation):
+        attrs = {
+            "gen_ai.operation.name": operation,
+            "gen_ai.system": "openai",
+            "gen_ai.request.model": "gpt-4o",
+        }
+        assert get_span_kind(attrs, None) == "SPAN"
+
     def test_mcp_method_name_tools_call_is_tool(self):
         assert get_span_kind({"mcp.method.name": "tools/call"}, None) == "TOOL"
 
@@ -1529,6 +1548,45 @@ class TestAggregateUsageSpans:
         assert spans[0]["input_tokens"] == 100
         assert spans[0]["output_tokens"] == 50
         assert spans[0]["cost"] == pytest.approx(100 * 0.000003 + 50 * 0.000015)
+
+    @pytest.mark.parametrize("kind", ["RETRIEVER", "RERANKER", "GUARDRAIL", "EVALUATOR", "PROMPT"])
+    def test_declared_non_llm_span_keeps_reported_usage(self, kind):
+        """In the gen_ai scope, a span with no operation name reads as a wrapper unless
+        it is LLM-kind. A declared guardrail is not a wrapper: its counts are its own."""
+        attrs = [
+            make_attr("openinference.span.kind", kind),
+            make_attr("llm.model_name", "gpt-4o-mini"),
+            make_attr("llm.token_count.prompt", 100),
+            make_attr("llm.token_count.completion", 20),
+        ]
+        priced = make_span("aa" * 16, "bb" * 8, name="priced", attributes=attrs)
+        reported = make_span(
+            "aa" * 16,
+            "cc" * 8,
+            name="reported",
+            attributes=[*attrs, make_attr("llm.cost.total", 0.5)],
+        )
+        _, spans = self._transform([priced, reported])
+        assert [s["span_kind"] for s in spans] == ["SPAN", "SPAN"]
+        assert [s.get("input_tokens") for s in spans] == [100, 100]
+        assert [s.get("output_tokens") for s in spans] == [20, 20]
+        assert spans[0]["cost"] == pytest.approx(100 * 0.000003 + 20 * 0.000015)
+        assert spans[1]["cost"] == 0.5
+
+    def test_chain_without_operation_name_is_still_an_aggregate(self):
+        span = make_span(
+            "aa" * 16,
+            "bb" * 8,
+            name="wrapper",
+            attributes=[
+                make_attr("openinference.span.kind", "CHAIN"),
+                make_attr("llm.model_name", "gpt-4o-mini"),
+                make_attr("llm.token_count.prompt", 100),
+            ],
+        )
+        _, spans = self._transform([span])
+        assert spans[0].get("input_tokens") is None
+        assert spans[0].get("cost") is None
 
     def test_agent_step_aggregate_is_not_priced(self):
         """A step span aggregates the model calls made inside it, and the
