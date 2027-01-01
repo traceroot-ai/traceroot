@@ -52,7 +52,8 @@ async function handleGET(req: NextRequest, { params }: RouteParams) {
     prisma.detector.findMany({
       where,
       include: { trigger: true },
-      orderBy: { createTime: "asc" },
+      // Detectors created together can share a timestamp across a page boundary.
+      orderBy: [{ createTime: "asc" }, { id: "asc" }],
       skip: page * limit,
       take: limit,
     }),

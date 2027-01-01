@@ -51,6 +51,19 @@ describe("detector reads skip Loop detectors", () => {
     });
   });
 
+  it("uses the detector id to break create time ties across pages", async () => {
+    const nextUrl = new URL("http://x/api/detectors?page=2&limit=25");
+    await list({ nextUrl } as never, { params: Promise.resolve({ projectId: "proj-1" }) });
+
+    expect(prismaMock.detector.findMany).toHaveBeenCalledWith({
+      where: { projectId: "proj-1", owner: "user" },
+      include: { trigger: true },
+      orderBy: [{ createTime: "asc" }, { id: "asc" }],
+      skip: 50,
+      take: 25,
+    });
+  });
+
   it("answers 404 for a Loop's detector fetched by id", async () => {
     prismaMock.detector.findFirst.mockResolvedValue(null);
     const res = await one({} as never, {
