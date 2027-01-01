@@ -84,6 +84,9 @@ export function FilterBuilder({
   const [value, setValue] = useState("");
   const [metadataKey, setMetadataKey] = useState("");
 
+  const fieldOps = field ? opsFor(field) : [];
+  const hasOps = fieldOps.length > 0;
+
   const reset = () => {
     setField(null);
     setOp("is");
@@ -92,14 +95,14 @@ export function FilterBuilder({
   };
   const pickField = (f: FilterFieldDef) => {
     setField(f);
-    setOp(opsFor(f)[0]);
+    setOp(opsFor(f)[0] ?? "is");
     setValue("");
     setMetadataKey("");
   };
 
   const num = (s: string) => (s.trim() === "" ? null : Number(s));
   const basePredicate = (): Predicate | null => {
-    if (!field) return null;
+    if (!field || !hasOps) return null;
     if (isTextValued(field)) {
       // trace_id / metadata: a `contains` substring or an exact `=` — a string value,
       // not a number.
@@ -162,14 +165,16 @@ export function FilterBuilder({
       )}
       <Dropdown
         disabled={!field}
-        trigger={<span className="whitespace-nowrap">{field ? OP_LABEL[op] : "is"}</span>}
+        trigger={
+          <span className="whitespace-nowrap">{!field ? "is" : hasOps ? OP_LABEL[op] : "—"}</span>
+        }
         // Size to the operator label with a floor for the short symbols, so a wide label
         // (e.g. "contains") sits comfortably instead of truncating in a fixed cell.
         triggerClassName="min-w-[3.5rem] shrink-0"
         contentClassName="w-28"
       >
         {(close) =>
-          (field ? opsFor(field) : []).map((o) => (
+          fieldOps.map((o) => (
             <DropdownItem
               key={o}
               active={o === op}
