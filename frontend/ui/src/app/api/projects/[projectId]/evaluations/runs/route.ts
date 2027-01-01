@@ -46,11 +46,8 @@ function parseDateParam(value: string | null): Date | null {
 }
 
 // startedAt/status are real columns — sort + paginate in the DB.
-// cost/elapsedMs are derived (a per-run cost aggregate and a completedAt -
-// startedAt difference), so they're computed and sorted over the FULL
-// filtered set here on the server, then sliced to the requested page. That
-// keeps ordering correct across pages — never just a reorder of the page
-// that would already have been fetched.
+// Cost and duration are per-run sums over results. Sort the most recent
+// matching runs by those sums before slicing to the requested page.
 const DB_SORTABLE = new Set<SortField>(["startedAt", "status"]);
 
 // cost/elapsed can't be ordered in the DB (cost is a sum over related results; elapsed
@@ -138,7 +135,9 @@ async function handleGET(req: NextRequest, { params }: RouteParams) {
       prisma.evaluationRun.findMany({
         where,
         include,
-        orderBy: { runNumber: "desc" },
+        // Run numbers restart for each evaluation. Use project-wide recency
+        // and break timestamp ties deterministically at the window boundary.
+        orderBy: [{ startedAt: "desc" }, { id: "desc" }],
         take: MAX_INMEMORY_SORT + 1,
       }),
       prisma.evaluationRun.count({ where }),
@@ -154,7 +153,7 @@ async function handleGET(req: NextRequest, { params }: RouteParams) {
     let sortValue: (r: (typeof all)[number]) => number | null;
     if (sort === "elapsedMs") {
       // Duration now sorts on the same per-case sum the rows show, so the aggregate
-      // is fetched here over the full filtered set (as cost already is). A run whose
+      // is fetched here over the selected runs (as cost already is). A run whose
       // cases reported no duration sorts as null (last).
       const ids = all.map((r) => r.id);
       const durationSums =

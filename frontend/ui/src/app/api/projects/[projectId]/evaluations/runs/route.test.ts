@@ -460,12 +460,31 @@ it("whitelists sort — an unrecognized value falls back to startedAt desc, neve
   );
 });
 
-it("sorts by cost across the FULL filtered set (not just the fetched page), nulls last", async () => {
+it.each(["cost", "elapsedMs"])(
+  "selects the newest runs across evaluations before sorting by %s",
+  async (sort) => {
+    prismaMock.evaluationRun.findMany.mockResolvedValueOnce([]);
+    prismaMock.evaluationRun.count.mockResolvedValueOnce(0);
+
+    await GET(nextUrl(`sort=${sort}&order=asc&status=completed`) as never, params);
+
+    expect(prismaMock.evaluationRun.findMany).toHaveBeenCalledWith({
+      where: { projectId: "p1", status: "completed" },
+      include: {
+        evaluation: { select: { name: true } },
+        datasetVersion: { select: { label: true, createTime: true, versionNumber: true } },
+      },
+      orderBy: [{ startedAt: "desc" }, { id: "desc" }],
+      take: 501,
+    });
+  },
+);
+
+it("sorts by cost across the selected runs before pagination, nulls last", async () => {
   const cheap = run({ id: "run_cheap" });
   const pricey = run({ id: "run_pricey" });
   const noCost = run({ id: "run_no_cost" });
-  // No skip/take here — the cost/elapsedMs branch fetches the whole filtered
-  // set once (not paginated) so it can sort before slicing to a page.
+  // The cost/elapsedMs branch sorts the recent runs before slicing to a page.
   prismaMock.evaluationRun.findMany.mockResolvedValueOnce([cheap, pricey, noCost]);
   // meta.total is the TRUE filtered count (a separate count()), NOT the size of the
   // in-memory sort window — so pages past the window aren't hidden. Here the window
