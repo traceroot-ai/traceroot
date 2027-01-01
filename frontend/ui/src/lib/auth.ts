@@ -226,7 +226,11 @@ export const auth = betterAuth({
     // Lets an assistant connect to the MCP server with a sign-in instead of a
     // pasted key. Off unless MCP_RESOURCE_URL is set. Its tokens are signed with
     // the key set above, so the backend verifies them offline the same way.
-    ...(env.MCP_RESOURCE_URL ? mcpOAuthPlugins(env.MCP_RESOURCE_URL) : []),
+    ...(env.MCP_RESOURCE_URL
+      ? mcpOAuthPlugins(env.MCP_RESOURCE_URL, {
+          unsignedClients: env.MCP_OAUTH_UNSIGNED_CLIENTS === "true",
+        })
+      : []),
   ],
 });
 

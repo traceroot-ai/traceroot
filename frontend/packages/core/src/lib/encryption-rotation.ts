@@ -53,6 +53,16 @@ export interface RotationTx {
     }): Promise<{ id: string; botToken: string }[]>;
     update(args: { where: { id: string }; data: { botToken: string } }): Promise<unknown>;
   };
+  detectorAlertConfig: {
+    findMany(args: {
+      where: { webhookSecretEncrypted: { not: null } };
+      select: { id: true; webhookSecretEncrypted: true };
+    }): Promise<{ id: string; webhookSecretEncrypted: string | null }[]>;
+    update(args: {
+      where: { id: string };
+      data: { webhookSecretEncrypted: string };
+    }): Promise<unknown>;
+  };
 }
 
 export interface RotationDb {
@@ -62,6 +72,7 @@ export interface RotationDb {
 export interface RotationSummary {
   modelProviders: { rotated: number; alreadyRotated: number };
   slackIntegrations: { rotated: number; alreadyRotated: number };
+  webhookSecrets: { rotated: number; alreadyRotated: number };
 }
 
 async function rotateColumn<Row extends { id: string }>(
@@ -94,7 +105,7 @@ async function rotateColumn<Row extends { id: string }>(
 }
 
 /**
- * Re-encrypt every stored provider key and Slack token under `newKeyHex`, in one
+ * Re-encrypt every stored provider key, Slack token and signal webhook secret under `newKeyHex`, in one
  * transaction: any failure leaves the database exactly as it was. Safe to repeat.
  */
 export async function rotateEncryptionKey(
@@ -131,6 +142,24 @@ export async function rotateEncryptionKey(
         newKeyHex,
       );
 
+      const webhookWhere = { webhookSecretEncrypted: { not: null } } as const;
+      const webhookSelect = { id: true, webhookSecretEncrypted: true } as const;
+      const configs = (
+        await tx.detectorAlertConfig.findMany({ where: webhookWhere, select: webhookSelect })
+      ).filter(
+        (row): row is { id: string; webhookSecretEncrypted: string } =>
+          row.webhookSecretEncrypted !== null,
+      );
+      const webhookSecrets = await rotateColumn(
+        "detector_alert_configs",
+        configs,
+        (row) => row.webhookSecretEncrypted,
+        (id, webhookSecretEncrypted) =>
+          tx.detectorAlertConfig.update({ where: { id }, data: { webhookSecretEncrypted } }),
+        oldKeyHex,
+        newKeyHex,
+      );
+
       // Read everything back inside the transaction; a row that does not open with
       // the new key aborts it.
       const newKey = Buffer.from(newKeyHex, "hex");
@@ -149,7 +178,21 @@ export async function rotateEncryptionKey(
         }
       }
 
-      return { modelProviders, slackIntegrations };
+      for (const row of await tx.detectorAlertConfig.findMany({
+        where: webhookWhere,
+        select: webhookSelect,
+      })) {
+        if (
+          row.webhookSecretEncrypted !== null &&
+          tryDecrypt(row.webhookSecretEncrypted, newKey) === null
+        ) {
+          throw new EncryptionRotationError(
+            `detector_alert_configs row ${row.id} failed verification`,
+          );
+        }
+      }
+
+      return { modelProviders, slackIntegrations, webhookSecrets };
     },
     { timeout: 300_000 },
   );

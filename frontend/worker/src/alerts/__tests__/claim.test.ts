@@ -1,3 +1,4 @@
+import { matchesAlertWhere } from "./alert-row.js";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { AlertRenotify, Prisma } from "@traceroot/core";
 import type { AlertRowLike } from "../rule.js";
@@ -212,7 +213,9 @@ describe("claimDueAlerts — taking ownership", () => {
     expect(sql).toContain('last_notify_at AS "lastNotifyAt"');
     // What the page said, which the rule's own severity may have moved on from.
     expect(sql).toContain('last_notify_severity AS "lastNotifySeverity"');
-    expect(sql).toContain("CASE WHEN last_notify_status = 'FAILED' THEN");
+    expect(sql).toContain(
+      "CASE WHEN last_notify_status = 'FAILED' OR last_notify_error = 'partial-slack-failed' THEN",
+    );
     expect(sql).toContain("JOIN slack_integrations s ON s.workspace_id = sp.workspace_id");
     expect(sql).toContain('END AS "slackUpdatedAt"');
   });
@@ -290,6 +293,22 @@ describe("claimDueAlerts — taking ownership", () => {
 });
 
 describe("completeAlertEvaluation", () => {
+  it("drops recipients from a prior incident when a new breach opens", async () => {
+    await completeAlertEvaluation({
+      alertId: "a",
+      claimStamp: NOW,
+      previousAlertedAt: null,
+      startsPage: true,
+      state: { severity: "ALERT", severityChangedAt: NOW, alertedAt: NOW },
+      evaluatedAt: NOW,
+    });
+    expect(updateMany.mock.calls[0][0].data).toMatchObject({
+      pageDeliveredAt: null,
+      pageSlackChannelId: null,
+      pageEmailRecipient: null,
+    });
+  });
+
   it("writes both clocks under a CAS on the claim stamp, ACTIVE, and the state it decided from", async () => {
     const written = await completeAlertEvaluation({
       alertId: "alert-1",
@@ -470,12 +489,7 @@ describe("revertAlertEmissionState", () => {
   const rowUnderTest = (stored: Record<string, unknown>): void => {
     updateMany.mockImplementation(async (args) => {
       const where = args.where as Record<string, unknown>;
-      const matches = Object.entries(where).every(([field, expected]) => {
-        const actual = stored[field];
-        return expected instanceof Date && actual instanceof Date
-          ? expected.getTime() === actual.getTime()
-          : expected === actual;
-      });
+      const matches = matchesAlertWhere(stored, where);
       return { count: matches ? 1 : 0 };
     });
   };
@@ -485,7 +499,26 @@ describe("revertAlertEmissionState", () => {
 
     expect(await revertAlertEmissionState(revertOf())).toBe(true);
     expect(updateMany.mock.calls[0][0]).toEqual({
-      where: { id: "alert-1", status: "ACTIVE", severity: "ALERT", alertedAt: EMITTED_AT },
+      where: {
+        id: "alert-1",
+        status: "ACTIVE",
+        severity: "ALERT",
+        alertedAt: EMITTED_AT,
+        AND: [
+          {
+            OR: [
+              { slackDeliveredEmissionAt: null },
+              { slackDeliveredEmissionAt: { not: EMITTED_AT } },
+            ],
+          },
+          {
+            OR: [
+              { emailDeliveredEmissionAt: null },
+              { emailDeliveredEmissionAt: { not: EMITTED_AT } },
+            ],
+          },
+        ],
+      },
       data: {
         severity: "OK",
         severityChangedAt: PRIOR_STATE.severityChangedAt,
@@ -495,6 +528,16 @@ describe("revertAlertEmissionState", () => {
       },
     });
   });
+
+  it.each(["slackDeliveredEmissionAt", "emailDeliveredEmissionAt"])(
+    "protects a receipted emission from a lost enqueue acknowledgement (%s)",
+    async (field) => {
+      rowUnderTest(emittedRow({ [field]: EMITTED_AT }));
+      expect(await revertAlertEmissionState(revertOf())).toBe(false);
+      rowUnderTest(emittedRow({ [field]: PRIOR_STATE.severityChangedAt }));
+      expect(await revertAlertEmissionState(revertOf())).toBe(true);
+    },
+  );
 
   it("leaves lastEvaluatedAt where the ticks since put it", async () => {
     // Those evaluations really happened; only the emission is being taken back.
@@ -541,14 +584,7 @@ describe("a compensation that lands while the tick it raced is still at the eval
     const store = { row: initial };
     updateMany.mockImplementation(async (args) => {
       const current = store.row;
-      const matches = Object.entries(args.where as Record<string, unknown>).every(
-        ([field, expected]) => {
-          const actual = current[field];
-          return expected instanceof Date && actual instanceof Date
-            ? expected.getTime() === actual.getTime()
-            : expected === actual;
-        },
-      );
+      const matches = matchesAlertWhere(current, args.where as Record<string, unknown>);
       if (!matches) return { count: 0 };
       store.row = { ...current, ...(args.data as Record<string, unknown>) };
       return { count: 1 };

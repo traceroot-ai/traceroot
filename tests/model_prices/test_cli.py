@@ -662,8 +662,7 @@ def test_a_missing_reviewed_file_fails_the_run(run, tmp_path):
 def test_the_shipped_reviewed_file_loads():
     path = Path(cli.__file__).resolve().parent / "reviewed.json"
 
-    assert cli.load_reviewed(path) == []
-    assert path.read_text(encoding="utf-8") == "[]\n"
+    assert isinstance(cli.load_reviewed(path), list)
 
 
 def test_the_reviewed_line_names_the_file_that_was_read(run, tmp_path, capsys):

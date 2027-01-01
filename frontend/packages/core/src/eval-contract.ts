@@ -494,8 +494,11 @@ export const ReadRunResponseSchema = z.object({
   /** The OBSERVED population — every result the run reported. */
   result_count: z.number().int().nonnegative(),
   /**
-   * The SDK reports these three when the run completes. Null until then, so a count nobody
-   * has reported yet isn't read as a real 0.
+   * Counted from the run's stored results once it finishes. Null until then, so a count
+   * not taken yet isn't read as a real 0. After that, a late result or score changes them by
+   * what it changed in its own result. A run that finished before the counts came from its
+   * stored results keeps the counts its SDK sent, changed the same way, until a completion is
+   * sent for it again.
    */
   scored_count: z.number().int().nonnegative().nullable(),
   task_error_count: z.number().int().nonnegative().nullable(),
@@ -575,7 +578,11 @@ export const UpsertResultResponseSchema = z.object({
 });
 export type UpsertResultResponse = z.infer<typeof UpsertResultResponseSchema>;
 
-/** Complete/fail a run, reporting final completeness counts. */
+/**
+ * Complete/fail a run, reporting final completeness counts. A finished run's scored, task-error
+ * and scorer-error counts are then recounted from its stored results, which replace the counts
+ * sent here.
+ */
 export const CompleteRunRequestSchema = z
   .object({
     status: EvalRunStatusSchema,
@@ -588,7 +595,9 @@ export const CompleteRunRequestSchema = z
      * carry unresolved definitions (emitted metrics unknown until the run runs); the
      * SDK sends the resolved manifest here and the platform merges it (by definition
      * name) into the stored manifest, so each emitted metric's policy is present for
-     * read-back. Additive + idempotent; an older SDK omits it.
+     * read-back. Additive + idempotent; an older SDK omits it. Merged only while the run is
+     * running, by a progress update or by the completion that finishes it: a completion of a
+     * finished run is a replay that writes nothing.
      */
     scorers: z.array(ScorerRefSchema).max(EVAL_SCORER_LIST_MAX).nullable().optional(),
   })

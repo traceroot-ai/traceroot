@@ -339,6 +339,13 @@ describe("startSandboxHousekeeping", () => {
     expect(reclaim).toHaveBeenCalledOnce();
   });
 
+  it("sweeps idle BoxLite boxes but reclaims nothing", async () => {
+    const { run, startSweeping, reclaim } = housekeeping("boxlite");
+    await run();
+    expect(startSweeping).toHaveBeenCalledOnce();
+    expect(reclaim).not.toHaveBeenCalled();
+  });
+
   it("leaves Daytona sandboxes to their own auto-stop", async () => {
     const { run, startSweeping, reclaim } = housekeeping("daytona");
     await run();

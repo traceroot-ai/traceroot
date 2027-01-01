@@ -1,4 +1,4 @@
-import type { AlertPendingClose, AlertWindow } from "@traceroot/core";
+import { hasOutstandingAlertPage, type AlertPendingClose, type AlertWindow } from "@traceroot/core";
 import { enqueueAlertClose, enqueueAlertNotification } from "../notifications/alert-slack.js";
 import {
   claimDueAlerts,
@@ -12,7 +12,7 @@ import {
   type ClaimedAlert,
 } from "./claim.js";
 import { mapWithConcurrency } from "./concurrency.js";
-import { isAwaitingRedelivery } from "./delivery.js";
+import { redeliveryTargets } from "./delivery.js";
 import { revertAlertEmission } from "./emission.js";
 import {
   evaluateAlerts,
@@ -161,9 +161,13 @@ const closeTargetOf = (claim: ClaimedAlert): AlertCloseTarget => ({
   name: claim.rule.name,
 });
 
-async function restoreClose(target: AlertCloseTarget, close: AlertPendingClose): Promise<void> {
+async function restoreClose(
+  target: AlertCloseTarget,
+  close: AlertPendingClose,
+  unlessDeliveredAt?: Date,
+): Promise<void> {
   try {
-    await restoreAlertPendingClose(target.alertId, close);
+    await restoreAlertPendingClose(target.alertId, close, unlessDeliveredAt);
   } catch (error) {
     logError(`close restore failed alert=${target.alertId} project=${target.projectId}`, error);
   }
@@ -234,10 +238,8 @@ async function settleClaim(
     rule.noDataMode,
     rule.window,
   );
-  // The standing page never reached anyone and can now: send it, as the emission it
-  // always should have been, so it is stamped and compensated like one.
-  const isRedelivery = !decided.emit && isAwaitingRedelivery(rule, severity);
-  const transition = isRedelivery
+  const redelivery = decided.emit ? undefined : redeliveryTargets(rule, severity);
+  const transition = redelivery
     ? { emit: true, nextState: { ...decided.nextState, alertedAt: tick.boundary } }
     : decided;
 
@@ -260,6 +262,7 @@ async function settleClaim(
       // before the emission, and that rollback outranks this result.
       previousAlertedAt: rule.state.alertedAt,
       state: transition.nextState,
+      startsPage: transition.emit && severity !== "OK" && !hasOutstandingAlertPage(rule.state),
       evaluatedAt: tick.boundary,
     });
   } catch (error) {
@@ -277,7 +280,7 @@ async function settleClaim(
   }
 
   if (!transition.emit) return;
-  if (isRedelivery) {
+  if (redelivery) {
     logInfo(
       `re-paging an undelivered page alert=${rule.id} project=${rule.projectId} ` +
         `reason=${rule.lastDelivery.error}`,
@@ -312,6 +315,8 @@ async function settleClaim(
         priorSeverityChangedAt: rule.state.severityChangedAt?.getTime() ?? null,
         priorAlertedAt: rule.state.alertedAt?.getTime() ?? null,
       },
+      targets: redelivery ?? rule.targets,
+      ...(redelivery && rule.lastDelivery.status === "DELIVERED" && { delivered: true }),
       closeFirst: carried ?? undefined,
     });
   } catch (error) {
@@ -329,8 +334,8 @@ async function settleClaim(
       rule.projectId,
       "enqueue-failed",
     );
-    // The close went down with the page it rode on, so it goes back with it.
-    if (carried !== null) await restoreClose(target, carried);
+    // A consumer may already have posted the carried close and accepted the page.
+    if (carried !== null) await restoreClose(target, carried, tick.boundary);
   }
 }
 

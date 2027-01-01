@@ -36,6 +36,7 @@ describe("@traceroot/core entrypoint", () => {
     // pi-ai already follows. Re-adding it here breaks the client bundle in a
     // way that only shows up at build time.
     const barrel = await import("../index.ts");
+    expect(Object.keys(barrel)).not.toContain("deletedAlertEmailFingerprint");
     expect(Object.keys(barrel)).not.toContain("allocateExecution");
     expect(Object.keys(barrel)).not.toContain("applyCapturePolicy");
 

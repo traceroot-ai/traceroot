@@ -2,6 +2,13 @@
 
 import { useState } from "react";
 
+import { ExternalMediaField } from "./ExternalMediaPreview";
+import {
+  classifyExternalMedia,
+  declaredKindForField,
+  type ExternalMediaKind,
+  type PathSegment,
+} from "./external-media";
 import { AttachmentImage, InlineMedia, attachmentHash, mediaSrc } from "./inline-media";
 import {
   STRING_TRUNCATE_AT,
@@ -13,7 +20,18 @@ import {
 interface JsonRendererProps {
   value: unknown;
   depth?: number;
+  /**
+   * Offer on-demand image/video previews beside external https media URLs.
+   * Off by default: only the selected span's Input and Output turn it on.
+   */
+  externalMedia?: boolean;
+  /** Where `value` sits from the root of the I/O: object keys and array indices. */
+  path?: readonly PathSegment[];
+  /** The media kind an enclosing content block declares for this value, if any. */
+  declaredKind?: ExternalMediaKind;
 }
+
+const ROOT_PATH: readonly PathSegment[] = [];
 
 /**
  * A long string value, truncated by default with a "…expand (N more characters)"
@@ -117,7 +135,13 @@ function CollapsibleNode({
  * selecting a span with a large I/O blob renders without a main-thread stall
  * instead of materializing the entire expanded tree at once.
  */
-export function JsonRenderer({ value, depth = 0 }: JsonRendererProps) {
+export function JsonRenderer({
+  value,
+  depth = 0,
+  externalMedia = false,
+  path = ROOT_PATH,
+  declaredKind,
+}: JsonRendererProps) {
   if (value === null) {
     return <span className="text-orange-600 dark:text-orange-400">null</span>;
   }
@@ -143,12 +167,27 @@ export function JsonRenderer({ value, depth = 0 }: JsonRendererProps) {
       return <AttachmentImage hash={hash} fallback={<TruncatableString value={value} />} />;
     }
 
+    // An external https image/video URL gets a preview button beside it. The
+    // text is rendered exactly as before; the full string is what is classified.
+    if (externalMedia) {
+      const external = classifyExternalMedia(value, declaredKind);
+      if (external) {
+        return (
+          <ExternalMediaField media={external} path={path}>
+            <TruncatableString value={value} />
+          </ExternalMediaField>
+        );
+      }
+    }
+
     // Try to parse JSON strings and render them as structured objects
     if (value.startsWith("{") || value.startsWith("[")) {
       try {
         const parsed = JSON.parse(value);
         if (typeof parsed === "object" && parsed !== null && depth < 10) {
-          return <JsonRenderer value={parsed} depth={depth} />;
+          return (
+            <JsonRenderer value={parsed} depth={depth} externalMedia={externalMedia} path={path} />
+          );
         }
       } catch {
         // Not valid JSON, render as plain string
@@ -171,7 +210,12 @@ export function JsonRenderer({ value, depth = 0 }: JsonRendererProps) {
       >
         {value.map((item, index) => (
           <div key={index}>
-            <JsonRenderer value={item} depth={depth + 1} />
+            <JsonRenderer
+              value={item}
+              depth={depth + 1}
+              externalMedia={externalMedia}
+              path={[...path, index]}
+            />
             {index < value.length - 1 && <span className="text-muted-foreground">,</span>}
           </div>
         ))}
@@ -196,7 +240,16 @@ export function JsonRenderer({ value, depth = 0 }: JsonRendererProps) {
           <div key={key}>
             <span className="text-sky-600 dark:text-sky-400">{key}</span>
             <span className="text-muted-foreground">: </span>
-            <JsonRenderer value={(value as Record<string, unknown>)[key]} depth={depth + 1} />
+            <JsonRenderer
+              value={(value as Record<string, unknown>)[key]}
+              depth={depth + 1}
+              externalMedia={externalMedia}
+              path={[...path, key]}
+              declaredKind={
+                declaredKindForField(value as Record<string, unknown>, key) ??
+                (key === "url" ? declaredKind : undefined)
+              }
+            />
             {index < keys.length - 1 && <span className="text-muted-foreground">,</span>}
           </div>
         ))}

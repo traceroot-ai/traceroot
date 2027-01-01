@@ -522,8 +522,11 @@ class ReadRunResponse(BaseModel):
     # The OBSERVED population — every result the run reported, and a different fact
     # from the run's DECLARED case_count.
     result_count: JsonNonNegativeInt
-    # The SDK reports these three when the run completes. Null until then, so a count
-    # nobody has reported yet isn't read as a real 0.
+    # Counted from the run's stored results once it finishes. Null until then, so a count
+    # not taken yet isn't read as a real 0. After that, a late result or score changes them by
+    # what it changed in its own result. A run that finished before the counts came from its
+    # stored results keeps the counts its SDK sent, changed the same way, until a completion is
+    # sent for it again.
     scored_count: JsonNonNegativeInt | None
     task_error_count: JsonNonNegativeInt | None
     scorer_error_count: JsonNonNegativeInt | None
@@ -585,6 +588,8 @@ class UpsertResultResponse(BaseModel):
 class CompleteRunRequest(BaseModel):
     """Complete/fail a run, reporting final completeness counts."""
 
+    # A finished run's scored, task-error and scorer-error counts are then recounted from its
+    # stored results, which replace the counts sent here. Mirrors the Zod schema's note.
     status: EvalRunStatus
     case_count: JsonNonNegativeInt | None = None
     scored_count: JsonNonNegativeInt | None = None
@@ -592,7 +597,9 @@ class CompleteRunRequest(BaseModel):
     scorer_error_count: JsonNonNegativeInt | None = None
     # The RESOLVED scorer manifest discovered during execution — merged (by definition
     # name) into the stored manifest so each emitted metric's policy is present for
-    # read-back. Additive + idempotent. Mirrors the Zod field.
+    # read-back. Additive + idempotent. Merged only while the run is running, by a progress
+    # update or by the completion that finishes it: a completion of a finished run is a replay
+    # that writes nothing. Mirrors the Zod field.
     scorers: Annotated[list[ScorerRef], Field(max_length=EVAL_SCORER_LIST_MAX)] | None = None
 
 

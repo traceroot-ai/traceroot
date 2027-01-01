@@ -28,6 +28,17 @@ import { prisma } from "../lib/prisma.ts";
 import { decryptKey } from "../lib/encryption.ts";
 
 describe("resolvePiModel", () => {
+  it("rejects a historical private endpoint before building a BYOK model", () => {
+    expect(() =>
+      resolvePiModel("gpt-5", {
+        adapter: "openai",
+        key: "test-key",
+        baseUrl: "http://169.254.169.254/latest/meta-data",
+        config: null,
+      }),
+    ).toThrow(/local or private/);
+  });
+
   it("uses anthropic-messages for system Claude", () => {
     const m = resolvePiModel("claude-sonnet-4-5", null);
     expect(m.api).toBe("anthropic-messages");
@@ -87,6 +98,34 @@ describe("resolvePiModel", () => {
     const m = resolvePiModel("gpt-5.6-sol", cfg);
     expect(m.api).toBe("openai-responses");
     expect(m.provider).toBe("openai");
+  });
+
+  it("zeros flat rates for catalogue rows with a long-context tier", async () => {
+    // Hosted replacements copy the short card into pi-ai's cost. That makes
+    // usage.cost.total positive, so callers never ask the price file.
+    // Deleting cost throws inside pi-ai's calculateCost; zeros report total 0.
+    const { calculateCost } = await import("@earendil-works/pi-ai");
+    const zeros = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+    for (const id of ["gpt-5.6-sol", "gpt-5.6-terra", "claude-haiku-5-5"]) {
+      const m = resolvePiModel(id, null);
+      expect(m.cost, id).toEqual(zeros);
+      const usage = {
+        input: 300_000,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 300_000,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      };
+      expect(calculateCost(m, usage).total, id).toBe(0);
+    }
+  });
+
+  it("keeps the short card for hosted models without a long-context tier", () => {
+    for (const id of ["gpt-6-sol", "claude-sonnet-5-5"]) {
+      const m = resolvePiModel(id, null);
+      expect(m.cost.input + m.cost.output, id).toBeGreaterThan(0);
+    }
   });
 
   it("uses openai-completions for BYOK DeepSeek with provider mapped to openai", () => {
@@ -186,6 +225,35 @@ describe("resolvePiModel", () => {
 });
 
 describe("fetchProviderConfig", () => {
+  it("rejects unsafe historical rows before decrypting a saved credential", async () => {
+    vi.mocked(decryptKey).mockClear();
+    vi.mocked(prisma.modelProvider.findUnique).mockResolvedValueOnce({
+      adapter: "openai",
+      keyCipher: "cipher",
+      enabled: true,
+      baseUrl: "http://localhost:3000/",
+      config: null,
+    } as never);
+    await expect(fetchProviderConfig("ws-unsafe", "local-provider")).rejects.toThrow(
+      /local or private/,
+    );
+    expect(decryptKey).not.toHaveBeenCalled();
+  });
+
+  it("preserves the raw custom public URL in the cache", async () => {
+    const baseUrl = "http://proxy.example:8080/custom/path?region=eu#fragment";
+    vi.mocked(prisma.modelProvider.findUnique).mockResolvedValueOnce({
+      adapter: "openai",
+      keyCipher: "cipher",
+      enabled: true,
+      baseUrl,
+      config: null,
+    } as never);
+    const config = await fetchProviderConfig("ws-public-cache", "custom-provider");
+    expect(config?.baseUrl).toBe(baseUrl);
+    expect(await fetchProviderConfig("ws-public-cache", "custom-provider")).toBe(config);
+  });
+
   it("returns null when no row found", async () => {
     (prisma.modelProvider.findUnique as ReturnType<typeof vi.fn>).mockResolvedValueOnce(null);
     const cfg = await fetchProviderConfig("ws-1", "missing-provider");
@@ -249,6 +317,39 @@ describe("fetchProviderConfig", () => {
 });
 
 describe("findByokKeyForPiProvider", () => {
+  it("skips an unsafe saved endpoint and uses the next valid matching row without network", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.mocked(decryptKey).mockClear();
+    vi.mocked(prisma.modelProvider.findMany).mockResolvedValueOnce([
+      { provider: "unsafe-provider", adapter: "openai" },
+      { provider: "safe-provider", adapter: "openai" },
+    ] as never);
+    vi.mocked(prisma.modelProvider.findUnique)
+      .mockResolvedValueOnce({
+        adapter: "openai",
+        keyCipher: "unsafe-cipher",
+        enabled: true,
+        baseUrl: "http://127.0.0.1/",
+        config: null,
+      } as never)
+      .mockResolvedValueOnce({
+        adapter: "openai",
+        keyCipher: "safe-cipher",
+        enabled: true,
+        baseUrl: "https://public-provider.example/v1",
+        config: null,
+      } as never);
+    try {
+      expect(await findByokKeyForPiProvider("ws-unsafe-key", "openai")).toBe("decrypted-key");
+      expect(decryptKey).toHaveBeenCalledTimes(1);
+      expect(decryptKey).toHaveBeenCalledWith("safe-cipher");
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("skips a row whose stored key is blank and uses the next matching row", async () => {
     invalidateProviderConfigCache("ws-7", "blank-claude");
     invalidateProviderConfigCache("ws-7", "real-claude");
