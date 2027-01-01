@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { useTraceApiUser } from "@/lib/hooks/use-trace-api-user";
@@ -108,8 +109,7 @@ export function TraceFeedWidget({ projectId, spec, range, queryOptions }: TraceF
             return (
               <tr
                 key={trace.trace_id}
-                // The whole row opens the trace, like the list pages' rows; the
-                // hover prefetch stands in for the removed links' viewport prefetch.
+                // Keep the whole row clickable without prefetching every visible trace.
                 onClick={() => router.push(href)}
                 onMouseEnter={() => router.prefetch(href)}
                 className="cursor-pointer border-t border-border transition-colors hover:bg-muted"
@@ -118,7 +118,9 @@ export function TraceFeedWidget({ projectId, spec, range, queryOptions }: TraceF
                   {fmtTime(trace.trace_start_time)}
                 </td>
                 <td className="max-w-[120px] truncate py-1 pr-3" title={trace.name}>
-                  {trace.name}
+                  <Link href={href} prefetch={false} onClick={(event) => event.stopPropagation()}>
+                    {trace.name}
+                  </Link>
                 </td>
                 <td className="py-1 pr-3">
                   <ErrorCount errorCount={trace.error_count} />
