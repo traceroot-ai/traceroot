@@ -1,8 +1,8 @@
 /**
  * A test-only RepairExecutor that runs commands with the host's `sh` and reads
  * and writes host files. It stands in for a sandbox in unit tests of code that
- * only needs a POSIX shell, `tar`, `wc`, `sha256sum` and `node`; the
- * real-Docker tests cover the actual sandbox.
+ * only needs a POSIX shell, `tar`, `wc`, `sha256sum` and `node`. It is not a
+ * sandbox: the driver tests cover the Docker and Daytona commands themselves.
  */
 import { spawn } from "node:child_process";
 import { readFileSync, statSync, writeFileSync } from "node:fs";

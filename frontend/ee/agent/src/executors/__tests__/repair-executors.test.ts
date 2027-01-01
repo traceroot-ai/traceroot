@@ -23,7 +23,8 @@ vi.mock("@daytonaio/sdk", () => ({
 }));
 vi.mock("smolmachines", () => ({ Machine: { create: vi.fn() } }));
 
-const { DockerExecutor, listRepairContainers } = await import("../docker.js");
+const { DockerExecutor, listRepairContainers, removeRepairContainer } =
+  await import("../docker.js");
 const { DaytonaExecutor, listRepairSandboxes } = await import("../daytona.js");
 const { SmolExecutor } = await import("../smol.js");
 const { createExecutor } = await import("../index.js");
@@ -246,6 +247,30 @@ describe("createExecutor with a repair profile", () => {
     expect(spawnMock).not.toHaveBeenCalled();
   });
 
+  it("Docker: runs repair containers with pids, memory and CPU limits and no-new-privileges", async () => {
+    stubExecFile();
+    await createExecutor({ repair: profile() }, { SANDBOX_PROVIDER: "docker" }).init();
+    const defaults = runArgs();
+    const value = (flag: string) => defaults[defaults.indexOf(flag) + 1];
+    expect(value("--pids-limit")).toBe("512");
+    expect(value("--memory")).toBe("4096m");
+    expect(value("--cpus")).toBe("2");
+    expect(value("--security-opt")).toBe("no-new-privileges");
+
+    execFileMock.mockReset();
+    stubExecFile();
+    await createExecutor(
+      { repair: profile({ limits: { pids: 64, memoryMb: 512, cpus: 1 } }) },
+      { SANDBOX_PROVIDER: "docker" },
+    ).init();
+    const custom = runArgs();
+    expect(custom[custom.indexOf("--pids-limit") + 1]).toBe("64");
+    expect(custom[custom.indexOf("--memory") + 1]).toBe("512m");
+    expect(custom[custom.indexOf("--cpus") + 1]).toBe("1");
+    // Flags come before the image; everything after it is the container's command.
+    expect(custom.indexOf("--security-opt")).toBeLessThan(custom.indexOf(REPAIR_NODE_IMAGE));
+  });
+
   it("Docker: an open repair network adds no network flag", async () => {
     stubExecFile();
     await createExecutor({ repair: profile() }, { SANDBOX_PROVIDER: "docker" }).init();
@@ -391,6 +416,49 @@ describe("Docker byte transfer", () => {
     await expect(executor.readBytes("/nope", 10)).rejects.toThrow(/No such file/);
   });
 
+  /** A child that never exits on its own; `kill` ends it as a signal would. */
+  function hangingChild(): FakeChild {
+    const child = new EventEmitter() as FakeChild;
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    const stdin = new EventEmitter() as FakeChild["stdin"];
+    stdin.written = [];
+    stdin.end = () => {};
+    child.stdin = stdin;
+    child.killed = [];
+    child.kill = (signal?: string) => {
+      child.killed.push(signal ?? "SIGTERM");
+      queueMicrotask(() => child.emit("close", null));
+    };
+    return child;
+  }
+
+  it("stops a read that takes longer than 120 s and fails it", async () => {
+    const executor = await readyDocker();
+    vi.useFakeTimers();
+    const child = hangingChild();
+    spawnMock.mockReturnValueOnce(child);
+    const read = executor.readBytes("/workspace/slow", 1024);
+    const outcome = expect(read).rejects.toThrow(/exit 124\): timed out after 120000ms/);
+    await vi.advanceTimersByTimeAsync(119_999);
+    expect(child.killed).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    await outcome;
+    expect(child.killed).toEqual(["SIGKILL"]);
+  });
+
+  it("stops a write that takes longer than 120 s and fails it", async () => {
+    const executor = await readyDocker();
+    vi.useFakeTimers();
+    const child = hangingChild();
+    spawnMock.mockReturnValueOnce(child);
+    const write = executor.writeBytes("/workspace/slow", Buffer.from("x"));
+    const outcome = expect(write).rejects.toThrow(/exit 124\): timed out after 120000ms/);
+    await vi.advanceTimersByTimeAsync(120_000);
+    await outcome;
+    expect(child.killed).toEqual(["SIGKILL"]);
+  });
+
   it("refuses transfers before init", async () => {
     const executor = new DockerExecutor({ repair: profile() });
     await expect(executor.readBytes("/x", 1)).rejects.toThrow(/not initialized/);
@@ -446,6 +514,19 @@ describe("repair sandbox listing", () => {
     ]);
     const args = execFileMock.mock.calls[0][1] as string[];
     expect(args.slice(0, 4)).toEqual(["ps", "-a", "--filter", "label=traceroot.repair=1"]);
+  });
+
+  it("Docker: removes a repair container by id with a forced remove", async () => {
+    stubExecFile("");
+    await removeRepairContainer("c1");
+    expect(execFileMock.mock.calls[0][1]).toEqual(["rm", "-f", "c1"]);
+  });
+
+  it("Docker: reports a removal that fails", async () => {
+    execFileMock.mockImplementation((_cmd: string, _args: string[], cb: unknown) => {
+      (cb as (e: Error) => void)(new Error("No such container: c9"));
+    });
+    await expect(removeRepairContainer("c9")).rejects.toThrow(/No such container/);
   });
 
   it("Daytona: walks every page of the repair label", async () => {
