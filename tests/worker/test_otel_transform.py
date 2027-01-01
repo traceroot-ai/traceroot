@@ -117,6 +117,11 @@ class TestNanosToDatetime:
         result = nanos_to_datetime("1705320000000000000")
         assert result == datetime(2024, 1, 15, 12, 0, 0)
 
+    def test_sub_microsecond_remainder_stays_in_original_millisecond(self):
+        assert nanos_to_datetime(1_705_320_000_123_999_999) == datetime(
+            2024, 1, 15, 12, 0, 0, 123999
+        )
+
     def test_none_returns_none(self):
         assert nanos_to_datetime(None) is None
 
@@ -304,6 +309,16 @@ class TestTransformOtelToClickhouse:
 
         assert len(spans) == 2
         assert traces[0]["trace_start_time"] == nanos_to_datetime(outer["startTimeUnixNano"])
+
+    def test_root_start_just_before_midnight_stays_on_previous_day(self):
+        midnight = 1_735_689_600_000_000_000
+        root = make_span("aa" * 16, "bb" * 8, start_nanos=midnight - 1, end_nanos=midnight)
+        traces, spans = transform_otel_to_clickhouse(make_otel_payload([root]), "proj-1")
+
+        expected_start = datetime(2024, 12, 31, 23, 59, 59, 999999)
+        assert traces[0]["trace_start_time"] == expected_start
+        assert spans[0]["span_start_time"] == expected_start
+        assert spans[0]["span_end_time"] == datetime(2025, 1, 1)
 
     @pytest.mark.parametrize("root_first", [False, True])
     def test_root_start_wins_even_when_child_clock_is_behind(self, root_first):
