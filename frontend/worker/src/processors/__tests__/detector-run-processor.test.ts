@@ -93,7 +93,11 @@ const mockFetch = vi.fn();
 vi.stubGlobal("fetch", mockFetch);
 
 import { DelayedError, UnrecoverableError } from "bullmq";
-import { handleDetectorRunJob, processTrace } from "../detector-run-processor.js";
+import {
+  handleDetectorRunJob,
+  processTrace,
+  QUIESCENCE_CHECK_TIMEOUT_MS,
+} from "../detector-run-processor.js";
 
 const BASE_JOB: DetectorRunJob = { traceId: "t1", detectorIds: ["d1"], projectId: "p1" };
 
@@ -196,6 +200,30 @@ describe("handleDetectorRunJob — quiescence gate", () => {
   it("throws (for BullMQ retry) when time-since-last-span fetch fails", async () => {
     mockFetch.mockResolvedValue({ ok: false, status: 500 });
     await expect(handleDetectorRunJob(makeJob())).rejects.toThrow();
+  });
+
+  it("times out (for BullMQ retry) when time-since-last-span never responds", async () => {
+    const deadline = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+    try {
+      // Like a real fetch: pending until its signal aborts.
+      mockFetch.mockImplementation(
+        (_url: string, init: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+          }),
+      );
+      const attempt = handleDetectorRunJob(makeJob());
+      expect(timeout).toHaveBeenCalledExactlyOnceWith(QUIESCENCE_CHECK_TIMEOUT_MS);
+
+      deadline.abort(new DOMException("timed out", "TimeoutError"));
+
+      await expect(attempt).rejects.toMatchObject({ name: "TimeoutError" });
+      await expect(attempt).rejects.not.toBeInstanceOf(UnrecoverableError);
+      expect(mockDownloadSpans).not.toHaveBeenCalled();
+    } finally {
+      timeout.mockRestore();
+    }
   });
 });
 
