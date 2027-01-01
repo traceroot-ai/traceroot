@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import * as api from "@/features/dashboards/api";
-import { MessageList } from "./message-list";
+import { MessageList, normalizeStreamingMarkdown } from "./message-list";
 import { knownResources } from "../lib/resource-card";
 import type { AIMessage, ToolCallStep } from "../types";
 
@@ -980,5 +980,119 @@ describe("MessageList reloaded tool-step capture notes", () => {
     openSteps();
     expect(screen.getByText("Result")).toBeTruthy();
     expect(screen.queryByText(/withheld|truncated/)).toBeNull();
+  });
+});
+
+describe("normalizeStreamingMarkdown", () => {
+  it("preserves # comments inside fenced code blocks (closed and unclosed)", () => {
+    const closed = "```python\n# top comment\nx = 1 # inline\n```";
+    expect(
+      normalizeStreamingMarkdown(closed, {
+        normalizeHeadings: true,
+        closeUnbalancedFences: true,
+      }),
+    ).toBe(closed);
+
+    const unclosed = "```bash\n# unclosed stream\necho hi # tail";
+    expect(
+      normalizeStreamingMarkdown(unclosed, {
+        normalizeHeadings: true,
+        closeUnbalancedFences: true,
+      }),
+    ).toBe(`${unclosed}\n\`\`\``);
+  });
+
+  it("preserves tilde-fenced code blocks containing # comments", () => {
+    const tilde = "~~~yaml\n# key comment\nkey: val # note\n~~~";
+    expect(
+      normalizeStreamingMarkdown(tilde, {
+        normalizeHeadings: true,
+        closeUnbalancedFences: true,
+      }),
+    ).toBe(tilde);
+  });
+
+  it("does not split inline prose containing # ", () => {
+    const prose = "See issue # 1 and note # 2.";
+    expect(
+      normalizeStreamingMarkdown(prose, {
+        normalizeHeadings: true,
+        closeUnbalancedFences: false,
+      }),
+    ).toBe(prose);
+  });
+
+  it("still separates headings that immediately follow text without whitespace", () => {
+    expect(
+      normalizeStreamingMarkdown("Done.## Summary", {
+        normalizeHeadings: true,
+        closeUnbalancedFences: false,
+      }),
+    ).toBe("Done.\n\n## Summary");
+    expect(
+      normalizeStreamingMarkdown("# Leading heading", {
+        normalizeHeadings: true,
+        closeUnbalancedFences: false,
+      }),
+    ).toBe("# Leading heading");
+  });
+
+  it("uses fence tracking to protect non-whitespace# patterns inside code and resume after closing", () => {
+    const md = "```py\nfoo# bar\n```\nDone.## Next";
+    expect(
+      normalizeStreamingMarkdown(md, {
+        normalizeHeadings: true,
+        closeUnbalancedFences: false,
+      }),
+    ).toBe("```py\nfoo# bar\n```\nDone.\n\n## Next");
+
+    const crlf = "```py\r\nfoo# bar\r\n```\r\nDone.## Next";
+    expect(
+      normalizeStreamingMarkdown(crlf, {
+        normalizeHeadings: true,
+        closeUnbalancedFences: false,
+      }),
+    ).toBe("```py\r\nfoo# bar\r\n```\r\nDone.\n\n## Next");
+
+    const inlineBackticks = "```inline```\nDone.## Next";
+    expect(
+      normalizeStreamingMarkdown(inlineBackticks, {
+        normalizeHeadings: true,
+        closeUnbalancedFences: false,
+      }),
+    ).toBe("```inline```\nDone.\n\n## Next");
+  });
+
+  it("handles CR-only endings, blockquote/list fences, and single-# after word chars", () => {
+    const crOnly = "```py\rfoo# bar\r```\rDone.## Next";
+    expect(
+      normalizeStreamingMarkdown(crOnly, {
+        normalizeHeadings: true,
+        closeUnbalancedFences: false,
+      }),
+    ).toBe("```py\rfoo# bar\r```\rDone.\n\n## Next");
+
+    const quoted = "> ```py\n> foo# bar\n> ```\n> Done.## Next";
+    expect(
+      normalizeStreamingMarkdown(quoted, {
+        normalizeHeadings: true,
+        closeUnbalancedFences: false,
+      }),
+    ).toBe("> ```py\n> foo# bar\n> ```\n> Done.\n\n## Next");
+
+    const listed = "- ```py\n- foo# bar\n- ```\nDone.## Next";
+    expect(
+      normalizeStreamingMarkdown(listed, {
+        normalizeHeadings: true,
+        closeUnbalancedFences: false,
+      }),
+    ).toBe("- ```py\n- foo# bar\n- ```\nDone.\n\n## Next");
+
+    expect(
+      normalizeStreamingMarkdown("Learn C# language and F# code. Done.# Next", {
+        normalizeHeadings: true,
+        closeUnbalancedFences: false,
+      }),
+    ).toBe("Learn C# language and F# code. Done.\n\n# Next");
   });
 });
