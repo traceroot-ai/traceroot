@@ -699,6 +699,29 @@ codex features enable hooks
     },
   },
   {
+    id: "deepseek-harness",
+    name: "DeepSeek Harness",
+    href: "https://traceroot.ai/docs/integrations/deepseek-harness",
+    category: "coding-agent",
+    // DeepSeek Harness uses OpenAI-compatible DeepSeek models by default.
+    providerKey: { kind: "suggested", adapter: LLMAdapter.DEEPSEEK },
+    logo: "/logo/integrations/openai.svg",
+    logoDark: "/logo/integrations/openai-dark.svg",
+    setup: {
+      kind: "plugin",
+      install: () =>
+        "dsh plugin --profile headless add @traceroot-ai/deepseek-harness --strict-peer-dependencies --ignore-scripts",
+      config: (hostUrl) => ({
+        label: "bash",
+        value: [
+          "export TRACEROOT_ENABLED=true",
+          'export TRACEROOT_API_KEY="your_key_here"',
+          ...(hostUrl === null ? [] : [`export TRACEROOT_HOST_URL="${hostUrl}"`]),
+        ].join("\n"),
+      }),
+    },
+  },
+  {
     id: "pi-cli",
     name: "pi CLI",
     href: "https://traceroot.ai/docs/integrations/pi-cli",
