@@ -282,6 +282,28 @@ describe("plainReportText and parseReport", () => {
     ).toBe("Fix run_job in x the docs at");
   });
 
+  it("keeps generics and placeholders, which a fix prompt needs as written", () => {
+    for (const line of [
+      "Return Promise<void> and await it.",
+      "Use useState<string>() for the field.",
+      "Type the cache as Array<User>.",
+      "Call get_order(<order_id>) with the user's id.",
+      "Declare function pick<T = string>(value: T).",
+    ])
+      expect(plainReportText(line)).toBe(line);
+    const [, item] = parseReport(
+      plainReportText("Headline.\n1. [Cost] Slow.\nFix prompt: Cache it in a Map<Key>."),
+    );
+    expect(item).toMatchObject({ item: { fix: ["Cache it in a Map<Key>."] } });
+  });
+
+  it("still drops real HTML tags, with or without attributes", () => {
+    expect(
+      plainReportText('a<br>b <br/> c </div> <iframe> <p class="x">d</p> <x-y data-a="1">e'),
+    ).toBe("a b c d e");
+    expect(plainReportText("<section>a</section> <input> <button>b</button> <video>")).toBe("a b");
+  });
+
   it("removes bare www hosts, which mail clients link, and keeps the text around them", () => {
     expect(plainReportText(`re-authenticate at www.login.example/x now`)).toBe(
       "re-authenticate at now",

@@ -2,6 +2,21 @@
 import { z } from "zod";
 import type { LoopRunDto } from "./contracts.ts";
 
+// Markup is a known HTML element, or any tag that carries an attribute. A bare
+// <void> or <order_id> is not: generics and placeholders are code the reader needs.
+const HTML_ELEMENTS =
+  "a|abbr|address|area|article|aside|audio|b|base|bdi|bdo|blockquote|body|br|button|canvas|" +
+  "caption|cite|code|col|colgroup|data|datalist|dd|del|details|dfn|dialog|div|dl|dt|em|embed|" +
+  "fieldset|figcaption|figure|footer|form|h[1-6]|head|header|hgroup|hr|html|i|iframe|img|input|" +
+  "ins|kbd|label|legend|li|link|main|map|mark|menu|meta|meter|nav|noscript|object|ol|optgroup|" +
+  "option|output|p|picture|pre|progress|q|rp|rt|ruby|s|samp|script|search|section|select|slot|" +
+  "small|source|span|strong|style|sub|summary|sup|svg|table|tbody|td|template|textarea|tfoot|" +
+  "th|thead|time|title|tr|track|u|ul|var|video|wbr";
+const MARKUP = new RegExp(
+  `</?(?:${HTML_ELEMENTS})(?![\\w:-])\\s*/?>|</?[a-zA-Z][\\w:-]*\\s+[a-zA-Z_:][\\w:.-]*\\s*=[^<>]*>`,
+  "g",
+);
+
 /**
  * Unlike plainFindingText, this matches tags narrowly so comparisons
  * such as "a < b" survive. URL removal stops before quotes, brackets and
@@ -13,8 +28,8 @@ export function plainReportText(value: unknown): string {
   return (
     String(value ?? "")
       .replace(/\r\n?/g, "\n")
-      // Require a tag name followed by a close or an attribute assignment. Preserve x<limit && y>0.
-      .replace(/<\/?[a-z][\w:-]*(?:\s*\/?|\s+[a-z_:][\w:.-]*\s*=[^<>]*)>/gi, " ")
+      // Preserves x<limit && y>0, Array<User> and <order_id>.
+      .replace(MARKUP, " ")
       .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
       // A URL ends at whitespace, a quote, a bracket or a parenthesis, so the
       // text around it survives. Bare "www." hosts go too: mail clients link
