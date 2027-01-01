@@ -228,7 +228,7 @@ class ReActAgent:
             # Execute each tool call and build function response parts
             tool_response_parts = []
             for fc in function_calls:
-                args = dict(fc.args)
+                args = fc.args or {}
                 logger.info(f"Tool call: {fc.name}({args})")
                 result = self._execute_tool(fc.name, args)
                 logger.info(f"Tool result: {result}")
@@ -236,6 +236,7 @@ class ReActAgent:
                 tool_response_parts.append(
                     types.Part(
                         function_response=types.FunctionResponse(
+                            id=fc.id,
                             name=fc.name,
                             response={"result": json.loads(result)},
                         )

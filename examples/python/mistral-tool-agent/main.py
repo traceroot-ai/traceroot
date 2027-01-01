@@ -248,8 +248,9 @@ class ReActAgent:
                 )
 
                 for tc in msg.tool_calls:
+                    arguments = tc.function.arguments
                     try:
-                        args = json.loads(tc.function.arguments)
+                        args = arguments if isinstance(arguments, dict) else json.loads(arguments)
                     except (json.JSONDecodeError, TypeError) as e:
                         logger.warning(
                             "Failed to parse tool arguments for %s: %s", tc.function.name, e
