@@ -69,6 +69,8 @@ const callsExpectedTools = Scorer.code(
   (ctx: ScorerContext) => {
     const expected = (ctx.expected as Expected).tools;
     const used = new Set((ctx.output as AgentResult).toolsUsed ?? []);
+    // The shared dataset spells this tool the way the Python agent does.
+    if (used.has('getStockPrice')) used.add('get_stock_price');
     const missing = expected.filter((t) => !used.has(t));
     return {
       name: 'calls_expected_tools',
