@@ -1112,6 +1112,37 @@ class TestListTracesRows:
         assert page_query.endswith("ORDER BY p.trace_start_time DESC, p.trace_id DESC")
 
 
+def test_session_span_queries_keep_reused_span_ids_in_separate_traces():
+    """Both traces can have a span called 'root'. Only versions within a trace compete."""
+    start = datetime(2026, 6, 1)
+    end = start + timedelta(minutes=1)
+    service, client = _make_service(
+        [
+            _rows([("s1", 2, [], start, end, 30, 3, 4, 0.5, "", "")]),
+            _rows([(1,)]),
+            _rows([("s1", "first", "last")]),
+            _rows(
+                [
+                    ("t1", "a", start, None, "", "", 10, "error"),
+                    ("t2", "b", end, None, "", "", 20, "ok"),
+                ]
+            ),
+            _rows([("t1", "first", "a"), ("t2", "b", "last")]),
+            _rows([(3, 4, 0.5)]),
+        ]
+    )
+
+    service.list_sessions(project_id="p1")
+    service.get_session(project_id="p1", session_id="s1")
+
+    page, _, session_io, traces, trace_io, totals = client.query.call_args_list
+    for call in (page, session_io, traces, trace_io, totals):
+        sql = " ".join(call.args[0].split())
+        assert "ORDER BY ch_update_time DESC LIMIT 1 BY project_id, trace_id, span_id" in sql
+    for call in (trace_io, totals):
+        assert call.kwargs["parameters"]["trace_ids"] == ["t1", "t2"]
+
+
 @pytest.mark.parametrize(
     ("method_name", "page_order", "result_order"),
     [
