@@ -13,7 +13,11 @@ import {
   RepairStartCheckSchema,
 } from "@traceroot/core/repair-attempts";
 import { requireInternalSecret } from "../internal-auth.js";
-import { createRepairRoute, type RepairRouteDeps } from "../repair-route.js";
+import {
+  createRepairRoute,
+  stopRepairReproductions,
+  type RepairRouteDeps,
+} from "../repair-route.js";
 import type { ReproduceResult } from "../repair/reproduce.js";
 import { fakeGithub } from "../repair/__tests__/fake-github.js";
 import { validInputForTests } from "./repair-route-fixtures.js";
@@ -259,6 +263,31 @@ describe("a reproduction request", () => {
     controller.abort();
     await pending;
     expect(seen!.aborted).toBe(true);
+  });
+
+  it("is stopped by the agent's shutdown, which waits for its sandbox to go", async () => {
+    let destroyed = false;
+    reproduce = vi.fn(
+      (_a: unknown, _d: unknown, options: { signal: AbortSignal }) =>
+        new Promise<ReproduceResult>((resolve) => {
+          options.signal.addEventListener("abort", () =>
+            // The reproduction returns once its sandbox is destroyed.
+            setTimeout(() => {
+              destroyed = true;
+              resolve({ ...REPRODUCED, outcome: "blocked", reason: "cancelled" });
+            }, 20),
+          );
+        }),
+    );
+    const pending = post(app(), REPRODUCE);
+    await vi.waitFor(() => expect(reproduce).toHaveBeenCalledTimes(1));
+    await stopRepairReproductions();
+    expect(destroyed).toBe(true);
+    const answer = RepairReproduceAnswerSchema.parse(await (await pending).json());
+    // Not "cancelled": the worker would record that as a member's cancel.
+    expect(answer).toMatchObject({ outcome: "blocked", reason: "agent_stopped" });
+    // Nothing is left running to stop.
+    await stopRepairReproductions();
   });
 
   it("bounds the answer's detail", async () => {
