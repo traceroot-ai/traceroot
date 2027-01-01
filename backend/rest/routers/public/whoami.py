@@ -20,7 +20,7 @@ its project (name and UI link).
 from typing import Literal
 
 from fastapi import APIRouter, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from rest.rate_limit import (
     BUCKET_READ,
@@ -29,7 +29,7 @@ from rest.rate_limit import (
     limiter,
     resolve_limit,
 )
-from rest.routers.public.auth_core import post_internal_auth
+from rest.routers.public.auth_core import auth_service_error, post_internal_auth
 from rest.routers.public.deps import DualStampedAuth, KeyStampedAuth
 from rest.routers.public.key_scope import parse_scope
 from rest.schemas.public import WhoamiResponse
@@ -50,26 +50,29 @@ async def whoami(request: Request, response: Response, auth: KeyStampedAuth) -> 
     # reached). It is only echoed back, never used server-side — but it is
     # client-controllable unless a trusted proxy validates Host, so consumers
     # should treat it as informational.
-    return WhoamiResponse(
-        project_id=auth.project_id,
-        project_name=auth.project_name,
-        workspace_id=auth.workspace_id,
-        workspace_name=auth.workspace_name,
-        key_name=auth.key_name,
-        key_hint=auth.key_hint,
-        # Narrowed through the same function the enforcement path uses, rather
-        # than reported raw. The two must agree: a holder told `admin` and then
-        # refused as `ingest` is worse than either answer alone. This route is
-        # key-only, so `auth.scope` is always populated — routing it through
-        # `parse_scope` costs nothing and means a credential that somehow
-        # carries none is reported as what it would in fact be allowed, not as
-        # a 500. (A user credential carries no scope; were this route ever to
-        # accept one, it would need an answer of its own rather than this.)
-        key_scope=parse_scope(auth.scope),
-        host=str(request.base_url).rstrip("/"),
-        ui_base_url=ui_base_url,
-        integrations_url=build_workspace_integrations_url(ui_base_url, auth.workspace_id),
-    )
+    try:
+        return WhoamiResponse(
+            project_id=auth.project_id,
+            project_name=auth.project_name,
+            workspace_id=auth.workspace_id,
+            workspace_name=auth.workspace_name,
+            key_name=auth.key_name,
+            key_hint=auth.key_hint,
+            # Narrowed through the same function the enforcement path uses, rather
+            # than reported raw. The two must agree: a holder told `admin` and then
+            # refused as `ingest` is worse than either answer alone. This route is
+            # key-only, so `auth.scope` is always populated — routing it through
+            # `parse_scope` costs nothing and means a credential that somehow
+            # carries none is reported as what it would in fact be allowed, not as
+            # a 500. (A user credential carries no scope; were this route ever to
+            # accept one, it would need an answer of its own rather than this.)
+            key_scope=parse_scope(auth.scope),
+            host=str(request.base_url).rstrip("/"),
+            ui_base_url=ui_base_url,
+            integrations_url=build_workspace_integrations_url(ui_base_url, auth.workspace_id),
+        )
+    except (ValidationError, TypeError) as e:
+        raise auth_service_error() from e
 
 
 class CredentialIdentity(BaseModel):
@@ -133,15 +136,18 @@ async def check_credential(
             log_label="user identity",
             invalid_detail="Invalid token",
         )
-    return CredentialCheckResponse(
-        kind=auth.kind,
-        project_id=auth.project_id,
-        project_name=auth.project_name or person.get("projectName"),
-        project_url=build_project_url(settings.traceroot_public_ui_url, auth.project_id),
-        identity=CredentialIdentity(
-            user_id=auth.user_id,
-            name=person.get("name"),
-            email=person.get("email"),
-            api_key_name=auth.key_name,
-        ),
-    )
+    try:
+        return CredentialCheckResponse(
+            kind=auth.kind,
+            project_id=auth.project_id,
+            project_name=auth.project_name or person.get("projectName"),
+            project_url=build_project_url(settings.traceroot_public_ui_url, auth.project_id),
+            identity=CredentialIdentity(
+                user_id=auth.user_id,
+                name=person.get("name"),
+                email=person.get("email"),
+                api_key_name=auth.key_name,
+            ),
+        )
+    except (ValidationError, TypeError) as e:
+        raise auth_service_error() from e

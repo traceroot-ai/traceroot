@@ -494,3 +494,167 @@ class TestCredentialCheck:
         )
         resp = TestClient(app).get(self.PATH, headers={"Authorization": "Bearer tr-key"})
         assert resp.json()["project_url"] == "https://app.example.com/projects/proj%2F1/home"
+
+    @respx.mock
+    def test_wrong_typed_user_identity_fields_return_503(self):
+        app.dependency_overrides[authenticate_public_caller] = lambda: AuthResult(
+            kind="user",
+            project_id="proj-123",
+            workspace_id="ws-456",
+            billing_plan="pro",
+            ingestion_blocked=True,
+            role="MEMBER",
+            user_id="user-1",
+        )
+        try:
+            respx.post(f"{BASE_URL}/api/internal/user-identity").mock(
+                return_value=Response(200, json={"valid": True, "name": 123})
+            )
+            resp = TestClient(app, raise_server_exceptions=False).get(
+                self.PATH,
+                headers={"Authorization": "Bearer session-tok"},
+            )
+            assert resp.status_code == 503
+        finally:
+            app.dependency_overrides.pop(authenticate_public_caller, None)
+
+    @respx.mock
+    def test_non_string_error_from_user_identity_falls_back_to_invalid_detail(self):
+        app.dependency_overrides[authenticate_public_caller] = lambda: AuthResult(
+            kind="user",
+            project_id="proj-123",
+            workspace_id="ws-456",
+            billing_plan="pro",
+            ingestion_blocked=True,
+            role="MEMBER",
+            user_id="user-1",
+        )
+        try:
+            respx.post(f"{BASE_URL}/api/internal/user-identity").mock(
+                return_value=Response(200, json={"valid": False, "error": {"code": "BAD"}})
+            )
+            resp = TestClient(app, raise_server_exceptions=False).get(
+                self.PATH,
+                headers={"Authorization": "Bearer session-tok"},
+            )
+            assert resp.status_code == 401
+            assert resp.json() == {"detail": "Invalid token"}
+        finally:
+            app.dependency_overrides.pop(authenticate_public_caller, None)
+
+    @respx.mock
+    def test_blank_error_from_user_identity_falls_back_to_invalid_detail(self):
+        app.dependency_overrides[authenticate_public_caller] = lambda: AuthResult(
+            kind="user",
+            project_id="proj-123",
+            workspace_id="ws-456",
+            billing_plan="pro",
+            ingestion_blocked=True,
+            role="MEMBER",
+            user_id="user-1",
+        )
+        try:
+            respx.post(f"{BASE_URL}/api/internal/user-identity").mock(
+                return_value=Response(200, json={"valid": False, "error": "   "})
+            )
+            resp = TestClient(app, raise_server_exceptions=False).get(
+                self.PATH,
+                headers={"Authorization": "Bearer session-tok"},
+            )
+            assert resp.status_code == 401
+            assert resp.json() == {"detail": "Invalid token"}
+        finally:
+            app.dependency_overrides.pop(authenticate_public_caller, None)
+
+    @respx.mock
+    def test_wrong_typed_whoami_identity_field_returns_503(self):
+        respx.post(f"{BASE_URL}/api/internal/validate-api-key").mock(
+            return_value=Response(
+                200,
+                json={
+                    "valid": True,
+                    "projectId": "proj-123",
+                    "workspaceId": "ws-456",
+                    "billingPlan": "pro",
+                    "ingestionBlocked": False,
+                    "keyName": 123,
+                },
+            )
+        )
+        resp = TestClient(app, raise_server_exceptions=False).get(
+            "/api/v1/public/whoami",
+            headers={"Authorization": "Bearer tr-key"},
+        )
+        assert resp.status_code == 503
+
+    @respx.mock
+    def test_wrong_typed_workspace_id_in_whoami_returns_503(self):
+        respx.post(f"{BASE_URL}/api/internal/validate-api-key").mock(
+            return_value=Response(
+                200,
+                json={
+                    "valid": True,
+                    "projectId": "proj-123",
+                    "workspaceId": 123,
+                    "billingPlan": "pro",
+                    "ingestionBlocked": False,
+                },
+            )
+        )
+        resp = TestClient(app, raise_server_exceptions=False).get(
+            "/api/v1/public/whoami",
+            headers={"Authorization": "Bearer tr-key"},
+        )
+        assert resp.status_code == 503
+
+    @respx.mock
+    def test_wrong_typed_project_id_in_credential_check_returns_503(self):
+        respx.post(f"{BASE_URL}/api/internal/validate-api-key").mock(
+            return_value=Response(
+                200,
+                json={
+                    "valid": True,
+                    "projectId": 123,
+                    "workspaceId": "ws-456",
+                    "billingPlan": "pro",
+                    "ingestionBlocked": False,
+                },
+            )
+        )
+        resp = TestClient(app, raise_server_exceptions=False).get(
+            self.PATH,
+            headers={"Authorization": "Bearer tr-key"},
+        )
+        assert resp.status_code == 503
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"projectId": ""},
+        {"projectId": "   "},
+        {"projectId": 123},
+        {"workspaceId": ""},
+        {"workspaceId": "   "},
+        {"workspaceId": 123},
+        {"billingPlan": ""},
+        {"billingPlan": "   "},
+        {"billingPlan": 123},
+        {"role": ""},
+        {"role": "   "},
+        {"role": 123},
+        {"userId": ""},
+        {"userId": "   "},
+        {"userId": 123},
+    ],
+)
+def test_project_auth_result_rejects_non_string_or_empty_required_fields(override):
+    from fastapi import HTTPException
+
+    from rest.routers.public.auth_core import project_auth_result
+
+    payload = dict(USER_ACCESS)
+    payload.update(override)
+    with pytest.raises(HTTPException) as exc:
+        project_auth_result(payload, "proj-123")
+    assert exc.value.status_code == 503

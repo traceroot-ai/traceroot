@@ -114,9 +114,10 @@ async def post_internal_auth(
         raise auth_service_error()
 
     if not data.get("valid"):
+        error = data.get("error")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=data.get("error", invalid_detail),
+            detail=error if isinstance(error, str) and error.strip() else invalid_detail,
         )
 
     return data
@@ -147,9 +148,11 @@ def project_auth_result(
         logger.error(f"Auth service response missing required field: {e}")
         raise auth_service_error() from e
 
-    # Reject empty workspaceId so tenants never collapse into one rate-limit bucket.
-    if not workspace_id:
-        logger.error("Auth service response has an empty workspaceId")
+    if not all(
+        isinstance(v, str) and v.strip()
+        for v in (resolved_project_id, workspace_id, billing_plan, role, user_id)
+    ):
+        logger.error("Auth service response has invalid required field type or empty value")
         raise auth_service_error()
 
     return AuthResult(
