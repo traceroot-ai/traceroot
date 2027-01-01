@@ -79,7 +79,16 @@ vi.mock("../../detection/clickhouse-writer.js", () => ({
   writeDetectorRun: mockWriteRun,
   writeDetectorFinding: mockWriteFinding,
 }));
-vi.mock("../../detection/spans-download.js", () => ({ downloadSpansJsonl: mockDownloadSpans }));
+vi.mock("../../detection/spans-download.js", () => ({
+  downloadSpansJsonl: mockDownloadSpans,
+  INTERNAL_FETCH_TIMEOUT_MS: 300_000,
+  isAbortError: (err: unknown) =>
+    !!err &&
+    typeof err === "object" &&
+    ((err as { name?: string }).name === "AbortError" ||
+      (err as { name?: string }).name === "TimeoutError" ||
+      (err as { code?: string }).code === "ABORT_ERR"),
+}));
 vi.mock("../../detection/self-trace-emitter.js", () => ({
   withSelfTrace: mockWithSelfTrace,
 }));
@@ -196,6 +205,34 @@ describe("handleDetectorRunJob — quiescence gate", () => {
   it("throws (for BullMQ retry) when time-since-last-span fetch fails", async () => {
     mockFetch.mockResolvedValue({ ok: false, status: 500 });
     await expect(handleDetectorRunJob(makeJob())).rejects.toThrow();
+  });
+
+  it("throws a retriable timeout when time-since-last-span aborts, without running the judge", async () => {
+    const abortErr = new DOMException("The operation was aborted", "AbortError");
+    mockFetch.mockImplementation((_url: string, init?: { signal?: AbortSignal }) => {
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      return Promise.reject(abortErr);
+    });
+    await expect(handleDetectorRunJob(makeJob())).rejects.toThrow(
+      /time-since-last-span timed out after 300000ms for trace t1/,
+    );
+    expect(mockDownloadSpans).not.toHaveBeenCalled();
+    expect(mockRunDetection).not.toHaveBeenCalled();
+  });
+
+  it("timeout error text omits the internal secret", async () => {
+    process.env.INTERNAL_API_SECRET = "must-not-appear-in-error";
+    const abortErr = new DOMException("The operation was aborted", "TimeoutError");
+    mockFetch.mockRejectedValue(abortErr);
+    let message = "";
+    try {
+      await handleDetectorRunJob(makeJob());
+    } catch (e) {
+      message = e instanceof Error ? e.message : String(e);
+    }
+    expect(message).toMatch(/timed out/);
+    expect(message).not.toContain("must-not-appear-in-error");
+    expect(message).not.toMatch(/X-Internal-Secret/i);
   });
 });
 
