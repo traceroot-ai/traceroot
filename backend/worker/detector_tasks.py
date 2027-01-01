@@ -17,7 +17,9 @@ import json
 import logging
 import operator
 import uuid
+from collections import defaultdict
 from decimal import Decimal
+from itertools import chain
 
 logger = logging.getLogger(__name__)
 
@@ -263,15 +265,14 @@ def _merge_metadata_values(trace_map: dict | None, span_maps: list) -> dict[str,
     """Fold the trace-scope map and every span-scope map into {key: [values...]},
     so a metadata condition matches a key attached at either scope — the same OR
     the trace-list filter's keyed-map lowering answers."""
-    merged: dict[str, list[str]] = {}
-    for source in (trace_map or {}, *(span_maps or [])):
+    # Dict keys deduplicate in first-seen order without rescanning a growing list.
+    merged: defaultdict[str, dict[str, None]] = defaultdict(dict)
+    for source in chain((trace_map,), span_maps or ()):
         if not isinstance(source, dict):
             continue
         for key, val in source.items():
-            bucket = merged.setdefault(key, [])
-            if val not in bucket:
-                bucket.append(val)
-    return merged
+            merged[key][val] = None
+    return {key: list(values) for key, values in merged.items()}
 
 
 def _has_metadata_condition(detectors: list[dict]) -> bool:
