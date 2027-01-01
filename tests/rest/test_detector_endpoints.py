@@ -111,9 +111,13 @@ class TestListDetectorRuns:
             headers={"X-Internal-Secret": secret},
         )
         assert resp.json()["data"][0]["signal_gave_up"] is True
-        data_sql = mock_ch.query.call_args_list[0].args[0]
-        # Only the give-up row (empty signal_id) of this detector's hit counts.
-        assert "signal_id = ''" in data_sql and "AS signal_gave_up" in data_sql
+        data_sql = " ".join(mock_ch.query.call_args_list[0].args[0].split())
+        # Evaluate the give-up sentinel against each run's latest ReplacingMergeTree
+        # row, not raw unmerged rows (a reassigned hit must no longer read gave-up).
+        assert "GROUP BY detector_id, run_id" in data_sql
+        assert "HAVING argMax(signal_id, assigned_at) = ''" in data_sql
+        assert "signal_id = ''" not in data_sql
+        assert "AS signal_gave_up" in data_sql
 
     def test_search_query_hits_trace_id_and_joined_summary(self, client, mock_ch, secret):
         mock_ch.query.side_effect = [self._fake_data(), self._fake_count(0)]

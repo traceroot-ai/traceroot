@@ -332,7 +332,8 @@ async def list_detector_runs(
                 SELECT run_id FROM signal_assignments
                 WHERE project_id = {{project_id:String}}
                   AND detector_id = {{detector_id:String}}
-                  AND signal_id = ''
+                GROUP BY detector_id, run_id
+                HAVING argMax(signal_id, assigned_at) = ''
             ) AS signal_gave_up
         FROM (SELECT * FROM detector_runs FINAL) AS r
         LEFT JOIN (SELECT * FROM detector_findings FINAL) AS f
