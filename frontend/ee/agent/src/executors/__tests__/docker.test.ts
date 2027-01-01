@@ -129,7 +129,9 @@ describe("DockerExecutor.cloneRepo", () => {
 
   it("throws when git exits non-zero", async () => {
     const executor = await readyExecutor();
-    spawnMock.mockImplementation(() => {
+    // Only the clone fails: the askpass helper is written and made executable first.
+    spawnMock.mockImplementation((_cmd: string, argv: string[]) => {
+      const isClone = argv[argv.length - 1].includes(" clone ");
       const child = new EventEmitter() as EventEmitter & {
         stdout: EventEmitter;
         stderr: EventEmitter;
@@ -139,19 +141,81 @@ describe("DockerExecutor.cloneRepo", () => {
       child.stderr = new EventEmitter();
       child.kill = () => {};
       queueMicrotask(() => {
-        child.stdout.emit("data", Buffer.from("fatal: repository not found"));
-        child.emit("close", 1);
+        if (isClone) child.stdout.emit("data", Buffer.from("fatal: repository not found"));
+        child.emit("close", isClone ? 1 : 0);
       });
       return child;
     });
     await expect(executor.cloneRepo("u", "d", { password: TOKEN })).rejects.toThrow(
-      /repository not found/,
+      /^fatal: repository not found$/,
     );
   });
 
   it("reports native git support", async () => {
     const executor = await readyExecutor();
     expect(executor.hasNativeGit()).toBe(true);
+  });
+});
+
+describe("DockerExecutor.writeFile", () => {
+  /** A spawn() stub where the nth docker exec exits with codes[n] and prints stderr on failure. */
+  function stubExitCodes(...codes: number[]) {
+    let call = 0;
+    spawnMock.mockImplementation(() => {
+      const code = codes[call++] ?? 0;
+      const child = new EventEmitter() as EventEmitter & {
+        stdout: EventEmitter;
+        stderr: EventEmitter;
+        kill: () => void;
+      };
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      child.kill = () => {};
+      queueMicrotask(() => {
+        if (code !== 0) child.stderr.emit("data", Buffer.from("No space left on device\n"));
+        child.emit("close", code);
+      });
+      return child;
+    });
+  }
+
+  it("creates the parent directory, then writes the file", async () => {
+    const executor = await readyExecutor();
+    await executor.writeFile("/workspace/traces/t1/trace.jsonl", "{}");
+
+    const commands = spawnArgs().map((argv) => argv[argv.length - 1]);
+    expect(commands).toEqual([
+      "mkdir -p '/workspace/traces/t1'",
+      "printf '%s' '{}' > '/workspace/traces/t1/trace.jsonl'",
+    ]);
+  });
+
+  it("uses the root as the directory of a file directly under it", async () => {
+    const executor = await readyExecutor();
+    await executor.writeFile("/trace.jsonl", "{}");
+
+    const commands = spawnArgs().map((argv) => argv[argv.length - 1]);
+    expect(commands).toEqual(["mkdir -p '/'", "printf '%s' '{}' > '/trace.jsonl'"]);
+  });
+
+  it("rejects with the path and stderr when the directory cannot be created", async () => {
+    const executor = await readyExecutor();
+    stubExitCodes(1);
+
+    await expect(executor.writeFile("/workspace/traces/t1/trace.jsonl", "{}")).rejects.toThrow(
+      "Failed to write /workspace/traces/t1/trace.jsonl: No space left on device",
+    );
+    // Nothing is written once the directory is missing.
+    expect(spawnMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects when the file itself cannot be written", async () => {
+    const executor = await readyExecutor();
+    stubExitCodes(0, 1);
+
+    await expect(executor.writeFile("/workspace/traces/t1/trace.jsonl", "{}")).rejects.toThrow(
+      "Failed to write /workspace/traces/t1/trace.jsonl: No space left on device",
+    );
   });
 });
 
