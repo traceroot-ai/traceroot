@@ -18,10 +18,11 @@ the project's current ``trace_ttl_days``.
    cascades the rows away and leaves the objects), of a soft-deleted project, of an
    attempt row that is gone, or of an attempt whose evidence already expired (a write
    that raced the expiry) are deleted, and the receipts of an attempt still on record
-   are marked expired. A key outside the scheme is logged and left alone. A run that
-   stops early (key cap or time budget) saves the last key it settled, and the next
-   run resumes after it, so every key is reached however many there are. Without that
-   key (Redis unreachable, or a week without a sweep) a run starts over.
+   are marked expired. An attempt's keys are always settled together. A key outside
+   the scheme is logged and left alone. A run that stops early (key cap or time
+   budget) saves the last key it settled, and the next run resumes after it, so every
+   key is reached however many there are. Without that key (Redis unreachable, or a
+   week without a sweep) a run starts over.
 
 On a versioned bucket a delete removes the current object only: older versions stay
 until a bucket lifecycle rule for ``repair-evidence/`` expires them.
@@ -55,7 +56,8 @@ EXPIRE_BATCH = 500
 # Keys checked against the database at once in the orphan pass. The time budget is
 # read between batches, so a batch is small enough to finish soon after it runs out.
 ORPHAN_BATCH = 250
-# Keys the orphan pass lists per sweep; the next sweep resumes after the last one.
+# Keys the orphan pass lists per sweep, then the rest of the attempt it is in; the next
+# sweep resumes after the last one.
 MAX_LISTED_KEYS = 200_000
 # Seconds each pass may run, inside the detector service's 5-minute request timeout.
 EXPIRY_BUDGET_SECONDS = 150.0
@@ -217,12 +219,27 @@ def _reconcile(
     start_after = cursor.get() if cursor else None
     batch: dict[tuple[str, str], list[str]] = defaultdict(list)
     batched = 0
+    # Keys are sorted, so an attempt's come together. The pass settles and stops only
+    # between attempts, so receipts are marked on what became of all their objects.
+    attempt: tuple[str, str] | None = None
     last_key: str | None = None
+    whole_key: str | None = None  # the last key before the attempt being listed
     settled_key: str | None = None
     listed = 0
     reached_end = False
     try:
         for key in _listed(s3, start_after, report):
+            if attempt is None or not key.startswith(evidence_prefix(*attempt)):
+                if batched >= ORPHAN_BATCH:
+                    _settle(store, s3, batch, now, report)
+                    settled_key = last_key
+                    batch.clear()
+                    batched = 0
+                if listed and (listed >= MAX_LISTED_KEYS or clock() >= deadline):
+                    report.orphans_incomplete = True
+                    break
+                attempt = None
+                whole_key = last_key
             listed += 1
             last_key = key
             parsed = parse_evidence_key(key)
@@ -231,18 +248,15 @@ def _reconcile(
                 logger.warning("repair evidence sweep: leaving a key outside the scheme: %s", key)
             else:
                 project_id, attempt_id, _kind = parsed
-                batch[(project_id, attempt_id)].append(key)
+                attempt = (project_id, attempt_id)
+                batch[attempt].append(key)
                 batched += 1
-            if batched >= ORPHAN_BATCH:
-                _settle(store, s3, batch, now, report)
-                settled_key = key
-                batch.clear()
-                batched = 0
-            if listed >= MAX_LISTED_KEYS or clock() >= deadline:
-                report.orphans_incomplete = True
-                break
         else:
             reached_end = not report.orphan_listing_failed
+        if report.orphan_listing_failed and attempt is not None:
+            # The last attempt may have more keys than were listed: leave it whole.
+            batch.pop(attempt, None)
+            last_key = whole_key
         _settle(store, s3, batch, now, report)
         settled_key = last_key
     except Exception:

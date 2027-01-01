@@ -1136,6 +1136,11 @@ exports[`every exposed tool > is a snapshot of the surface, so a change to it is
           "minLength": 1,
           "type": "string",
         },
+        "start_after": {
+          "description": "Earliest start time the query may read, applied to every table it references. A start bound only; the plan's retention cutoff still applies",
+          "format": "date-time",
+          "type": "string",
+        },
       },
       "required": [
         "query",

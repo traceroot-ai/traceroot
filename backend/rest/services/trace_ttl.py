@@ -70,6 +70,10 @@ TTL_TABLES: dict[str, str] = {
 # A test fails when a new project-keyed table is in neither list.
 UNSWEPT_TABLES: dict[str, str] = {
     "spans_old": "the copy of spans that 005 set aside before rebuilding it; nothing reads or writes it",
+    "usage_log": (
+        "the append-only record of ingested trace and span ids, kept so that deleting trace data "
+        "doesn't change billed usage; its own TTL expires its rows"
+    ),
 }
 
 # Postgres tables whose rows each belong to one trace, and the column their age is
