@@ -30,6 +30,9 @@ import {
   TOOLCHAIN,
 } from "./runtime-fixtures.js";
 
+// Most tests here run a real npm ci, which a busy runner can take seconds over.
+vi.setConfig({ testTimeout: 30_000 });
+
 let root: string;
 let executor: LocalTestExecutor;
 let created: number;
