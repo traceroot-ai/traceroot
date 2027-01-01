@@ -531,15 +531,16 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
       vi.mocked(console.error).mockRestore();
     });
 
-    it("gives up on a run pending past the give-up age, keeping it succeeded", async () => {
+    it("gives up on a run that still fails past the give-up age, keeping it succeeded", async () => {
       const loop = await loopDueAt(null);
       const pastGiveUp = new Date(NOW.getTime() - LOOP_PUBLISH_GIVE_UP_MS - 60_000);
       const run = await acceptedRun(loop.id, pastGiveUp);
+      mocks.writeDetectorFinding.mockRejectedValue(new Error("Backend API error 503"));
       vi.spyOn(console, "error").mockImplementation(() => {});
 
       expect(await republishPendingFindings(NOW)).toMatchObject({ gave_up: 1 });
 
-      expect(mocks.writeDetectorFinding).not.toHaveBeenCalled();
+      expect(mocks.writeDetectorFinding).toHaveBeenCalled();
       expect(await prisma.loopRun.findUniqueOrThrow({ where: { id: run.id } })).toMatchObject({
         status: "succeeded",
         error: LOOP_FINDINGS_FAILED,
@@ -579,6 +580,30 @@ describe.skipIf(!url)("Loop tick on Postgres", () => {
 
       expect(await republishPendingFindings(NOW)).toMatchObject({ published: 1 });
       expect(await pendingOf(runs[0]!.id)).toBeUndefined();
+    });
+
+    it.each([
+      ["while writes work", 0],
+      ["after a 15 minute outage", 3],
+    ])("publishes every run waiting behind the batch %s", async (_when, failingTicks) => {
+      // Before every other run in this file, so these ticks see only the backlog.
+      const finishedAt = new Date("1999-01-01T10:00:00Z");
+      const size = LOOP_PUBLISH_BATCH * 5;
+      const loop = await loopDueAt(null);
+      for (let i = 0; i < size; i++) await acceptedRun(loop.id, finishedAt);
+      vi.spyOn(console, "error").mockImplementation(() => {});
+
+      for (let tick = 1; tick <= failingTicks + 5; tick++) {
+        mocks.writeDetectorFinding.mockImplementation(async () => {
+          if (tick <= failingTicks) throw new Error("Backend API error 503");
+        });
+        const now = new Date(finishedAt.getTime() + tick * 5 * 60_000);
+        expect(await republishPendingFindings(now)).toMatchObject({ gave_up: 0 });
+      }
+
+      const published = { loopId: loop.id, error: null, metadata: { equals: { model: "m" } } };
+      expect(await prisma.loopRun.count({ where: published })).toBe(size);
+      vi.mocked(console.error).mockRestore();
     });
   });
 

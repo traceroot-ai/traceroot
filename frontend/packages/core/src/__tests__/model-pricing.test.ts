@@ -386,12 +386,16 @@ describe("getModelPricing — long rows", () => {
           { usageType: "output_long", price: 0.00003 },
         ],
       },
+      {
+        modelName: "table-only-model",
+        matchPattern: "(?i)^table-only-model$",
+        prices: [{ usageType: "input", price: 0.0000025 }],
+      },
     ]);
 
-    expect(await priceCall("gpt-5.6-sol", { input: 10, output: 0, cost: 0.01 })).toBeCloseTo(
-      0.01,
-      12,
-    );
+    // A model the shipped price file has no long-context card for keeps its total.
+    const reported = { input: 10, output: 0, cost: 0.01 };
+    expect(await priceCall("table-only-model", reported)).toBeCloseTo(0.01, 12);
     expect(await priceCall("gpt-5.6-sol", { input: 272_000, output: 0, cost: 0 })).toBeCloseTo(
       272_000 * 0.000004,
       12,
@@ -461,6 +465,230 @@ describe("getModelPricing — long rows", () => {
     expect(pricing?.long?.threshold).toBe(100_000);
     expect(pricing?.long?.prices.input).toBeCloseTo(5.5e-7, 12);
     expect(price(pricing!, 100_001, 0)).toBeCloseTo(100_001 * 5.5e-7, 12);
+  });
+});
+
+describe("getModelPricing — OpenAI service-tier rows", () => {
+  const TIERED = [
+    {
+      modelName: "gpt-5.6-sol",
+      matchPattern: "(?i)^(us\\.openai\\.)?gpt-5\\.6-sol$",
+      regionalPremium: 1.1,
+      longContextThreshold: 272_000,
+      prices: [
+        { usageType: "input", price: 0.000005 },
+        { usageType: "output", price: 0.00003 },
+        { usageType: "cacheRead", price: 0.0000005 },
+        { usageType: "inputPriority", price: 0.00001 },
+        { usageType: "outputFlex", price: 0.000015 },
+        { usageType: "input_long", price: 0.00001 },
+        { usageType: "inputPriority_long", price: 0.00002 },
+      ],
+    },
+  ];
+
+  it("keeps the Standard card when no tier is given", async () => {
+    const { getModelPricing: lookup } = await loadWithCatalogue(TIERED);
+    const pricing = await lookup("gpt-5.6-sol");
+    expect(pricing?.input).toBe(0.000005);
+    expect(pricing?.output).toBe(0.00003);
+    expect(pricing?.long?.prices.input).toBe(0.00001);
+  });
+
+  it("uses a tier's rate where the row lists one and Standard elsewhere, short and long", async () => {
+    const { getModelPricing: lookup } = await loadWithCatalogue(TIERED);
+    const fast = await lookup("gpt-5.6-sol", "priority");
+    expect(fast?.input).toBe(0.00001);
+    expect(fast?.output).toBe(0.00003);
+    expect(fast?.cacheRead).toBe(0.0000005);
+    expect(fast?.long?.prices.input).toBe(0.00002);
+    const flex = await lookup("gpt-5.6-sol", "flex");
+    expect(flex?.input).toBe(0.000005);
+    expect(flex?.output).toBe(0.000015);
+    expect(flex?.long?.prices.input).toBe(0.00001);
+  });
+
+  it("applies the regional premium on top of the tier's rate", async () => {
+    const { getModelPricing: lookup } = await loadWithCatalogue(TIERED);
+    expect((await lookup("us.openai.gpt-5.6-sol", "priority"))?.input).toBeCloseTo(0.000011, 15);
+  });
+});
+
+describe("priceReportedCall — OpenAI service tier", () => {
+  type Rates = Record<string, number | null | undefined>;
+  // A shipped row as syncStandardPrices stores it.
+  function storedRow(modelName: string) {
+    const row = (
+      standardModels as Array<{
+        modelName: string;
+        matchPattern: string;
+        regionalPremium?: number | null;
+        longContext?: { thresholdTokens: number; prices: Rates } | null;
+        prices: Rates;
+      }>
+    ).find((entry) => entry.modelName === modelName)!;
+    const priced = (rates: Rates | undefined, suffix: string) =>
+      Object.entries(rates ?? {}).flatMap(([usageType, price]) =>
+        price == null ? [] : [{ usageType: `${usageType}${suffix}`, price }],
+      );
+    return {
+      modelName,
+      matchPattern: row.matchPattern,
+      regionalPremium: row.regionalPremium ?? null,
+      longContextThreshold: row.longContext?.thresholdTokens ?? null,
+      prices: [...priced(row.prices, ""), ...priced(row.longContext?.prices, "_long")],
+    };
+  }
+
+  // The table holds the shipped rows, and the shipped file stays as built (another
+  // describe's loader may have replaced it).
+  async function loadShipped(...modelNames: string[]) {
+    vi.resetModules();
+    vi.doUnmock("../standard-model-prices.json");
+    vi.doMock("../lib/prisma", () => ({
+      prisma: {
+        standardModel: { findMany: vi.fn().mockResolvedValue(modelNames.map(storedRow)) },
+      },
+    }));
+    return import("../model-pricing/lookup.ts");
+  }
+
+  // pi-ai streams these rows on their short Standard card (gpt-5.4: $2.50 per 1M
+  // input), times the served tier's factor: 2 for priority (2.5 on gpt-5.5), 0.5 for flex.
+  it("reads the tier from the streamed total and prices it from the price file", async () => {
+    const { priceReportedCall: priceCall } = await loadShipped("gpt-5.4", "gpt-5.5");
+    const call = { input: 100_000, output: 0 };
+    expect(await priceCall("gpt-5.4", { ...call, cost: 0.25 })).toBeCloseTo(0.25, 12);
+    expect(await priceCall("gpt-5.4", { ...call, cost: 0.5 })).toBeCloseTo(0.5, 12);
+    expect(await priceCall("gpt-5.4", { ...call, cost: 0.125 })).toBeCloseTo(0.125, 12);
+    expect(await priceCall("gpt-5.5", { ...call, cost: 1.25 })).toBeCloseTo(1.25, 12);
+    // Any other factor is not a tier: Standard. The reported total is not kept.
+    expect(await priceCall("gpt-5.4", { ...call, cost: 0.3 })).toBeCloseTo(0.25, 12);
+    expect(await priceCall("gpt-5.4", { input: 10, output: 0, cost: 0.01 })).toBeCloseTo(
+      10 * 0.0000025,
+      12,
+    );
+    // The tier's own rate, not the factor: Flex cache reads are $0.13 per 1M, not $0.125.
+    const reads = { input: 0, output: 0, cacheRead: 100_000 };
+    expect(await priceCall("gpt-5.4", { ...reads, cost: 0.0125 })).toBeCloseTo(0.013, 12);
+  });
+
+  it("uses the tier's long card past the threshold, else long Standard", async () => {
+    const { priceReportedCall: priceCall } = await loadShipped("gpt-5.4");
+    const call = { input: 300_000, output: 0 };
+    const shortStandard = 300_000 * 0.0000025;
+    expect(await priceCall("gpt-5.4", { ...call, cost: shortStandard })).toBeCloseTo(1.5, 12);
+    // gpt-5.4 lists no long Fast rate, so Fast past 272K is long Standard.
+    expect(await priceCall("gpt-5.4", { ...call, cost: shortStandard * 2 })).toBeCloseTo(1.5, 12);
+    expect(await priceCall("gpt-5.4", { ...call, cost: shortStandard * 0.5 })).toBeCloseTo(
+      0.75,
+      12,
+    );
+  });
+
+  // us.openai.gpt-5.4 is 10% over the gpt-5.4 card. The premium applies on top of a
+  // tier passed in, short and long. The id's calls are priced from gpt-5.4's row, as
+  // any id its pattern matches: Bedrock streams no OpenAI tier factor, so Standard.
+  it("applies the regional premium on top of the tier's rates", async () => {
+    const { calculateCost: cost, priceReportedCall: priceCall } = await loadShipped("gpt-5.4");
+    const regional = "us.openai.gpt-5.4";
+    expect(await cost(regional, 100_000, 0, 0, 0, 0, "priority")).toBeCloseTo(0.55, 12);
+    expect(await cost(regional, 100_000, 0, 60_000, 0, 0, "flex")).toBeCloseTo(
+      (100_000 * 0.00000125 + 60_000 * 0.00000013) * 1.1,
+      12,
+    );
+    expect(await cost(regional, 300_000, 0, 0, 0, 0, "flex")).toBeCloseTo(0.825, 12);
+    expect(await priceCall(regional, { input: 100_000, output: 0, cost: 0.275 })).toBeCloseTo(
+      0.275,
+      12,
+    );
+    expect(await priceCall(regional, { input: 100_000, output: 0, cost: 0 })).toBeCloseTo(
+      0.275,
+      12,
+    );
+    // Past 272K, the long card times the premium, not the streamed short-card total.
+    expect(await priceCall(regional, { input: 300_000, output: 0, cost: 0.825 })).toBeCloseTo(
+      1.65,
+      12,
+    );
+  });
+
+  // pi-ai's factor is 2 for priority whatever the row's own Fast rate is: gpt-4o's Fast
+  // input is 1.7 times Standard, gpt-4.1's 1.75 and gpt-5-mini's 1.8. A row with tier
+  // rates but no long-context card is repriced from the price file once a tier is read.
+  it("prices a short-card row's Fast call at the row's own Fast rates", async () => {
+    const { priceReportedCall: priceCall } = await loadShipped("gpt-4o", "gpt-4.1", "gpt-5-mini");
+    const call = { input: 100_000, output: 0 };
+    expect(await priceCall("gpt-4o", { ...call, cost: 0.5 })).toBeCloseTo(0.425, 12);
+    expect(await priceCall("gpt-4.1", { ...call, cost: 0.4 })).toBeCloseTo(0.35, 12);
+    expect(await priceCall("gpt-5-mini", { ...call, cost: 0.05 })).toBeCloseTo(0.045, 12);
+    // Standard, and a total that is no tier factor, keep the streamed figure.
+    expect(await priceCall("gpt-4o", { ...call, cost: 0.25 })).toBeCloseTo(0.25, 12);
+    expect(await priceCall("gpt-4o", { ...call, cost: 0.3 })).toBeCloseTo(0.3, 12);
+    // A tier the row has no rates for is Standard, as the worker prices it.
+    expect(await priceCall("gpt-4o", { ...call, cost: 0.125 })).toBeCloseTo(0.25, 12);
+    // A row without tier rates keeps the streamed figure on every tier.
+    expect(await priceCall("gpt-5-nano", { ...call, cost: 0.01 })).toBeCloseTo(0.01, 12);
+  });
+
+  // getModelPricing's rule: the exact name, else the row whose pattern matches.
+  it("finds a dated snapshot's or a prefixed id's row by its pattern", async () => {
+    const { priceReportedCall: priceCall } = await loadShipped("gpt-5.4", "gpt-4o");
+    const dated = "gpt-5.4-2026-03-05";
+    // The resolver streams gpt-5.4's short card for it (model-resolver.ts).
+    expect(await priceCall(dated, { input: 100_000, output: 0, cost: 0.5 })).toBeCloseTo(0.5, 12);
+    expect(await priceCall(dated, { input: 300_000, output: 0, cost: 0.375 })).toBeCloseTo(
+      0.75,
+      12,
+    );
+    expect(await priceCall(dated, { input: 300_000, output: 0, cost: 0.75 })).toBeCloseTo(1.5, 12);
+    expect(await priceCall(dated, { input: 300_000, output: 0, cost: 0 })).toBeCloseTo(1.5, 12);
+    // A positive short-card total on a prefixed id is repriced on the long card past 272K.
+    expect(
+      await priceCall("openai/gpt-5.4", { input: 300_000, output: 0, cost: 0.75 }),
+    ).toBeCloseTo(1.5, 12);
+    expect(
+      await priceCall("gpt-4o-2024-08-06", { input: 100_000, output: 0, cost: 0.5 }),
+    ).toBeCloseTo(0.425, 12);
+  });
+
+  // Every row streams its own short Standard card, and pi-ai's factor is one number per
+  // tier (2 for priority, 2.5 on gpt-5.5, 0.5 for flex), so the factor read back names
+  // the served tier on every row with tier rates, whatever that tier costs there.
+  it("reads the served tier back on every row with tier rates", async () => {
+    const rows = (
+      standardModels as Array<{
+        modelName: string;
+        prices: Record<string, number | null | undefined>;
+      }>
+    ).filter((row) => Object.keys(row.prices).some((key) => /(Priority|Flex)$/.test(key)));
+    expect(rows.length).toBeGreaterThan(30);
+    const { priceReportedCall: priceCall } = await loadShipped(...rows.map((r) => r.modelName));
+    const call = { input: 1_000, output: 200, cacheRead: 500 };
+    for (const { modelName, prices } of rows) {
+      const cost = (suffix: string) => {
+        const rate = (key: string) => prices[`${key}${suffix}`] ?? prices[key] ?? 0;
+        return (
+          call.input * rate("input") +
+          call.output * rate("output") +
+          call.cacheRead * rate("cacheRead")
+        );
+      };
+      const standard = cost("");
+      const fastFactor = modelName === "gpt-5.5" ? 2.5 : 2;
+      expect(await priceCall(modelName, { ...call, cost: standard }), modelName).toBeCloseTo(
+        standard,
+        12,
+      );
+      expect(
+        await priceCall(modelName, { ...call, cost: standard * fastFactor }),
+        `${modelName} priority`,
+      ).toBeCloseTo(cost("Priority"), 12);
+      expect(
+        await priceCall(modelName, { ...call, cost: standard * 0.5 }),
+        `${modelName} flex`,
+      ).toBeCloseTo(cost("Flex"), 12);
+    }
   });
 });
 
