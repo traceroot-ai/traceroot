@@ -272,6 +272,9 @@ export function resolvePiModel(
           `API protocol "${apiProtocol}" is not available for BYOK adapter "${providerConfig.adapter}"`,
         );
       }
+      if (providerConfig.adapter === LLMAdapter.AMAZON_BEDROCK) {
+        assertBedrockModelInRowRegion(fallbackModelId, providerConfig);
+      }
       const model = buildFallbackModel(
         fallbackModelId,
         apiProtocol,
@@ -327,17 +330,53 @@ function ambientAwsToken(): string | undefined {
   return undefined;
 }
 
+// An AWS region name such as us-east-1, us-gov-west-1 or eusc-de-east-1, or one of the
+// AWS SDK's FIPS forms of it, fips-us-east-1 or us-east-1-fips, for that region's FIPS
+// endpoint. Any other value would fail in the AWS SDK or at AWS, with a less clear error.
+const AWS_REGION_NAME = /^(?:fips-)?[a-z0-9]+(?:-[a-z0-9]+)*-\d+(?:-fips)?$/;
+
 /** An amazon-bedrock row's saved region, trimmed; undefined when none is saved. */
 function bedrockRowRegion(providerConfig: ProviderModelConfig): string | undefined {
   const region = providerConfig.config?.awsRegion;
   if (region === undefined) return undefined;
   // Ignoring a saved value would run the call in this service's region instead.
-  if (typeof region !== "string" || !region.trim()) {
+  if (typeof region !== "string" || !AWS_REGION_NAME.test(region.trim())) {
     throw new ProviderConfigError(
       "AWS Bedrock provider has an invalid region; set it again in workspace settings",
     );
   }
   return region.trim();
+}
+
+// pi-ai's Bedrock transport runs a call in the region of a model ID that is a Bedrock
+// ARN (it matches /^arn:aws(?:-[a-z0-9-]+)?:bedrock:([a-z0-9-]+):/), ahead of AWS_REGION.
+// This pattern matches every ID that one does and captures the same region.
+const BEDROCK_ARN_REGION = /^arn:[^:]+:bedrock:([^:]+):/;
+
+/**
+ * Refuse an amazon-bedrock row's model ARN in another region than the row's saved one,
+ * which would run the call there with the row's credentials, and any model ARN on a row
+ * saved with a FIPS region, which would run at the regular endpoint of the ARN's region.
+ * With no saved region there is nothing to conflict with, and the ARN's region is used.
+ */
+function assertBedrockModelInRowRegion(modelId: string, providerConfig: ProviderModelConfig): void {
+  const rowRegion = bedrockRowRegion(providerConfig);
+  const arnRegion = BEDROCK_ARN_REGION.exec(modelId)?.[1];
+  if (!rowRegion || !arnRegion) return;
+  // The two forms the AWS SDK reads as FIPS (@smithy/config-resolver's isFipsRegion).
+  if (rowRegion.startsWith("fips-") || rowRegion.endsWith("-fips")) {
+    throw new ProviderConfigError(
+      `AWS Bedrock model ARNs run at their own region's regular endpoint, outside the FIPS ` +
+        `endpoint of this provider's region ${rowRegion}; use a model ID that is not an ARN, ` +
+        `or save the region as ${rowRegion.replace(/^fips-|-fips$/g, "")} without FIPS`,
+    );
+  }
+  if (arnRegion !== rowRegion) {
+    throw new ProviderConfigError(
+      `AWS Bedrock model ARN is in region ${arnRegion}, not this provider's region ${rowRegion}; ` +
+        `use a model in ${rowRegion} or a provider saved for ${arnRegion}`,
+    );
+  }
 }
 
 function storedBedrockKeys(key: string): { accessKeyId: string; secretAccessKey: string } {
@@ -368,7 +407,8 @@ function storedBedrockKeys(key: string): { accessKeyId: string; secretAccessKey:
  * pi-ai's Bedrock transport never reads `apiKey`: it signs with the
  * AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY in `options.env`, else with this
  * process's AWS credential chain, and takes the region from AWS_REGION there,
- * else from the process. So a row's stored keys and region go in `env`, and a
+ * else from the process (a model ARN's own region comes first, which
+ * resolvePiModel checks). So a row's stored keys and region go in `env`, and a
  * default-credentials row passes only its region. `apiKey` is cleared so the
  * stored key JSON never reaches the transport.
  */
