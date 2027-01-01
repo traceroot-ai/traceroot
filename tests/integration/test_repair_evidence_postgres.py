@@ -44,10 +44,13 @@ class Seed:
         self.tag = uuid.uuid4().hex[:8]
         self.workspaces: list[str] = []
 
-    def workspace(self) -> str:
+    def workspace(self, plan: str = "free") -> str:
         workspace = f"ws-repair-{self.tag}-{len(self.workspaces)}"
         with self.conn.cursor() as cur:
-            cur.execute("INSERT INTO workspaces (id, name) VALUES (%s, %s)", (workspace, workspace))
+            cur.execute(
+                "INSERT INTO workspaces (id, name, billing_plan) VALUES (%s, %s, %s)",
+                (workspace, workspace, plan),
+            )
         self.conn.commit()
         self.workspaces.append(workspace)
         return workspace
@@ -410,3 +413,24 @@ def test_a_write_that_raced_the_expiry_is_removed_by_the_next_sweep(seed, store)
     s3.objects[f"repair-evidence/{project}/{attempt}/gate_output"] = (b"late", "x")
     sweep(store, s3, utc_now())
     assert [key for key in s3.objects if project in key] == []
+
+
+@pytest.mark.parametrize("plan", ["free", "pro"])
+def test_free_plan_evidence_expires_like_any_other_while_billing_is_on(
+    seed, store, monkeypatch, plan
+):
+    # The trace TTL sweep leaves Free projects alone while billing is on; repair
+    # evidence holds payloads copied from traces and expires on every plan.
+    monkeypatch.setenv("ENABLE_BILLING", "true")
+    s3 = FakeS3()
+    project = seed.project(seed.workspace(plan=plan), ttl=7)
+    attempt = seed.attempt(project, changed=utc_now() - timedelta(days=6))
+    write_evidence(store, s3, project, attempt, "baseline_run", b"{}", None, utc_now())
+    later = utc_now() + timedelta(days=2)
+    for call in (
+        lambda: read_evidence(store, s3, project, attempt, "baseline_run", None, later),
+        lambda: write_evidence(store, s3, project, attempt, "baseline_cases", b"", None, later),
+    ):
+        with pytest.raises(RepairEvidenceError) as raised:
+            call()
+        assert raised.value.status == 410
