@@ -181,3 +181,47 @@ def test_trace_summaries_query_scopes_to_user_source():
     sql = ch.query.call_args_list[0].args[0]
     assert "AND source = 'user'" in sql
     assert "!= 'detector'" not in sql
+
+
+def test_eval_condition_contains_none_value_returns_false():
+    """A None value on 'contains' must not coerce to 'none' and match text containing 'none'."""
+    cond = {"field": "name", "op": "contains", "value": None}
+    assert _eval_condition({"name": "none-matching"}, cond) is False
+    meta_cond = {"field": "metadata", "key": "note", "op": "contains", "value": None}
+    assert _eval_condition({"metadata": {"note": ["contains none here"]}}, meta_cond) is False
+
+
+def test_enqueue_detector_runs_closes_redis_client():
+    """enqueue_detector_runs always closes its per-call Redis client."""
+    from worker.detector_tasks import enqueue_detector_runs
+
+    fake_redis = MagicMock()
+    with (
+        patch("worker.detector_tasks._get_redis", return_value=fake_redis),
+        patch("worker.detector_tasks._get_active_detectors", return_value=[]),
+    ):
+        enqueue_detector_runs("proj-1", ["trace-1"])
+
+    fake_redis.close.assert_called_once()
+
+
+def test_enqueue_detector_runs_closes_redis_client_on_error():
+    """enqueue_detector_runs still closes its Redis client when an inner call raises."""
+    from worker.detector_tasks import enqueue_detector_runs
+
+    fake_redis = MagicMock()
+    with (
+        patch("worker.detector_tasks._get_redis", return_value=fake_redis),
+        patch("worker.detector_tasks._get_active_detectors", side_effect=RuntimeError("db down")),
+    ):
+        enqueue_detector_runs("proj-1", ["trace-1"])
+
+    fake_redis.close.assert_called_once()
+
+
+def test_enqueue_detector_runs_handles_get_redis_failure():
+    """enqueue_detector_runs does not raise in finally when _get_redis fails."""
+    from worker.detector_tasks import enqueue_detector_runs
+
+    with patch("worker.detector_tasks._get_redis", side_effect=RuntimeError("redis down")):
+        enqueue_detector_runs("proj-1", ["trace-1"])
