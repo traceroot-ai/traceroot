@@ -24,13 +24,15 @@ import {
   SYSTEM_MODELS,
   PROVIDER_PRIORITY,
   ADAPTER_TO_PI_AI,
+  ADAPTER_API_PROTOCOL,
   ADAPTER_DEFAULT_BASE_URL,
   ADAPTER_MODELS,
   defaultAdapterModel,
   defaultApiProtocol,
   isDecisionAdapter,
   isDecisionModelId,
-  type LLMAdapter,
+  isValidProviderCredential,
+  LLMAdapter,
 } from "./llm-providers.ts";
 
 /** Workspace BYOK row (decrypted key). Same shape as agent's private ProviderConfig. */
@@ -237,9 +239,6 @@ export function resolvePiModel(
   if (modelId && isDecisionModelId(modelId)) {
     throw new Error(`Model "${modelId}" is a decision model and cannot run as a chat model`);
   }
-  const defaultSystemModel = !modelId ? getDefaultSystemModel() : null;
-  const effectiveModelId = modelId || defaultSystemModel?.modelId || "claude-sonnet-4-5";
-
   // 1. BYOK
   if (providerConfig) {
     if (providerConfig.baseUrl) assertPublicProviderUrl(providerConfig.baseUrl);
@@ -250,8 +249,8 @@ export function resolvePiModel(
         `BYOK adapter "${providerConfig.adapter}" is a decision model and cannot run as a chat model`,
       );
     }
-    const piAIProvider = ADAPTER_TO_PI_AI[providerConfig.adapter];
-    if (piAIProvider) {
+    if (Object.hasOwn(ADAPTER_TO_PI_AI, providerConfig.adapter)) {
+      const piAIProvider = ADAPTER_TO_PI_AI[providerConfig.adapter];
       const modelProtocols = (providerConfig.config as Record<string, unknown>)?.modelProtocols as
         | Record<string, string>
         | undefined;
@@ -281,6 +280,11 @@ export function resolvePiModel(
         modelProtocols?.[fallbackModelId] ||
         defaultApiProtocol(providerConfig.adapter, fallbackModelId) ||
         "openai-completions";
+      // Workspace protocol overrides must not switch into or out of AWS authentication.
+      const isBedrock = providerConfig.adapter === LLMAdapter.AMAZON_BEDROCK;
+      if (isBedrock !== (apiProtocol === ADAPTER_API_PROTOCOL[LLMAdapter.AMAZON_BEDROCK])) {
+        throw new Error("BYOK adapter and Bedrock protocol do not match");
+      }
       const model = buildFallbackModel(
         fallbackModelId,
         apiProtocol,
@@ -304,9 +308,12 @@ export function resolvePiModel(
       }
       return model;
     }
+    throw new Error(`Unknown BYOK adapter "${providerConfig.adapter}"`);
   }
 
   // 2. System model with per-model protocol
+  const defaultSystemModel = !modelId ? getDefaultSystemModel() : null;
+  const effectiveModelId = modelId || defaultSystemModel?.modelId || "claude-sonnet-4-5";
   const sysInfo = systemModelLookup.get(effectiveModelId);
   if (sysInfo) {
     return buildFallbackModel(
@@ -339,7 +346,7 @@ const CONFIG_CACHE_TTL_MS = 60_000;
 
 /**
  * Resolve full BYOK provider config (decrypted key + adapter + baseUrl + config).
- * Cached for 60s. Unsafe URLs throw; missing, disabled or blank-key rows and DB errors return null.
+ * Cached for 60s. Unsafe URLs throw. Missing, disabled or invalid credentials and DB errors return null.
  */
 export async function fetchProviderConfig(
   workspaceId: string,
@@ -367,11 +374,10 @@ export async function fetchProviderConfig(
     if (row?.enabled && row.keyCipher) {
       if (row.baseUrl) assertPublicProviderUrl(row.baseUrl);
       const key = decryptKey(row.keyCipher);
-      // A blank key must never reach pi-ai: it fills a blank key from this
-      // process's environment, which holds the platform's own provider keys.
-      if (!key.trim()) {
+      // Enforce this on read as well, before caching rows saved by older versions.
+      if (!isValidProviderCredential(row.adapter, key)) {
         console.warn(
-          `[model-resolver] BYOK provider "${providerName}" in workspace ${workspaceId} has a blank key; ignoring it`,
+          `[model-resolver] Ignoring invalid credential for BYOK provider "${providerName}" in workspace ${workspaceId}`,
         );
         return null;
       }

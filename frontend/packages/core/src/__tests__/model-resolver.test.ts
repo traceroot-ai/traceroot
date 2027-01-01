@@ -28,6 +28,9 @@ import standardModels from "../standard-model-prices.json" with { type: "json" }
 import { prisma } from "../lib/prisma.ts";
 import { decryptKey } from "../lib/encryption.ts";
 
+// Pin the serialized value that older releases already wrote to the database.
+const storedBedrockMarker = "__BEDROCK_DEFAULT_CREDENTIALS__";
+
 describe("resolvePiModel", () => {
   it("rejects a historical private endpoint before building a BYOK model", () => {
     expect(() =>
@@ -38,6 +41,20 @@ describe("resolvePiModel", () => {
         config: null,
       }),
     ).toThrow(/local or private/);
+  });
+
+  it("only uses the hosted default when no BYOK configuration is selected", () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "");
+    vi.stubEnv("OPENAI_API_KEY", "hosted-key");
+    try {
+      expect(resolvePiModel(undefined, null).provider).toBe("openai");
+      const byok = { adapter: "anthropic", key: "workspace-key", baseUrl: null, config: null };
+      expect(resolvePiModel(undefined, byok).provider).toBe("anthropic");
+      vi.stubEnv("OPENAI_API_KEY", "");
+      expect(resolvePiModel(undefined, null).id).toBe("claude-sonnet-4-5");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("uses anthropic-messages for system Claude", () => {
@@ -251,6 +268,26 @@ describe("resolvePiModel", () => {
     }
   });
 
+  it("never substitutes a system model for an unknown BYOK adapter", () => {
+    expect(() =>
+      resolvePiModel("gpt-5", { adapter: "unknown", key: "key", baseUrl: null, config: null }),
+    ).toThrow(/unknown BYOK adapter/i);
+  });
+
+  it.each([
+    ["amazon-bedrock", "openai-completions"],
+    ["openai", "bedrock-converse-stream"],
+  ])("rejects a Bedrock protocol mismatch for %s", (adapter, protocol) => {
+    expect(() =>
+      resolvePiModel("custom", {
+        adapter,
+        key: adapter === "amazon-bedrock" ? storedBedrockMarker : "key",
+        baseUrl: null,
+        config: { modelProtocols: { custom: protocol } },
+      }),
+    ).toThrow(/Bedrock/);
+  });
+
   it("throws (instead of substituting a system model) for a decision adapter", () => {
     const cfg: ProviderModelConfig = {
       adapter: "typesafe",
@@ -376,11 +413,37 @@ describe("fetchProviderConfig", () => {
     expect(cfg).toBeNull();
   });
 
-  it.each([" ", "\t\n ", "\u00a0"])(
-    "returns null for a stored key that is blank (%j), so it never reaches pi-ai",
-    async (blank) => {
+  it.each(["openai", "anthropic", "deepseek"])(
+    "ignores a legacy Bedrock marker on %s without caching the row",
+    async (adapter) => {
+      const row = { adapter, keyCipher: "cipher", enabled: true, baseUrl: null, config: null };
+      vi.mocked(prisma.modelProvider.findUnique).mockResolvedValueOnce(row as never);
+      vi.mocked(decryptKey).mockReturnValueOnce(storedBedrockMarker);
+      expect(await fetchProviderConfig("ws-legacy", adapter)).toBeNull();
+
+      vi.mocked(prisma.modelProvider.findUnique).mockResolvedValueOnce(row as never);
+      vi.mocked(decryptKey).mockReturnValueOnce("replacement-key");
+      expect((await fetchProviderConfig("ws-legacy", adapter))?.key).toBe("replacement-key");
+    },
+  );
+
+  it("preserves the internal default credential for Bedrock", async () => {
+    vi.mocked(decryptKey).mockReturnValueOnce(storedBedrockMarker);
+    vi.mocked(prisma.modelProvider.findUnique).mockResolvedValueOnce({
+      adapter: "amazon-bedrock",
+      keyCipher: "cipher",
+      enabled: true,
+      baseUrl: null,
+      config: null,
+    } as never);
+    expect((await fetchProviderConfig("ws-legacy", "bedrock"))?.key).toBe(storedBedrockMarker);
+  });
+
+  it.each([" ", "\t\n ", "\u00a0", " " + storedBedrockMarker + " "])(
+    "returns null for a stored key that is blank or reserved (%j), so it never reaches pi-ai",
+    async (key) => {
       invalidateProviderConfigCache("ws-blank", "collector");
-      vi.mocked(decryptKey).mockReturnValueOnce(blank);
+      vi.mocked(decryptKey).mockReturnValueOnce(key);
       (prisma.modelProvider.findUnique as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
         adapter: "anthropic",
         keyCipher: "cipher",

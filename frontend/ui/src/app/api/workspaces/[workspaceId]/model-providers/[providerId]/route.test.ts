@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { BEDROCK_USE_DEFAULT_CREDENTIALS } from "@traceroot/core/llm-providers";
 
 vi.mock("next/server", () => ({ NextRequest: class {} }));
 
@@ -89,6 +90,12 @@ describe("PATCH model-providers/[providerId]", () => {
     expect(await res.json()).toEqual({ error: "API key is required" });
     expect(modelProviderUpdateMock).not.toHaveBeenCalled();
     expect(auditCreate).not.toHaveBeenCalled();
+  });
+
+  it("rejects the reserved Bedrock marker as a replacement API key", async () => {
+    const res = await PATCH(makeRequest({ apiKey: BEDROCK_USE_DEFAULT_CREDENTIALS }), makeParams());
+    expect(res.status).toBe(400);
+    expect(modelProviderUpdateMock).not.toHaveBeenCalled();
   });
 
   it("stores a replacement key without surrounding whitespace", async () => {
