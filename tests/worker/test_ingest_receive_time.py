@@ -143,6 +143,20 @@ class TestTracesOutOfOrder:
         (kept,) = ingest.ch.final("traces", "project_id", "trace_id").values()
         assert kept["name"] == "agent run"
 
+    def test_root_with_naive_receive_time_replaces_placeholder(self, ingest):
+        """An offset-less received_at normalizes to UTC-aware like PLACEHOLDER_TRACE_VERSION."""
+        ingest([_child("late child")], received_at="2026-10-29T12:00:05.200000")
+        ingest([_root("root")], received_at="2026-10-29T12:00:00.100000")
+
+        placeholder, root_row = ingest.ch.rows["traces"]
+        assert placeholder["ch_update_time"] == PLACEHOLDER_TRACE_VERSION
+        assert placeholder["ch_update_time"].tzinfo == UTC
+        assert root_row["ch_update_time"] == datetime(2026, 10, 29, 12, 0, 0, 100000, tzinfo=UTC)
+        assert root_row["ch_update_time"].tzinfo == UTC
+        (kept,) = ingest.ch.final("traces", "project_id", "trace_id").values()
+        assert kept is root_row
+        assert kept["name"] == "agent run"
+
 
 @pytest.fixture()
 def sinks(monkeypatch):
@@ -164,6 +178,31 @@ def test_task_stamps_the_receive_time_on_both_inserts(sinks):
     (trace,) = sinks.insert_traces_batch.call_args.args[0]
     assert span["ch_update_time"] == expected
     assert trace["ch_update_time"] == expected
+
+
+@pytest.mark.parametrize(
+    ("received_at", "expected"),
+    [
+        (
+            "2026-10-29T12:00:05.200000",
+            datetime(2026, 10, 29, 12, 0, 5, 200000, tzinfo=UTC),
+        ),
+        (
+            "2026-10-29T17:30:05.200000+05:30",
+            datetime(2026, 10, 29, 12, 0, 5, 200000, tzinfo=UTC),
+        ),
+    ],
+)
+def test_task_normalizes_receive_time_to_utc_aware(sinks, received_at, expected):
+    process_s3_traces(
+        s3_key="events/otel/proj-1/k.json", project_id="proj-1", received_at=received_at
+    )
+    (span,) = sinks.insert_spans_batch.call_args.args[0]
+    (trace,) = sinks.insert_traces_batch.call_args.args[0]
+    assert span["ch_update_time"] == expected
+    assert span["ch_update_time"].tzinfo == UTC
+    assert trace["ch_update_time"] == expected
+    assert trace["ch_update_time"].tzinfo == UTC
 
 
 @pytest.mark.parametrize("missing", [None, ""])
