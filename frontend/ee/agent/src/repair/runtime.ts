@@ -84,7 +84,7 @@ export interface RepairRuntimeDeps {
   env?: NodeJS.ProcessEnv;
   ownerId?: string;
   toolchainDir?: string;
-  /** Server-side profile overrides (tests and the authorized provider preflight); never client input. */
+  /** Server-side profile overrides, for tests; never client input. */
   profile?: Partial<
     Pick<RepairSandboxProfile, "image" | "nodeVersion" | "npmMajor" | "network" | "limits">
   >;

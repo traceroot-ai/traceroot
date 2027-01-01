@@ -5,8 +5,7 @@
  * the host, and can misbehave the ways a provider can: output merged with
  * stderr or with its own notices, reads cut short, bytes re-encoded as text.
  * The bridge must reject each of these instead of returning altered or
- * partial data. Real Daytona behaviour is checked in the authorized staging
- * preflight, not here.
+ * partial data. These tests do not cover real Daytona behaviour.
  */
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
