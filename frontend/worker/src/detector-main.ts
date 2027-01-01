@@ -6,7 +6,8 @@
  * - Detector RCA: BullMQ worker for root cause analysis of findings
  * - Signal assignment: BullMQ worker grouping detector hits into signals
  * - Web tick: BullMQ scheduler that runs the web app's periodic work
- * - Loops: the Loop tick and the BullMQ worker running Loop runs (LOOP_SCHEDULER_ENABLED)
+ * - Loops: the Loop tick, the BullMQ worker running Loop runs, and the First look sweep
+ *   (LOOP_SCHEDULER_ENABLED)
  */
 
 import { prisma } from "@traceroot/core";
@@ -34,6 +35,11 @@ import {
 import { drainCronTicks } from "./scheduling/cron-tick.js";
 import { isLoopSchedulerEnabled } from "./loops/config.js";
 import { closeLoopRunQueue, startLoopScheduler } from "./loops/scheduler.js";
+import {
+  closeFirstLookWorker,
+  removeFirstLookScheduler,
+  startFirstLookWorker,
+} from "./loops/first-look.js";
 import { startLoopRunWorker } from "./processors/loop-run-processor.js";
 
 // Graceful shutdown handling
@@ -49,6 +55,7 @@ let traceTtlWorker: ReturnType<typeof startTraceTtlWorker> | undefined;
 let traceDeletionWorker: ReturnType<typeof startTraceDeletionWorker> | undefined;
 let loopRunWorker: ReturnType<typeof startLoopRunWorker> | undefined;
 let loopScheduler: ReturnType<typeof startLoopScheduler> | undefined;
+let firstLookWorker: ReturnType<typeof startFirstLookWorker> | undefined;
 
 // An alert or Loop tick can run tens of seconds but compose's stop grace is 10s: an
 // unbounded drain is a SIGKILL.
@@ -73,6 +80,9 @@ async function shutdown(signal: string): Promise<void> {
     }
     if (traceDeletionWorker) {
       await closeTraceDeletionWorker(traceDeletionWorker);
+    }
+    if (firstLookWorker) {
+      await closeFirstLookWorker(firstLookWorker);
     }
     await closeLoopRunQueue();
     if (loopRunWorker) {
@@ -182,13 +192,16 @@ async function main(): Promise<void> {
     logInfo('alerts disabled (set ALERTS_SCHEDULER_ENABLED="true" to run them)');
   }
 
-  // Loops: the tick that claims and enqueues runs, and the worker that runs them.
-  // Off unless LOOP_SCHEDULER_ENABLED is set (LOOPS_ENABLED only shows the UI).
+  // Loops: the tick that claims and enqueues runs, the worker that runs them, and
+  // the hourly First look sweep. Off unless LOOP_SCHEDULER_ENABLED is set (LOOPS_ENABLED
+  // only shows the UI); while off, a sweep schedule left in Redis is removed.
   if (isLoopSchedulerEnabled()) {
     loopRunWorker = startLoopRunWorker();
     loopScheduler = startLoopScheduler();
-    console.log("[Detector Worker] Loop run worker and tick started");
+    firstLookWorker = startFirstLookWorker();
+    console.log("[Detector Worker] Loop run worker, tick and First look sweep started");
   } else {
+    void removeFirstLookScheduler();
     console.log('[Detector Worker] Loops disabled (set LOOP_SCHEDULER_ENABLED="true" to run them)');
   }
 

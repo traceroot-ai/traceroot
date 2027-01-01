@@ -61,6 +61,97 @@ describe("buildContentSecurityPolicy", () => {
     expect(directives(policy).get("media-src")).toEqual(["'self'", "data:", "blob:"]);
   });
 
+  describe("mediaOrigins", () => {
+    const sources = (policy: string, name: string) => directives(policy).get(name);
+
+    it("leaves img-src and media-src as they were when none are configured", () => {
+      for (const mediaOrigins of [undefined, "", "  ,  "]) {
+        const policy = buildContentSecurityPolicy({ nonce: NONCE, mediaOrigins });
+        expect(sources(policy, "img-src")).toEqual(["'self'", "data:", "blob:"]);
+        expect(sources(policy, "media-src")).toEqual(["'self'", "data:", "blob:"]);
+      }
+    });
+
+    it("adds each confirmed https origin to img-src and media-src only", () => {
+      const policy = buildContentSecurityPolicy({
+        nonce: NONCE,
+        mediaOrigins: "https://media.example, https://cdn.example:8443/",
+      });
+      const added = ["https://media.example", "https://cdn.example:8443"];
+      expect(sources(policy, "img-src")).toEqual(["'self'", "data:", "blob:", ...added]);
+      expect(sources(policy, "media-src")).toEqual(["'self'", "data:", "blob:", ...added]);
+      expect(sources(policy, "connect-src")).not.toContain("https://media.example");
+      expect(sources(policy, "default-src")).toEqual(["'self'"]);
+    });
+
+    it("drops anything that is not a plain https origin", () => {
+      const policy = buildContentSecurityPolicy({
+        nonce: NONCE,
+        mediaOrigins: [
+          "http://insecure.example",
+          "https://*.example",
+          "*",
+          "https:",
+          "data:",
+          "blob:",
+          "'self'",
+          "not a url",
+          "//media.example",
+          "media.example",
+          "https://ok.example; script-src https://evil.example",
+        ].join(","),
+      });
+      expect(sources(policy, "img-src")).toEqual(["'self'", "data:", "blob:"]);
+      expect(sources(policy, "media-src")).toEqual(["'self'", "data:", "blob:"]);
+      expect(sources(policy, "script-src")).not.toContain("https://evil.example");
+    });
+
+    it.each(["/screenshots/", "/path;script-src=https://evil.example", "/%2e"])(
+      "ignores a configured origin with path %s",
+      (path) => {
+        const policy = buildContentSecurityPolicy({
+          nonce: NONCE,
+          mediaOrigins: `https://ok.example${path}`,
+        });
+        expect(sources(policy, "img-src")).toEqual(["'self'", "data:", "blob:"]);
+        expect(sources(policy, "media-src")).toEqual(["'self'", "data:", "blob:"]);
+        expect(policy).not.toContain("evil.example");
+        expect(sources(policy, "script-src")).toEqual([
+          "'self'",
+          `'nonce-${NONCE}'`,
+          "'strict-dynamic'",
+        ]);
+      },
+    );
+
+    it("accepts an https origin given as an IPv6 address", () => {
+      const policy = buildContentSecurityPolicy({
+        nonce: NONCE,
+        mediaOrigins: "https://[2001:db8::1]:8443, https://[::1]",
+      });
+      expect(sources(policy, "img-src")).toEqual([
+        "'self'",
+        "data:",
+        "blob:",
+        "https://[2001:db8::1]:8443",
+        "https://[::1]",
+      ]);
+    });
+
+    it("lists an origin once", () => {
+      const policy = buildContentSecurityPolicy({
+        nonce: NONCE,
+        mediaOrigins: "https://media.example,https://media.example/",
+      });
+      expect(sources(policy, "img-src")).toEqual([
+        "'self'",
+        "data:",
+        "blob:",
+        "https://media.example",
+      ]);
+    });
+  });
+
   it("reports through report-to as well as report-uri on a page served over HTTPS", () => {
     const parsed = directives(buildContentSecurityPolicy({ nonce: NONCE, https: true }));
     expect(parsed.get("report-uri")).toEqual([CSP_REPORT_PATH]);
@@ -82,9 +173,9 @@ describe("buildContentSecurityPolicy", () => {
     }
   });
 
-  it("lets the page reach only itself and the GitHub API by default", () => {
+  it("lets the page reach only itself by default", () => {
     const policy = buildContentSecurityPolicy({ nonce: NONCE, apiUrl: "/api/v1" });
-    expect(directives(policy).get("connect-src")).toEqual(["'self'", "https://api.github.com"]);
+    expect(directives(policy).get("connect-src")).toEqual(["'self'"]);
   });
 
   it("adds eval and the HMR websocket in development", () => {
@@ -119,7 +210,6 @@ describe("buildContentSecurityPolicy", () => {
     });
     expect(directives(policy).get("connect-src")).toEqual([
       "'self'",
-      "https://api.github.com",
       "https://us.i.posthog.com",
       "https://us-assets.i.posthog.com",
     ]);
@@ -131,11 +221,7 @@ describe("buildContentSecurityPolicy", () => {
       posthogKey: "phc_test",
       posthogHost: "https://e.traceroot.ai",
     });
-    expect(directives(policy).get("connect-src")).toEqual([
-      "'self'",
-      "https://api.github.com",
-      "https://e.traceroot.ai",
-    ]);
+    expect(directives(policy).get("connect-src")).toEqual(["'self'", "https://e.traceroot.ai"]);
   });
 
   it("leaves PostHog out when no key is set, since analytics then never starts", () => {

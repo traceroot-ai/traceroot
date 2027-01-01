@@ -18,6 +18,7 @@ export const LLMAdapter = {
   MOONSHOT: "moonshot",
   ZAI: "zai",
   TYPESAFE: "typesafe",
+  MISTRAL: "mistral",
 } as const;
 export type LLMAdapter = (typeof LLMAdapter)[keyof typeof LLMAdapter];
 
@@ -33,6 +34,7 @@ export const ADAPTER_TO_PI_AI: Record<string, string> = {
   xai: "openai", // OpenAI-compatible
   moonshot: "openai", // OpenAI-compatible
   zai: "openai", // OpenAI-compatible
+  mistral: "mistral",
 };
 
 // Default base URLs for adapters
@@ -46,6 +48,7 @@ export const ADAPTER_DEFAULT_BASE_URL: Record<string, string> = {
   moonshot: "https://api.moonshot.ai/v1",
   zai: "https://open.bigmodel.cn/api/paas/v4",
   typesafe: "https://api.typesafe.ai/v1",
+  mistral: "https://api.mistral.ai",
 };
 
 // API protocol per adapter — used to build fallback model objects for BYOK models
@@ -65,6 +68,7 @@ export const ADAPTER_API_PROTOCOL: Record<string, string> = {
   xai: "openai-completions",
   moonshot: "openai-completions",
   zai: "openai-completions",
+  mistral: "mistral-conversations",
 };
 
 export interface LLMModelDef {
@@ -189,6 +193,7 @@ export const PROVIDER_PRIORITY: LLMAdapter[] = [
   LLMAdapter.MOONSHOT,
   LLMAdapter.ZAI,
   LLMAdapter.GOOGLE,
+  LLMAdapter.MISTRAL,
   LLMAdapter.OPENROUTER,
   LLMAdapter.AZURE,
   LLMAdapter.AMAZON_BEDROCK,
@@ -198,10 +203,12 @@ export const PROVIDER_PRIORITY: LLMAdapter[] = [
 // Adapters NOT listed here (azure, amazon-bedrock, openrouter) use free-text input.
 export const ADAPTER_MODELS: Partial<Record<LLMAdapter, LLMModelDef[]>> = {
   openai: [
+    { id: "gpt-6.3-astra", label: "gpt-6.3-astra" },
     { id: "gpt-6.2-sol", label: "gpt-6.2-sol" },
     { id: "gpt-6.2-sol-healthcare", label: "gpt-6.2-sol-healthcare" },
     { id: "gpt-6.2-astra", label: "gpt-6.2-astra" },
     { id: "gpt-6.2-astra-law", label: "gpt-6.2-astra-law" },
+    { id: "gpt-6.3-astra-law", label: "gpt-6.3-astra-law" },
     { id: "gpt-6.2-astra-healthcare", label: "gpt-6.2-astra-healthcare" },
     { id: "gpt-6.1-sol", label: "gpt-6.1-sol" },
     { id: "gpt-6.1-sol-healthcare", label: "gpt-6.1-sol-healthcare" },
@@ -235,12 +242,14 @@ export const ADAPTER_MODELS: Partial<Record<LLMAdapter, LLMModelDef[]>> = {
     { id: "claude-fable-5-1", label: "claude-fable-5-1" },
     { id: "claude-fable-5", label: "claude-fable-5" },
     { id: "claude-opus-5-5", label: "claude-opus-5-5" },
+    { id: "claude-opus-5-6", label: "claude-opus-5-6" },
     { id: "claude-opus-5", label: "claude-opus-5" },
     { id: "claude-opus-4-8", label: "claude-opus-4-8" },
     { id: "claude-opus-4-7", label: "claude-opus-4-7" },
     { id: "claude-opus-4-6", label: "claude-opus-4-6" },
     { id: "claude-opus-4-5", label: "claude-opus-4-5" },
     { id: "claude-sonnet-5-5", label: "claude-sonnet-5-5" },
+    { id: "claude-sonnet-5-6", label: "claude-sonnet-5-6" },
     { id: "claude-sonnet-5", label: "claude-sonnet-5" },
     { id: "claude-sonnet-4-6", label: "claude-sonnet-4-6" },
     { id: "claude-haiku-5-5", label: "claude-haiku-5-5" },
@@ -251,6 +260,7 @@ export const ADAPTER_MODELS: Partial<Record<LLMAdapter, LLMModelDef[]>> = {
     { id: "gemini-4-argon", label: "gemini-4-argon" },
     { id: "gemini-4-carbon", label: "gemini-4-carbon" },
     { id: "gemini-4-hydrogen", label: "gemini-4-hydrogen" },
+    { id: "gemini-helium", label: "gemini-helium" },
     { id: "gemini-4-neon", label: "gemini-4-neon" },
     { id: "gemini-3.6-flash", label: "gemini-3.6-flash" },
     { id: "gemini-3.5-flash", label: "gemini-3.5-flash" },
@@ -261,6 +271,8 @@ export const ADAPTER_MODELS: Partial<Record<LLMAdapter, LLMModelDef[]>> = {
     { id: "gemini-robotics-er-2-preview", label: "gemini-robotics-er-2-preview" },
     { id: "gemini-2.5-flash", label: "gemini-2.5-flash" },
     { id: "gemini-2.5-pro", label: "gemini-2.5-pro" },
+    { id: "gemma-4-26b-a4b-it", label: "gemma-4-26b-a4b-it" },
+    { id: "gemma-4-31b-it", label: "gemma-4-31b-it" },
   ],
   deepseek: [
     { id: "deepseek-v4-pro", label: "deepseek-v4-pro" },
@@ -309,12 +321,19 @@ export const ADAPTER_MODELS: Partial<Record<LLMAdapter, LLMModelDef[]>> = {
     { id: "jev-1.13.0", label: "jev-1.13.0" },
     { id: "jev-1.14.0", label: "jev-1.14.0" },
   ],
+  mistral: [
+    { id: "mistral-large-latest", label: "mistral-large-latest" },
+    { id: "mistral-small-latest", label: "mistral-small-latest" },
+    { id: "ministral-8b-latest", label: "ministral-8b-latest" },
+    { id: "ministral-3b-latest", label: "ministral-3b-latest" },
+  ],
 };
 
 // Only where the default is not the first listed model.
 const ADAPTER_DEFAULT_MODELS: Partial<Record<LLMAdapter, string>> = {
   // Fable leads the list as the most capable, but costs more and needs 30-day retention.
   anthropic: "claude-opus-5-5",
+  openai: "gpt-6.2-sol",
 };
 
 /** The model a new BYOK key and "Add Model" start with, picked from `modelIds`. */
@@ -357,6 +376,7 @@ export const ADAPTER_AVAILABLE_PROTOCOLS: Record<string, { value: string; label:
   xai: [{ value: "openai-completions", label: "Chat Completions" }],
   moonshot: [{ value: "openai-completions", label: "Chat Completions" }],
   zai: [{ value: "openai-completions", label: "Chat Completions" }],
+  mistral: [{ value: "mistral-conversations", label: "Mistral Conversations" }],
 };
 
 // Adapter UI metadata
@@ -418,6 +438,11 @@ export const ADAPTER_CONFIG: Record<
     requiresBaseUrl: false,
     credentialType: "api-key",
   },
+  mistral: {
+    label: "Mistral",
+    requiresBaseUrl: false,
+    credentialType: "api-key",
+  },
   typesafe: {
     label: "TypeSafe AI",
     requiresBaseUrl: false,
@@ -471,3 +496,12 @@ export function isDecisionModelId(modelId: string): boolean {
 }
 
 export const BEDROCK_USE_DEFAULT_CREDENTIALS = "__BEDROCK_DEFAULT_CREDENTIALS__";
+
+/** Only a native Bedrock row can opt into the AWS default credential chain. */
+export function isValidProviderCredential(adapter: string, key: string): boolean {
+  const value = key.trim();
+  if (value === BEDROCK_USE_DEFAULT_CREDENTIALS) {
+    return adapter === LLMAdapter.AMAZON_BEDROCK && key === BEDROCK_USE_DEFAULT_CREDENTIALS;
+  }
+  return value.length > 0;
+}

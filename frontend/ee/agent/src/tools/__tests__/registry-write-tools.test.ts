@@ -37,12 +37,13 @@ describe("createRegistryWriteTools", () => {
     ]);
   });
 
-  it("keeps all six write tools in the registry — the agent trim must not leak into codegen", () => {
+  it("keeps all seven create tools in the registry — the agent trim must not leak into codegen", () => {
     const registryWrites = REGISTRY.filter((e) => e.name.startsWith("create_")).map((e) => e.name);
     expect(registryWrites.sort()).toEqual([
       "create_alert",
       "create_dashboard",
       "create_detector",
+      "create_loop",
       "create_project",
       "create_widget",
       "create_workspace",

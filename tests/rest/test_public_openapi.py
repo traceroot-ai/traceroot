@@ -65,7 +65,7 @@ def test_whoami_publishes_the_key_scope_field():
     model = schema["components"]["schemas"]["WhoamiResponse"]
     scope = model["properties"]["key_scope"]
     assert scope["type"] == "string"
-    assert scope["enum"] == ["ingest", "admin"]
+    assert scope["enum"] == ["read", "ingest", "admin"]
     assert "key_scope" in model["required"]
     # Alongside the identity fields it belongs with, not in place of them.
     for field in ("key_name", "key_hint"):
@@ -161,12 +161,14 @@ def test_ingestion_documents_protobuf_request_body():
 
 def test_ingestion_documents_runtime_error_responses():
     # The ingest route raises 400 (bad/empty/undecodable body), 402 (plan limit),
-    # 415 (wrong Content-Type) and 500 (S3 storage failure) at runtime.
+    # 415 (wrong Content-Type) and 503 (S3 storage or queueing failure) at runtime.
     post = _schema()["paths"]["/api/v1/public/traces"]["post"]
-    for code in ("400", "402", "415", "500"):
+    for code in ("400", "402", "415", "503"):
         assert code in post["responses"], code
+    # a storage failure is a 503 now, so no 500 is documented for this route
+    assert "500" not in post["responses"]
     # existing responses are preserved
-    assert set(post["responses"]) >= {"200", "401", "422", "400", "402", "415", "500"}
+    assert set(post["responses"]) >= {"200", "401", "422", "400", "402", "415", "503"}
 
 
 def _public_operations(schema):
@@ -497,9 +499,14 @@ EXPECTED_OPERATION_IDS = {
     "/api/v1/public/signals": {"get": "list_signals"},
     "/api/v1/public/signals/{signal_id}": {"get": "get_signal"},
     "/api/v1/public/signals/{signal_id}/status": {"patch": "set_signal_status"},
-    "/api/v1/public/loops": {"get": "list_loops"},
-    "/api/v1/public/loops/{loop_id}": {"get": "get_loop"},
-    "/api/v1/public/loops/{loop_id}/runs": {"get": "list_loop_runs"},
+    "/api/v1/public/loops": {"get": "list_loops", "post": "create_loop"},
+    "/api/v1/public/loops/{loop_id}": {
+        "get": "get_loop",
+        "patch": "update_loop",
+        "delete": "delete_loop",
+    },
+    "/api/v1/public/loops/{loop_id}/status": {"patch": "set_loop_status"},
+    "/api/v1/public/loops/{loop_id}/runs": {"get": "list_loop_runs", "post": "run_loop"},
     "/api/v1/public/loops/{loop_id}/runs/{run_id}": {"get": "get_loop_run"},
     "/api/v1/public/loop-memory": {"get": "list_loop_memory"},
     "/api/v1/public/widgets": {"post": "create_widget"},
@@ -522,7 +529,7 @@ EXPECTED_OPERATION_IDS = {
     "/api/v1/public/sessions": {"get": "list_sessions"},
     "/api/v1/public/sessions/{session_id}": {"get": "get_session"},
     "/api/v1/public/traces": {"get": "list_traces", "post": "ingest_traces"},
-    "/api/v1/public/labels": {"post": "write_label"},
+    "/api/v1/public/labels": {"get": "list_labels", "post": "write_label"},
     "/api/v1/public/trace-deletions": {"post": "request_trace_deletion"},
     "/api/v1/public/trace-deletions/{deletion_id}": {"get": "get_trace_deletion"},
     "/api/v1/public/traces/filter-values/{field}": {"get": "list_trace_filter_values"},
@@ -604,6 +611,7 @@ def test_x_tool_enabled_set_and_shape():
         "export_trace",
         "list_sessions",
         "get_session",
+        "list_labels",
         "list_detectors",
         "get_detector",
         "list_findings",
@@ -620,6 +628,11 @@ def test_x_tool_enabled_set_and_shape():
         "list_loop_runs",
         "get_loop_run",
         "list_loop_memory",
+        "create_loop",
+        "update_loop",
+        "set_loop_status",
+        "run_loop",
+        "delete_loop",
         "list_workspaces",
         "list_projects",
         "create_workspace",
@@ -1008,7 +1021,7 @@ def test_agent_hidden_params_must_be_nonempty_string_list(monkeypatch, bad_value
         build_public_schema(app)
 
 
-# The six public creates, pinned to their exact write-tool policy. approvalClass
+# The public creates (plus run_loop, a POST), pinned to their exact write-tool policy. approvalClass
 # and minRole must match what the write service actually enforces; tenancy names
 # the scope the target resource lives in. Creates are "confirm": an attended
 # surface shows the proposal and waits for the user's yes.
@@ -1035,6 +1048,14 @@ _CREATE_TOOL_POLICIES = {
     ),
     "create_alert": (
         "/api/v1/public/alerts",
+        {"approvalClass": "confirm", "minRole": "MEMBER", "tenancy": "project"},
+    ),
+    "create_loop": (
+        "/api/v1/public/loops",
+        {"approvalClass": "confirm", "minRole": "MEMBER", "tenancy": "project"},
+    ),
+    "run_loop": (
+        "/api/v1/public/loops/{loop_id}/runs",
         {"approvalClass": "confirm", "minRole": "MEMBER", "tenancy": "project"},
     ),
 }
@@ -1098,6 +1119,16 @@ _EDIT_TOOL_POLICIES = {
         "/api/v1/public/signals/{signal_id}/status",
         {"approvalClass": _CONFIRM, "minRole": "MEMBER", "tenancy": "project"},
     ),
+    "update_loop": (
+        "patch",
+        "/api/v1/public/loops/{loop_id}",
+        {"approvalClass": _CONFIRM, "minRole": "MEMBER", "tenancy": "project"},
+    ),
+    "set_loop_status": (
+        "patch",
+        "/api/v1/public/loops/{loop_id}/status",
+        {"approvalClass": _CONFIRM, "minRole": "MEMBER", "tenancy": "project"},
+    ),
     "delete_workspace": (
         "delete",
         "/api/v1/public/workspaces/{workspace_id}",
@@ -1126,6 +1157,11 @@ _EDIT_TOOL_POLICIES = {
     "delete_alert": (
         "delete",
         "/api/v1/public/alerts/{alert_id}",
+        {"approvalClass": _APPROVAL, "minRole": "MEMBER", "tenancy": "project"},
+    ),
+    "delete_loop": (
+        "delete",
+        "/api/v1/public/loops/{loop_id}",
         {"approvalClass": _APPROVAL, "minRole": "MEMBER", "tenancy": "project"},
     ),
 }
@@ -1161,6 +1197,10 @@ def test_update_project_hides_trace_ttl_days_from_the_agent_like_create():
         ("patch", "/api/v1/public/detectors/{detector_id}", "Name already in use"),
         ("patch", "/api/v1/public/dashboards/{dashboard_id}", "Name already in use"),
         ("patch", "/api/v1/public/alerts/{alert_id}/status", "parked"),
+        ("patch", "/api/v1/public/loops/{loop_id}", "Name already in use"),
+        ("patch", "/api/v1/public/loops/{loop_id}/status", "deleted"),
+        ("post", "/api/v1/public/loops", "Loop limit"),
+        ("post", "/api/v1/public/loops/{loop_id}/runs", "in progress"),
         ("delete", "/api/v1/public/workspaces/{workspace_id}", "typed name"),
         ("delete", "/api/v1/public/dashboards/{dashboard_id}", "last dashboard"),
     ],
@@ -1179,6 +1219,7 @@ def test_edit_ops_document_their_409(method, path, fragment):
         ("delete", "/api/v1/public/detectors/{detector_id}"),
         ("delete", "/api/v1/public/widgets/{widget_id}"),
         ("delete", "/api/v1/public/alerts/{alert_id}"),
+        ("delete", "/api/v1/public/loops/{loop_id}"),
     ],
 )
 def test_edit_ops_without_a_conflict_do_not_document_a_409(method, path):
@@ -1196,6 +1237,7 @@ def test_deletes_take_reason_and_tenancy_in_the_query_with_no_body():
         "/api/v1/public/dashboards/{dashboard_id}": {"project_id", "reason"},
         "/api/v1/public/widgets/{widget_id}": {"project_id", "reason"},
         "/api/v1/public/alerts/{alert_id}": {"project_id", "reason"},
+        "/api/v1/public/loops/{loop_id}": {"project_id", "reason"},
     }
     for path, names in expected_query.items():
         op = paths[path]["delete"]
@@ -1225,6 +1267,15 @@ def test_edit_tool_descriptions_state_the_patch_and_delete_semantics():
     alert = paths["/api/v1/public/alerts/{alert_id}"]["patch"]["x-tool"]["description"]
     assert "evaluation state" in alert
     assert "page" in alert
+    loop = paths["/api/v1/public/loops/{loop_id}"]
+    assert "set_loop_status" in loop["patch"]["x-tool"]["description"]
+    assert "signals it raised stay" in loop["delete"]["x-tool"]["description"]
+    loop_status = paths["/api/v1/public/loops/{loop_id}/status"]["patch"]["x-tool"]["description"]
+    assert "paused_by_system" in loop_status
+    assert "changes nothing" in loop_status
+    run = paths["/api/v1/public/loops/{loop_id}/runs"]["post"]["x-tool"]["description"]
+    assert "model budget" in run
+    assert "Free plan" in run
 
 
 def test_update_bodies_forbid_unknown_keys_and_carry_no_defaults():
@@ -1240,6 +1291,8 @@ def test_update_bodies_forbid_unknown_keys_and_carry_no_defaults():
         "UpdateWidgetRequest",
         "UpdateAlertRequest",
         "AlertStatusRequest",
+        "UpdateLoopRequest",
+        "LoopStatusRequest",
     ):
         body = components[name]
         assert body["additionalProperties"] is False, name
@@ -1414,6 +1467,32 @@ def test_reference_pages_have_short_summaries_and_keep_usage_notes():
     delete_note = operations["delete_workspace"]["x-mint"]["content"]
     assert "current name" in delete_note
     assert "only workspace" in delete_note
+
+
+def test_only_account_administration_pages_are_noindexed():
+    """Account, workspace, project and identity pages carry `noindex`; every page
+    about a project's data stays indexable."""
+    docs = build_docs_schema(_schema())
+    noindexed = {
+        op["operationId"]
+        for op in _public_operations(docs)
+        if "noindex" in op["x-mint"]["metadata"]
+    }
+    assert noindexed == {
+        "whoami",
+        "list_workspaces",
+        "create_workspace",
+        "update_workspace",
+        "delete_workspace",
+        "list_projects",
+        "create_project",
+        "update_project",
+        "delete_project",
+    }
+    for op in _public_operations(docs):
+        if op["operationId"] in noindexed:
+            assert op["x-mint"]["metadata"]["noindex"] is True
+    assert not any("noindex" in json.dumps(op) for op in _public_operations(_schema()))
 
 
 def test_docs_copy_labels_the_sdk_driven_operations():

@@ -24,10 +24,11 @@ from rest.rate_limit import (
     resolve_limit,
 )
 from rest.routers.public.deps import KeyStampedAuth, require_admin_key_scope
+from rest.routers.public.request_body import CappedBodyRoute
 from rest.schemas.eval import ErrorResponse
 from rest.services.trace_deletion_requests import get_deletion, request_deletion
 
-router = APIRouter(prefix="/public/trace-deletions", tags=["Traces"])
+router = APIRouter(prefix="/public/trace-deletions", tags=["Traces"], route_class=CappedBodyRoute)
 
 AdminScope = Annotated[None, Depends(require_admin_key_scope)]
 
@@ -58,6 +59,9 @@ The request leaves this data in place:
   `events/otel/` are kept.
 - Attachments.
 - `spans_old`.
+- `usage_log`, which keeps each span's project, source, trace id and span id for about
+  62 days (it expires a whole UTC day at a time), with no user id or content, so that usage
+  already counted stays counted.
 - Signal titles, criteria and anchor text taken from the user's hits.
 - Dataset test cases copied from the user's traces.
 - Chat sessions, Loop runs and memories, and their agent traces.

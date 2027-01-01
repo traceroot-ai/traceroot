@@ -8,17 +8,24 @@ import {
   type LoopMemoryDto,
   type LoopRunDto,
   type LoopRunStatus,
-  type LoopRunTrigger,
   type LoopStatus,
   type LoopSummaryDto,
   type Paged,
+  parseLoopRunTrigger,
+  UNMETERED_RUN_TRIGGERS,
 } from "./contracts.ts";
 import { LOOP_GROUP_KEY_PREFIX, findingKeyOfGroupKey } from "./keys.ts";
 import { scheduleFromColumns } from "./schedule.ts";
 
 type Db = Prisma.TransactionClient;
 
-export function loopToDto(loop: Loop): LoopDto {
+/** A Loop row with the RCA setting of its hidden detector. */
+export type LoopWithDetector = Loop & { detector: { enableRca: boolean } };
+
+/** Include this on a Loop read that goes to loopToDto. */
+export const LOOP_DETECTOR_INCLUDE = { detector: { select: { enableRca: true } } } as const;
+
+export function loopToDto(loop: LoopWithDetector): LoopDto {
   return {
     id: loop.id,
     projectId: loop.projectId,
@@ -29,6 +36,7 @@ export function loopToDto(loop: Loop): LoopDto {
     schedule: scheduleFromColumns(loop),
     status: loop.status as LoopStatus,
     dryRun: loop.dryRun,
+    enableRca: loop.detector.enableRca,
     model: loop.model,
     provider: loop.provider,
     source: loop.source as "system" | "byok" | null,
@@ -47,7 +55,7 @@ export function runToDto(run: LoopRun): LoopRunDto {
     id: run.id,
     loopId: run.loopId,
     seq: run.seq,
-    trigger: run.trigger as LoopRunTrigger,
+    trigger: parseLoopRunTrigger(run.trigger),
     slotAt: run.slotAt?.toISOString() ?? null,
     status: run.status as LoopRunStatus,
     attempts: run.attempts,
@@ -78,9 +86,12 @@ export function runToPublic(run: LoopRunDto) {
   };
 }
 
-/** A Loop as the public API answers it: no creator, and its last run as runToPublic shapes it. */
+/**
+ * A Loop as the public API answers it: no creator or RCA setting, and its last
+ * run as runToPublic shapes it.
+ */
 export function loopToPublic(loop: LoopSummaryDto) {
-  const { createdBy: _createdBy, lastRun, ...rest } = loop;
+  const { createdBy: _createdBy, enableRca: _enableRca, lastRun, ...rest } = loop;
   return { ...rest, lastRun: lastRun ? runToPublic(lastRun) : null };
 }
 
@@ -89,7 +100,7 @@ export function loopToPublic(loop: LoopSummaryDto) {
  * run is one indexed lookup per Loop (a project has at most five), so the read
  * never scans a Loop's whole run history.
  */
-async function summarize(db: Db, loops: Loop[]): Promise<LoopSummaryDto[]> {
+async function summarize(db: Db, loops: LoopWithDetector[]): Promise<LoopSummaryDto[]> {
   if (loops.length === 0) return [];
   const loopIds = loops.map((l) => l.id);
   const detectorIds = loops.map((l) => l.detectorId);
@@ -142,6 +153,7 @@ export async function listLoops(
       orderBy: [{ createTime: "asc" }, { id: "asc" }],
       skip: input.page * input.limit,
       take: input.limit,
+      include: LOOP_DETECTOR_INCLUDE,
     }),
     db.loop.count({ where }),
   ]);
@@ -156,9 +168,18 @@ export async function getLoopSummary(
   projectId: string,
   loopId: string,
 ): Promise<LoopSummaryDto | null> {
-  const loop = await db.loop.findFirst({ where: { id: loopId, projectId } });
+  const loop = await db.loop.findFirst({
+    where: { id: loopId, projectId },
+    include: LOOP_DETECTOR_INCLUDE,
+  });
   if (!loop) return null;
   return (await summarize(db, [loop]))[0];
+}
+
+/** A Loop as the public API answers it, or null when it is not in the project. */
+export async function getPublicLoop(db: Db, projectId: string, loopId: string) {
+  const loop = await getLoopSummary(db, projectId, loopId);
+  return loop ? loopToPublic(loop) : null;
 }
 
 /**
@@ -216,8 +237,9 @@ export async function getLoopRun(
 /**
  * Loop runs a Free workspace has used, read live: every run whose agent
  * replied, over the workspace's lifetime as the billing pass counts Free
- * usage, plus each running run that has not replied yet. Gating on this
- * instead of the hourly `loopBlocked` keeps the cap between billing passes.
+ * usage, plus each running run that has not replied yet; unmetered runs are
+ * left out. Gating on this instead of the hourly `loopBlocked` keeps the cap
+ * between billing passes.
  */
 export async function countFreeLoopRunsUsed(db: Db, workspaceId: string): Promise<number> {
   const replied = await db.aIMessage.groupBy({
@@ -226,12 +248,17 @@ export async function countFreeLoopRunsUsed(db: Db, workspaceId: string): Promis
       workspaceId,
       kind: "loop",
       sessionId: { not: null },
+      session: { metered: true },
       OR: LOOP_REPLIED_MESSAGE_WHERE,
     },
   });
   const repliedSessions = new Set(replied.map((row) => row.sessionId));
   const running = await db.loopRun.findMany({
-    where: { status: "running", project: { workspaceId } },
+    where: {
+      status: "running",
+      trigger: { notIn: [...UNMETERED_RUN_TRIGGERS] },
+      project: { workspaceId },
+    },
     select: { sessionId: true },
   });
   const notYetReplied = running.filter(
@@ -252,7 +279,7 @@ export async function countFreeLoopRunsUsed(db: Db, workspaceId: string): Promis
  *
  * Both parts are read in one statement, so they share one snapshot: a kickoff
  * the agent service commits meanwhile is seen by both parts or by neither, and
- * its run is counted exactly once.
+ * its run is counted exactly once. Unmetered runs are left out.
  */
 export async function countProjectLoopRunsSince(
   db: Db,
@@ -265,12 +292,14 @@ export async function countProjectLoopRunsSince(
     SELECT
       (SELECT count(*) FROM ai_sessions s
         WHERE s.project_id = ${projectId}
+          AND s.metered
           AND EXISTS (SELECT 1 FROM ai_messages m
             WHERE m.session_id = s.id AND m.kind = 'loop' AND m.create_time >= bound.since_utc))
       +
       (SELECT count(*) FROM loop_runs r
         WHERE r.project_id = ${projectId}
           AND r.status = 'running'
+          AND NOT (r.trigger = ANY(${UNMETERED_RUN_TRIGGERS}))
           AND r.create_time >= bound.since_utc
           AND (r.session_id IS NULL OR NOT EXISTS (SELECT 1 FROM ai_messages m
             WHERE m.session_id = r.session_id AND m.kind = 'loop' AND m.create_time >= bound.since_utc)))

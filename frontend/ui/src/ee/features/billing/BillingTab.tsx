@@ -127,7 +127,7 @@ export function BillingTab({
   hasSubscription = false,
   currentUsage,
 }: BillingTabProps) {
-  const { loopsEnabled } = useLayout(); // LOOPS_ENABLED; off hides Loop usage
+  const { loopsEnabled, billingEnabled } = useLayout(); // LOOPS_ENABLED; off hides Loop usage
   const searchParams = useSearchParams();
   const upgradeIntent = searchParams.get("upgrade");
   const [showPricingDialog, setShowPricingDialog] = useState(Boolean(upgradeIntent));
@@ -181,6 +181,14 @@ export function BillingTab({
         </p>
       </div>
 
+      {billingEnabled && (
+        <p className="text-sm text-muted-foreground">
+          Have a promo code?{" "}
+          <a href="/redeem" className="text-foreground underline underline-offset-4">
+            Redeem
+          </a>
+        </p>
+      )}
       {/* Error Message */}
       {error && (
         <div className="border border-destructive bg-destructive/10 p-3 text-sm text-destructive">

@@ -121,6 +121,10 @@ interface Agg {
   seenString: boolean;
 }
 
+function scorerVersionKey(name: string, version: string): string {
+  return JSON.stringify([name, version]);
+}
+
 function newAgg(name: string, version: string): Agg {
   return {
     name,
@@ -165,7 +169,7 @@ function declaredByKey(runManifests: Array<{ scorers: unknown }>) {
   for (const run of runManifests) {
     for (const s of parseScorers(run.scorers)) {
       if (s.valueType || s.direction || s.threshold !== null) {
-        declared.set(`${s.name}@${s.version}`, {
+        declared.set(scorerVersionKey(s.name, s.version), {
           valueType: s.valueType ?? null,
           direction: s.direction ?? null,
           threshold: s.threshold ?? null,
@@ -268,7 +272,7 @@ function definitionByKey(runManifests: Array<{ scorers: unknown }>): {
         any = true;
       }
       if (any) {
-        const key = `${o.name}@${version}`;
+        const key = scorerVersionKey(o.name, version);
         map.set(key, def);
         let hashes = hashesByKey.get(key);
         if (!hashes) {
@@ -291,7 +295,7 @@ function allManifestKeys(
   const keys = new Map<string, { name: string; version: string }>();
   for (const run of runManifests) {
     for (const s of parseScorers(run.scorers)) {
-      keys.set(`${s.name}@${s.version}`, { name: s.name, version: s.version });
+      keys.set(scorerVersionKey(s.name, s.version), { name: s.name, version: s.version });
     }
   }
   return keys;
@@ -320,7 +324,7 @@ export function aggregateScorers(
       if (typeof o.name !== "string") continue;
       const version = typeof o.version === "string" ? o.version : "";
       semanticKeyByRow.set(
-        `${o.name}@${version}`,
+        scorerVersionKey(o.name, version),
         typeof o.key === "string" && o.key ? o.key : o.name,
       );
     }
@@ -328,7 +332,7 @@ export function aggregateScorers(
   const byKey = new Map<string, Agg>();
 
   for (const s of scores) {
-    const key = `${s.scorerName}@${s.scorerVersion}`;
+    const key = scorerVersionKey(s.scorerName, s.scorerVersion);
     let a = byKey.get(key);
     if (!a) {
       a = newAgg(s.scorerName, s.scorerVersion);
@@ -372,7 +376,7 @@ export function aggregateScorers(
 
   return [...byKey.values()]
     .map((a): ScorerRow => {
-      const key = `${a.name}@${a.version}`;
+      const key = scorerVersionKey(a.name, a.version);
       const meta = declared.get(key) ?? null;
       const numeric =
         a.numCount > 0

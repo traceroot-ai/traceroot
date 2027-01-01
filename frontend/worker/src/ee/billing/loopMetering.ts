@@ -3,7 +3,8 @@
  * kind "loop"), the billing source of every agent kind. A run is counted once
  * the agent replied in its turn (LOOP_REPLIED_MESSAGE_WHERE): a run whose
  * model failed before answering is not. Messages outlive the Loop (its
- * loop_runs go with it), so deleting a Loop gives back no runs.
+ * loop_runs go with it), so deleting a Loop gives back no runs. An unmetered
+ * session (a project's First look) is not a run here; its tokens still count.
  * Written to currentUsage.loop, which the billing tab's Loop usage card and
  * the Loop pages' plan banner read, and to loopBlocked the way detectorBlocked
  * is: Free plans are capped, paid plans are never blocked. Paid plans are
@@ -55,6 +56,7 @@ export async function meterLoopRuns(
         workspaceId: workspace.id,
         kind: "loop",
         sessionId: { not: null },
+        session: { metered: true },
         OR: LOOP_REPLIED_MESSAGE_WHERE,
         ...periodWindow,
       },

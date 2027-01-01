@@ -25,7 +25,7 @@ export async function runParityMock(only?: string): Promise<Verdict[]> {
   await new Promise((resolve) => app.once("listening", resolve));
   const url = `http://127.0.0.1:${(app.address() as { port: number }).port}/mcp`;
   try {
-    return await runParity({ url, key: KEY, host: rest.url, runId: "run-001", only });
+    return await runParity({ url, key: KEY, host: rest.url, only });
   } finally {
     app.close();
     rest.server.close();
@@ -33,8 +33,9 @@ export async function runParityMock(only?: string): Promise<Verdict[]> {
 }
 
 async function main() {
-  // Only --only: the fixtures fix the endpoint, key, host and run id, so a flag
-  // that would point the run somewhere else is refused as unknown.
+  // Only --only: the fixtures fix the endpoint, key and host, and the run id is
+  // found as on a live run, so a flag that would point the run somewhere else is
+  // refused as unknown.
   const { values } = parseArgs({
     args: process.argv.slice(2).filter((arg) => arg !== "--"),
     options: { only: { type: "string" } },

@@ -9,6 +9,7 @@ from .text import (
     PROVIDER_NAMES,
     Section,
     _amount,
+    _long_values,
     _problem_text,
     _rate_rows,
     _tracked,
@@ -94,6 +95,10 @@ def _columns(section: Section, prs: Callable[[dict], str]) -> tuple[list[str], l
             return ["Row or ID", "Problem", "Open PRs"], [
                 [_h(i.get("row") or i["model"]), _h(i.get("problem") or _problem_text(i)), prs(i)]
                 for i in items
+            ]
+        case "long_rates":
+            return ["Model", "Part", "#Ours", "#Catalogs", "Open PRs"], [
+                [_h(i["model"]), *map(_h, _long_values(i)), prs(i)] for i in items
             ]
         case "missing" | "variants":
             return ["Provider", "Model", "Listed in", "Open PRs"], [

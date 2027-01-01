@@ -1,9 +1,10 @@
-"""Compare the price file with the catalogs: the row production prices an ID with,
-flagged rates, missing models, model IDs a row misses, overlapping patterns, problems in
-the file itself and long-context rates."""
+"""Compare the price file with the catalogs: the row production prices an ID with and the
+rates it bills, flagged rates, missing models, model IDs a row misses, overlapping
+patterns, problems in the file itself and long-context rates."""
 
 import functools
 import re
+from collections.abc import Iterator
 from datetime import datetime
 
 from .catalogs import FIELD_LABELS, FIELDS, OUR_PROVIDERS, CheckError, _number
@@ -19,6 +20,20 @@ MIN_COMPARED = 80
 
 # A model with at least this context window is also called with a [1m] suffix.
 ONE_MILLION = 1_000_000
+
+# Bedrock's regional and country inference profiles, such as us.anthropic.claude-x. The
+# worker bills an ID that starts with one of these at its row's rates times the row's
+# regionalPremium; a global. or bare ID bills the row's own rates. Must match the
+# regional prefixes in the worker's pricing (backend/worker/tokens/pricing.py).
+REGIONAL_PREFIXES = ("us", "eu", "apac", "jp", "au", "in", "ca")
+REGIONAL_PROFILE = re.compile(rf"^(?:{'|'.join(REGIONAL_PREFIXES)})\.", re.IGNORECASE)
+# The highest regionalPremium a row may set.
+MAX_PREMIUM = 2
+
+# Providers that bill the long-context card from the listed size itself ("reaches
+# 200K"), not above it: their rows set thresholdTokens one below the size. Every other
+# provider's rows set the size.
+BILLS_LONG_FROM_SIZE = frozenset({"xai"})
 
 # The values of a flag a reviewed entry must copy to settle it.
 REVIEWED_MATCH = ("model", "field", "ours", "billed", "litellm", "modelsdev")
@@ -47,6 +62,8 @@ PRICING_PAGES = {
     "deepseek": "https://api-docs.deepseek.com/quick_start/pricing.md",
     "zai": "https://docs.z.ai/guides/overview/pricing",
     "moonshot": "https://platform.kimi.ai/docs/pricing/chat",
+    # Its tables render client-side: each model's rates and API IDs are in the page source.
+    "mistral": "https://docs.mistral.ai/inference/pricing",
 }
 
 # Regex syntax Python accepts that JavaScript's RegExp rejects or reads differently, so
@@ -108,47 +125,113 @@ def billed_rates(prices: dict) -> dict[str, float]:
     return rates
 
 
+def regional_premium(row: dict, model_id: str) -> float | None:
+    """What the worker multiplies row's rates by for model_id: the row's regionalPremium
+    when model_id is a regional profile ID (see REGIONAL_PREFIXES), otherwise None. Like
+    the worker, it skips a premium that is not a number or is 0."""
+    premium = _number(row.get("regionalPremium"))
+    return premium if premium and REGIONAL_PROFILE.match(model_id) else None
+
+
+def prices_for(row: dict, model_id: str) -> dict[str, float | None]:
+    """The row's rates for model_id, each as a number or None: times the row's
+    regionalPremium for a regional profile ID."""
+    premium = regional_premium(row, model_id) or 1
+    rates = {field: _number(row["prices"].get(field)) for field in FIELDS}
+    return {field: None if rate is None else rate * premium for field, rate in rates.items()}
+
+
+def billed_for(row: dict, model_id: str) -> dict[str, float]:
+    """The rates production bills model_id at when row prices it (see billed_rates)."""
+    return billed_rates(prices_for(row, model_id))
+
+
+def long_context(row: dict) -> dict | None:
+    """The row's longContext: its thresholdTokens, and its prices for prompts above that
+    many tokens, each as a number, or None when it is not one. None when the row has no
+    longContext object with a prices object."""
+    long = row.get("longContext")
+    if not isinstance(long, dict) or not isinstance(long.get("prices"), dict):
+        return None
+    threshold = _number(long.get("thresholdTokens"))
+    if threshold is not None and float(threshold).is_integer():
+        threshold = int(threshold)
+    return {
+        "thresholdTokens": threshold,
+        "prices": {field: _number(long["prices"].get(field)) for field in FIELDS},
+    }
+
+
+def long_billed_rates(row: dict, card: dict) -> dict[str, float]:
+    """The rates production bills at above the threshold of card, row's longContext. A
+    long rate the card leaves out bills the row's own."""
+    long = {field: rate for field, rate in card["prices"].items() if rate is not None}
+    return billed_rates({**row["prices"], **long})
+
+
+def billing_for(row: dict, model_id: str) -> tuple[float, ...]:
+    """Everything that decides what production bills model_id when row prices it, to
+    compare with another row's: the rates billed_for gives, then the threshold and rates
+    of the row's longContext when it changes any of them."""
+    short = tuple(billed_for(row, model_id).values())
+    card = long_context(row)
+    if card is None or card["thresholdTokens"] is None:
+        return short
+    premium = regional_premium(row, model_id) or 1
+    long = tuple(rate * premium for rate in long_billed_rates(row, card).values())
+    return short if long == short else (*short, card["thresholdTokens"], *long)
+
+
 def differs(ours: float, theirs: float, tolerance: float = TOLERANCE) -> bool:
     """True when two rates differ by more than tolerance, relative to the larger."""
     return abs(ours - theirs) > tolerance * max(abs(ours), abs(theirs))
 
 
+def _disagreements(billed: dict[str, float], found: dict[str, dict]) -> Iterator[tuple[str, dict]]:
+    """Each field whose billed rate every catalog in found that lists it disagrees with,
+    and those catalogs' rates."""
+    for field in FIELDS:
+        theirs = {name: rates[field] for name, rates in found.items() if rates[field] is not None}
+        if theirs and all(differs(billed[field], value) for value in theirs.values()):
+            yield field, theirs
+
+
 def _flag_rates(
     row: dict, provider: str, model: str, found: dict[str, dict], *, priced_as: str | None
 ) -> list[dict]:
-    """A flag for each of the row's rates that every catalog listing model disagrees with.
-    fix says what clears it: "rate" to change the row's rate, or "pattern" to narrow the
+    """A flag for each of the row's rates that every catalog listing model disagrees with,
+    the row's rates times its regionalPremium when model is a regional profile ID. fix
+    says what clears it: "rate" to change the row's rate, or "pattern" to narrow the
     row's pattern when the row absorbs another model, one that is not a dated snapshot or
     -latest alias of its own."""
     flags = []
-    # A rate our row leaves out or sets to null is compared as production bills it.
-    billed = billed_rates(row["prices"])
+    # A rate our row leaves out or sets to null is compared as production bills it, and
+    # so is a regional profile ID's.
+    prices = prices_for(row, model)
+    billed = billed_rates(prices)
     # Only a -latest alias or a dated snapshot is the row's own model; a -live or
     # realtime model keeps its suffix and is another model the pattern absorbs.
     snapshot = priced_as is None or _family(SNAPSHOT_SUFFIX.sub("", model)) == _family(priced_as)
-    for field in FIELDS:
-        ours = _number(row["prices"].get(field))
-        theirs = {name: rates[field] for name, rates in found.items() if rates[field] is not None}
-        if theirs and all(differs(billed[field], value) for value in theirs.values()):
-            flags.append(
-                {
-                    "model": model,
-                    "provider": provider,
-                    "field": field,
-                    "ours": ours,
-                    "billed": billed[field],
-                    "litellm": theirs.get("litellm"),
-                    "modelsdev": theirs.get("modelsdev"),
-                    "pricing_page": PRICING_PAGES.get(provider),
-                    "priced_as": priced_as,
-                    "fix": "rate" if snapshot else "pattern",
-                    "catalogs_agree": (
-                        not differs(theirs["litellm"], theirs["modelsdev"])
-                        if len(theirs) == 2
-                        else None
-                    ),
-                }
-            )
+    for field, theirs in _disagreements(billed, found):
+        flags.append(
+            {
+                "model": model,
+                "provider": provider,
+                "field": field,
+                "ours": prices[field],
+                "billed": billed[field],
+                "litellm": theirs.get("litellm"),
+                "modelsdev": theirs.get("modelsdev"),
+                "pricing_page": PRICING_PAGES.get(provider),
+                "priced_as": priced_as,
+                "fix": "rate" if snapshot else "pattern",
+                "catalogs_agree": (
+                    not differs(theirs["litellm"], theirs["modelsdev"])
+                    if len(theirs) == 2
+                    else None
+                ),
+            }
+        )
     return flags
 
 
@@ -187,12 +270,14 @@ def find_shadowed(rows: list[dict], catalogs: dict[str, dict], today: datetime) 
     matchPattern, compared with that row's rates. An older row's pattern can also match
     a newer version at a different price, which a by-name comparison never sees. So can
     the dash spelling of a dotted version, such as gpt-5-5 for gpt-5.5, which gateways
-    send: a date group on the gpt-5 row's pattern also matches it."""
+    send: a date group on the gpt-5 row's pattern also matches it. Only rows of the
+    model's own provider are compared: Mistral also serves Z.ai's and DeepSeek's models,
+    at times under their bare IDs, and its price is no reason to change their rows."""
     flags = []
     dotted = _dotted_models(catalogs, today)
     for (provider, model), found in _live_text_models(catalogs, today).items():
         row = lookup(rows, model)
-        if row is not None and row["modelName"] != model:
+        if row is not None and row["modelName"] != model and row["provider"] == provider:
             flags += _flag_rates(row, provider, model, found, priced_as=row["modelName"])
         if (provider, model) not in dotted:
             continue
@@ -200,7 +285,7 @@ def find_shadowed(rows: list[dict], catalogs: dict[str, dict], today: datetime) 
         # row, so each model is reported once.
         for dashed in (_family(model), f"{provider}/{_family(model)}"):
             other = lookup(rows, dashed)
-            if other is not None and other is not row:
+            if other is not None and other is not row and other["provider"] == provider:
                 flags += _flag_rates(other, provider, dashed, found, priced_as=other["modelName"])
                 break
     return flags
@@ -250,6 +335,25 @@ def _live_hosted(hosted: dict[str, dict], today: datetime) -> list[tuple[str, di
     ]
 
 
+def _hosted_model(model_id: str) -> str:
+    """The model a host ID serves: the ID without the host's region, vendor, version or
+    date, as grok-4.6 for us.xai.grok-4.6."""
+    return HOST_SUFFIX.sub("", HOST_PREFIX.sub("", model_id.rsplit("/", 1)[-1]))
+
+
+def _host_row(priced_by: dict, model_id: str, hosted: dict[str, dict]) -> bool:
+    """Whether priced_by is the host's own row for host ID model_id: named that ID, or
+    another ID the same host serves the same model under, as a global.xai.grok-4.6 row
+    prices us.xai.grok-4.6."""
+    name = priced_by["modelName"]
+    other = hosted.get(name)
+    return name == model_id or (
+        other is not None
+        and other["host"] == hosted[model_id]["host"]
+        and _family(_hosted_model(name)) == _family(_hosted_model(model_id))
+    )
+
+
 def _variant_ids(
     rows: list[dict], catalogs: dict[str, dict], hosted: dict[str, dict], today: datetime
 ) -> list[tuple[str, str, dict]]:
@@ -259,8 +363,7 @@ def _variant_ids(
     by_family = {_family(row["modelName"]): row for row in rows}
     variants = []
     for model_id, entry in _live_hosted(hosted, today):
-        base = HOST_SUFFIX.sub("", HOST_PREFIX.sub("", model_id.rsplit("/", 1)[-1]))
-        row = by_family.get(_family(base))
+        row = by_family.get(_family(_hosted_model(model_id)))
         if row is not None and model_id != row["modelName"]:
             variants.append((model_id, entry["host"], row))
     for row in rows:
@@ -279,16 +382,18 @@ def find_unpriced_ids(
 ) -> list[dict]:
     """IDs a row should price that no row matches, so their spans record no cost, or that
     another row billed at different rates matches, so they get the wrong price. A row named
-    exactly a host ID prices it on purpose, so the ID counts as priced: mispriced_host_ids
-    compares that row's rates with the host's. No catalog lists a [1m] ID, so a row named
-    one prices it right only at the model's own rates."""
+    exactly a host ID prices it on purpose, and so do the host's other IDs of the model it
+    matches (see _host_row), so each counts as priced: mispriced_host_ids compares that
+    row's rates with the host's. No catalog lists a [1m] ID, so a row named one prices it
+    right only at the model's own rates. The two rows are compared on all they bill the
+    ID, long-context rates included (see billing_for)."""
     found = []
     checked = {model_id for model_id, _ in _live_hosted(hosted, today)}
     for model_id, source, row in _variant_ids(rows, catalogs, hosted, today):
         priced_by = lookup(rows, model_id)
-        if model_id in checked and priced_by is not None and priced_by["modelName"] == model_id:
+        if model_id in checked and priced_by is not None and _host_row(priced_by, model_id, hosted):
             continue
-        if priced_by is None or billed_rates(priced_by["prices"]) != billed_rates(row["prices"]):
+        if priced_by is None or billing_for(priced_by, model_id) != billing_for(row, model_id):
             found.append(
                 {
                     "model": model_id,
@@ -306,10 +411,12 @@ def mispriced_host_ids(
 ) -> dict:
     """Each live host ID a row prices at an input or output rate that every catalog
     listing that exact ID disagrees with, as a row at the model's own rates does for
-    Bedrock's GovCloud and regional profiles: the row, and each such rate. No finding
-    lists these, so --baseline and --track compare them to catch an edit that newly
-    prices such an ID. A row named the ID that a catalog lists under the row's provider
-    is compared by name instead; one named after a GovCloud ID is compared here."""
+    Bedrock's GovCloud profiles, and for its regional ones unless the row sets the
+    regionalPremium they cost: the row, each such rate, and the premium when the row's
+    rates are multiplied by one for the ID (see billed_for). No finding lists these, so
+    --baseline and --track compare them to catch an edit that newly prices such an ID. A
+    row named the ID that a catalog lists under the row's provider is compared by name
+    instead; one named after a GovCloud ID is compared here."""
     found = {}
     for model_id, entry in _live_hosted(hosted, today):
         row = lookup(rows, model_id)
@@ -326,22 +433,25 @@ def mispriced_host_ids(
         ]
         if rates:
             found[model_id] = {"row": row["modelName"], "rates": rates}
+            premium = regional_premium(row, model_id)
+            if premium:
+                found[model_id]["premium"] = premium
     return found
 
 
 def find_overlaps(
     rows: list[dict], catalogs: dict[str, dict], hosted: dict[str, dict], today: datetime
 ) -> list[dict]:
-    """Model IDs that two or more rows' patterns match at different rates, with no row
-    named exactly that. The worker picks the first by modelName; the UI picks by
-    database order, so the two can disagree."""
+    """Model IDs that two or more rows' patterns match at different rates, long-context
+    ones included (see billing_for), with no row named exactly that. The worker picks the
+    first by modelName; the UI picks by database order, so the two can disagree."""
     names = {row["modelName"] for row in rows}
     candidates = {model for _, model in _live_text_models(catalogs, today)}
     candidates |= {model_id for model_id, _, _ in _variant_ids(rows, catalogs, hosted, today)}
     overlaps = []
     for model_id in sorted(candidates - names):
         matched = [row for row in _by_name(rows) if _matches(row, model_id)]
-        prices = {tuple(billed_rates(row["prices"]).values()) for row in matched}
+        prices = {billing_for(row, model_id) for row in matched}
         if len(matched) > 1 and len(prices) > 1:
             overlaps.append({"model": model_id, "rows": [row["modelName"] for row in matched]})
     return overlaps
@@ -407,24 +517,125 @@ def find_row_problems(rows: list[dict]) -> list[dict]:
         cache_read, input_ = rates["cacheRead"], rates["input"]
         if cache_read is not None and input_ is not None and cache_read > input_:
             found.append(("cache read rate is above the input rate", ["cacheRead", "input"]))
+        premium = row.get("regionalPremium")
+        if premium is not None and not 1 < (_number(premium) or 0) <= MAX_PREMIUM:
+            found.append(
+                ("regionalPremium is not a number above 1 and up to 2", ["regionalPremium"])
+            )
+        if row.get("longContext") is not None:
+            found += [(problem, ["longContext"]) for problem in _long_context_problems(row)]
         problems += [
             {"row": key, "problem": problem, "fields": fields} for problem, fields in found
         ]
     return problems
 
 
+def _long_context_problems(row: dict) -> list[str]:
+    """Problems in a row's longContext: no prices object, a threshold that is not a whole
+    number of tokens above 0, a rate that is not a number or is out of range, and an input
+    or output rate that is missing or below the row's own."""
+    card = long_context(row)
+    if card is None:
+        return ["longContext has no prices object"]
+    found = []
+    threshold = card["thresholdTokens"]
+    if threshold is None or threshold <= 0 or not float(threshold).is_integer():
+        found.append("longContext thresholdTokens is not a whole number above 0")
+    for field, rate in card["prices"].items():
+        label = FIELD_LABELS[field]
+        if rate is None and row["longContext"]["prices"].get(field) is not None:
+            found.append(f"long-context {label} rate is not a number")
+        elif rate is not None and not 0 <= rate <= MAX_RATE:
+            found.append(f"long-context {label} rate is outside $0-$1,000 per 1M tokens")
+        elif field in ("input", "output") and rate is None:
+            found.append(f"long-context {label} rate is missing")
+        elif field in ("input", "output") and rate < (_number(row["prices"][field]) or 0):
+            found.append(f"long-context {label} rate is below the row's own")
+    return found
+
+
 def find_long_context(rows: list[dict], catalogs: dict[str, dict]) -> list[dict]:
-    """Rows whose model a catalog charges more for above a prompt size. The price file
-    has one rate per token type, so long prompts are recorded at the lower rate."""
+    """Rows whose model a catalog charges more for above a prompt size. A row with no
+    longContext is listed with that size, as its long prompts are recorded at its lower
+    rates. A row with one is listed only where it disagrees with the catalogs that list
+    its model, once for each part of it, as _flag_long_context finds."""
     found = []
     for row in rows:
         key = (row["provider"], row["modelName"])
+        listed = {name: index[key] for name, index in catalogs.items() if key in index}
         # LiteLLM names the threshold in its keys; models.dev lists it in its cost tiers.
-        tiers = [catalogs[name][key]["long_context"] for name in catalogs if key in catalogs[name]]
+        tiers = [entry["long_context"] for entry in listed.values()]
         above = next((tier for tier in tiers if tier), None)
-        if above:
+        card = long_context(row)
+        if card is None and above:
             found.append({"model": row["modelName"], "provider": row["provider"], "above": above})
+        elif card is not None and listed:
+            found += _flag_long_context(row, card, listed, above)
     return found
+
+
+def _flag_long_context(
+    row: dict, card: dict, listed: dict[str, dict], above: float | None
+) -> list[dict]:
+    """A flag for the row's long-context threshold when every catalog listing the model
+    gives another one or none, and one for each long rate, compared as production bills
+    it, that every catalog listing that rate disagrees with. Each names the part in
+    field (thresholdTokens or a rate) with our value, the value we bill, and each
+    catalog's.
+
+    Production bills the long card above thresholdTokens. A provider in
+    BILLS_LONG_FROM_SIZE bills it from the size itself, so its threshold is one below the
+    size the catalogs give, which name only the size, and only that threshold agrees
+    with them. Any other provider's agrees only at the size."""
+    base = {"model": row["modelName"], "provider": row["provider"], "above": above}
+    flags = []
+    ours = card["thresholdTokens"]
+    thresholds = {
+        name: entry["long_context"] for name, entry in listed.items() if entry["long_context"]
+    }
+    below = 1 if row["provider"] in BILLS_LONG_FROM_SIZE else 0
+    if not any(ours == theirs - below for theirs in thresholds.values()):
+        flags.append(
+            {
+                **base,
+                "field": "thresholdTokens",
+                "ours": ours,
+                "billed": ours,
+                "litellm": thresholds.get("litellm"),
+                "modelsdev": thresholds.get("modelsdev"),
+            }
+        )
+    billed = long_billed_rates(row, card)
+    found = {name: entry["long_rates"] for name, entry in listed.items() if entry["long_rates"]}
+    return flags + [
+        {
+            **base,
+            "field": field,
+            "ours": card["prices"][field],
+            "billed": billed[field],
+            "litellm": theirs.get("litellm"),
+            "modelsdev": theirs.get("modelsdev"),
+        }
+        for field, theirs in _disagreements(billed, found)
+    ]
+
+
+def _checked_row(row: dict) -> dict:
+    """A row as the report keeps it: its name, provider, pattern and rates, then its
+    regionalPremium and longContext (see long_context) only when it has a readable one."""
+    checked = {
+        "modelName": row["modelName"],
+        "provider": row["provider"],
+        "matchPattern": row["matchPattern"],
+        "prices": {field: _number(row["prices"].get(field)) for field in FIELDS},
+    }
+    premium = _number(row.get("regionalPremium"))
+    if premium is not None:
+        checked["regionalPremium"] = premium
+    card = long_context(row)
+    if card is not None:
+        checked["longContext"] = card
+    return checked
 
 
 def build_report(
@@ -437,11 +648,11 @@ def build_report(
     min_compared: int = MIN_COMPARED,
     reviewed: list[dict] | None = None,
 ) -> dict:
-    """Compare every row by exact model ID, then every catalog model a row prices through
-    its matchPattern. A rate is flagged only when every catalog that lists the model and
-    has that rate disagrees with ours; a flag that copies a reviewed entry's model, field
-    and rates moves to reviewed, with that entry's reason and PR. Then check the IDs each
-    row should match, and the price file itself."""
+    """Compare every row by exact model ID, then every catalog model a row of its provider
+    prices through its matchPattern. A rate is flagged only when every catalog that lists
+    the model and has that rate disagrees with ours; a flag that copies a reviewed entry's
+    model, field and rates moves to reviewed, with that entry's reason and PR. Then check
+    the IDs each row should match, and the price file itself."""
     catalogs = {"litellm": litellm, "modelsdev": modelsdev}
     hosted = hosted or {}
     today = datetime.fromisoformat(date)
@@ -481,15 +692,7 @@ def build_report(
             left_as_is.append({**flag, "reason": entry["reason"], "pr": entry["pr"]})
     # Each row as it was checked, so --baseline can list a change no finding shows and
     # price an ID as the worker does.
-    checked = {
-        key: {
-            "modelName": row["modelName"],
-            "provider": row["provider"],
-            "matchPattern": row["matchPattern"],
-            "prices": {field: _number(row["prices"].get(field)) for field in FIELDS},
-        }
-        for row, key in zip(rows, row_keys(rows), strict=True)
-    }
+    checked = {key: _checked_row(row) for row, key in zip(rows, row_keys(rows), strict=True)}
     return {
         "date": date,
         "status": "ok",

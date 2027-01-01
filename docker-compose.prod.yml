@@ -312,6 +312,9 @@ services:
       NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
       AUTH_GOOGLE_CLIENT_ID: ${AUTH_GOOGLE_CLIENT_ID:-}
       AUTH_GOOGLE_CLIENT_SECRET: ${AUTH_GOOGLE_CLIENT_SECRET:-}
+      # CIDRs of the proxies in front of web, comma-separated, so rate limits see
+      # the real caller. Blank trusts no proxy.
+      AUTH_TRUSTED_PROXY_CIDRS: ${AUTH_TRUSTED_PROXY_CIDRS:-}
       AUTH_AGENTID_CLIENT_ID: ${AUTH_AGENTID_CLIENT_ID:-}
       AUTH_AGENTID_CLIENT_SECRET: ${AUTH_AGENTID_CLIENT_SECRET:-}
       AUTH_GITHUB_CLIENT_ID: ${AUTH_GITHUB_CLIENT_ID:-}
@@ -321,6 +324,16 @@ services:
       # audience of the tokens issued), for example https://mcp.example.com/mcp.
       # Blank leaves it off.
       MCP_RESOURCE_URL: ${MCP_RESOURCE_URL:-}
+      # "true" lets the listed assistants connect without signing their token
+      # requests (PKCE only) when their metadata document declares private_key_jwt
+      # but also lists "none". Off unless set to "true".
+      MCP_OAUTH_UNSIGNED_CLIENTS: ${MCP_OAUTH_UNSIGNED_CLIENTS:-false}
+      # --- Content-Security-Policy ---
+      # "report-only" reports what the policy would block without blocking it.
+      CSP_MODE: ${CSP_MODE:-enforce}
+      # HTTPS origins the trace viewer may load span image and video previews
+      # from, comma-separated. Read at request time, so no rebuild is needed.
+      CSP_MEDIA_ORIGINS: ${CSP_MEDIA_ORIGINS:-}
       # --- API ---
       # NOTE: NEXT_PUBLIC_* vars are baked at build time in Next.js.
       # For production, rebuild the image with the correct value or use
@@ -332,6 +345,7 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       # --- Model providers ---
       MODEL_PROVIDER_TEST_TIMEOUT_MS: ${MODEL_PROVIDER_TEST_TIMEOUT_MS:-10000}
+      PROVIDER_ALLOWED_PRIVATE_ENDPOINTS: ${PROVIDER_ALLOWED_PRIVATE_ENDPOINTS:-}
       # --- Encryption ---
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?required, generate with openssl rand -hex 32}
       # --- Loops (off unless "true") ---
@@ -360,8 +374,11 @@ services:
       # --- Email ---
       TRACEROOT_SMTP_URL: ${TRACEROOT_SMTP_URL:-}
       TRACEROOT_SMTP_MAIL_FROM: ${TRACEROOT_SMTP_MAIL_FROM:-}
+      # Email logo URL, read at runtime. Blank uses traceroot's own logo.
+      NEXT_PUBLIC_LOGO_URL: ${NEXT_PUBLIC_LOGO_URL:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       RESEND_PRODUCT_TOPIC_ID: ${RESEND_PRODUCT_TOPIC_ID:-}
+      FIRST_LOOP_START_AT: ${FIRST_LOOP_START_AT:-}
       TRACEROOT_UPDATES_EMAIL_FROM: ${TRACEROOT_UPDATES_EMAIL_FROM:-}
       TRACEROOT_UPDATES_EMAIL_REPLY_TO: ${TRACEROOT_UPDATES_EMAIL_REPLY_TO:-}
       TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET: ${TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET:-}
@@ -415,6 +432,12 @@ services:
       # billing on, and a silent fall back to the privileged client without it.
       CLICKHOUSE_RO_USER: ${CLICKHOUSE_RO_USER:-sql_gateway_ro}
       CLICKHOUSE_RO_PASSWORD: ${CLICKHOUSE_RO_PASSWORD:-}
+      # Caps on a gateway query. With a read-only account, its settings profile
+      # (sql_gateway_readonly.sql) applies instead; only a lower row cap still counts.
+      CLICKHOUSE_SQL_MAX_EXECUTION_TIME: ${CLICKHOUSE_SQL_MAX_EXECUTION_TIME:-30}
+      CLICKHOUSE_SQL_MAX_RESULT_ROWS: ${CLICKHOUSE_SQL_MAX_RESULT_ROWS:-100000}
+      CLICKHOUSE_SQL_MAX_RESULT_BYTES: ${CLICKHOUSE_SQL_MAX_RESULT_BYTES:-536870912}
+      CLICKHOUSE_SQL_MAX_MEMORY_USAGE: ${CLICKHOUSE_SQL_MAX_MEMORY_USAGE:-4294967296}
       REDIS_URL: redis://redis:6379/0
       REDIS_RESULT_URL: redis://redis:6379/1
       S3_ENDPOINT_URL: http://minio:9000
@@ -495,6 +518,8 @@ services:
     depends_on:
       preflight:
         condition: service_completed_successfully
+      migrate:
+        condition: service_completed_successfully
       migrate-clickhouse:
         condition: service_completed_successfully
       redis:
@@ -527,6 +552,8 @@ services:
       STRIPE_PRICE_ID_DETECTOR_USAGE: ${STRIPE_PRICE_ID_DETECTOR_USAGE:-}
       # --- Worker config ---
       USAGE_METERING_CRON: ${USAGE_METERING_CRON:-"5 * * * *"}
+      # Freezes hourly usage and compares it with metering, in shadow. Off unless "true".
+      USAGE_LEDGER_ENABLED: ${USAGE_LEDGER_ENABLED:-false}
     depends_on:
       preflight:
         condition: service_completed_successfully
@@ -562,9 +589,12 @@ services:
       # --- Email (combined alert per finding) ---
       TRACEROOT_SMTP_URL: ${TRACEROOT_SMTP_URL:-}
       TRACEROOT_SMTP_MAIL_FROM: ${TRACEROOT_SMTP_MAIL_FROM:-noreply@traceroot.ai}
+      # Email logo URL, read at runtime. Blank uses traceroot's own logo.
+      NEXT_PUBLIC_LOGO_URL: ${NEXT_PUBLIC_LOGO_URL:-}
       # --- Secrets ---
       INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:?required, generate with openssl rand -hex 32}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?required, generate with openssl rand -hex 32}
+      PROVIDER_ALLOWED_PRIVATE_ENDPOINTS: ${PROVIDER_ALLOWED_PRIVATE_ENDPOINTS:-}
       # --- AI keys ---
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
@@ -639,11 +669,13 @@ services:
       AGENT_SELF_TRACE: ${AGENT_SELF_TRACE:-1}
       AGENT_SELF_TRACE_KINDS: ${AGENT_SELF_TRACE_KINDS:-}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?required, generate with openssl rand -hex 32}
+      PROVIDER_ALLOWED_PRIVATE_ENDPOINTS: ${PROVIDER_ALLOWED_PRIVATE_ENDPOINTS:-}
       # --- Sandbox ---
       SANDBOX_PROVIDER: ${SANDBOX_PROVIDER:-docker}
       SANDBOX_IDLE_TTL_MINUTES: ${SANDBOX_IDLE_TTL_MINUTES:-30}
       SANDBOX_RECLAIM_ON_START: ${SANDBOX_RECLAIM_ON_START:-true}
       DAYTONA_API_KEY: ${DAYTONA_API_KEY:-}
+      DAYTONA_API_VERSION: ${DAYTONA_API_VERSION:-v0}
       SMOL_CLOUD_TOKEN: ${SMOL_CLOUD_TOKEN:-}
       # --- AI keys ---
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}

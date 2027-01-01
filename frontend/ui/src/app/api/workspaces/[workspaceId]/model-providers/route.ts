@@ -1,3 +1,4 @@
+import { assertPublicProviderUrl, InvalidProviderUrlError } from "@traceroot/core/provider-url";
 import { withImpersonationPolicy } from "@/lib/support/route-guard";
 import { NextRequest } from "next/server";
 import { z } from "zod";
@@ -18,6 +19,9 @@ import {
   successResponse,
 } from "@/lib/auth-helpers";
 import { DEMO_VIEWER_FORBIDDEN, isDemoViewer } from "@/lib/demo-workspace";
+import { auditProviderEndpoint } from "./audit";
+import { apiKeySchema } from "./api-key";
+import { baseUrlSchema } from "./base-url";
 import { isPrismaKnownError } from "@/lib/eval/prisma-errors";
 
 const ADAPTER_VALUES = [
@@ -32,6 +36,7 @@ const ADAPTER_VALUES = [
   LLMAdapter.MOONSHOT,
   LLMAdapter.ZAI,
   LLMAdapter.TYPESAFE,
+  LLMAdapter.MISTRAL,
 ] as const;
 
 const createSchema = z.object({
@@ -39,8 +44,8 @@ const createSchema = z.object({
   provider: z.string().min(1).max(100), // user-defined label
   // Trimmed, so a blank key fails the required check below. Not required for
   // bedrock with default creds.
-  apiKey: z.string().trim().optional(),
-  baseUrl: z.string().url().optional(),
+  apiKey: apiKeySchema.optional(),
+  baseUrl: baseUrlSchema.url().optional(),
   customModels: z.array(z.string().min(1)).default([]),
   withDefaultModels: z.boolean().default(true),
   config: z.record(z.string(), z.unknown()).optional(),
@@ -142,6 +147,15 @@ async function handlePOST(request: NextRequest, { params }: RouteParams) {
     useDefaultCredentials,
   } = result.data;
 
+  if (baseUrl) {
+    try {
+      assertPublicProviderUrl(baseUrl);
+    } catch (error) {
+      if (error instanceof InvalidProviderUrlError) return errorResponse(error.message, 400);
+      throw error;
+    }
+  }
+
   // Determine the credential to encrypt
   let credentialToEncrypt: string;
   let credentialPreview: string;
@@ -213,6 +227,15 @@ async function handlePOST(request: NextRequest, { params }: RouteParams) {
       },
     });
 
+    if (baseUrl) {
+      await auditProviderEndpoint({
+        actorUserId: user.id,
+        workspaceId,
+        providerId: modelProvider.id,
+        previousBaseUrl: null,
+        baseUrl,
+      });
+    }
     return successResponse(modelProvider, 201);
   } catch (error) {
     if (isPrismaKnownError(error, "P2002")) {
