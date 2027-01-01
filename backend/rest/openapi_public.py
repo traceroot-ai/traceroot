@@ -79,7 +79,9 @@ def _apply_public_contract(schema: dict[str, Any]) -> None:
         ingest["requestBody"] = {
             "required": True,
             "content": {
-                "application/x-protobuf": {"schema": {"type": "string", "format": "binary"}}
+                "application/x-protobuf": {"schema": {"type": "string", "format": "binary"}},
+                # OTLP/JSON: the protobuf message in JSON form, with hex trace and span IDs.
+                "application/json": {"schema": {"type": "object"}},
             },
         }
         ingest_responses = ingest["responses"]
@@ -1457,8 +1459,9 @@ _DOCS_DESCRIPTIONS: dict[str, str] = {
         "for confirming that a credential is valid and correctly scoped."
     ),
     "ingest_traces": (
-        "Send OTLP trace data to traceroot as protobuf, optionally gzip-compressed. "
-        "A 200 response means the batch was stored and queued for decoding."
+        "Send OTLP trace data to traceroot as protobuf or JSON, optionally "
+        "gzip-compressed. A 200 response means the batch was stored and queued for "
+        "decoding."
     ),
     "list_traces": (
         "List recent traces in a traceroot project, newest first. Offline evaluation "
@@ -1805,7 +1808,8 @@ _SDK_NOTE = (
 )
 _INGEST_NOTE = (
     "\n\nSend the body as OTLP protobuf with `Content-Type: application/x-protobuf`, "
-    "optionally gzip-compressed with `Content-Encoding: gzip`."
+    "or as OTLP/JSON with `Content-Type: application/json` (at most a quarter of the "
+    "unzipped size limit), optionally gzip-compressed with `Content-Encoding: gzip`."
 )
 
 # Reference pages for account administration and identity are kept out of search
