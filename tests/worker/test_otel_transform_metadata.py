@@ -99,6 +99,31 @@ def test_extra_attributes_become_metadata():
     assert meta["another.thing"] == "world"
 
 
+def test_custom_keys_that_start_with_an_extracted_attribute_survive():
+    extra = {
+        "user.identity_provider": "sso",
+        "session.idle_ms": 500,
+        "input.value_length": 3,
+        "output.value_length": 2,
+        "llm.model_name_original": "deployment-1",
+    }
+    payload = _otel_payload(
+        [
+            _attr("user.id", "u1"),
+            _attr("session.id", "s1"),
+            _attr("input.value", "yes"),
+            _attr("output.value", "ok"),
+            *[_attr(key, value) for key, value in extra.items()],
+        ]
+    )
+
+    traces, spans = transform_otel_to_clickhouse(payload, project_id="proj-1")
+
+    assert traces[0]["user_id"] == "u1"
+    assert traces[0]["session_id"] == "s1"
+    assert json.loads(spans[0]["metadata"]) == extra
+
+
 def test_known_attributes_excluded_from_metadata():
     """Known attributes (traceroot.span.input, gen_ai.*, etc.) do NOT leak into metadata."""
     payload = _otel_payload(
