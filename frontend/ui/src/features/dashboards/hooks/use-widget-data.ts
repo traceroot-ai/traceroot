@@ -69,7 +69,10 @@ export function useWidgetData(
       floored.start.getTime(),
       floored.end.getTime(),
     ],
-    queryFn: () => api.runWidgetQuery(projectId, spec, floored, user),
+    queryFn: async (): Promise<WidgetPreviewData> => ({
+      spec,
+      result: await api.runWidgetQuery(projectId, spec, floored, user),
+    }),
     enabled: enabled && sessionReady && !!projectId && !!widgetId,
     retry: 1,
     staleTime: MINUTE,

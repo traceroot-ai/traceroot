@@ -62,11 +62,11 @@ function QueryWidgetBody({
   if (!data) return null;
   return (
     <QueryWidgetRenderer
-      display={spec.display.type}
-      result={data}
-      unit={FIELD_UNIT[spec.metric.measure]}
-      seriesLabel={spec.metric.measure}
-      agg={spec.metric.agg}
+      display={data.spec.display.type}
+      result={data.result}
+      unit={FIELD_UNIT[data.spec.metric.measure]}
+      seriesLabel={data.spec.metric.measure}
+      agg={data.spec.metric.agg}
     />
   );
 }
