@@ -4,6 +4,8 @@ import { prisma, ModelSource } from "@traceroot/core";
 import { existingLoopSignals } from "@traceroot/core/loops";
 import {
   LOOP_LIMITS,
+  LOOP_RUN_TRIGGER_POLICY,
+  parseLoopRunTrigger,
   type ExistingLoopSignal,
   type LoopAgentOutcome,
   type LoopAgentResult,
@@ -223,14 +225,15 @@ loopRunRoute.post("/api/v1/projects/:projectId/loop-runs/:runId", async (c) => {
 
   const now = new Date();
   const window = loopWindow({ lookbackHours: run.loop.lookbackHours, now });
-  const maxNewFindingKeys = LOOP_LIMITS.newFindingKeysPerRun;
+  const trigger = parseLoopRunTrigger(run.trigger);
+  const { maxNewFindingKeys } = LOOP_RUN_TRIGGER_POLICY[trigger];
   const state = newLoopRunState();
   const attribution = { turnKind: "loop_execution" as const };
   let agent: Agent | undefined;
   const systemPrompt = getLoopSystemPrompt({
     projectId,
     loopName: run.loop.name,
-    run: { seq: run.seq, trigger: run.trigger === "manual" ? "manual" : "schedule" },
+    run: { seq: run.seq, trigger },
     instructions: run.loop.instructions,
     lookbackHours: Math.round(
       (Date.parse(window.end_before) - Date.parse(window.start_after)) / 3_600_000,

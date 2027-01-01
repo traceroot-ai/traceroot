@@ -17,6 +17,7 @@ jobs:
       TRACEROOT_REPAIR_MODE: local
       TRACEROOT_REPAIR_CASES: evals/healthy.jsonl
       TRACEROOT_REPAIR_ENTRY: repair/adapter.mjs
+      TSX_TSCONFIG_PATH: /dev/null
     steps:
       - uses: actions/checkout@v4
         with:

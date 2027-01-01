@@ -230,7 +230,11 @@ function checkTreeLimits(tree: TreeEntry[]) {
  * credential or config; and the recipe's own files as regular files. What only the
  * download shows, such as the archive's compressed size, can still block later.
  */
-async function checkTree(reader: RepoReader, commit: string, recipe: RepairRecipeConfig) {
+async function checkTree(
+  reader: RepoReader,
+  commit: string,
+  recipe: RepairRecipeConfig,
+): Promise<TreeEntry[]> {
   const tree = await reader.tree(commit);
   checkTreeLimits(tree);
   // GitHub answers a link to a file with the file, which the archive does not hold.
@@ -260,6 +264,7 @@ async function checkTree(reader: RepoReader, commit: string, recipe: RepairRecip
     const problem = problemOf(bytes.toString("utf8"));
     if (problem) block(reason, `${entry.path}: ${problem}`);
   }
+  return tree;
 }
 
 /** Check a start at a base commit (or its branch's head) and return every pin, or why it is blocked. */
@@ -318,7 +323,7 @@ async function runCheck(
     );
   }
 
-  await checkTree(reader, baseSha, recipe);
+  const tree = await checkTree(reader, baseSha, recipe);
   const lockfile = await requireFile(
     reader,
     "package-lock.json",
@@ -400,7 +405,14 @@ async function runCheck(
       : runCommit;
 
   const workflows = await readWorkflows(reader, baseSha, recipe.workflow);
-  const workflowCheck = checkGateWorkflow({ ...workflows, recipe, sandboxNode, baseRef });
+  const rootNames = tree.map((e) => e.path).filter((path) => !path.includes("/"));
+  const workflowCheck = checkGateWorkflow({
+    ...workflows,
+    recipe,
+    sandboxNode,
+    baseRef,
+    rootNames,
+  });
   if (!workflowCheck.ok) block(workflowCheck.reason, workflowCheck.detail);
   const workflow = await reader.workflow(recipe.workflow);
   if (workflow.path !== recipe.workflow) {

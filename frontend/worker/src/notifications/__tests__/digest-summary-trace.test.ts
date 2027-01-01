@@ -41,6 +41,9 @@ vi.mock("@traceroot/core/model-resolver", () => ({
 vi.mock("@traceroot/core/llm-providers", () => ({
   DIGEST_SUMMARY_SYSTEM_MODEL_ID: "m",
 }));
+vi.mock("@traceroot/core", () => ({
+  priceReportedCall: async (_model: string, call: { cost: number }) => call.cost,
+}));
 
 import { generateDigestSummary } from "../digest-summary.js";
 

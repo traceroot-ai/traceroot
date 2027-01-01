@@ -47,7 +47,7 @@ export class DaytonaExecutor implements Executor, ByteTransfer {
   private workDir = "";
   readonly repair: RepairSandboxProfile | undefined;
   private readonly heartbeatMs: number | undefined;
-  /** Ends a repair sandbox's requests in flight once it is destroyed. */
+  /** Ends a repair sandbox's requests, in flight or still to come, once it is destroyed. */
   private readonly requests = new AbortController();
 
   constructor(options: DaytonaExecutorOptions = {}) {
@@ -231,9 +231,11 @@ export class DaytonaExecutor implements Executor, ByteTransfer {
   }
 
   async destroy(): Promise<void> {
+    // Also while the sandbox is still being created, which cannot be cancelled:
+    // its setup then fails at once, and the caller destroys it.
+    this.requests.abort();
     if (!this.sandbox) return;
     console.log("[DaytonaExecutor] Destroying sandbox...");
-    this.requests.abort();
     try {
       await this.sandbox.delete();
     } catch {
