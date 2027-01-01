@@ -6,7 +6,7 @@ a server.
 """
 
 import struct
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -132,3 +132,29 @@ class TestDriverWritesMilliseconds:
         """Such versions tie, and a tie keeps the row inserted last."""
         assert _written_ticks(RECEIVED.replace(microsecond=123999)) == RECEIVED_MS
         assert _written_ticks(RECEIVED.replace(microsecond=124000)) == RECEIVED_MS + 1
+
+
+def test_naive_utc_event_times_keep_their_instant_at_insert():
+    """The OTLP transform returns naive UTC. The driver interprets naive dates as local."""
+    naive = RECEIVED.replace(tzinfo=None)
+    internal = MagicMock()
+    client = ClickHouseClient(internal)
+    client.insert_traces_batch([_trace(trace_start_time=naive)])
+    (start,) = _column(internal, "trace_start_time")
+    assert start == RECEIVED
+    assert _written_ticks(start) == RECEIVED_MS
+
+    internal.reset_mock()
+    client.insert_spans_batch(
+        [_span(span_start_time=naive, span_end_time=naive), _span("open", span_start_time=naive)]
+    )
+    assert _column(internal, "span_start_time") == [RECEIVED, RECEIVED]
+    assert _column(internal, "span_end_time") == [RECEIVED, None]
+
+
+def test_aware_event_time_keeps_its_offset():
+    local = RECEIVED.astimezone(timezone(timedelta(hours=5, minutes=30)))
+    internal = MagicMock()
+    ClickHouseClient(internal).insert_traces_batch([_trace(trace_start_time=local)])
+    (start,) = _column(internal, "trace_start_time")
+    assert _written_ticks(start) == RECEIVED_MS
