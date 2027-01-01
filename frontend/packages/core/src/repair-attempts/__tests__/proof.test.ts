@@ -220,6 +220,11 @@ describe("reproduction proof", () => {
       "run_inconsistent",
     ],
     [
+      "counts that leave the case out",
+      { counts: { cases: 1, errored: 0, task_errors: 0, scorer_errors: 0, not_scored: 0 } },
+      "run_inconsistent",
+    ],
+    [
       "a run summary that disagrees",
       { cases: [{ case_id: ORIGINAL.id, scores: [{ value: true }] }] },
       "run_inconsistent",

@@ -5,11 +5,13 @@
  * reason `cancelled`). A running stage is held by its lease owner, and only the
  * owner may leave it; so the cancel is recorded on the row, and the owner, which
  * reads it on every lease renewal, stops its work and blocks the attempt itself.
- * Once recorded, the transition out of the stage refuses any other outcome, so a
- * cancel that lands after the owner's last check still ends the stage `cancelled`.
- * Every other state has nothing to cancel.
+ * Once recorded, the owner can only block the attempt, and the reason stored is
+ * `cancelled` whatever the owner gave, even when the cancel landed after its last
+ * check. If no owner holds the lease any more, the attempt ends `interrupted`
+ * instead. Every other state has nothing to cancel.
  */
 import type { PrismaClient } from "@prisma/client";
+import { REPAIR_CANCELLED_REASON } from "./contracts.ts";
 import { transitionRepairAttempt } from "./writes.ts";
 
 type Db = Pick<PrismaClient, "$transaction" | "repairAttempt">;
@@ -20,9 +22,6 @@ export type RepairCancelResult =
 
 /** States whose lease holder stops on a recorded cancel. */
 export const CANCELLABLE_RUNNING_STATES = ["reproducing"] as const;
-
-/** Reason code an attempt is blocked with when a member cancelled it. */
-export const REPAIR_CANCELLED_REASON = "cancelled";
 
 /**
  * Cancel an attempt for `userId`, who the caller has already authorized. Safe to
