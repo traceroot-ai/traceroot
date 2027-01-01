@@ -23,6 +23,7 @@ import { tokenizeCode } from "@/features/offline-eval/components/syntax";
 import { useProject } from "@/features/projects/hooks";
 import type { Span } from "@/types/api";
 import { useDatasets, useTraceEvaluationResults, useTraceTestCases } from "../hooks";
+import { pyStringLiteral, tsStringLiteral } from "./snippet-escape";
 
 /** Root = the span with no parent (the application / evaluation-item root). */
 function rootSpan(spans: Span[]): Span | undefined {
@@ -482,9 +483,9 @@ type Lang = "python" | "typescript";
  */
 function sdkSnippet(lang: Lang, projectName: string, datasetId: string, version: string): string {
   if (lang === "python") {
-    return `traceroot.init_dataset("${projectName}", {\n    "dataset": "${datasetId}",\n    "version": "${version}",\n})`;
+    return `traceroot.init_dataset(${pyStringLiteral(projectName)}, {\n    "dataset": ${pyStringLiteral(datasetId)},\n    "version": ${pyStringLiteral(version)},\n})`;
   }
-  return `traceroot.initDataset("${projectName}", {\n  dataset: "${datasetId}",\n  version: "${version}",\n});`;
+  return `traceroot.initDataset(${tsStringLiteral(projectName)}, {\n  dataset: ${tsStringLiteral(datasetId)},\n  version: ${tsStringLiteral(version)},\n});`;
 }
 
 /** SDK init snippet with a Python / TypeScript toggle — one shown at a time. */

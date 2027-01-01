@@ -25,30 +25,9 @@ import type { DatasetRow } from "../types";
  * customer's app/CI and report back; this panel configures nothing.
  */
 
+import { pyStringLiteral, stripControlChars, tsStringLiteral } from "./snippet-escape";
+
 type Lang = "python" | "typescript";
-
-/** Strip control characters (including newlines) before embedding free-form
- * text in a source snippet — they have no legitimate reason to appear in a
- * one-line string literal and would otherwise break the snippet across lines. */
-function stripControlChars(value: string): string {
-  // eslint-disable-next-line no-control-regex
-  return value.replace(/[\u0000-\u001f\u007f]/g, "");
-}
-
-/** Render as a double-quoted Python string literal. Dataset names are
- * free-form (`z.string().min(1).max(200)`, no character restrictions), so a
- * name containing `"` or `\` must be escaped or the generated snippet is
- * either invalid Python or — worse — breaks out of the string literal. */
-function pyStringLiteral(value: string): string {
-  const escaped = stripControlChars(value).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-  return `"${escaped}"`;
-}
-
-/** Render as a double-quoted TS/JS string literal. `JSON.stringify` already
- * produces a valid, fully-escaped double-quoted JS string literal. */
-function tsStringLiteral(value: string): string {
-  return JSON.stringify(stripControlChars(value));
-}
 
 function snippet(lang: Lang, dataset: DatasetRow | undefined): string {
   const name = dataset?.name ?? "My dataset";
