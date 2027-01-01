@@ -10,7 +10,7 @@ import {
   type TextContent,
   type ToolAnnotations,
 } from "@traceroot-ai/tools";
-import { fitToBudget, type FittedResult } from "./fit.js";
+import { fitToBudget, type Cut, type FittedResult, type KeepRule } from "./fit.js";
 import { redactCredentials } from "./redaction.js";
 import { argumentChecker, isPlainObject, type ArgumentCheck } from "./validate.js";
 
@@ -99,16 +99,27 @@ export interface ToMcpToolOptions {
    * it out.
    */
   paramOverrides?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+  /**
+   * What a shortened result's `_hint` tells the caller to do, given the args
+   * the call was made with and what was dropped, for a tool where the advice
+   * built from its params would not bring back what was cut.
+   */
+  narrowing?: (args: Readonly<Record<string, unknown>>, cut: Cut) => string;
+  /**
+   * Items of a result list that, when the result is over the budget, go only
+   * after the list's other items: what the caller most needs to see.
+   */
+  keepWhenFitting?: KeepRule;
 }
 
 /** About 20k tokens of JSON: under the limit clients such as Claude Code apply to a tool result. */
 export const DEFAULT_MAX_RESULT_CHARS = 80_000;
 
 /**
- * How to ask for less, from the params the tool actually takes; stored as the
- * shrunk result's `_hint`.
+ * How to ask for less, from the params the tool actually takes unless the tool
+ * gives its own `advice`; stored as the shrunk result's `_hint`.
  */
-export function narrowingHint(schema: InputSchema, limit: number): string {
+export function narrowingHint(schema: InputSchema, limit: number, advice?: string): string {
   const has = (name: string) => name in schema.properties;
   const ways: string[] = [];
   if (has("limit")) ways.push("a smaller limit");
@@ -126,7 +137,7 @@ export function narrowingHint(schema: InputSchema, limit: number): string {
   return (
     `This result was over the ${limit}-character limit and was shortened: a cut value ends ` +
     `in "…[truncated N chars]" and dropped list items are counted in _truncated, by path. ` +
-    `${narrow}${page} and call again.`
+    (advice ?? `${narrow}${page} and call again.`)
   );
 }
 
@@ -145,6 +156,8 @@ export function toMcpTool(entry: RegistryEntry, options: ToMcpToolOptions = {}):
     transformResult = (result) => result,
     paramDescriptions = {},
     paramOverrides = {},
+    narrowing,
+    keepWhenFitting,
   } = options;
 
   const hidden = new Set([...(entry.agentHiddenParams ?? []), ...hiddenParams]);
@@ -175,8 +188,10 @@ export function toMcpTool(entry: RegistryEntry, options: ToMcpToolOptions = {}):
         const sent = callArgs(args, hidden, () => defaults);
         const result = await dispatch(entry, sent, client, { signal });
         const { value, redactions } = redact(transformResult(result, sent));
-        const hint = narrowingHint(inputSchema, maxResultChars);
-        return success(fitToBudget(value, maxResultChars, { hint }), redactions);
+        const hint = (cut: Cut) =>
+          narrowingHint(inputSchema, maxResultChars, narrowing?.(sent, cut));
+        const fitted = fitToBudget(value, maxResultChars, { hint, keep: keepWhenFitting });
+        return success(fitted, redactions);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         return failure(`Error calling ${entry.name}: ${message}`, classify(error, signal));
