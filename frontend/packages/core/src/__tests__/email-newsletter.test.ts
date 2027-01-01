@@ -24,6 +24,7 @@ type User = {
   id: string;
   email: string;
   createdAt: Date;
+  emailVerified?: boolean;
   accounts: { providerId: string }[];
   onboarding: {
     unsubscribedAt: Date | null;
@@ -196,6 +197,7 @@ function person(
     id,
     email,
     createdAt,
+    emailVerified: opts.emailVerified ?? true,
     accounts: opts.accounts ?? [{ providerId: "credential" }],
     onboarding: opts.onboarding ?? null,
   });
@@ -263,8 +265,42 @@ describe("who is left out", () => {
       { email: "kai@acme.test", providers: [], unsubscribedAt: new Date() },
       "unsubscribed",
     ],
+    [
+      "a password sign-up that never verified",
+      {
+        email: "typo@acme.test",
+        providers: ["credential"],
+        emailVerified: false,
+        unsubscribedAt: null,
+      },
+      "unverified_account",
+    ],
+    [
+      "unverified, but never a password sign-up",
+      { email: "gh@acme.test", providers: ["github"], emailVerified: false, unsubscribedAt: null },
+      null,
+    ],
   ])("%s", (_who, who, reason) => {
     expect(localExclusion(who, settings)).toBe(reason);
+  });
+});
+
+describe("an email sign-up that never verified", () => {
+  const now = new Date(START.getTime() + 30 * DAY);
+
+  it("gets no contact and joins only once verified", async () => {
+    person("typo", START, { emailVerified: false, contact: null });
+    person("kai", new Date(START.getTime() + DAY));
+
+    // Left out in the query too, so they never take a place in the batch.
+    const held = await run({ kind: "scheduled", now }, true, 1);
+    expect(held).toMatchObject({ added: 1, excluded: { unverified_account: 1 } });
+    expect([...segment]).toEqual(["kai@acme.test"]);
+    expect(contacts.has("typo@acme.test")).toBe(false);
+
+    users[0].emailVerified = true;
+    expect((await run({ kind: "scheduled", now }, true)).added).toBe(1);
+    expect(segment.has("typo@acme.test")).toBe(true);
   });
 });
 

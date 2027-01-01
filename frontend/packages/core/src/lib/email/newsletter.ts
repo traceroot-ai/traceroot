@@ -5,7 +5,8 @@
 // scripts/newsletter-import.ts). Both go through `runNewsletterAudience`.
 //
 // Left out: team and listed test accounts (the same settings and rule as the
-// lead service), AI agents' AgentID accounts, and anyone who has opted out of
+// lead service), AI agents' AgentID accounts, password sign-ups that never
+// verified their address (until they do), and anyone who has opted out of
 // product email, here (`user_onboarding.unsubscribed_at`) or at the provider
 // (the contact unsubscribed, or opted out of the product topic, which the
 // newsletter shares with the other product email). A provider opt-out found
@@ -28,6 +29,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const NEWSLETTER_DELAY_MS = 14 * DAY_MS;
 /** The AgentID sign-in's provider id: AI agents, who sign up in bulk. */
 const AGENT_PROVIDER_ID = "agentid";
+/** better-auth's provider id for email and password accounts. */
+const PASSWORD_PROVIDER_ID = "credential";
 
 export interface AudienceSettings {
   /** RESEND_NEWSLETTER_SEGMENT_ID; nothing is added without it. */
@@ -61,12 +64,18 @@ export type Exclusion =
   | "team_account"
   | "listed_test_account"
   | "agent_account"
+  | "unverified_account"
   | "unsubscribed"
   | "provider_unsubscribed";
 
 /** Why someone is left out by what we hold ourselves, or null. */
 export function localExclusion(
-  person: { email: string; providers: readonly string[]; unsubscribedAt: Date | null },
+  person: {
+    email: string;
+    providers: readonly string[];
+    emailVerified?: boolean;
+    unsubscribedAt: Date | null;
+  },
   settings: Pick<AudienceSettings, "teamDomains" | "skipEmails">,
 ): Exclusion | null {
   const email = normalizeEmail(person.email);
@@ -76,6 +85,8 @@ export function localExclusion(
     return "team_account";
   if (person.providers.length > 0 && person.providers.every((p) => p === AGENT_PROVIDER_ID))
     return "agent_account";
+  if (person.emailVerified === false && person.providers.includes(PASSWORD_PROVIDER_ID))
+    return "unverified_account";
   if (person.unsubscribedAt) return "unsubscribed";
   return null;
 }
@@ -275,6 +286,7 @@ export async function runNewsletterAudience(
     "listed_test_account",
     "team_account",
     "agent_account",
+    "unverified_account",
     "unsubscribed",
   ];
   const candidates: Prisma.UserWhereInput = {
@@ -292,6 +304,7 @@ export async function runNewsletterAudience(
     select: {
       id: true,
       email: true,
+      emailVerified: true,
       accounts: { select: { providerId: true } },
       onboarding: { select: { unsubscribedAt: true } },
     },
@@ -330,6 +343,7 @@ export async function runNewsletterAudience(
       {
         email: person.email,
         providers: person.accounts.map((a) => a.providerId),
+        emailVerified: person.emailVerified,
         unsubscribedAt: person.onboarding?.unsubscribedAt ?? null,
       },
       settings,
@@ -405,6 +419,10 @@ function exclusionFilters(
         { accounts: { some: { providerId: AGENT_PROVIDER_ID } } },
         { accounts: { every: { providerId: AGENT_PROVIDER_ID } } },
       ],
+    },
+    unverified_account: {
+      emailVerified: false,
+      accounts: { some: { providerId: PASSWORD_PROVIDER_ID } },
     },
     unsubscribed: { onboarding: { is: { unsubscribedAt: { not: null } } } },
   };
