@@ -8,7 +8,7 @@
  * The generated audio from step 1 is fed back into step 2 as the input, so the
  * trace carries voice on both the output and input sides.
  *
- * Uses the gpt-4o-audio chat API: it returns audio as base64 inside the response
+ * Uses the OpenAI audio chat API: it returns audio as base64 inside the response
  * (message.audio.data) and accepts an input_audio content part — so the audio
  * rides the auto-instrumented OpenAI call as STRUCTURED content (the same shape
  * images took). Each step is also wrapped in observe() as a tool span, whose
@@ -35,7 +35,7 @@ TraceRoot.initialize({
 const openai = new OpenAI();
 console.log('[Observability: traceroot]');
 
-const MODEL = 'gpt-audio-mini';
+const MODEL = 'gpt-audio-1.5';
 const VOICE = 'alloy';
 const FORMAT = 'wav';
 const OUTPUT_DIR = join(process.cwd(), 'generated-audio');

@@ -71,7 +71,7 @@ traceroot traces [OpenRouter](https://openrouter.ai) calls in Python and TypeScr
 
     # This OpenRouter call is traced by traceroot's OpenAI integration
     response = client.chat.completions.create(
-        model="openai/gpt-4o-mini",
+        model="openai/gpt-6-luna",
         messages=[
             {"role": "system", "content": "You are a helpful assistant."},
             {"role": "user", "content": "What is the capital of France?"},
@@ -92,7 +92,7 @@ traceroot traces [OpenRouter](https://openrouter.ai) calls in Python and TypeScr
 
     // This OpenRouter call is traced by traceroot's OpenAI integration
     const response = await openai.chat.completions.create({
-      model: 'openai/gpt-4o-mini',
+      model: 'openai/gpt-6-luna',
       messages: [
         { role: 'system', content: 'You are a helpful assistant.' },
         { role: 'user', content: 'What is the capital of France?' },
@@ -114,7 +114,7 @@ Run your code and confirm the trace arrives:
 
 | Span type | Created for | What it records |
 |---|---|---|
-| LLM | Each Chat Completions call through the OpenAI client | Model name (`llm.model_name`), such as `openai/gpt-4o-mini`, input messages, output messages and the tool calls the model requested, invocation parameters, and token counts (`llm.token_count.prompt`, `llm.token_count.completion`, `llm.token_count.total`) when OpenRouter returns usage |
+| LLM | Each Chat Completions call through the OpenAI client | Model name (`llm.model_name`), such as `openai/gpt-6-luna`, input messages, output messages and the tool calls the model requested, invocation parameters, and token counts (`llm.token_count.prompt`, `llm.token_count.completion`, `llm.token_count.total`) when OpenRouter returns usage |
 
 Spans for calls made inside an agent framework sit under that framework's spans.
 

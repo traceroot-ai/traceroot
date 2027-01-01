@@ -44,7 +44,7 @@ from llama_index.core import Document, Settings, VectorStoreIndex
 from llama_index.llms.openai import OpenAI
 from llama_index.embeddings.openai import OpenAIEmbedding
 
-Settings.llm = OpenAI(model="gpt-4o-mini")
+Settings.llm = OpenAI(model="gpt-6-luna", reasoning_effort="none")
 Settings.embed_model = OpenAIEmbedding(model="text-embedding-3-small")
 
 documents = [

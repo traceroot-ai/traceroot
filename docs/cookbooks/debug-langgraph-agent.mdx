@@ -150,7 +150,7 @@ def run_query(query: str) -> str:
 
 # create_agent builds a LangGraph graph: a model node and a tool node in a loop.
 agent = create_agent(
-    ChatOpenAI(model="gpt-4o", temperature=0),
+    ChatOpenAI(model="gpt-6-luna", reasoning_effort="none"),
     tools=[list_tables, get_schema, run_query],
     system_prompt=(
         "You are a revenue analyst. Answer questions about monthly recurring revenue (MRR) "

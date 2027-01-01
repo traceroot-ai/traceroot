@@ -35,7 +35,8 @@ logger = logging.getLogger(__name__)
 # `cache=False` disables DSPy's local response cache so every run produces
 # real LLM latency in the trace — useful for the demo, drop the flag in
 # production to take advantage of caching.
-LM = dspy.LM("openai/gpt-4o-mini", max_tokens=1024, cache=False)
+# Disable reasoning so sampling/max_tokens defaults remain valid on GPT-6 Luna.
+LM = dspy.LM("openai/gpt-6-luna", max_tokens=1024, reasoning_effort="none", cache=False)
 dspy.configure(lm=LM)
 
 

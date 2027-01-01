@@ -60,16 +60,25 @@ traceroot traces [DeepAgents](https://github.com/langchain-ai/deepagents) (Pytho
     }
 
     supervisor = create_deep_agent(
-        model="claude-sonnet-4-6",
+        model="claude-sonnet-5-5",
         system_prompt="You are a research supervisor. Delegate tasks to sub-agents and synthesise their outputs.",
         subagents=[research_subagent],
     )
+
+    def _extract_text(content: str | list) -> str:
+        if isinstance(content, str):
+            return content
+        return "".join(
+            block.get("text", "") if isinstance(block, dict) else block
+            for block in content
+            if isinstance(block, str) or (isinstance(block, dict) and block.get("type") == "text")
+        )
 
     @observe(name="research_session", type="agent")
     def run_research(query: str) -> str:
         result = supervisor.invoke({"messages": [{"role": "user", "content": query}]})
         messages = result.get("messages", [])
-        return messages[-1].content if messages else ""
+        return _extract_text(messages[-1].content) if messages else ""
 
     with using_attributes(user_id="demo-user", session_id="research-session"):
         report = run_research("What are the latest AI agent frameworks in 2025?")
@@ -82,7 +91,7 @@ traceroot traces [DeepAgents](https://github.com/langchain-ai/deepagents) (Pytho
     import { ChatAnthropic } from '@langchain/anthropic';
     import { HumanMessage } from '@langchain/core/messages';
 
-    const llm = new ChatAnthropic({ model: 'claude-sonnet-4-20250514', temperature: 0 });
+    const llm = new ChatAnthropic({ model: 'claude-sonnet-5-5' });
 
     const researchSubAgent: SubAgent = {
       name: 'research-agent',
@@ -107,7 +116,8 @@ traceroot traces [DeepAgents](https://github.com/langchain-ai/deepagents) (Pytho
             { recursionLimit: 100 },
           );
           const messages = result.messages ?? [];
-          console.log(messages[messages.length - 1]?.content);
+          const last = messages[messages.length - 1];
+          console.log(typeof last?.content === 'string' ? last.content : last?.text ?? last?.content);
         }),
     );
     ```

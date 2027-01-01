@@ -96,7 +96,7 @@ SUPERVISOR_PROMPT = (
 )
 
 supervisor = create_deep_agent(
-    model="claude-sonnet-4-6",
+    model="claude-sonnet-5-5",
     system_prompt=SUPERVISOR_PROMPT,
     subagents=[research_subagent, critique_subagent],
 )
@@ -109,13 +109,27 @@ supervisor = create_deep_agent(
 DEMO_QUERY = "What are the latest developments in AI agent frameworks in 2025?"
 
 
+def _extract_text(content: str | list) -> str:
+    """Extract plain text from string or Claude thinking/text content block lists."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict) and block.get("type") == "text":
+                parts.append(block.get("text", ""))
+        return "".join(parts)
+    return str(content)
+
+
 @observe(name="research_session", type="agent")
 def run_research(query: str) -> str:
     logger.info(f"Query: {query}")
     result = supervisor.invoke({"messages": [{"role": "user", "content": query}]})
     messages = result.get("messages", [])
-    answer = messages[-1].content if messages else "(no output)"
-    return answer
+    return _extract_text(messages[-1].content) if messages else "(no output)"
 
 
 if __name__ == "__main__":

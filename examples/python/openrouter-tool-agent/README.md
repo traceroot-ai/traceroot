@@ -2,7 +2,7 @@
 
 ReAct-style agent with [OpenRouter](https://openrouter.ai/) streaming and tool use, instrumented with [traceroot](https://traceroot.ai).
 
-OpenRouter provides a unified API to 200+ models (Claude, Llama, Gemini, Mistral, GPT-4o, etc.). Since it's OpenAI-compatible, traceroot's OpenAI integration captures all calls automatically — no extra configuration needed.
+OpenRouter provides a unified API to 200+ models (Claude, Llama, Gemini, Mistral, GPT-6 Luna, etc.). Since it's OpenAI-compatible, traceroot's OpenAI integration captures all calls automatically — no extra configuration needed.
 
 ## Setup
 
@@ -35,7 +35,7 @@ Change the model by passing a different OpenRouter model string to `ReActAgent()
 
 ```python
 agent = ReActAgent(model="nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free")
-agent = ReActAgent(model="anthropic/claude-sonnet-4")
+agent = ReActAgent(model="anthropic/claude-sonnet-5.5")
 agent = ReActAgent(model="meta-llama/llama-4-maverick")
 ```
 

@@ -59,7 +59,7 @@ traceroot traces OpenAI Chat Completions and Responses API calls in Python and T
 
     # This call is automatically traced
     response = client.chat.completions.create(
-        model="gpt-4o",
+        model="gpt-6-luna",
         messages=[
             {"role": "system", "content": "You are a helpful assistant."},
             {"role": "user", "content": "What is the capital of France?"},
@@ -77,7 +77,7 @@ traceroot traces OpenAI Chat Completions and Responses API calls in Python and T
 
     // This call is automatically traced
     const response = await openai.chat.completions.create({
-      model: 'gpt-4o',
+      model: 'gpt-6-luna',
       messages: [
         { role: 'system', content: 'You are a helpful assistant.' },
         { role: 'user', content: 'What is the capital of France?' },

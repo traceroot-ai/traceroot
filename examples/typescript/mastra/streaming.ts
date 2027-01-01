@@ -56,7 +56,7 @@ export const weatherAgent = new Agent({
   name: 'Weather Agent',
   instructions:
     'You are a helpful weather assistant. Use the get_weather tool to answer questions about current weather conditions.',
-  model: anthropic('claude-haiku-4-5-20251001'),
+  model: anthropic('claude-haiku-5-5'),
   tools: { getWeatherTool },
 });
 

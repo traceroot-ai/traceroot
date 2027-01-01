@@ -69,7 +69,7 @@ async function deepDive(topic: string): Promise<string[]> {
       SUBQUESTIONS.map((question) =>
         observe({ name: 'answer_subquestion', type: 'span' }, async () => {
           const { text } = await generateText({
-            model: openai('gpt-4o-mini'),
+            model: openai('gpt-6-luna'),
             experimental_telemetry: {
               isEnabled: true,
               functionId: `subquestion_${topic}_${question}`.replace(/\s+/g, '_'),
@@ -91,7 +91,7 @@ async function deepDive(topic: string): Promise<string[]> {
 async function analyzeTopic(topic: string): Promise<string> {
   return observe({ name: 'analyze_topic', type: 'span' }, async () => {
     const { text: summary } = await generateText({
-      model: openai('gpt-4o-mini'),
+      model: openai('gpt-6-luna'),
       experimental_telemetry: { isEnabled: true, functionId: `summary_${topic}`.replace(/\s+/g, '_') },
       system: 'You are a staff engineer. Give a one-paragraph overview.',
       prompt: `Give an overview of: ${topic}`,
@@ -118,7 +118,7 @@ async function researchPhase(): Promise<string[]> {
 async function runChatTurn(query: string): Promise<string> {
   return observe({ name: 'chat.turn', type: 'agent' }, async () => {
     const stream = streamText({
-      model: openai('gpt-4o-mini'),
+      model: openai('gpt-6-luna'),
       experimental_telemetry: { isEnabled: true, functionId: 'chat_turn' },
       system:
         'You are a research assistant. Briefly acknowledge the request and say ' +
@@ -134,7 +134,7 @@ async function runChatTurn(query: string): Promise<string> {
     const analyses = await researchPhase();
 
     const { text: synthesis } = await generateText({
-      model: openai('gpt-4o-mini'),
+      model: openai('gpt-6-luna'),
       experimental_telemetry: { isEnabled: true, functionId: 'synthesis' },
       system: 'You are a principal engineer writing a crisp executive summary.',
       prompt:

@@ -24,7 +24,7 @@ Here's everything you can attach in one place:
     @observe(name="run_agent", type="agent", metadata={"version": "v2"})
     def run_agent(query: str) -> str:
         response = client.chat.completions.create(
-            model="gpt-4o",
+            model="gpt-6-luna",
             messages=[{"role": "user", "content": query}]
         )  # tokens + cost tracked automatically
         return response.choices[0].message.content
@@ -46,7 +46,7 @@ Here's everything you can attach in one place:
     async function runAgent(query: string): Promise<string> {
       return observe({ name: 'run_agent', type: 'agent', metadata: { version: 'v2' } }, async () => {
         const response = await client.chat.completions.create({
-          model: 'gpt-4o',
+          model: 'gpt-6-luna',
           messages: [{ role: 'user', content: query }]
         }); // tokens + cost tracked automatically
         return response.choices[0].message.content ?? '';

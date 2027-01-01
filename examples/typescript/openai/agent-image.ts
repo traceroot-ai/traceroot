@@ -32,7 +32,7 @@ TraceRoot.initialize({
 const openai = new OpenAI();
 console.log('[Observability: traceroot]');
 
-const MODEL = 'gpt-4.1';
+const MODEL = 'gpt-6-luna';
 const OUTPUT_DIR = join(process.cwd(), 'generated-images');
 
 // ── Agent ─────────────────────────────────────────────────────────────────────
