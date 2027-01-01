@@ -182,6 +182,51 @@ def test_create_detector_omits_absent_optionals():
     }
 
 
+@respx.mock
+def test_create_detector_forwards_a_rule_detector():
+    """type and rule_config cross as type/ruleConfig; the write service validates the rule."""
+    _mock_account_auth()
+    write = _mock_write(DETECTOR_WRITE_URL, {"created": True, "detector": DETECTOR_ROW})
+    rule = {
+        "match": "any",
+        "spanKinds": ["LLM"],
+        "conditions": [{"field": "output", "op": "is_empty"}],
+    }
+
+    resp = _client().post(
+        "/api/v1/public/detectors",
+        json={
+            "project_id": "proj-1",
+            "name": "Empty output",
+            "template": "missing_data",
+            "type": "rule",
+            "rule_config": rule,
+        },
+        headers=USER_HEADER,
+    )
+
+    assert resp.status_code == 200
+    assert json.loads(write.calls.last.request.content) == {
+        "actorUserId": "u1",
+        "projectId": "proj-1",
+        "name": "Empty output",
+        "template": "missing_data",
+        "type": "rule",
+        "ruleConfig": rule,
+        "transport": "public-api",
+    }
+
+
+def test_create_detector_request_rejects_an_unknown_type():
+    """type is a closed set, so a typo fails at the schema instead of reaching the service."""
+    from pydantic import ValidationError
+
+    from rest.schemas.public_write import CreateDetectorRequest
+
+    with pytest.raises(ValidationError):
+        CreateDetectorRequest(project_id="proj-1", name="D", template="blank", type="regex")
+
+
 def test_create_detector_request_accepts_a_body_without_prompt():
     """prompt is optional at the schema level; the write service owns the
     standard-template-or-400 rule."""

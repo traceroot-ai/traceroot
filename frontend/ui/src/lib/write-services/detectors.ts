@@ -25,9 +25,11 @@ import {
   DEFAULT_DETECTOR_SAMPLE_RATE,
   DETECTOR_TEMPLATES,
   getTemplate,
+  templateType,
 } from "@/features/detectors/templates";
 import { validateOutputSchema } from "@/features/detectors/output-schema";
 import { validateTriggerConditions } from "@/features/detectors/trigger-fields";
+import { detectorPatchTypeProblem, resolveDetectorType } from "@/features/detectors/detector-type";
 import { writeAudit, type AuditEntry } from "./audit";
 import { requireProjectMember } from "./project-access";
 import type { DeleteResult, EditOutcome, Provenance, ServiceResult, UpdateResult } from "./types";
@@ -80,8 +82,11 @@ const outputSchemaSchema = z
 
 // Templates whose canonical instructions a caller may adopt by omitting
 // prompt. Derived from the template data so the set cannot drift; blank is
-// excluded because its prompt is empty.
-const STANDARD_TEMPLATE_IDS = DETECTOR_TEMPLATES.filter((t) => t.id !== "blank").map((t) => t.id);
+// excluded because its prompt is empty, and rule templates because they have
+// no instructions (their rule is adopted instead).
+const STANDARD_TEMPLATE_IDS = DETECTOR_TEMPLATES.filter(
+  (t) => t.id !== "blank" && templateType(t) === "llm",
+).map((t) => t.id);
 
 // Mirrors the cookie route's validation verbatim so both write surfaces
 // reject the same payloads with the same messages — except prompt, which
@@ -91,7 +96,9 @@ const inputSchema = z
   .object({
     name: nonEmptyString("name"),
     template: nonEmptyString("template"),
-    prompt: nonEmptyString("prompt").optional(),
+    // Checked with the type below: a rule detector takes any string (it has
+    // no instructions), an LLM detector a non-empty one, as on the cookie route.
+    prompt: z.unknown().optional(),
     sampleRate: sampleRateSchema.optional(),
     outputSchema: outputSchemaSchema,
     triggerConditions: triggerConditionsSchema,
@@ -106,9 +113,31 @@ const inputSchema = z
     enableRca: z.boolean("enableRca must be a boolean").optional(),
     enableSignals: z.boolean("enableSignals must be a boolean").optional(),
     enabled: z.boolean("enabled must be a boolean").optional(),
+    // Checked with the type in the refinement below; the messages come from
+    // the shared rules so the cookie route refuses the same payloads.
+    type: z.unknown().optional(),
+    ruleConfig: z.unknown().optional(),
   })
   .superRefine((value, ctx) => {
-    if (value.prompt !== undefined || STANDARD_TEMPLATE_IDS.includes(value.template)) return;
+    const resolved = resolveDetectorType(value);
+    if (!resolved.ok) {
+      ctx.addIssue({ code: "custom", message: resolved.error });
+      return;
+    }
+    // A rule detector has no instructions to adopt, so its prompt is optional.
+    if (resolved.type === "rule") {
+      if (value.prompt !== undefined && typeof value.prompt !== "string") {
+        ctx.addIssue({ code: "custom", message: "prompt must be a string" });
+      }
+      return;
+    }
+    if (value.prompt !== undefined) {
+      if (typeof value.prompt !== "string" || value.prompt.trim().length === 0) {
+        ctx.addIssue({ code: "custom", message: "prompt must be a non-empty string" });
+      }
+      return;
+    }
+    if (STANDARD_TEMPLATE_IDS.includes(value.template)) return;
     ctx.addIssue({
       code: "custom",
       message: `prompt is required unless template is one of: ${STANDARD_TEMPLATE_IDS.join(", ")}`,
@@ -138,6 +167,9 @@ export async function createDetector(input: {
   enableRca?: boolean;
   enableSignals?: boolean;
   enabled?: boolean;
+  /** "llm" or "rule"; defaults to the template's type. */
+  type?: string;
+  ruleConfig?: unknown;
   provenance: Provenance;
 }): Promise<ServiceResult<DetectorCreated>> {
   // The transaction hands the audit entry back rather than writing it: a failed
@@ -184,9 +216,17 @@ export async function createDetector(input: {
         };
       }
       const { name, template, detectionSource, enableRca, enableSignals, enabled } = parsed.data;
-      let prompt = parsed.data.prompt;
+      // Valid here: the schema refinement refused every unresolvable payload.
+      const kind = resolveDetectorType(parsed.data) as Extract<
+        ReturnType<typeof resolveDetectorType>,
+        { ok: true }
+      >;
+      // The refinement checked prompt against the type.
+      let prompt = parsed.data.prompt as string | undefined;
       let outputSchema = parsed.data.outputSchema;
-      if (prompt === undefined) {
+      if (kind.type === "rule") {
+        prompt = prompt ?? "";
+      } else if (prompt === undefined) {
         // The schema rule only lets prompt be absent for a standard template,
         // so the canonical lookup cannot miss. A supplied outputSchema still
         // wins over the template's.
@@ -206,7 +246,7 @@ export async function createDetector(input: {
       // Reading the list is skipped for the plain default choice; a provider
       // beside a system model is not checked because the picker sends the
       // system provider's name there, and the worker ignores it.
-      if (parsed.data.detectionModel || detectionSource === "byok") {
+      if (kind.type === "llm" && (parsed.data.detectionModel || detectionSource === "byok")) {
         const problem = detectorModelProblem(
           parsed.data,
           await listWorkspaceModels(project.workspaceId, { db: tx }),
@@ -233,7 +273,9 @@ export async function createDetector(input: {
           projectId: input.projectId,
           name,
           template,
+          type: kind.type,
           prompt,
+          ...(kind.type === "rule" ? { ruleConfig: kind.ruleConfig as object } : {}),
           outputSchema: (outputSchema ?? []) as object,
           sampleRate: resolvedSampleRate,
           enabled: resolvedEnabled,
@@ -261,6 +303,7 @@ export async function createDetector(input: {
           summary: {
             name,
             template,
+            type: kind.type,
             sampleRate: resolvedSampleRate,
             enabled: resolvedEnabled,
           },
@@ -271,6 +314,7 @@ export async function createDetector(input: {
           projectId: input.projectId,
           workspaceId: project.workspaceId,
           template,
+          type: kind.type,
           prompt,
           detectionSource: detectionSource ?? null,
           detectionModel: parsed.data.detectionModel || null,
@@ -334,6 +378,8 @@ const patchSchema = z.object({
       detectionSourceMessage,
     )
     .optional(),
+  // Rule detectors only; checked against the stored type once it is read.
+  ruleConfig: z.unknown().optional(),
 });
 
 /** The fields a detector patch may carry; validated by `patchSchema` at the call. */
@@ -349,6 +395,7 @@ export interface DetectorPatch {
   detectionModel?: string | null;
   detectionProvider?: string | null;
   detectionSource?: "system" | "byok" | "" | null;
+  ruleConfig?: unknown;
 }
 
 /** The detector as the reads return it: the row with its trigger. */
@@ -408,6 +455,9 @@ export async function updateDetector(input: {
       });
       if (!existing) return { result: DETECTOR_NOT_FOUND };
 
+      const typeProblem = detectorPatchTypeProblem(existing.type, patch);
+      if (typeProblem) return { result: { ok: false, status: 400, error: typeProblem } };
+
       const { changed, data } = diffPatch(patch, {
         ...existing,
         triggerConditions: existing.trigger?.conditions ?? [],
@@ -418,7 +468,10 @@ export async function updateDetector(input: {
       const detector = await tx.detector.update({
         where: { id: existing.id },
         data: {
-          ...(columns as Omit<typeof columns, "outputSchema"> & { outputSchema?: object }),
+          ...(columns as Omit<typeof columns, "outputSchema" | "ruleConfig"> & {
+            outputSchema?: object;
+            ruleConfig?: object;
+          }),
           // Turning signals on groups hits from now on, never the ones detected
           // while it was off.
           ...(columns.enableSignals === true ? { signalsEnabledAt: new Date() } : {}),

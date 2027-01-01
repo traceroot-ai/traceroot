@@ -187,6 +187,27 @@ class CreateDetectorRequest(BaseModel):
     detection_provider: str | None = None
     enable_rca: bool | None = None
     enabled: bool | None = None
+    type: Literal["llm", "rule"] | None = Field(
+        default=None,
+        description=(
+            "How a trace is judged: llm (the detection model reads it with the "
+            "prompt) or rule (rule_config checks its spans, with no model call). "
+            "Defaults to the template's type; missing_data is a rule template. "
+            "Fixed at creation."
+        ),
+    )
+    rule_config: JsonPayloadDict | None = Field(
+        default=None,
+        description=(
+            'A rule detector\'s rule: {conditions: [{field, op, value?}], match?: "any"|"all", spanKinds?: [str]}. The trace is flagged when a span '
+            "matches; no model is called. Fields are span columns (name, span_kind, "
+            "status, status_message, error_type, model_name, input, output, metadata, "
+            "input_tokens, output_tokens, total_tokens, cost) or a dot path below "
+            "input/output/metadata. Ops: is_empty, not_empty, exists, is_missing, "
+            "equals, not_equals, contains, not_contains, in, not_in, greater_than, "
+            "less_than."
+        ),
+    )
 
 
 class DetectorRow(BaseModel):
@@ -618,6 +639,9 @@ class UpdateDetectorRequest(_UpdateRequest):
     detection_source: Literal["system", "byok"] | None | MISSING = MISSING
     detection_model: str | None | MISSING = MISSING
     detection_provider: str | None | MISSING = MISSING
+    rule_config: JsonPayloadDict | MISSING = Field(
+        MISSING, description="Replaces a rule detector's whole rule; refused for an llm detector"
+    )
 
 
 class UpdateDashboardRequest(_UpdateRequest):

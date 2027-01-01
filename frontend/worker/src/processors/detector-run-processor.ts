@@ -1,5 +1,6 @@
 import { Worker, DelayedError, type Job } from "bullmq";
 import { prisma, PlanType, priceReportedCall, type ReportedCall } from "@traceroot/core";
+import { evaluateRuleConfig, readRuleTrace, type RuleTrace } from "@traceroot/core/rule-detector";
 import type { DetectorRunJob, DetectorRunResult } from "../queues/detector-run-queue.js";
 import {
   DETECTOR_RUN_QUEUE,
@@ -158,7 +159,9 @@ async function runSingleDetector(params: {
   detector: {
     id: string;
     name: string;
+    type: string;
     prompt: string;
+    ruleConfig: unknown;
     outputSchema: ReadonlyArray<unknown>;
     detectionModel: string | null;
     detectionProvider: string | null;
@@ -169,9 +172,18 @@ async function runSingleDetector(params: {
   projectId: string;
   spansJsonl: string;
   getJudgeInput: () => JudgeInput;
+  /** The trace read once for all of its rule detectors; absent, the rule reads spansJsonl. */
+  getRuleTrace?: () => RuleTrace;
   workspaceId: string;
 }): Promise<SingleDetectorOutcome> {
   const { detector, traceId, projectId, spansJsonl, getJudgeInput, workspaceId } = params;
+  if (detector.type === "rule") return runRuleDetector(params);
+  // Only "llm" runs the judge. Any other value (a bad write, or a type added
+  // later that this worker predates) must not run as an LLM detector with an
+  // empty prompt; it fails the run instead.
+  if (detector.type !== undefined && detector.type !== "llm") {
+    return failUnknownType(params);
+  }
   const runId = deterministicRunId(projectId, traceId, detector.id);
 
   // The eval runs inside the self-trace: the detector-run root span is live
@@ -301,6 +313,126 @@ async function runSingleDetector(params: {
   };
 }
 
+/**
+ * Run a rule detector: check the trace's spans against its rule, with no model
+ * call. Writes and returns as runSingleDetector does for an LLM detector, so a
+ * triggered rule joins the trace's shared finding and the signal/RCA pipeline.
+ * It records no inference: usage is null (no AIMessage row) and the run's
+ * usedInference is false.
+ */
+/** A detector row whose type this worker does not know: record a failed run, run nothing. */
+async function failUnknownType(params: {
+  detector: { id: string; type: string };
+  traceId: string;
+  projectId: string;
+}): Promise<SingleDetectorOutcome> {
+  const { detector, traceId, projectId } = params;
+  console.error(
+    `[Detector] Detector ${detector.id} has unknown type "${detector.type}"; skipping trace ${traceId}`,
+  );
+  await writeDetectorRun({
+    runId: deterministicRunId(projectId, traceId, detector.id),
+    detectorId: detector.id,
+    projectId,
+    traceId,
+    findingId: null,
+    status: "failed",
+    usedInference: false,
+    selfTraced: false,
+  }).catch((err) => console.error("[Detector] Failed to write run:", err));
+  return { triggered: null, usage: null };
+}
+
+async function runRuleDetector(params: {
+  detector: { id: string; name: string; ruleConfig: unknown };
+  traceId: string;
+  projectId: string;
+  spansJsonl: string;
+  getRuleTrace?: () => RuleTrace;
+}): Promise<SingleDetectorOutcome> {
+  const { detector, traceId, projectId, spansJsonl, getRuleTrace } = params;
+  const runId = deterministicRunId(projectId, traceId, detector.id);
+
+  const run = await withSelfTrace(
+    {
+      traceId: runId.replaceAll("-", ""),
+      projectId,
+      name: `detector-run: ${detector.name}`,
+      metadata: {
+        detectorId: detector.id,
+        detectorName: detector.name,
+        detectorType: "rule",
+        scannedTraceId: traceId,
+      },
+    },
+    async () => evaluateRuleConfig(getRuleTrace?.() ?? spansJsonl, detector.ruleConfig),
+    {
+      recordIo: (result) => ({
+        input: boundedJson({
+          detector: detector.name,
+          rule: detector.ruleConfig,
+          scannedTraceId: traceId,
+        }),
+        output: boundedJson({
+          identified: result.identified,
+          summary: result.summary,
+          matchedSpanCount: result.data.matched_span_count,
+          checkedSpanCount: result.data.checked_span_count,
+        }),
+        error: result.error,
+      }),
+    },
+  );
+
+  const selfTraced = run.selfTraced;
+  const failedOrDone = async (status: "failed" | "completed") => {
+    await writeDetectorRun({
+      runId,
+      detectorId: detector.id,
+      projectId,
+      traceId,
+      findingId: null,
+      status,
+      usedInference: false,
+      selfTraced,
+    }).catch((err) => console.error("[Detector] Failed to write run:", err));
+    return { triggered: null, usage: null };
+  };
+
+  if (!run.ok) {
+    console.error(
+      `[Detector] Rule run failed for detector ${detector.id} on trace ${traceId}:`,
+      run.error,
+    );
+    return failedOrDone("failed");
+  }
+  const result = run.value;
+  if (result.error) {
+    console.error(
+      `[Detector] Rule detector ${detector.id} on trace ${traceId}: ${JSON.stringify(result.error)}`,
+    );
+    return failedOrDone("failed");
+  }
+  if (!result.identified) return failedOrDone("completed");
+
+  // The summary carries span names from ingested data: JSON-encode it so a
+  // name with a newline cannot forge a log line.
+  console.log(
+    `[Detector] Rule detector ${detector.id} triggered on trace ${traceId}: ${JSON.stringify(result.summary.slice(0, 80))}`,
+  );
+  return {
+    triggered: {
+      detectorId: detector.id,
+      detectorName: detector.name,
+      summary: result.summary,
+      data: result.data,
+      usedInference: false,
+      selfTraced,
+    },
+    usage: null,
+  };
+}
+
 export async function processTrace(
   traceId: string,
   projectId: string,
@@ -377,6 +509,10 @@ async function evaluateTrace(
   let judgeInput: JudgeInput | undefined;
   const getJudgeInput = () =>
     (judgeInput ??= buildJudgeInput(traceId, spansJsonl, { budgetChars: SAFETY_TRUNCATE_CHARS }));
+  // Rule detectors share one read of the trace: its lines are parsed once and
+  // each span's JSON fields at most once, however many rules check it.
+  let ruleTrace: RuleTrace | undefined;
+  const getRuleTrace = () => (ruleTrace ??= readRuleTrace(spansJsonl));
 
   // Run all detectors in parallel; collect triggered results
   const settled = await Promise.allSettled(
@@ -387,7 +523,9 @@ async function evaluateTrace(
         detector: {
           id: detector.id,
           name: detector.name,
+          type: detector.type,
           prompt: detector.prompt,
+          ruleConfig: detector.ruleConfig,
           outputSchema,
           detectionModel: detector.detectionModel,
           detectionProvider: detector.detectionProvider,
@@ -398,6 +536,7 @@ async function evaluateTrace(
         projectId,
         spansJsonl,
         getJudgeInput,
+        getRuleTrace,
         workspaceId,
       });
     }),

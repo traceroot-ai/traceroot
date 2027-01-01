@@ -1,13 +1,17 @@
 import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { broadcastQueryInvalidation } from "@/lib/cross-tab-sync";
 import { ApiError } from "@/lib/api/client";
+import type { DetectorType, RuleConfig } from "@traceroot/core/rule-detector";
 
 export interface Detector {
   id: string;
   projectId: string;
   name: string;
   template: string;
+  /** "llm": judged by the detection model with the prompt. "rule": spans checked against ruleConfig. */
+  type: DetectorType;
   prompt: string;
+  ruleConfig: RuleConfig | null;
   outputSchema: Array<{ name: string; type: string }>;
   sampleRate: number;
   enableRca: boolean;
@@ -43,7 +47,11 @@ interface DetectorListResponse {
 export interface CreateDetectorInput {
   name: string;
   template: string;
+  /** Defaults to the template's type, else "llm". */
+  type?: DetectorType;
   prompt: string;
+  /** Required for a rule detector; refused for an LLM detector. */
+  ruleConfig?: RuleConfig;
   outputSchema: Array<{ name: string; type: string }>;
   sampleRate?: number;
   enabled?: boolean;
@@ -119,6 +127,8 @@ export interface UpdateDetectorInput {
   detectionModel?: string;
   detectionProvider?: string;
   detectionSource?: "system" | "byok";
+  /** Rule detectors only. */
+  ruleConfig?: RuleConfig;
 }
 
 async function updateDetector(

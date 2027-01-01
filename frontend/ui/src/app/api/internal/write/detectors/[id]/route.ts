@@ -26,6 +26,8 @@ const patchSchema = z.object({
   detectionSource: z.union([z.literal("system"), z.literal("byok"), z.null()]).optional(),
   detectionModel: z.string().nullable().optional(),
   detectionProvider: z.string().nullable().optional(),
+  // Rule detectors only; the service checks it against the stored type.
+  ruleConfig: z.unknown().optional(),
 });
 
 // Service-to-service over the app's own HTTP client, so the DELETE carries

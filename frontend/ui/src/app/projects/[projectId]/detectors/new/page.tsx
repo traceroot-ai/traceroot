@@ -15,7 +15,11 @@ import {
   DEFAULT_DETECTOR_SAMPLE_RATE,
   DETECTOR_TEMPLATES,
   buildTemplateDetectorInput,
+  templateType,
 } from "@/features/detectors/templates";
+import type { DetectorType } from "@traceroot/core/rule-detector";
+import { RuleConfigEditor } from "@/features/detectors/components/rule-config-editor";
+import { formatRuleConfig, parseRuleConfigText } from "@/features/detectors/utils";
 import { useCreateDetector } from "@/features/detectors/hooks/use-detectors";
 import type { CreateDetectorInput } from "@/features/detectors/hooks/use-detectors";
 import { TriggerEditor } from "@/features/detectors/components/trigger-editor";
@@ -28,6 +32,9 @@ import { SignalsCard } from "@/features/detectors/components/signals-card";
 import { useProject } from "@/features/projects/hooks";
 import { ProjectBreadcrumb } from "@/features/projects/components";
 import { ApiError } from "@/lib/api/client";
+
+/** Where a custom rule starts: the Missing data check, ready to edit. */
+const BLANK_RULE = DETECTOR_TEMPLATES.find((t) => t.id === "missing_data")?.ruleConfig;
 
 export default function NewDetectorPage() {
   const params = useParams();
@@ -43,6 +50,11 @@ export default function NewDetectorPage() {
   const [name, setName] = useState(INITIAL_TEMPLATE.label + " detector");
   const [nameEdited, setNameEdited] = useState(false);
   const [prompt, setPrompt] = useState(INITIAL_TEMPLATE.prompt);
+  const [ruleConfigText, setRuleConfigText] = useState(
+    formatRuleConfig(INITIAL_TEMPLATE.ruleConfig),
+  );
+  // Blank is the one template that can start either type.
+  const [blankType, setBlankType] = useState<DetectorType>("llm");
   const [sampleRate, setSampleRate] = useState(DEFAULT_DETECTOR_SAMPLE_RATE);
   // Seeded from the template's defaultConditions so a user who picks
   // "Failure" and clicks Create gets the trigger filters the template
@@ -65,27 +77,45 @@ export default function NewDetectorPage() {
     if (template) {
       setSelectedTemplate(templateId);
       setPrompt(template.prompt);
+      setRuleConfigText(formatRuleConfig(template.ruleConfig ?? BLANK_RULE));
       setTriggerConditions(template.defaultConditions as TriggerCondition[]);
       if (!nameEdited) setName(templateId === "blank" ? "" : template.label + " detector");
     }
   };
 
+  const selectedTemplateDef = DETECTOR_TEMPLATES.find((t) => t.id === selectedTemplate);
+  const detectorType: DetectorType =
+    selectedTemplate === "blank" ? blankType : templateType(selectedTemplateDef);
+  const isRule = detectorType === "rule";
+  const parsedRule = parseRuleConfigText(ruleConfigText);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const template = DETECTOR_TEMPLATES.find((t) => t.id === selectedTemplate)!;
-    const input: CreateDetectorInput = {
+    const shared = {
       ...buildTemplateDetectorInput(template),
       name,
-      prompt,
       sampleRate,
       enabled: sampleRate > 0,
       enableRca,
       enableSignals,
       triggerConditions: normalizeTriggerConditions(triggerConditions),
-      detectionModel: modelSelection.model || undefined,
-      detectionProvider: modelSelection.provider || undefined,
-      detectionSource: modelSelection.source === "byok" ? "byok" : "system",
     };
+    let input: CreateDetectorInput;
+    if (isRule) {
+      if (!parsedRule.ok) return;
+      // No model fields: a rule detector makes no model call.
+      const { detectionSource: _source, ...rest } = shared;
+      input = { ...rest, type: "rule", prompt: "", ruleConfig: parsedRule.value };
+    } else {
+      input = {
+        ...shared,
+        prompt,
+        detectionModel: modelSelection.model || undefined,
+        detectionProvider: modelSelection.provider || undefined,
+        detectionSource: modelSelection.source === "byok" ? "byok" : "system",
+      };
+    }
     try {
       await createMutation.mutateAsync(input);
       router.push(`/projects/${projectId}/detectors`);
@@ -93,8 +123,6 @@ export default function NewDetectorPage() {
       // Handled by createMutation.isError and displayed under Name input
     }
   };
-
-  const selectedTemplateDef = DETECTOR_TEMPLATES.find((t) => t.id === selectedTemplate);
 
   const isDuplicateNameError = Boolean(
     createMutation.isError && (createMutation.error as ApiError | null)?.status === 409,
@@ -179,43 +207,86 @@ export default function NewDetectorPage() {
               </div>
             </div>
 
-            {/* Model */}
-            <div className="border border-border">
-              <div className="flex h-9 items-center border-b border-border px-4">
-                <span className="text-[13px] font-medium text-foreground">Model</span>
+            {/* Type: only Blank lets the user choose; other templates fix it. */}
+            {selectedTemplate === "blank" && (
+              <div className="border border-border">
+                <div className="flex h-9 items-center border-b border-border px-4">
+                  <span className="text-[13px] font-medium text-foreground">Evaluation</span>
+                </div>
+                <div className="flex gap-1.5 p-4" role="radiogroup" aria-label="Evaluation">
+                  {(
+                    [
+                      ["llm", "Model judges the trace"],
+                      ["rule", "Rule checks the spans"],
+                    ] as const
+                  ).map(([value, label]) => (
+                    <Button
+                      key={value}
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      role="radio"
+                      aria-checked={blankType === value}
+                      onClick={() => setBlankType(value)}
+                      className={cn(
+                        "h-7 text-[12px]",
+                        blankType === value && "border-brand bg-accent text-brand",
+                      )}
+                    >
+                      {label}
+                    </Button>
+                  ))}
+                </div>
               </div>
-              {/* Detector Model — per-detector, editable */}
-              <div className="p-4">
-                <ModelSelector
-                  value={modelSelection}
-                  onChange={setModelSelection}
-                  workspaceId={project?.workspace_id}
-                  defaultModelId={DETECTOR_SYSTEM_DEFAULT_MODEL_ID}
-                  allowDecisionModels
-                  field
-                />
-                <p className="mt-1 text-[12px] text-muted-foreground">
-                  Used to evaluate each trace for this detector.
-                </p>
-              </div>
-            </div>
+            )}
 
-            {/* Prompt */}
-            <div className="border border-border">
-              <div className="flex h-9 items-center border-b border-border px-4">
-                <span className="text-[13px] font-medium text-foreground">Prompt</span>
-              </div>
-              <div className="p-4">
-                <textarea
-                  value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
-                  rows={10}
-                  placeholder="Describe what to detect..."
-                  className="resize-vertical w-full border border-input bg-background px-3 py-2 font-mono text-[12px] leading-relaxed placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
-                  required
-                />
-              </div>
-            </div>
+            {isRule ? (
+              <RuleConfigEditor
+                id="rule-config"
+                value={ruleConfigText}
+                onChange={setRuleConfigText}
+              />
+            ) : (
+              <>
+                {/* Model */}
+                <div className="border border-border">
+                  <div className="flex h-9 items-center border-b border-border px-4">
+                    <span className="text-[13px] font-medium text-foreground">Model</span>
+                  </div>
+                  {/* Detector Model — per-detector, editable */}
+                  <div className="p-4">
+                    <ModelSelector
+                      value={modelSelection}
+                      onChange={setModelSelection}
+                      workspaceId={project?.workspace_id}
+                      defaultModelId={DETECTOR_SYSTEM_DEFAULT_MODEL_ID}
+                      allowDecisionModels
+                      field
+                    />
+                    <p className="mt-1 text-[12px] text-muted-foreground">
+                      Used to evaluate each trace for this detector.
+                    </p>
+                  </div>
+                </div>
+
+                {/* Prompt */}
+                <div className="border border-border">
+                  <div className="flex h-9 items-center border-b border-border px-4">
+                    <span className="text-[13px] font-medium text-foreground">Prompt</span>
+                  </div>
+                  <div className="p-4">
+                    <textarea
+                      value={prompt}
+                      onChange={(e) => setPrompt(e.target.value)}
+                      rows={10}
+                      placeholder="Describe what to detect..."
+                      className="resize-vertical w-full border border-input bg-background px-3 py-2 font-mono text-[12px] leading-relaxed placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+                      required
+                    />
+                  </div>
+                </div>
+              </>
+            )}
 
             {/* Filter */}
             <div className="border border-border">
@@ -284,7 +355,7 @@ export default function NewDetectorPage() {
                 disabled={
                   createMutation.isPending ||
                   !name.trim() ||
-                  !prompt.trim() ||
+                  (isRule ? !parsedRule.ok : !prompt.trim()) ||
                   conditionsError !== null
                 }
               >

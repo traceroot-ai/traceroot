@@ -11,10 +11,12 @@ import { TriggerEditor } from "./trigger-editor";
 import type { TriggerCondition } from "./trigger-editor";
 import { normalizeTriggerConditions, validateTriggerConditions } from "../trigger-fields";
 import { SignalsCard } from "./signals-card";
+import { RuleConfigEditor } from "./rule-config-editor";
 import {
   detectorToFormValues,
   buildDetectorPatch,
   mergeDetectorIntoForm,
+  parseRuleConfigText,
   type DetectorFormValues,
 } from "../utils";
 import {
@@ -48,6 +50,7 @@ export function DetectorPanel({
 
   const [editName, setEditName] = useState("");
   const [editPrompt, setEditPrompt] = useState("");
+  const [editRuleConfigText, setEditRuleConfigText] = useState("");
   const [editSampleRate, setEditSampleRate] = useState(DEFAULT_DETECTOR_SAMPLE_RATE);
   const [editModelSelection, setEditModelSelection] = useState<ModelSelection>({
     model: "",
@@ -62,6 +65,7 @@ export function DetectorPanel({
   const emptyForm: DetectorFormValues = {
     name: "",
     prompt: "",
+    ruleConfigText: "",
     sampleRate: DEFAULT_DETECTOR_SAMPLE_RATE,
     enableRca: true,
     enableSignals: true,
@@ -74,6 +78,7 @@ export function DetectorPanel({
   const readForm = (): DetectorFormValues => ({
     name: editName,
     prompt: editPrompt,
+    ruleConfigText: editRuleConfigText,
     sampleRate: editSampleRate,
     enableRca: editEnableRca,
     enableSignals: editEnableSignals,
@@ -86,6 +91,7 @@ export function DetectorPanel({
   const applyForm = (values: DetectorFormValues) => {
     setEditName(values.name);
     setEditPrompt(values.prompt);
+    setEditRuleConfigText(values.ruleConfigText);
     setEditSampleRate(values.sampleRate);
     setEditEnableRca(values.enableRca);
     setEditEnableSignals(values.enableSignals);
@@ -155,6 +161,16 @@ export function DetectorPanel({
     !!loadedValues && buildDetectorPatch(loadedValues, readForm()).triggerConditions !== undefined;
   const conditionsError = savesConditions
     ? validateTriggerConditions(normalizeTriggerConditions(editConditions))
+    : null;
+
+  // A rule detector shows its rule instead of a model and a prompt; Save waits
+  // for a rule that parses and validates, so an edit is never silently dropped.
+  const isRule = detector?.id === detectorId && detector.type === "rule";
+  const ruleError = isRule
+    ? (() => {
+        const parsed = parseRuleConfigText(editRuleConfigText);
+        return parsed.ok ? null : parsed.error;
+      })()
     : null;
 
   const handleSave = () => {
@@ -242,40 +258,51 @@ export function DetectorPanel({
           </div>
         </div>
 
-        {/* Models */}
-        <div className="border border-border">
-          <div className="flex h-9 items-center border-b border-border px-4">
-            <span className="text-[13px] font-medium text-foreground">Model</span>
-          </div>
-          {/* Detector Model — per-detector, editable */}
-          <div className="p-3">
-            <ModelSelector
-              value={editModelSelection}
-              onChange={setEditModelSelection}
-              workspaceId={workspaceId}
-              defaultModelId={DETECTOR_SYSTEM_DEFAULT_MODEL_ID}
-              allowDecisionModels
-            />
-            <p className="mt-1 text-[12px] text-muted-foreground">
-              Used to evaluate each trace for this detector.
-            </p>
-          </div>
-        </div>
+        {isRule ? (
+          <RuleConfigEditor
+            id="edit-rule-config"
+            value={editRuleConfigText}
+            onChange={setEditRuleConfigText}
+            padding="p-3"
+          />
+        ) : (
+          <>
+            {/* Models */}
+            <div className="border border-border">
+              <div className="flex h-9 items-center border-b border-border px-4">
+                <span className="text-[13px] font-medium text-foreground">Model</span>
+              </div>
+              {/* Detector Model — per-detector, editable */}
+              <div className="p-3">
+                <ModelSelector
+                  value={editModelSelection}
+                  onChange={setEditModelSelection}
+                  workspaceId={workspaceId}
+                  defaultModelId={DETECTOR_SYSTEM_DEFAULT_MODEL_ID}
+                  allowDecisionModels
+                />
+                <p className="mt-1 text-[12px] text-muted-foreground">
+                  Used to evaluate each trace for this detector.
+                </p>
+              </div>
+            </div>
 
-        {/* Prompt */}
-        <div className="border border-border">
-          <div className="flex h-9 items-center border-b border-border px-4">
-            <span className="text-[13px] font-medium text-foreground">Prompt</span>
-          </div>
-          <div className="p-3">
-            <textarea
-              value={editPrompt}
-              onChange={(e) => setEditPrompt(e.target.value)}
-              rows={10}
-              className="resize-vertical w-full border border-input bg-background px-3 py-2 font-mono text-[12px] leading-relaxed focus:outline-none focus:ring-1 focus:ring-ring"
-            />
-          </div>
-        </div>
+            {/* Prompt */}
+            <div className="border border-border">
+              <div className="flex h-9 items-center border-b border-border px-4">
+                <span className="text-[13px] font-medium text-foreground">Prompt</span>
+              </div>
+              <div className="p-3">
+                <textarea
+                  value={editPrompt}
+                  onChange={(e) => setEditPrompt(e.target.value)}
+                  rows={10}
+                  className="resize-vertical w-full border border-input bg-background px-3 py-2 font-mono text-[12px] leading-relaxed focus:outline-none focus:ring-1 focus:ring-ring"
+                />
+              </div>
+            </div>
+          </>
+        )}
 
         {/* Filter */}
         <div className="border border-border">
@@ -333,7 +360,8 @@ export function DetectorPanel({
               updateMutation.isPending ||
               !detector ||
               detector.id !== detectorId ||
-              conditionsError !== null
+              conditionsError !== null ||
+              ruleError !== null
             }
             className="h-7 text-[12px]"
           >

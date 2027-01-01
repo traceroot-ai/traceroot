@@ -193,6 +193,8 @@ class DetectorItem(BaseModel):
     detector_id: str
     name: str
     template: str
+    # "llm" (judged by the detection model) or "rule" (rule_config checks spans).
+    type: str = "llm"
     enabled: bool
     created_at: datetime
 
@@ -214,6 +216,8 @@ class DetectorDetail(DetectorItem):
     detection_source: str | None
     updated_at: datetime
     trigger_conditions: Any | None
+    # A rule detector's rule; None for an llm detector.
+    rule_config: Any | None = None
 
 
 class PublicDetectorListResponse(BaseModel):

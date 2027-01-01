@@ -1236,6 +1236,47 @@ describe("formatters", () => {
     expect(text).toContain("Trigger conditions: (none — runs on every sampled trace)");
   });
 
+  it("formatDetectorDetail shows a rule detector's whole rule instead of a prompt and model", () => {
+    const rule = { match: "any", conditions: [{ field: "output", op: "is_empty" }] };
+    const text = formatDetectorDetail({
+      detector_id: "det-r",
+      name: "Missing data",
+      template: "missing_data",
+      type: "rule",
+      rule_config: rule,
+      prompt: "",
+      enabled: true,
+      sample_rate: 100,
+    });
+    expect(text).toContain("Detection: rule over span fields, no model");
+    expect(text).toContain(`Rule: ${JSON.stringify(rule)}`);
+    expect(text).not.toContain("Prompt:");
+    expect(text).not.toContain("Output schema:");
+  });
+
+  it("formatDetectorDetail says when a very large rule is cut", () => {
+    const rule = {
+      conditions: [{ field: "status_message", op: "in", value: Array(50).fill("z".repeat(1000)) }],
+    };
+    const text = formatDetectorDetail({
+      detector_id: "d",
+      name: "Big",
+      type: "rule",
+      rule_config: rule,
+    });
+    expect(text).toContain("Rule truncated");
+    expect(text).toContain("Do not update this rule from this copy");
+  });
+
+  it("formatDetectorList marks rule detectors", () => {
+    const text = formatDetectorList({
+      data: [
+        { detector_id: "det-r", name: "Missing data", template: "missing_data", type: "rule" },
+      ],
+    });
+    expect(text).toContain("template: missing_data | rule detector |");
+  });
+
   it("formatDetectorDetail truncates a long prompt to 1000 chars", () => {
     const text = formatDetectorDetail({
       detector_id: "det-3",

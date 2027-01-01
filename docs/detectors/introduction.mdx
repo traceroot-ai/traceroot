@@ -32,13 +32,42 @@ Open your project in [traceroot Cloud](https://app.traceroot.ai), select **Detec
   <img src="/images/detector_new_button_v1.png" alt="Detectors page header with the New Detector button highlighted" />
 </Frame>
 
-1. **Template**: pick **Failure** (selected by default), **Hallucination**, **Logic Error**, **Task Completion**, **Safety** or **Blank**. A template fills in the **Name** and the **Prompt**. **Blank** leaves both empty.
+1. **Template**: pick **Failure** (selected by default), **Hallucination**, **Logic Error**, **Task Completion**, **Safety**, **Missing data** or **Blank**. A template fills in the **Name** and the **Prompt**. **Blank** leaves both empty. **Missing data** is a [rule detector](#rule-detectors) and fills in a rule instead of a prompt.
 2. **Model**: pick the model that judges each trace. The default is `gpt-6-luna`.
 3. **Prompt**: describe what to look for, in plain language.
 4. **Filter**: choose which traces the detector checks. Leave it empty to check every trace.
 5. **Sampling**: set the share of matching traces to check. It starts at 25%. **100%** checks every matching trace, and **0%** pauses the detector. A detector always makes the same sampling choice for a given trace, so sending that trace again does not change whether it is checked.
 6. **Signals**: leave **Generate signals** on to group findings into signals. Set **Root cause analysis** as described [below](#root-cause-analysis).
 7. Click **Create Detector**. The detector checks traces that arrive from then on.
+
+## Rule detectors
+
+A rule detector checks the spans of a trace against fixed conditions instead of asking a model. It gives the same answer for the same trace every time, and detection makes no model call. Use one for problems you can state exactly, such as an LLM call that returned nothing or a tool span with an error.
+
+To create one, pick the **Missing data** template, or pick **Blank** and choose **Rule checks the spans**. Write the rule as JSON:
+
+```json
+{
+  "match": "any",
+  "spanKinds": ["LLM", "TOOL"],
+  "conditions": [
+    { "field": "input", "op": "is_empty" },
+    { "field": "output", "op": "is_empty" }
+  ]
+}
+```
+
+- **conditions**: up to 20. Each has a `field`, an `op` and, for most ops, a `value`.
+- **match**: `any` (the default) flags a span when one condition holds; `all` needs every condition.
+- **spanKinds**: optional. Only spans of these kinds are checked, so wrapper spans with no input or output of their own are skipped.
+
+Fields: `name`, `span_kind`, `status`, `status_message`, `error_type`, `model_name`, `input`, `output`, `metadata`, `input_tokens`, `output_tokens`, `total_tokens` and `cost`. For `input`, `output` and `metadata`, add a dot path to check a value inside the JSON, such as `output.choices.0.message.content`.
+
+Ops: `is_empty`, `not_empty`, `exists`, `is_missing`, `equals`, `not_equals`, `contains`, `not_contains`, `in`, `not_in` (with a list of up to 50 values), `greater_than` and `less_than`. `is_empty` treats a missing value, an empty string, `null`, `{}` and `[]` as empty. `not_equals`, `not_contains` and `not_in` match only a span that has a value in the field, so `model_name` `not_in` a list does not flag spans that have no model; use `is_empty` to catch missing data.
+
+A trace is a finding when at least one span matches. The summary names the matching spans and the conditions they met, for example `"openai.chat" (LLM): output is empty (1 of 2 checked spans matched)`. The run records up to 20 matching spans, with the conditions each one met.
+
+A rule detector has no judge model, so the **Model** and **Prompt** fields are hidden. If **Root cause analysis** is on, step 2 still runs on its findings with the project's agent model.
 
 ## Create detectors with AI
 

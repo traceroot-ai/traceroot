@@ -37,6 +37,8 @@ REFERENCED_COLUMNS = {
         "detection_model",
         "detection_provider",
         "detection_source",
+        "type",
+        "rule_config",
         "create_time",
         "update_time",
     },
