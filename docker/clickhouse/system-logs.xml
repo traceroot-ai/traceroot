@@ -1,0 +1,23 @@
+<clickhouse>
+    <!--
+      ClickHouse logs about itself into tables in its `system` database. The image's own
+      config gives most of them no expiry, so on a small install they outgrow the traces,
+      and merging them can take more memory than the container has.
+
+      Off: metrics and traces of the server itself, written even when nobody uses it.
+      The Terraform module (traceroot-terraform-aws) turns off the same tables by default.
+    -->
+    <asynchronous_metric_log remove="1"/>
+    <latency_log remove="1"/>
+    <metric_log remove="1"/>
+    <opentelemetry_span_log remove="1"/>
+    <text_log remove="1"/>
+    <trace_log remove="1"/>
+
+    <!-- On for debugging, for 30 days: queries, merges and errors. -->
+    <error_log><ttl>event_date + INTERVAL 30 DAY DELETE</ttl></error_log>
+    <part_log><ttl>event_date + INTERVAL 30 DAY DELETE</ttl></part_log>
+    <query_log><ttl>event_date + INTERVAL 30 DAY DELETE</ttl></query_log>
+    <query_metric_log><ttl>event_date + INTERVAL 30 DAY DELETE</ttl></query_metric_log>
+    <query_views_log><ttl>event_date + INTERVAL 30 DAY DELETE</ttl></query_views_log>
+</clickhouse>

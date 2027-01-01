@@ -116,6 +116,37 @@ A key rotation did not finish. Run make rotate-encryption-key again to finish it
 
 **Fix:** to reach it from another machine, put a reverse proxy in front of it deliberately.
 
+## Disk space
+
+### ClickHouse uses far more disk than your traces
+
+**Cause:** ClickHouse logs its own activity to tables in its `system` database, and by default keeps most of them forever. The Compose files turn off the largest ones and keep the others for 30 days. An install from before they did still has the old tables on disk.
+
+**Fix:** [upgrade](/developer/self-hosting#upgrading-an-existing-install), start the stack, and see which tables take the space:
+
+```bash
+docker compose -f docker-compose.prod.yml exec clickhouse clickhouse-client --query "
+  SELECT table, formatReadableSize(sum(bytes_on_disk)) AS size
+  FROM system.parts
+  WHERE active AND database = 'system'
+  GROUP BY table
+  ORDER BY sum(bytes_on_disk) DESC"
+```
+
+Then delete the old ones. They hold only ClickHouse's own logs, not your traces:
+
+```bash
+docker compose -f docker-compose.prod.yml exec clickhouse clickhouse-client --query "
+  DROP TABLE IF EXISTS
+    system.asynchronous_metric_log, system.latency_log, system.metric_log,
+    system.opentelemetry_span_log, system.text_log, system.trace_log,
+    system.error_log_0, system.part_log_0, system.query_log_0,
+    system.query_metric_log_0, system.query_views_log_0
+  SETTINGS max_table_size_to_drop = 0"
+```
+
+A name that ends in `_0` is the copy ClickHouse set aside when it gave that table its 30-day limit. The setting allows dropping a table over 50 GB, which ClickHouse otherwise refuses.
+
 ## Related
 
 <CardGroup cols={2}>
