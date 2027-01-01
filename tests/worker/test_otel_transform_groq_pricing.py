@@ -217,7 +217,8 @@ def test_the_same_model_id_from_another_host_stays_unpriced(host):
 
 @pytest.mark.parametrize("tier", ["on_demand", "flex", "performance"])
 def test_a_groq_service_tier_is_priced_at_the_on_demand_rates(tier):
-    # Groq bills Flex at on-demand prices and lists no rates for any other tier.
+    # Groq bills Flex at on-demand prices. It bills Performance by provisioned capacity and
+    # lists no per-token rates, so a Performance span gets the on-demand estimate.
     record = ingest(*_openai_client("api.groq.com", **{"openai.response.service_tier": tier}))
 
     assert record["cost"] == pytest.approx(COST_120B, rel=1e-9)
