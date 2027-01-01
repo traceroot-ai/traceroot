@@ -601,6 +601,14 @@ def test_both_spellings_of_distinct_count_are_allowed() -> None:
     assert isinstance(validate("SELECT uniq(span_id) FROM spans"), exp.Query)
 
 
+@pytest.mark.parametrize("name", ["dateTrunc", "date_trunc", "DATE_TRUNC"])
+def test_every_spelling_of_date_trunc_is_allowed(name: str) -> None:
+    # One ClickHouse function, two sqlglot nodes: dateTrunc stays Anonymous and
+    # keeps its name, while date_trunc in any case is modelled as DateTrunc.
+    sql = f"SELECT {name}('hour', span_start_time) AS h, count() FROM spans GROUP BY h"
+    assert isinstance(validate(sql), exp.Query)
+
+
 # ---------------------------------------------------------------------------
 # Public is_blocked_function helper (exposed for the rewriter's re-scan)
 # ---------------------------------------------------------------------------
