@@ -116,6 +116,26 @@ class TestPublicListSessions:
         kwargs = mock_reader.list_sessions.call_args.kwargs
         assert kwargs["limit"] == 5
         assert kwargs["search_query"] == "abc"
+        assert kwargs["page"] == 0
+
+    def test_forwards_page_and_returns_page_meta(self, client, mock_reader):
+        page_1_response = {
+            **SESSION_LIST,
+            "meta": {"page": 1, "limit": 20, "total": 25},
+        }
+        mock_reader.list_sessions.return_value = page_1_response
+        resp = client.get("/api/v1/public/sessions?page=1&limit=20", headers=AUTH_HEADER)
+        assert resp.status_code == 200
+        kwargs = mock_reader.list_sessions.call_args.kwargs
+        assert kwargs["page"] == 1
+        assert kwargs["limit"] == 20
+        assert resp.json()["meta"] == {"page": 1, "limit": 20, "total": 25}
+
+    @pytest.mark.parametrize("bad_page", [-1, 10_001])
+    def test_rejects_out_of_range_page(self, client, mock_reader, bad_page):
+        resp = client.get(f"/api/v1/public/sessions?page={bad_page}", headers=AUTH_HEADER)
+        assert resp.status_code == 422
+        mock_reader.list_sessions.assert_not_called()
 
     def test_free_plan_clamps_start_after_to_retention_cutoff(self, mock_reader):
         tc, mod, original = _client_with(mock_reader, billing_plan="free")
