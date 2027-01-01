@@ -230,3 +230,34 @@ def test_a_malformed_high_priority_count_does_not_suppress_a_valid_fallback(valu
     attrs = {"llm.token_count.prompt": value, "gen_ai.usage.input_tokens": 1200}
     picked = first_present_number(attrs, ["llm.token_count.prompt", "gen_ai.usage.input_tokens"])
     assert int_or_zero(picked) == 1200
+
+
+def test_a_falsy_identifier_is_kept_and_a_blank_one_still_falls_through():
+    """0 and False are real attribute values. An `or` chain drops them, so the
+    trace is stored with no user or session, and a later key is read instead."""
+    zero = _payload(
+        {
+            "user.id": {"intValue": "0"},
+            "session.user_id": {"stringValue": "other-user"},
+            "session.id": {"intValue": "0"},
+        }
+    )
+    traces, _ = transform_otel_to_clickhouse(zero, "p1")
+    assert traces[0]["user_id"] == "0"
+    assert traces[0]["session_id"] == "0"
+
+    false_session = _payload({"session.id": {"boolValue": False}})
+    traces, _ = transform_otel_to_clickhouse(false_session, "p1")
+    assert traces[0]["session_id"] == "False"
+
+    blank = _payload(
+        {
+            "traceroot.trace.user_id": {"stringValue": ""},
+            "user.id": {"stringValue": "real-user"},
+            "traceroot.trace.session_id": {"stringValue": ""},
+            "session.id": {"stringValue": "real-session"},
+        }
+    )
+    traces, _ = transform_otel_to_clickhouse(blank, "p1")
+    assert traces[0]["user_id"] == "real-user"
+    assert traces[0]["session_id"] == "real-session"
