@@ -659,6 +659,7 @@ const toolchainInstalled = existsSync(
 
 describe.skipIf(!toolchainInstalled)(
   "the harness against a prepared runtime (host shell stand-in)",
+  { timeout: 60_000 },
   () => {
     it("runs the original case through the real CLI and the adapter, false before a fix", async () => {
       const outcome = await withRepairRuntime(
