@@ -206,11 +206,12 @@ describe("loadDigestInput", () => {
     expect(Object.keys(input)).toEqual(["signals", "groupingDetectors"]);
   });
 
-  it("names a loop's signals by the loop, or a deleted one, as the signal page does", async () => {
+  it("batches distinct detector IDs and labels live and deleted loops", async () => {
     const { db } = fakeDb([
       sig(),
       sig({ id: "s2", detectorId: "loop-det" }),
       sig({ id: "s3", detectorId: "gone-det" }),
+      sig({ id: "s4", detectorId: "loop-det" }),
     ]);
     db.detector.findMany.mockResolvedValue([
       { id: "d1", name: "Failure", owner: "user", enableSignals: true, loop: null },
@@ -234,6 +235,9 @@ describe("loadDigestInput", () => {
     expect(input.groupingDetectors.get("loop-det")).toBe("Found by loop Coding agents");
     expect(input.groupingDetectors.get("gone-det")).toBe("Found by a deleted loop");
     expect(input.groupingDetectors.get("d1")).toBe("Failure");
+    expect(db.detector.findMany).toHaveBeenCalledTimes(2);
+    const batch = { where: { id: { in: ["d1", "loop-det", "gone-det"] } } };
+    expect(db.detector.findMany.mock.calls).toMatchObject([[batch], [batch]]);
   });
 
   it("treats every detector as not grouping without the signals key", async () => {

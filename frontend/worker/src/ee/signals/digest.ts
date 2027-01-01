@@ -1,5 +1,5 @@
 import { prisma, type PrismaClient } from "@traceroot/core";
-import { lockSignalPartition, readSignalSource } from "@traceroot/core/signals";
+import { lockSignalPartition, signalSources } from "@traceroot/core/signals";
 import { resolveRecipients } from "../../notifications/digest-recipients.js";
 import { alertWindowMs, getDigestQueue } from "../../notifications/digest-schedule.js";
 import { sendEmail } from "../../notifications/email.js";
@@ -162,19 +162,18 @@ export async function loadDigestInput(db: DigestDb, projectId: string) {
     ORDER BY create_time
     LIMIT 1000`;
   const detectorIds = [...new Set(signals.map((s) => s.detectorId))];
-  const [detectors, sources] = await Promise.all([
+  const [detectors, sourceOf] = await Promise.all([
     db.detector.findMany({
       where: { id: { in: detectorIds } },
       select: { id: true, name: true, enableSignals: true },
     }),
-    Promise.all(detectorIds.map((id) => readSignalSource(db, id))),
+    signalSources(db, detectorIds),
   ]);
-  const sourceById = new Map(detectorIds.map((id, i) => [id, sources[i].source]));
   // Named as the signal page names the source: a Loop's signals by their Loop.
   const sourceName = (detectorId: string, name: string) => {
-    const source = sourceById.get(detectorId);
-    if (source?.kind === "loop") return `Found by loop ${source.loopName}`;
-    return source?.kind === "deleted_loop" ? "Found by a deleted loop" : name;
+    const { source } = sourceOf(detectorId);
+    if (source.kind === "loop") return `Found by loop ${source.loopName}`;
+    return source.kind === "deleted_loop" ? "Found by a deleted loop" : name;
   };
   const grouping = signalsAvailable();
   const groupingDetectors = new Map(
