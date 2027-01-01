@@ -119,12 +119,13 @@ def _keyed_condition(f: FieldDef, flt: WidgetFilter, index: int, params: dict[st
     return keyed_map_match(f.expr, f"{{{kname}:String}}", f"{{{pname}:String}}", flt.op)
 
 
-def _string_value_text(value: str | float) -> str:
+def _string_value_text(value: str | int | float) -> str:
     """A value's spelling on any String comparison, keyed or unkeyed.
 
-    ``WidgetFilter`` lets pydantic coerce a JSON ``5`` to ``5.0``, whose ``str()`` is
-    ``"5.0"`` and matches a stored ``"5"`` nowhere. The alert filter schema accepts a number
-    for any field, so every String comparison routes through this one spelling.
+    A JSON integer arrives as an ``int`` and spells itself, every digit intact. A float
+    that happens to be whole (``5.0``) is spelled ``"5"``: ``"5.0"`` matches a stored
+    ``"5"`` nowhere. The alert filter schema accepts a number for any field, so every
+    String comparison routes through this one spelling.
     """
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
@@ -283,7 +284,7 @@ def compile_widget_query(
             ch_type = "Float64"
             try:
                 param_value = float(flt.value)
-            except (ValueError, TypeError):
+            except (ValueError, TypeError, OverflowError):
                 raise WidgetSpecError(
                     "filters", f"Value for '{flt.field}' must be numeric"
                 ) from None

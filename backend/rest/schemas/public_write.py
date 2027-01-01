@@ -30,7 +30,15 @@ these models as ``Replace*Request`` bodies validated like the creates.
 import json
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, WithJsonSchema, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    WithJsonSchema,
+    model_validator,
+)
 from pydantic.experimental.missing_sentinel import MISSING
 from pydantic.json_schema import SkipJsonSchema
 
@@ -432,8 +440,9 @@ class AlertFilterItemRequest(AlertFilterItem):
     key: str | SkipJsonSchema[None] = Field(
         None, description="The map entry to compare; required for the metadata field"
     )
+    # StrictInt ahead of float: an integer id past 2**53 would otherwise round.
     value: Annotated[
-        str | Annotated[float, Field(allow_inf_nan=False)],
+        str | StrictInt | Annotated[float, Field(allow_inf_nan=False)],
         WithJsonSchema({"type": ["string", "number"]}),
     ]
 
