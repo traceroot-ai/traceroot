@@ -145,20 +145,17 @@ function projectSpan(
   return span;
 }
 
-/** Whether cutting `text` at `index` would leave half of a surrogate pair (an emoji, say) on each side. */
+/** Whether a cut at `index` would fall inside a surrogate pair, such as an emoji. */
 function splitsPair(text: string, index: number): boolean {
   return (text.codePointAt(index - 1) ?? 0) > 0xffff;
 }
 
-/**
- * With `keepTail`, keeps the head and the tail, so an output's final result
- * survives. A cut inside a surrogate pair drops the whole character: half of one
- * is not valid Unicode, and a strict API answers the whole request with a 400.
- */
+/** With `keepTail`, keeps the head and the tail, so an output's final result survives. */
 function truncate(value: JsonValue, cap: number, keepTail: boolean): JsonValue {
   const text = typeof value === "string" ? value : JSON.stringify(value);
   if (text.length <= cap) return value;
   const tail = keepTail ? Math.floor(cap / 2) : 0;
+  // Half a surrogate pair is invalid Unicode: a strict API rejects the whole request.
   let headEnd = cap - tail;
   if (splitsPair(text, headEnd)) headEnd--;
   let tailStart = text.length - tail;
