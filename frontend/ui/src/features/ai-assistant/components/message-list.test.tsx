@@ -385,6 +385,12 @@ describe("MessageList tool entries", () => {
       absent: "text-success",
     },
     { name: "running", patch: { status: "running" }, iconClass: "animate-spin" },
+    {
+      name: "interrupted",
+      patch: { status: "interrupted" },
+      iconClass: "text-muted-foreground",
+      absent: "text-destructive",
+    },
   ] as { name: string; patch: Partial<ToolCallStep>; iconClass: string; absent?: string }[])(
     "shows one status icon on a $name tool line",
     ({ patch, iconClass, absent }) => {
@@ -398,6 +404,18 @@ describe("MessageList tool entries", () => {
       if (absent) expect(row.querySelector(`svg[class*="${absent}"]`)).toBeNull();
     },
   );
+});
+
+describe("MessageList interrupted tool line", () => {
+  it("names the outcome, and a skipped call keeps its own label", () => {
+    const step: ToolCallStep = { ...createWidgetStep(null), status: "interrupted" };
+    const { rerender } = render(<MessageList messages={[toolEntry(step)]} />);
+    expect(screen.getByText("interrupted")).toBeTruthy();
+
+    rerender(<MessageList messages={[toolEntry({ ...step, skipped: true })]} />);
+    expect(screen.queryByText("interrupted")).toBeNull();
+    expect(screen.getByText("skipped")).toBeTruthy();
+  });
 });
 
 describe("MessageList read result entries", () => {

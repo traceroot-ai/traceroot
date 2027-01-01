@@ -1393,6 +1393,78 @@ describe("useAIStream releases parked steps when their run ends", () => {
   });
 });
 
+describe("useAIStream settles running steps when their run ends", () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const start = (toolCallId: string) => ({
+    type: "tool_execution_start",
+    toolCallId,
+    toolName: "bash",
+    args: { command: "sleep 60" },
+  });
+  const statuses = (result: { current: ReturnType<typeof useAIStream> }) =>
+    (result.current.messagesBySession["s1"] ?? []).flatMap((m) => m.toolStep?.status ?? []);
+
+  /** Start a run in s1 with one finished step and one still running. */
+  const runTools = async (result: { current: ReturnType<typeof useAIStream> }) => {
+    const sse = createSSE();
+    fetchMock.mockResolvedValueOnce(sse.response);
+    let send!: Promise<void>;
+    act(() => {
+      send = result.current.sendMessage({ sessionId: "s1", message: "go", projectId: "p1" });
+    });
+    sse.emit(start("tc1"));
+    sse.emit({ type: "tool_execution_end", toolCallId: "tc1", result: "ok", isError: false });
+    sse.emit(start("tc2"));
+    await waitFor(() => expect(statuses(result)).toEqual(["done", "running"]));
+    return { sse, send };
+  };
+
+  it("marks the running step interrupted when the connection drops", async () => {
+    const { result } = renderHook(() => useAIStream());
+    const { sse, send } = await runTools(result);
+
+    sse.fail(new Error("network error"));
+    await act(() => send);
+
+    expect(statuses(result)).toEqual(["done", "interrupted"]);
+  });
+
+  it("marks it interrupted when the run fails", async () => {
+    const { result } = renderHook(() => useAIStream());
+    const { sse, send } = await runTools(result);
+
+    sse.emitNamed("error", { message: "model exploded" });
+    sse.close();
+    await act(() => send);
+
+    expect(statuses(result)).toEqual(["done", "interrupted"]);
+  });
+
+  it("marks it interrupted when the run is aborted", async () => {
+    const { result } = renderHook(() => useAIStream());
+    await runTools(result);
+
+    act(() => {
+      result.current.abortSession("s1");
+    });
+
+    expect(statuses(result)).toEqual(["done", "interrupted"]);
+  });
+});
+
 describe("useAIStream runSettled", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 
