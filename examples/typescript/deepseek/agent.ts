@@ -3,7 +3,8 @@
  *
  * DeepSeek's API is OpenAI-wire-compatible, so we use the official `openai`
  * SDK with `baseURL` pointed at DeepSeek and a DeepSeek model name
- * (e.g. "deepseek-chat" for V3, "deepseek-reasoner" for R1).
+ * (e.g. "deepseek-flash" for fast general-purpose work,
+ * "deepseek-v4-pro" for hard reasoning).
  * traceroot's existing OpenAI instrumentation captures the calls
  * automatically — no extra wiring.
  *
@@ -226,10 +227,10 @@ Available tools: weather, web search, stock prices, calculator, current time.`;
 
 class ReActAgent {
   private conversationHistory: OpenAI.Chat.ChatCompletionMessageParam[] = [];
-  // "deepseek-chat" = V3 (general-purpose, supports tool use).
-  // "deepseek-reasoner" = R1 (reasoning model — thinking-token format isn't
-  // wired into this ReAct loop; use it for non-tool-calling chats).
-  private readonly model = 'deepseek-chat';
+  // "deepseek-flash" is the current fast general-purpose model (supports tool use).
+  // "deepseek-v4-pro" is the heavier reasoning model. Thinking mode is
+  // disabled in runTurn below so the loop gets plain answers.
+  private readonly model = 'deepseek-flash';
 
   constructor() {
     this.conversationHistory.push({ role: 'system', content: SYSTEM_PROMPT });
@@ -248,12 +249,20 @@ class ReActAgent {
       this.conversationHistory.push({ role: 'user', content: userInput });
 
       for (let i = 0; i < 5; i++) {
-        const completion = await openai.chat.completions.create({
+        // DeepSeek enables thinking mode by default; turn it off so the
+        // ReAct loop gets plain answers. `thinking` is a DeepSeek-only
+        // field, so it is typed as an extension of the SDK params rather
+        // than passed with a @ts-expect-error.
+        const completionParams: OpenAI.Chat.ChatCompletionCreateParams & {
+          thinking: { type: 'disabled' };
+        } = {
           model: this.model,
           messages: this.conversationHistory,
           tools: TOOL_SCHEMAS,
           tool_choice: 'auto',
-        });
+          thinking: { type: 'disabled' },
+        };
+        const completion = await openai.chat.completions.create(completionParams);
 
         const msg = completion.choices[0].message;
 

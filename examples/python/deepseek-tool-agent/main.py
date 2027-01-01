@@ -3,7 +3,8 @@ DeepSeek ReAct agent with tool use, streaming, and traceroot observability.
 
 DeepSeek's API is OpenAI-wire-compatible, so we use the official `openai`
 SDK with `base_url` pointed at DeepSeek and a DeepSeek model name
-(e.g. "deepseek-chat" for V3, "deepseek-reasoner" for R1).
+(e.g. "deepseek-flash" for fast general-purpose work,
+"deepseek-v4-pro" for hard reasoning).
 traceroot's existing OpenAI integration captures the calls automatically —
 no extra wiring needed.
 
@@ -202,10 +203,11 @@ def _build_deepseek_client() -> openai.OpenAI:
 class ReActAgent:
     """ReAct-style agent that reasons and acts in a loop with streaming."""
 
-    # "deepseek-chat" = V3 (general-purpose, supports tool use).
-    # "deepseek-reasoner" = R1 (reasoning model with thinking tokens; not used here
-    # because its response shape needs different handling than the ReAct loop below).
-    def __init__(self, model: str = "deepseek-chat"):
+    # "deepseek-flash" is the current fast general-purpose model (supports tool use).
+    # "deepseek-v4-pro" is the heavier reasoning model. Thinking mode is disabled
+    # (see _stream_completion) so the loop never has to handle reasoning tokens;
+    # reasoning_content is still preserved below in case thinking is re-enabled.
+    def __init__(self, model: str = "deepseek-flash"):
         self.client = _build_deepseek_client()
         self.model = model
         self.messages: list[dict] = [
@@ -238,9 +240,15 @@ class ReActAgent:
             tool_choice="auto",
             stream=True,
             stream_options={"include_usage": True},
+            # DeepSeek enables thinking mode by default; turn it off so the
+            # ReAct loop gets plain answers. (The old V3/R1 model names,
+            # which implied a thinking mode, were retired by DeepSeek
+            # on 2026-07-24.)
+            extra_body={"thinking": {"type": "disabled"}},
         )
 
         content = ""
+        reasoning_content = ""
         tool_calls: dict[int, dict] = {}
 
         for chunk in stream:
@@ -250,6 +258,12 @@ class ReActAgent:
 
             if delta.content:
                 content += delta.content
+
+            # Preserve any reasoning tokens so they can be passed back on the
+            # next turn: DeepSeek requires reasoning_content in the history
+            # when the request carries tools, otherwise it 400s.
+            if getattr(delta, "reasoning_content", None):
+                reasoning_content += delta.reasoning_content
 
             if delta.tool_calls:
                 for tc in delta.tool_calls:
@@ -266,6 +280,7 @@ class ReActAgent:
 
         return SimpleNamespace(
             content=content,
+            reasoning_content=reasoning_content or None,
             tool_calls=[
                 SimpleNamespace(
                     id=tc["id"],
@@ -290,23 +305,26 @@ class ReActAgent:
                 self.messages.append({"role": "assistant", "content": msg.content})
                 return msg.content
 
-            self.messages.append(
-                {
-                    "role": "assistant",
-                    "content": msg.content,
-                    "tool_calls": [
-                        {
-                            "id": tc.id,
-                            "type": "function",
-                            "function": {
-                                "name": tc.function.name,
-                                "arguments": tc.function.arguments,
-                            },
-                        }
-                        for tc in msg.tool_calls
-                    ],
-                }
-            )
+            assistant_msg = {
+                "role": "assistant",
+                "content": msg.content,
+                "tool_calls": [
+                    {
+                        "id": tc.id,
+                        "type": "function",
+                        "function": {
+                            "name": tc.function.name,
+                            "arguments": tc.function.arguments,
+                        },
+                    }
+                    for tc in msg.tool_calls
+                ],
+            }
+            # Pass reasoning tokens back when present: DeepSeek requires
+            # reasoning_content in the history of tool-calling turns.
+            if getattr(msg, "reasoning_content", None):
+                assistant_msg["reasoning_content"] = msg.reasoning_content
+            self.messages.append(assistant_msg)
 
             for tc in msg.tool_calls:
                 args = json.loads(tc.function.arguments)
