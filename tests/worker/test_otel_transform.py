@@ -1159,26 +1159,36 @@ class TestTransformOtelToClickhouse:
         assert spans[0]["cost"] == pytest.approx(expected)
 
     @pytest.mark.parametrize(
-        ("scope", "input_key", "output_key"),
+        ("scope", "input_key", "output_key", "span_kind"),
         [
             (
                 "traceroot.claude-agent-sdk",
                 "llm.token_count.prompt",
                 "llm.token_count.completion",
+                "LLM",
             ),
             (
                 "@traceroot-ai/claude-agent-sdk",
                 "llm.token_count.prompt",
                 "llm.token_count.completion",
+                "LLM",
             ),
             (
                 "traceroot-mastra",
                 "gen_ai.usage.input_tokens",
                 "gen_ai.usage.output_tokens",
+                "LLM",
+            ),
+            # Its only priced span is an AGENT span holding the whole turn's usage.
+            (
+                "openinference.instrumentation.claude_agent_sdk",
+                "llm.token_count.prompt",
+                "llm.token_count.completion",
+                "AGENT",
             ),
         ],
     )
-    def test_a_summed_total_stays_on_the_short_card(self, scope, input_key, output_key):
+    def test_a_summed_total_stays_on_the_short_card(self, scope, input_key, output_key, span_kind):
         """These scopes can put the usage of several calls on one span.
 
         A total past 100K stays on the short card. The same counts from another
@@ -1206,6 +1216,7 @@ class TestTransformOtelToClickhouse:
                         "aa" * 16,
                         "bb" * 8,
                         attributes=[
+                            make_attr("openinference.span.kind", span_kind),
                             make_attr("gen_ai.request.model", "claude-haiku-5-5"),
                             make_attr(input_key, 150_000),
                             make_attr(output_key, 2_000),
