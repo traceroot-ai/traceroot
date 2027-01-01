@@ -18,8 +18,8 @@ type RouteParams = { params: Promise<{ projectId: string; name: string }> };
 async function handleGET(_req: NextRequest, { params }: RouteParams) {
   const authResult = await requireAuth();
   if (authResult.error) return authResult.error;
-  const { projectId, name: rawName } = await params;
-  const name = decodeURIComponent(rawName);
+  // Next.js already decoded the path segment. A remaining '%' belongs to the scorer name.
+  const { projectId, name } = await params;
   const accessResult = await requireProjectAccess(authResult.user.id, projectId);
   if (accessResult.error) return accessResult.error;
 
