@@ -91,13 +91,9 @@ def test_non_string_scope_does_not_crash():
 
 
 def test_cache_exceeding_input_is_kept_uncapped_for_net_emitters():
-    # Pins how undeclared input is read. NET/exclusive emitters (e.g.
-    # claude-agent-sdk, whose instrumentor passes Anthropic's exclusive input
-    # straight through) report a small input with the cache as separate ADDITIVE
-    # buckets that exceed it. Undeclared input is read as gross, so cache is still
-    # priced in full and NOT capped to the input, but the uncached bucket floors
-    # to zero and the 2 uncached tokens are lost. Declaring the input net
-    # (input_is_net) keeps them.
+    # NET/exclusive emitters report a small input with the cache as separate
+    # ADDITIVE buckets that exceed it. The cache is priced in full and NOT capped to
+    # the input, and the input can't include it, so all 2 tokens are uncached.
     b = normalize_token_usage(
         "openinference.instrumentation.claude_agent_sdk",
         input_tokens=2,
@@ -105,7 +101,7 @@ def test_cache_exceeding_input_is_kept_uncapped_for_net_emitters():
         cache_read_tokens=15801,
         cache_write_tokens=4897,
     )
-    assert b == TokenBuckets(input_uncached=0, output=54, cache_read=15801, cache_write=4897)
+    assert b == TokenBuckets(input_uncached=2, output=54, cache_read=15801, cache_write=4897)
 
 
 def test_inclusive_cache_subtracts_as_a_subset():
@@ -292,7 +288,7 @@ def test_npm_scoped_traceroot_emitters_are_known_no_warning(caplog):
             cache_read_tokens=0,
             cache_write_tokens=3326,
         )
-    assert b == TokenBuckets(input_uncached=0, output=224, cache_read=0, cache_write=3326)
+    assert b == TokenBuckets(input_uncached=3, output=224, cache_read=0, cache_write=3326)
     assert not any("unknown instrumentation scope" in r.message.lower() for r in caplog.records)
 
 
