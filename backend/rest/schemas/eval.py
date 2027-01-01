@@ -123,14 +123,21 @@ SCORER_REQUIRED_INPUT_LEN_MAX = 100
 
 
 def _check_json_size(value: Any, max_chars: int, field: str) -> Any:
-    """Mirror of the Zod ``withinJsonSize`` refinement on free-form JSON fields."""
+    """Mirror of the Zod ``withinJsonSize`` refinement on free-form JSON fields.
+
+    Measures what ``JSON.stringify(value).length`` measures: compact separators,
+    non-ASCII kept as-is (not ``\\uXXXX``-escaped), counted in UTF-16 code units.
+    ``surrogatepass`` counts a lone surrogate (valid in a JSON string) instead of
+    raising; it measures 1 unit where ``JSON.stringify`` escapes it to 6, so the
+    gateway can only be more lenient there, never reject what the writer accepts.
+    """
     if value is None:
         return value
     try:
-        serialized = json.dumps(value)
+        serialized = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
     except (TypeError, ValueError) as exc:
         raise ValueError(f"{field} must be JSON-serializable") from exc
-    if len(serialized) > max_chars:
+    if len(serialized.encode("utf-16-le", "surrogatepass")) // 2 > max_chars:
         raise ValueError(f"{field} must serialize to at most {max_chars} characters")
     return value
 
