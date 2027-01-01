@@ -1,0 +1,276 @@
+/**
+ * An in-memory attempt store with the attempt store's compare-and-set and lease
+ * rules (row version, state, live lease owner), so the processor and tick can be
+ * raced without a database. The real rules run against Postgres in core's
+ * repair-attempts.db.test.ts.
+ */
+import { createHash } from "node:crypto";
+import {
+  canRepairTransition,
+  isLeasedRepairState,
+  originalCaseJsonl,
+  REPAIR_HARNESS_SCORER,
+  type RepairAttemptInputV1,
+  type RepairOriginalCase,
+} from "@traceroot/core/repair-attempts";
+
+export interface FakeAttempt {
+  id: string;
+  projectId: string;
+  state: string;
+  stateReason: string | null;
+  rowVersion: number;
+  leaseOwner: string | null;
+  leaseExpiresAt: Date | null;
+  createTime: Date;
+  input: RepairAttemptInputV1;
+  inputVersion: number;
+  receipts: Array<{ kind: string; sha256: string; expiredAt: Date | null }>;
+  cancelRequestedAt: Date | null;
+}
+
+export const ORIGINAL: RepairOriginalCase = {
+  id: "refund-create",
+  input: { intent: "refund", orderId: "o-77" },
+  expected: { tool: "refunds.create" },
+};
+export const CASE_BYTES = originalCaseJsonl(ORIGINAL);
+export const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+
+export function inputFor(caseSha = sha256(CASE_BYTES)): RepairAttemptInputV1 {
+  const s = (c: string) => c.repeat(64);
+  return {
+    version: 1,
+    source: { traceId: "trace-1", spanId: null, findingId: null, signalId: null },
+    repository: {
+      provider: "github",
+      installationId: 4242,
+      repositoryId: 990001,
+      owner: "acme",
+      name: "support-agent",
+      baseRef: "main",
+      baseSha: "1".repeat(40),
+    },
+    recipe: {
+      configPath: ".traceroot/repair.json",
+      configSha256: s("1"),
+      harness: { version: "1", path: "evals/repair-harness-v1.eval.ts", sha256: s("2") },
+      entry: "repair/adapter.mjs",
+      sourceRoots: ["src"],
+      healthyDataset: { path: "evals/healthy.jsonl", sha256: s("3") },
+      lockfile: { path: "package-lock.json", sha256: s("4") },
+      toolchain: { cli: "0.10.0", sdk: "0.8.3", tsx: "4.21.0" },
+      workflow: {
+        path: ".github/workflows/repair-gate.yml",
+        workflowId: 7001,
+        jobName: "TraceRoot repair gate",
+        events: ["pull_request"],
+        nodeVersion: "24.23.0",
+        npmCiFlags: ["--ignore-scripts"],
+      },
+    },
+    originalAssertion: { caseId: ORIGINAL.id, casesSha256: caseSha },
+    reviewedBaseline: {
+      runPath: "evals/baseline/run.json",
+      runSha256: s("6"),
+      casesPath: "evals/baseline/run.cases.jsonl",
+      casesSha256: s("7"),
+      lastChangedCommit: "3".repeat(40),
+      confirmed: true,
+    },
+  };
+}
+
+/** Run files the harness would write for the original case scored `value`. */
+export function runFiles(value: unknown): { run: Uint8Array; cases: Uint8Array } {
+  const score = {
+    scorer_name: REPAIR_HARNESS_SCORER,
+    scorer_version: "1",
+    value,
+    passed: value === true,
+  };
+  const line = {
+    schema_version: "1",
+    case_id: ORIGINAL.id,
+    status: "not_scored",
+    input: ORIGINAL.input,
+    output: { tool: "refunds.lookup" },
+    expected: ORIGINAL.expected,
+    scores: [score],
+    scorer_errors: [],
+    task_error: null,
+  };
+  const run = {
+    schema_version: "1",
+    kind: "eval_run",
+    status: "completed",
+    run_mode: "full",
+    is_final: true,
+    scorers: [{ name: REPAIR_HARNESS_SCORER, version: "1" }],
+    counts: { cases: 1, errored: 0, task_errors: 0, scorer_errors: 0 },
+    artifact: { payloads: "complete" },
+    cases: [{ case_id: ORIGINAL.id, scores: [score] }],
+  };
+  const enc = new TextEncoder();
+  return { run: enc.encode(JSON.stringify(run)), cases: enc.encode(`${JSON.stringify(line)}\n`) };
+}
+
+export class FakeStore {
+  readonly attempts = new Map<string, FakeAttempt>();
+  now = new Date("2026-12-10T12:00:00Z");
+
+  add(overrides: Partial<FakeAttempt> = {}): FakeAttempt {
+    const attempt: FakeAttempt = {
+      id: "att_1",
+      projectId: "proj_1",
+      state: "pending",
+      stateReason: null,
+      rowVersion: 0,
+      leaseOwner: null,
+      leaseExpiresAt: null,
+      createTime: new Date(this.now.getTime() - 5_000),
+      input: inputFor(),
+      inputVersion: 1,
+      receipts: [{ kind: "original_case", sha256: sha256(CASE_BYTES), expiredAt: null }],
+      cancelRequestedAt: null,
+      ...overrides,
+    };
+    this.attempts.set(attempt.id, attempt);
+    return attempt;
+  }
+
+  get(id = "att_1"): FakeAttempt {
+    return this.attempts.get(id)!;
+  }
+
+  private live(a: FakeAttempt, now: Date) {
+    return a.leaseOwner !== null && a.leaseExpiresAt !== null && a.leaseExpiresAt > now;
+  }
+
+  readonly db = {
+    repairAttempt: {
+      findFirst: async ({ where }: { where: { id: string; projectId: string } }) => {
+        const a = this.attempts.get(where.id);
+        return a && a.projectId === where.projectId ? structuredClone(a) : null;
+      },
+      findMany: async () =>
+        [...this.attempts.values()]
+          .filter((a) => a.state === "pending")
+          .map((a) => ({
+            id: a.id,
+            projectId: a.projectId,
+            rowVersion: a.rowVersion,
+            createTime: a.createTime,
+          })),
+    },
+  };
+
+  claim = async (
+    _db: unknown,
+    p: {
+      projectId: string;
+      attemptId: string;
+      expectedRowVersion: number;
+      to: string;
+      owner: string;
+      ttlMs: number;
+      now?: Date;
+    },
+  ) => {
+    const a = this.attempts.get(p.attemptId);
+    const now = p.now ?? this.now;
+    if (!a || a.projectId !== p.projectId)
+      return { ok: false as const, reason: "not_found" as const };
+    if (a.rowVersion !== p.expectedRowVersion)
+      return { ok: false as const, reason: "stale" as const };
+    if (!canRepairTransition(a.state, p.to))
+      return { ok: false as const, reason: "invalid_transition" as const };
+    Object.assign(a, {
+      state: p.to,
+      stateReason: null,
+      rowVersion: a.rowVersion + 1,
+      leaseOwner: p.owner,
+      leaseExpiresAt: new Date(now.getTime() + p.ttlMs),
+    });
+    return { ok: true as const, attempt: structuredClone(a) as never };
+  };
+
+  transition = async (
+    _db: unknown,
+    p: {
+      projectId: string;
+      attemptId: string;
+      expectedRowVersion: number;
+      to: string;
+      reason?: string | null;
+      leaseOwner?: string | null;
+      now?: Date;
+    },
+  ) => {
+    const a = this.attempts.get(p.attemptId);
+    const now = p.now ?? this.now;
+    if (!a || a.projectId !== p.projectId)
+      return { ok: false as const, reason: "not_found" as const };
+    if (a.rowVersion !== p.expectedRowVersion)
+      return { ok: false as const, reason: "stale" as const };
+    if (!canRepairTransition(a.state, p.to))
+      return { ok: false as const, reason: "invalid_transition" as const };
+    if (isLeasedRepairState(a.state) && !(p.leaseOwner === a.leaseOwner && this.live(a, now))) {
+      return { ok: false as const, reason: "lease_not_held" as const };
+    }
+    Object.assign(a, {
+      state: p.to,
+      stateReason: p.reason ?? null,
+      rowVersion: a.rowVersion + 1,
+      leaseOwner: null,
+      leaseExpiresAt: null,
+    });
+    return { ok: true as const, attempt: structuredClone(a) as never };
+  };
+
+  renew = async (
+    _db: unknown,
+    p: { attemptId: string; owner: string; ttlMs: number; now?: Date },
+  ) => {
+    const a = this.attempts.get(p.attemptId);
+    const now = p.now ?? this.now;
+    if (!a || !isLeasedRepairState(a.state) || a.leaseOwner !== p.owner || !this.live(a, now)) {
+      return { ok: false as const };
+    }
+    a.leaseExpiresAt = new Date(now.getTime() + p.ttlMs);
+    return { ok: true as const, leaseExpiresAt: a.leaseExpiresAt };
+  };
+
+  cancelRequested = async (_db: unknown, p: { attemptId: string }) =>
+    this.attempts.get(p.attemptId)?.cancelRequestedAt != null;
+
+  /** What a crashed worker leaves behind: the lease runs out, then the tick interrupts. */
+  listExpired = async (_db: unknown, p: { now?: Date }) =>
+    [...this.attempts.values()]
+      .filter((a) => a.leaseOwner && a.leaseExpiresAt && a.leaseExpiresAt <= (p.now ?? this.now))
+      .map((a) => ({
+        attemptId: a.id,
+        projectId: a.projectId,
+        state: a.state,
+        rowVersion: a.rowVersion,
+        leaseOwner: a.leaseOwner!,
+        leaseExpiresAt: a.leaseExpiresAt!,
+      }));
+
+  interrupt = async (_db: unknown, p: { attemptId: string; now?: Date }) => {
+    const a = this.attempts.get(p.attemptId);
+    const now = p.now ?? this.now;
+    if (!a || !["reproducing", "verifying"].includes(a.state)) {
+      return { ok: false as const, reason: "invalid_transition" as const };
+    }
+    if (this.live(a, now)) return { ok: false as const, reason: "lease_held" as const };
+    Object.assign(a, {
+      state: "interrupted",
+      stateReason: "lease_expired",
+      rowVersion: a.rowVersion + 1,
+      leaseOwner: null,
+      leaseExpiresAt: null,
+    });
+    return { ok: true as const, attempt: structuredClone(a) as never };
+  };
+}
