@@ -1,8 +1,7 @@
 /**
  * Adapters from the stored (Prisma) eval shapes to the pure comparison engine's
- * inputs. Kept separate so both the run-detail and run-list read paths derive
- * comparison from the one engine (lib/eval/comparison.ts) without duplicating the
- * mapping. These accept structurally-typed rows to avoid importing Prisma types.
+ * inputs for detailed comparison. These accept structurally-typed rows to
+ * avoid importing Prisma types.
  */
 import type {
   ComparisonRun,

@@ -1,10 +1,4 @@
-/**
- * Run-list derivation. Status counts, cost and duration come from one grouped
- * aggregate — no result rows cross the wire for them. The restrained
- * comparison summary (regressedCaseCount + trustworthy scalar delta) still comes from
- * the SAME engine as run detail, but only for runs that declare a baseline, batched so
- * a page is a bounded number of queries and never a per-row N+1.
- */
+/** Run-list reads keep per-case outputs and scores in the database. */
 import { it, expect, vi, beforeEach } from "vitest";
 
 // Business-handler unit tests isolate the shared policy (covered in support/route-guard.test.ts and E2E).
@@ -16,11 +10,15 @@ const prismaMock = vi.hoisted(() => ({
   evaluationRun: { findMany: vi.fn(), count: vi.fn() },
   dataset: { findMany: vi.fn() },
   evaluationResult: { findMany: vi.fn(), groupBy: vi.fn() },
+  $queryRaw: vi.fn(),
   $transaction: vi.fn(async (arr: Promise<unknown>[]) => Promise.all(arr)),
 }));
 const auth = vi.hoisted(() => ({ requireAuth: vi.fn(), requireProjectAccess: vi.fn() }));
 
-vi.mock("@traceroot/core", () => ({ prisma: prismaMock }));
+vi.mock("@traceroot/core", async () => ({
+  prisma: prismaMock,
+  Prisma: (await import("@prisma/client")).Prisma,
+}));
 vi.mock("@/lib/auth-helpers", () => ({
   requireAuth: auth.requireAuth,
   requireProjectAccess: auth.requireProjectAccess,
@@ -35,17 +33,6 @@ import { GET } from "./route";
 
 const nextUrl = (qs = "") => ({ nextUrl: { searchParams: new URLSearchParams(qs) } });
 const params = { params: Promise.resolve({ projectId: "p1" }) };
-
-function score(name: string, numericValue: number) {
-  return {
-    scorerName: name,
-    scorerVersion: "unversioned",
-    numericValue,
-    boolValue: null,
-    stringValue: null,
-    error: null,
-  };
-}
 
 /**
  * One row as `groupBy(["runId", "status"])` returns it. Counts, cost and case
@@ -75,82 +62,14 @@ beforeEach(() => {
   prismaMock.evaluationResult.groupBy.mockResolvedValue([]);
 });
 
-it("derives regressedCaseCount + trustworthy delta + elapsedMs for a listed run", async () => {
-  const candidate = {
-    id: "run_c",
-    projectId: "p1",
-    evaluationId: "e1",
-    datasetId: "ds1",
-    datasetVersionId: "dv1",
-    runNumber: 2,
-    candidateVersion: "sonnet",
-    status: "completed",
-    baselineRunId: "run_b",
-
-    taskErrorCount: 0,
-    scorerErrorCount: 0,
-    scorers: [{ name: "acc", version: "unversioned" }],
-    startedAt: new Date("2026-07-21T00:00:00Z"),
-    completedAt: new Date("2026-07-21T00:00:05Z"),
-    evaluation: { name: "ticket-routing" },
-    datasetVersion: { label: "v1", createTime: new Date("2026-07-16T00:00:00Z"), versionNumber: 1 },
-  };
-  const baselineRun = {
-    id: "run_b",
-    projectId: "p1",
-    evaluationId: "e1",
-    datasetId: "ds1",
-    datasetVersionId: "dv1",
-    runNumber: 1,
-    candidateVersion: "opus",
-    status: "completed",
-    baselineRunId: null,
-
-    scorers: [{ name: "acc", version: "unversioned" }],
-  };
-
+it("reads comparability and elapsed time without loading case outputs or scores", async () => {
+  const candidate = run({ id: "run_c", baselineRunId: "run_b" });
+  const baseline = run({ id: "run_b" });
   prismaMock.evaluationRun.findMany
-    .mockResolvedValueOnce([candidate]) // page runs
-    .mockResolvedValueOnce([baselineRun]); // baselines
+    .mockResolvedValueOnce([candidate])
+    .mockResolvedValueOnce([baseline]);
   prismaMock.evaluationRun.count.mockResolvedValue(1);
-  prismaMock.evaluationResult.findMany.mockResolvedValue([
-    {
-      runId: "run_c",
-      testCaseId: "t0",
-      status: "passed",
-
-      candidateOutput: "billing",
-      durationMs: 900,
-      scores: [score("acc", 1)],
-    },
-    {
-      runId: "run_c",
-      testCaseId: "t5",
-      status: "passed",
-
-      candidateOutput: "general",
-      durationMs: 950,
-      scores: [score("acc", 0)],
-    },
-    {
-      runId: "run_b",
-      testCaseId: "t0",
-      status: "passed",
-
-      candidateOutput: "billing",
-      durationMs: 800,
-      scores: [score("acc", 1)],
-    },
-    {
-      runId: "run_b",
-      testCaseId: "t5",
-      status: "passed",
-
-      candidateOutput: "technical",
-      durationMs: 850,
-      scores: [score("acc", 1)],
-    },
-  ]);
+  prismaMock.$queryRaw.mockResolvedValueOnce([{ id: candidate.id }]);
   // Duration is the sum of the run's per-case durations (900 + 950), from the grouped
   // aggregate — not wall-clock.
   prismaMock.evaluationResult.groupBy.mockResolvedValue([
@@ -166,24 +85,10 @@ it("derives regressedCaseCount + trustworthy delta + elapsedMs for a listed run"
   expect(row.changeFromBaseline).toBeNull();
   expect(row.baselineComparable).toBe(true);
   expect(row.elapsedMs).toBe(1850);
-  // Bounded: one page-runs query + one baselines query + one grouped aggregate + one
-  // comparison-results query (+ datasets).
   expect(prismaMock.evaluationRun.findMany).toHaveBeenCalledTimes(2);
   expect(prismaMock.evaluationResult.groupBy).toHaveBeenCalledTimes(1);
-  expect(prismaMock.evaluationResult.findMany).toHaveBeenCalledTimes(1);
-  // The comparison rows are projected, not slurped: the unbounded TEXT columns the
-  // engine never reads (input, expectedOutput, baselineOutput, taskError) stay in the
-  // database. `include: { scores: true }` would have pulled all of them.
-  const resultArgs = prismaMock.evaluationResult.findMany.mock.calls[0][0];
-  expect(resultArgs.include).toBeUndefined();
-  expect(Object.keys(resultArgs.select).sort()).toEqual([
-    "candidateOutput",
-    "durationMs",
-    "runId",
-    "scores",
-    "status",
-    "testCaseId",
-  ]);
+  expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(1);
+  expect(prismaMock.evaluationResult.findMany).not.toHaveBeenCalled();
 });
 
 it("shows null comparison fields for a run with no baseline", async () => {
@@ -213,7 +118,6 @@ it("shows null comparison fields for a run with no baseline", async () => {
     },
   ]);
   prismaMock.evaluationRun.count.mockResolvedValue(1);
-  prismaMock.evaluationResult.findMany.mockResolvedValue([]);
 
   const body = (await (await GET(nextUrl() as never, params)).json()) as {
     data: Record<string, unknown>[];
@@ -224,10 +128,8 @@ it("shows null comparison fields for a run with no baseline", async () => {
   expect(row.baselineComparable).toBe(false);
   // Mid-flight with no cases yet: nothing to derive a duration from either way.
   expect(row.elapsedMs).toBeNull();
-  // No baseline ids → the baselines findMany is skipped (only the page-runs query ran),
-  // and with no run on the page declaring a baseline the per-case comparison query is
-  // skipped entirely. The status counts still come back — from the grouped aggregate.
   expect(prismaMock.evaluationRun.findMany).toHaveBeenCalledTimes(1);
+  expect(prismaMock.$queryRaw).not.toHaveBeenCalled();
   expect(prismaMock.evaluationResult.findMany).not.toHaveBeenCalled();
 });
 
@@ -447,7 +349,6 @@ function run(overrides: Partial<Record<string, unknown>> = {}) {
 it("whitelists sort — an unrecognized value falls back to startedAt desc, never reaching orderBy raw", async () => {
   prismaMock.evaluationRun.findMany.mockResolvedValueOnce([run()]);
   prismaMock.evaluationRun.count.mockResolvedValue(1);
-  prismaMock.evaluationResult.findMany.mockResolvedValue([]);
 
   await GET(nextUrl("sort=%27%3B%20DROP%20TABLE%20runs%3B--&order=asc") as never, params);
 
@@ -479,7 +380,6 @@ it("sorts by cost across the FULL filtered set (not just the fetched page), null
     { runId: "run_pricey", status: "passed", _count: { _all: 1 }, _sum: { cost: 42 } },
     // run_no_cost has no group row at all (no results with a non-null cost).
   ]);
-  prismaMock.evaluationResult.findMany.mockResolvedValue([]);
 
   const body = (await (await GET(nextUrl("sort=cost&order=desc") as never, params)).json()) as {
     data: Record<string, unknown>[];
@@ -510,7 +410,6 @@ it("sorts by elapsedMs, treating a still-running run (no completedAt) as sorting
     completedAt: null,
   });
   prismaMock.evaluationRun.findMany.mockResolvedValueOnce([slow, fast, running]);
-  prismaMock.evaluationResult.findMany.mockResolvedValue([]);
   // Duration now sorts on the per-run case-duration sum. The still-running run reported
   // no case durations, so it has no row here → sorts last (null), as before.
   prismaMock.evaluationResult.groupBy.mockResolvedValue([
@@ -528,7 +427,6 @@ it("sorts by elapsedMs, treating a still-running run (no completedAt) as sorting
 it("narrows to a startedAt window via started_after/started_before", async () => {
   prismaMock.evaluationRun.findMany.mockResolvedValueOnce([run()]);
   prismaMock.evaluationRun.count.mockResolvedValue(1);
-  prismaMock.evaluationResult.findMany.mockResolvedValue([]);
 
   await GET(
     nextUrl(
@@ -552,7 +450,6 @@ it("narrows to a startedAt window via started_after/started_before", async () =>
 it("drops an unparseable started_after instead of erroring", async () => {
   prismaMock.evaluationRun.findMany.mockResolvedValueOnce([run()]);
   prismaMock.evaluationRun.count.mockResolvedValue(1);
-  prismaMock.evaluationResult.findMany.mockResolvedValue([]);
 
   await GET(nextUrl("started_after=not-a-date") as never, params);
 
