@@ -3324,3 +3324,92 @@ class TestGrokAndGemini31ProLongContext:
             assert _priced(model_id, input_uncached=300_000, output=1_000) == pytest.approx(
                 (300_000 * 2e-6 + 1_000 * 6e-6) * premium
             )
+
+
+# A trailing [1m] is how Claude Code and the Claude Agent SDK ask for the 1M context
+# window. Claude Code 2.1.301 and older also report the session's model and its
+# per-model usage under that ID, and the OpenInference Claude Agent SDK instrumentor
+# names the span's model with it. Anthropic bills these models' 1M window at their own
+# rates (Haiku 5.5 by prompt length, as its long card does), so the [1m] ID must price
+# exactly as the ID without it: same row, same long card, same regional premium.
+ONE_M = r"(\[1m\])?"
+ONE_M_MODELS = ("claude-opus-5-5", "claude-sonnet-5-5", "claude-sonnet-5", "claude-haiku-5-5")
+ONE_M_BASE_IDS = [
+    "claude-opus-5-5",
+    "anthropic/claude-opus-5-5",
+    "claude-opus-5.5",
+    "global.anthropic.claude-opus-5-5",
+    "us.anthropic.claude-opus-5-5",
+    "claude-sonnet-5-5",
+    "anthropic/claude-sonnet-5-5",
+    "claude-sonnet-5.5",
+    "global.anthropic.claude-sonnet-5-5",
+    "eu.anthropic.claude-sonnet-5-5",
+    "claude-sonnet-5",
+    "anthropic/claude-sonnet-5",
+    "us.anthropic.claude-sonnet-5-20260601-v1:0",
+    "claude-haiku-5-5",
+    "anthropic/claude-haiku-5-5",
+    "us.anthropic.claude-haiku-5-5",
+]
+
+
+def _known_ids() -> set[str]:
+    """Every model ID this module's routing tables name, and each row's own name with
+    the prefixes other hosts add."""
+    ids = set()
+    for name, value in globals().items():
+        if name.endswith(("_CASES", "_NON_MATCHES")) and isinstance(value, list):
+            for item in value:
+                if isinstance(item, tuple):
+                    ids.update(part for part in item if isinstance(part, str))
+    for entry in _standard_price_entries():
+        for prefix in ("", "anthropic/", "anthropic.", "global.anthropic.", "us.anthropic."):
+            ids.add(prefix + entry["modelName"])
+    return ids
+
+
+class TestOneMillionContextIds:
+    @pytest.mark.parametrize("base", ONE_M_BASE_IDS)
+    def test_a_1m_id_prices_as_the_id_without_it(self, real_cache, base):
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            price = get_model_price(f"{base}[1m]")
+            assert price is not None, f"{base}[1m] matched no row"
+            assert price == get_model_price(base)
+
+    def test_a_regional_1m_id_keeps_the_premium(self, real_cache):
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            regional = get_model_price("us.anthropic.claude-opus-5-5[1m]")
+            card = get_model_price("claude-opus-5-5")
+        assert regional["input"] == pytest.approx(card["input"] * 1.1)
+        assert regional["output"] == pytest.approx(card["output"] * 1.1)
+
+    def test_a_long_haiku_1m_prompt_is_billed_on_the_long_card(self, real_cache):
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            assert _priced(
+                "claude-haiku-5-5[1m]", input_uncached=150_000, output=2_000
+            ) == pytest.approx(0.08)
+
+    def test_the_1m_group_adds_only_1m_ids_priced_as_their_base(self, real_cache):
+        # Lookup is first-match, so a row's (\[1m\])? group can change the price of an ID
+        # only where it changes whether that row matches it.
+        ids = _known_ids()
+        ids |= {f"{model_id}[1m]" for model_id in ids}
+        rows = [entry for entry in real_cache if ONE_M in entry["match_pattern"]]
+        assert set(ONE_M_MODELS) <= {entry["model_name"] for entry in rows}
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            for entry in rows:
+                pattern = entry["match_pattern"]
+                without = pattern.replace(ONE_M, "")
+                added = [
+                    model_id
+                    for model_id in sorted(ids)
+                    if re.search(pattern, model_id, re.IGNORECASE)
+                    and not re.search(without, model_id, re.IGNORECASE)
+                ]
+                for model_id in added:
+                    assert model_id.endswith("[1m]"), (entry["model_name"], model_id)
+                    price = get_model_price(model_id)
+                    assert price is not None
+                    assert price[MATCHED_MODEL_NAME] == entry["model_name"], model_id
+                    assert price == get_model_price(model_id.removesuffix("[1m]")), model_id
