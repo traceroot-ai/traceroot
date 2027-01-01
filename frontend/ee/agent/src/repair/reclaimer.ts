@@ -4,9 +4,9 @@
  * The ordinary startup reclaimer only sees chat sandboxes (by their
  * `traceroot-sandbox-` name), and Daytona chat sandboxes clean themselves up.
  * Repair sandboxes are owned by their attempt instead: an agent restart leaves
- * the attempt's lease to expire, the attempt is marked interrupted, and this
- * reclaimer destroys its sandboxes. A sandbox whose attempt still holds a live
- * lease is never touched, whichever agent instance created it.
+ * the attempt's lease to expire, the attempt is recorded as interrupted, and
+ * then this reclaimer destroys its sandboxes. A sandbox whose attempt still
+ * holds a live lease is never touched, whichever agent instance created it.
  */
 import type { Daytona } from "@daytonaio/sdk";
 import { daytonaClient, listRepairSandboxes } from "../executors/daytona.js";
@@ -19,8 +19,12 @@ export interface RepairLeaseView {
    * and then nothing is reclaimed.
    */
   liveAttempts(attemptIds: string[]): Promise<Set<string>>;
-  /** Called once per attempt after all of its sandboxes were destroyed. */
-  onReclaimed?(attemptId: string): Promise<void>;
+  /**
+   * Called before an attempt's sandboxes are destroyed: records the attempt as
+   * interrupted when its lease expired. Returns false when the sandboxes must
+   * stay (the lease was taken again in the meantime); throwing keeps them too.
+   */
+  release(attemptId: string): Promise<boolean>;
 }
 
 /** Where repair sandboxes are listed and destroyed (one provider). */
@@ -55,35 +59,88 @@ export async function reclaimExpiredRepairSandboxes(
     return { ...result, kept: sandboxes.map((s) => s.id) };
   }
 
-  const failedAttempts = new Set<string>();
-  const reclaimedAttempts = new Set<string>();
+  // Release each expired attempt once, before any of its sandboxes goes.
+  const released = new Map<string, boolean>();
+  for (const attemptId of attemptIds) {
+    if (live.has(attemptId)) continue;
+    try {
+      released.set(attemptId, await leases.release(attemptId));
+    } catch (error) {
+      console.warn(`[RepairReclaimer] Releasing attempt ${attemptId} failed: ${String(error)}`);
+      released.set(attemptId, false);
+    }
+  }
+
   for (const sandbox of sandboxes) {
     // A repair sandbox without an attempt id has no lease that could be live.
-    if (sandbox.attemptId !== null && live.has(sandbox.attemptId)) {
+    const mayGo = sandbox.attemptId === null || released.get(sandbox.attemptId) === true;
+    if (!mayGo) {
       result.kept.push(sandbox.id);
       continue;
     }
     try {
       await source.destroy(sandbox.id);
       result.reclaimed.push(sandbox.id);
-      if (sandbox.attemptId !== null) reclaimedAttempts.add(sandbox.attemptId);
     } catch (error) {
       console.warn(
         `[RepairReclaimer] Could not destroy ${source.provider} sandbox ${sandbox.id}: ${String(error)}`,
       );
       result.failed.push(sandbox.id);
-      if (sandbox.attemptId !== null) failedAttempts.add(sandbox.attemptId);
     }
   }
-  for (const attemptId of reclaimedAttempts) {
-    if (failedAttempts.has(attemptId)) continue;
-    await leases.onReclaimed?.(attemptId).catch((error: unknown) => {
-      console.warn(
-        `[RepairReclaimer] Recording attempt ${attemptId} as reclaimed failed: ${String(error)}`,
-      );
-    });
-  }
   return result;
+}
+
+/**
+ * Whether the deployment switch for repair attempts is on (the same values the
+ * attempt store accepts). Only decides whether Daytona is swept.
+ */
+export function repairAttemptsSwitchedOn(env: NodeJS.ProcessEnv = process.env): boolean {
+  return ["true", "1", "yes", "on"].includes(
+    (env.REPAIR_ATTEMPTS_ENABLED ?? "").trim().toLowerCase(),
+  );
+}
+
+/** How often a running agent looks for repair sandboxes to reclaim. */
+export const REPAIR_RECLAIM_INTERVAL_MS = 5 * 60_000;
+
+/**
+ * Run the repair reclaimer now and then on an interval, for the configured
+ * provider. Docker is always swept: listing by label is local and cheap, and a
+ * deployment that turned repairs off still has its leftovers cleaned. Daytona
+ * is swept only while repairs are switched on, so a deployment without them
+ * makes no extra API calls; its repair sandboxes stop and delete themselves
+ * after the auto-stop interval anyway. Returns a function that stops the timer.
+ */
+export function startRepairReclaimer(options: {
+  provider: string;
+  enabled: boolean;
+  leases: RepairLeaseView;
+  intervalMs?: number;
+  source?: RepairSandboxSource;
+}): () => void {
+  let source: RepairSandboxSource | null = options.source ?? null;
+  if (!source && options.provider === "docker") source = dockerRepairSandboxes();
+  if (!source && options.provider === "daytona" && options.enabled)
+    source = daytonaRepairSandboxes();
+  if (!source) return () => {};
+  const sweep = (from: RepairSandboxSource) => {
+    void reclaimExpiredRepairSandboxes(from, options.leases)
+      .then((result) => {
+        if (result.reclaimed.length > 0) {
+          console.log(`[RepairReclaimer] Reclaimed ${result.reclaimed.length} repair sandbox(es)`);
+        }
+      })
+      .catch((error: unknown) => {
+        // No Docker socket or a provider outage: nothing to reclaim this round.
+        console.warn(`[RepairReclaimer] Sweep failed: ${String(error)}`);
+      });
+  };
+  sweep(source);
+  const active = source;
+  const timer = setInterval(() => sweep(active), options.intervalMs ?? REPAIR_RECLAIM_INTERVAL_MS);
+  timer.unref?.();
+  return () => clearInterval(timer);
 }
 
 /** Repair containers on this Docker host. */

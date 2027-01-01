@@ -39,6 +39,8 @@ import { loopRunRoute } from "./loop-run-route.js";
 import { getSystemPrompt } from "./prompts/system.js";
 import { createExecutor, sandboxProvider } from "./executors/index.js";
 import { reclaimOrphanedSandboxes } from "./executors/docker.js";
+import { attemptLeaseView } from "./repair/attempt-leases.js";
+import { repairAttemptsSwitchedOn, startRepairReclaimer } from "./repair/reclaimer.js";
 import {
   SandboxRegistry,
   idleTtlMsFromEnv,
@@ -475,6 +477,13 @@ async function main(): Promise<void> {
         registry: sessionExecutors,
         reclaimOnStart: reclaimOnStartFromEnv(),
         reclaim: () => reclaimOrphanedSandboxes(INSTANCE_ID),
+      });
+      // Repair sandboxes follow their attempt's lease, not this process: any
+      // instance destroys those whose lease expired, and none touches a live one.
+      startRepairReclaimer({
+        provider: sandboxProvider(),
+        enabled: repairAttemptsSwitchedOn(),
+        leases: attemptLeaseView(),
       });
     }),
   );

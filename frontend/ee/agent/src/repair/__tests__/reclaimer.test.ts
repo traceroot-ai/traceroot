@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   reclaimExpiredRepairSandboxes,
+  repairAttemptsSwitchedOn,
+  startRepairReclaimer,
   type RepairLeaseView,
   type RepairSandboxSource,
 } from "../reclaimer.js";
@@ -22,34 +24,70 @@ function source(
   return src;
 }
 
-function leases(live: string[]): RepairLeaseView & { reclaimedAttempts: string[] } {
-  const reclaimedAttempts: string[] = [];
+function leases(
+  live: string[],
+  release: (id: string) => Promise<boolean> = async () => true,
+): RepairLeaseView & { released: string[] } {
+  const released: string[] = [];
   return {
-    reclaimedAttempts,
+    released,
     liveAttempts: vi.fn(async (ids: string[]) => new Set(ids.filter((id) => live.includes(id)))),
-    onReclaimed: async (id) => {
-      reclaimedAttempts.push(id);
-    },
+    release: vi.fn(async (id: string) => {
+      released.push(id);
+      return release(id);
+    }),
   };
 }
 
 describe("repair reclaimer", () => {
-  it("destroys sandboxes of expired attempts and keeps those of live ones, whoever created them", async () => {
+  it("releases an expired attempt, then destroys its sandboxes, and keeps a live attempt's", async () => {
+    const order: string[] = [];
     const src = source([
       { id: "c-live-1", attemptId: "att_live" },
       { id: "c-live-2", attemptId: "att_live" },
-      { id: "c-expired", attemptId: "att_expired" },
+      { id: "c-expired-1", attemptId: "att_expired" },
+      { id: "c-expired-2", attemptId: "att_expired" },
     ]);
-    const view = leases(["att_live"]);
+    const destroy = src.destroy;
+    src.destroy = async (id) => {
+      order.push(`destroy:${id}`);
+      await destroy(id);
+    };
+    const view = leases(["att_live"], async (id) => {
+      order.push(`release:${id}`);
+      return true;
+    });
     const result = await reclaimExpiredRepairSandboxes(src, view);
     expect(result).toEqual({
-      reclaimed: ["c-expired"],
+      reclaimed: ["c-expired-1", "c-expired-2"],
       kept: ["c-live-1", "c-live-2"],
       failed: [],
     });
-    expect(src.destroyed).toEqual(["c-expired"]);
-    expect(view.reclaimedAttempts).toEqual(["att_expired"]);
+    // Released once, and before any of its sandboxes was destroyed.
+    expect(order).toEqual(["release:att_expired", "destroy:c-expired-1", "destroy:c-expired-2"]);
     expect(view.liveAttempts).toHaveBeenCalledWith(["att_live", "att_expired"]);
+  });
+
+  it("keeps the sandboxes when the release says the lease was taken again", async () => {
+    const src = source([{ id: "c1", attemptId: "att_1" }]);
+    const result = await reclaimExpiredRepairSandboxes(
+      src,
+      leases([], async () => false),
+    );
+    expect(result).toEqual({ reclaimed: [], kept: ["c1"], failed: [] });
+    expect(src.destroyed).toEqual([]);
+  });
+
+  it("keeps the sandboxes when the release fails", async () => {
+    const src = source([{ id: "c1", attemptId: "att_1" }]);
+    const view = leases([], async () => {
+      throw new Error("database unavailable");
+    });
+    expect(await reclaimExpiredRepairSandboxes(src, view)).toEqual({
+      reclaimed: [],
+      kept: ["c1"],
+      failed: [],
+    });
   });
 
   it("reclaims nothing when the lease lookup fails", async () => {
@@ -58,12 +96,14 @@ describe("repair reclaimer", () => {
       liveAttempts: async () => {
         throw new Error("database unavailable");
       },
+      release: vi.fn(async () => true),
     };
     expect(await reclaimExpiredRepairSandboxes(src, view)).toEqual({
       reclaimed: [],
       kept: ["c1"],
       failed: [],
     });
+    expect(view.release).not.toHaveBeenCalled();
     expect(src.destroyed).toEqual([]);
   });
 
@@ -71,10 +111,10 @@ describe("repair reclaimer", () => {
     const src = source([{ id: "orphan", attemptId: null }]);
     const view = leases([]);
     expect((await reclaimExpiredRepairSandboxes(src, view)).reclaimed).toEqual(["orphan"]);
-    expect(view.reclaimedAttempts).toEqual([]);
+    expect(view.released).toEqual([]);
   });
 
-  it("does not report an attempt reclaimed while one of its sandboxes survives", async () => {
+  it("reports a sandbox that could not be destroyed", async () => {
     const src = source(
       [
         { id: "a", attemptId: "att_1" },
@@ -82,10 +122,11 @@ describe("repair reclaimer", () => {
       ],
       ["b"],
     );
-    const view = leases([]);
-    const result = await reclaimExpiredRepairSandboxes(src, view);
-    expect(result).toEqual({ reclaimed: ["a"], kept: [], failed: ["b"] });
-    expect(view.reclaimedAttempts).toEqual([]);
+    expect(await reclaimExpiredRepairSandboxes(src, leases([]))).toEqual({
+      reclaimed: ["a"],
+      kept: [],
+      failed: ["b"],
+    });
   });
 
   it("does nothing when there are no repair sandboxes", async () => {
@@ -96,5 +137,66 @@ describe("repair reclaimer", () => {
       failed: [],
     });
     expect(view.liveAttempts).not.toHaveBeenCalled();
+  });
+});
+
+describe("scheduled repair reclaim", () => {
+  it("sweeps at start and on the interval, and stops", async () => {
+    vi.useFakeTimers();
+    try {
+      const src = source([{ id: "c1", attemptId: null }]);
+      const list = vi.spyOn(src, "list");
+      const stop = startRepairReclaimer({
+        provider: "docker",
+        enabled: false,
+        leases: leases([]),
+        source: src,
+        intervalMs: 1_000,
+      });
+      await vi.advanceTimersByTimeAsync(2_500);
+      expect(list).toHaveBeenCalledTimes(3);
+      stop();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(list).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not sweep Daytona while repairs are off, or an unsupported provider at all", () => {
+    expect(
+      startRepairReclaimer({ provider: "daytona", enabled: false, leases: leases([]) }),
+    ).toBeTypeOf("function");
+    expect(
+      startRepairReclaimer({ provider: "smol", enabled: true, leases: leases([]) }),
+    ).toBeTypeOf("function");
+  });
+
+  it("survives a failing sweep", async () => {
+    const src = source([]);
+    src.list = async () => {
+      throw new Error("no docker socket");
+    };
+    const stop = startRepairReclaimer({
+      provider: "docker",
+      enabled: true,
+      leases: leases([]),
+      source: src,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    stop();
+  });
+});
+
+describe("repair switch", () => {
+  it.each([
+    ["true", true],
+    [" ON ", true],
+    ["1", true],
+    ["false", false],
+    ["", false],
+    [undefined, false],
+  ])("REPAIR_ATTEMPTS_ENABLED=%s is %s", (value, expected) => {
+    expect(repairAttemptsSwitchedOn({ REPAIR_ATTEMPTS_ENABLED: value })).toBe(expected);
   });
 });
