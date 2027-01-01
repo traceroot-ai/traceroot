@@ -299,6 +299,22 @@ describe("fetchProviderConfig", () => {
     expect(cfg).toBeNull();
   });
 
+  it("tells a strict caller that the read failed, rather than return null", async () => {
+    invalidateProviderConfigCache("ws-1", "deepseek");
+    (prisma.modelProvider.findUnique as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new Error("connection lost"),
+    );
+    await expect(fetchProviderConfig("ws-1", "deepseek", { strict: true })).rejects.toThrow(
+      "connection lost",
+    );
+  });
+
+  it("still returns null to a strict caller for a missing provider", async () => {
+    invalidateProviderConfigCache("ws-1", "missing-provider");
+    (prisma.modelProvider.findUnique as ReturnType<typeof vi.fn>).mockResolvedValueOnce(null);
+    expect(await fetchProviderConfig("ws-1", "missing-provider", { strict: true })).toBeNull();
+  });
+
   it.each([" ", "\t\n ", "\u00a0"])(
     "returns null for a stored key that is blank (%j), so it never reaches pi-ai",
     async (blank) => {

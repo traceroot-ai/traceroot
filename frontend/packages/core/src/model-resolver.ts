@@ -310,10 +310,13 @@ const configGenerations = new Map<string, number>();
 /**
  * Resolve full BYOK provider config (decrypted key + adapter + baseUrl + config).
  * Cached for 60s. Unsafe URLs throw; missing, disabled or blank-key rows and DB errors return null.
+ * With `strict`, a failed read (the database or the key's decryption) throws instead, so a
+ * caller can tell it from a provider that is missing or disabled.
  */
 export async function fetchProviderConfig(
   workspaceId: string,
   providerName: string,
+  options: { strict?: boolean } = {},
 ): Promise<ProviderModelConfig | null> {
   const cacheKey = `${workspaceId}:${providerName}`;
   const generation = configGenerations.get(cacheKey) ?? 0;
@@ -361,7 +364,7 @@ export async function fetchProviderConfig(
       return providerConfig;
     }
   } catch (err) {
-    if (err instanceof InvalidProviderUrlError) throw err;
+    if (err instanceof InvalidProviderUrlError || options.strict) throw err;
     console.error(`[model-resolver] Failed to fetch BYOK config for ${providerName}:`, err);
   }
 

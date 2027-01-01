@@ -171,6 +171,36 @@ describe("session agent cache expiry", () => {
     await expect(refusal).rejects.toBeInstanceOf(ProviderUnavailableError);
   });
 
+  it("keeps a live agent when its provider check fails, and checks again next turn", async () => {
+    const c = config("check-failed", true);
+    const first = await getOrCreateAgent(c);
+    vi.advanceTimersByTime(60_000);
+    vi.mocked(fetchProviderConfig).mockRejectedValueOnce(new Error("connection lost"));
+    expect((await getOrCreateAgent(c)).agent).toBe(first.agent);
+    const reads = vi.mocked(fetchProviderConfig).mock.calls.length;
+    expect((await getOrCreateAgent(c)).agent).toBe(first.agent);
+    expect(vi.mocked(fetchProviderConfig).mock.calls.length).toBe(reads + 1);
+    expect(fetchProviderConfig).toHaveBeenLastCalledWith("w", "custom-provider", { strict: true });
+  });
+
+  it("fails the turn, without a provider refusal, when a check fails with no live agent", async () => {
+    const c = config("check-failed-new", true);
+    vi.mocked(fetchProviderConfig).mockRejectedValueOnce(new Error("connection lost"));
+    const failed = getOrCreateAgent(c);
+    await expect(failed).rejects.toThrow("connection lost");
+    await expect(failed).rejects.not.toBeInstanceOf(ProviderUnavailableError);
+  });
+
+  it("fails the turn when a check fails right after the provider was changed", async () => {
+    const c = config("check-failed-changed", true);
+    expect(claimRun(c.sessionId)).toBe(true);
+    await getOrCreateAgent(c);
+    invalidateProviderCache("w", "custom-provider");
+    releaseRun(c.sessionId);
+    vi.mocked(fetchProviderConfig).mockRejectedValueOnce(new Error("connection lost"));
+    await expect(getOrCreateAgent(c)).rejects.toThrow("connection lost");
+  });
+
   it("releases idle agents and managers, then rebuilds persisted history", async () => {
     const c = config("idle");
     const first = await getOrCreateAgent(c);

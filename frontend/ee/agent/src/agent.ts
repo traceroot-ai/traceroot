@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { Agent, type AgentEvent, type AgentTool } from "@earendil-works/pi-agent-core";
 import * as piAgentCore from "@earendil-works/pi-agent-core";
 import { getEnvApiKey } from "@earendil-works/pi-ai/compat";
-import { withProviderNetworkPolicy } from "@traceroot/core/provider-url";
+import { InvalidProviderUrlError, withProviderNetworkPolicy } from "@traceroot/core/provider-url";
 import { ADAPTER_TO_PI_AI, BEDROCK_USE_DEFAULT_CREDENTIALS, ModelSource } from "@traceroot/core";
 import { applyCapturePolicy } from "@traceroot/core/capture-policy";
 import { withheldOutputText } from "@traceroot/core/capture-note";
@@ -189,10 +189,28 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
   if (config.source === ModelSource.BYOK && config.providerName) {
     const needsConfig =
       !reusable || cached.invalidated || now - cached.providerCheckedAt >= PROVIDER_RECHECK_MS;
-    providerConfig = needsConfig
-      ? await fetchProviderConfig(config.workspaceId, config.providerName)
-      : cached.providerConfig;
-    if (needsConfig) providerCheckedAt = now;
+    if (!needsConfig) {
+      providerConfig = cached.providerConfig;
+    } else {
+      try {
+        providerConfig = await fetchProviderConfig(config.workspaceId, config.providerName, {
+          strict: true,
+        });
+        providerCheckedAt = now;
+      } catch (error) {
+        // A failed read (the database, say) says nothing about the provider. A
+        // live agent whose provider wasn't just changed keeps its configuration
+        // and checks again next turn; without one, the turn fails.
+        if (!reusable || cached.invalidated || error instanceof InvalidProviderUrlError) {
+          throw error;
+        }
+        console.warn(
+          `[Agent] Provider check for session ${config.sessionId} failed; keeping its agent:`,
+          error,
+        );
+        providerConfig = cached.providerConfig;
+      }
+    }
     if (!providerConfig) {
       removeAgent(config.sessionId);
       throw new ProviderUnavailableError(
