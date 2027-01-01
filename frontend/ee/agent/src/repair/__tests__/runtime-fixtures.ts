@@ -26,11 +26,13 @@ export function request(overrides: Partial<RepairRuntimeRequest> = {}): RepairRu
     kind: "reproduction",
     repository,
     baseSha: BASE_SHA,
-    pinned: { projectId: "proj_1", repository, baseSha: BASE_SHA },
     deadlineMs: 120_000,
     ...overrides,
   };
 }
+
+/** This deployment's id in the runtime tests' environment. */
+export const DEPLOYMENT_ID = "dep-test";
 
 /** A mocked GitHub that serves `archive` for the pinned commit, and records every call. */
 export function mockGithub(archive: Buffer = recipeArchive()): SourceDeps & { calls: string[] } {
@@ -87,7 +89,8 @@ export function fakeToolchain(root: string): string {
 export function timeoutShim(root: string): string {
   const bin = join(root, "bin");
   mkdirSync(bin, { recursive: true });
-  // `timeout -s KILL <seconds> cmd...`: SIGKILL at the limit and exit 137, as coreutils does.
+  // `timeout -v -s KILL <seconds> cmd...`: at the limit, says "sending signal" on
+  // stderr, sends SIGKILL and exits 137, as coreutils does.
   writeFileSync(join(bin, "timeout"), TIMEOUT_SHIM);
   chmodSync(join(bin, "timeout"), 0o755);
   return bin;
@@ -95,10 +98,14 @@ export function timeoutShim(root: string): string {
 
 const TIMEOUT_SHIM = `#!${process.execPath}
 const { spawn } = require("node:child_process");
-const [, , , , seconds, command, ...args] = process.argv;
+const [, , , , , seconds, command, ...args] = process.argv;
 const child = spawn(command, args, { stdio: "inherit" });
 let killed = false;
-const timer = setTimeout(() => { killed = true; child.kill("SIGKILL"); }, Number(seconds) * 1000);
+const timer = setTimeout(() => {
+  killed = true;
+  process.stderr.write("timeout: sending signal KILL to command 'sh'\\n");
+  child.kill("SIGKILL");
+}, Number(seconds) * 1000);
 child.on("exit", (code, signal) => {
   clearTimeout(timer);
   if (killed) process.exit(137);

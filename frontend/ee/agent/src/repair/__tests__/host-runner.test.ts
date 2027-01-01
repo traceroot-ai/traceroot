@@ -297,7 +297,7 @@ describe.skipIf(!toolchainInstalled)(
       const runFile = JSON.parse(run.runJson!.toString("utf8"));
       expect(runFile).toMatchObject({ status: "completed", run_mode: "full", is_final: true });
       expect(runFile.artifact.payloads).toBe("complete");
-      expect(run.runJsonSha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(run.inputCasesSha256).toMatch(/^[0-9a-f]{64}$/);
 
       const call = spawnCalls[0];
       expect(call.args).not.toContain("--upload");

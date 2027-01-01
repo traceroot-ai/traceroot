@@ -10,6 +10,8 @@
 import { createHash } from "node:crypto";
 import { agentInternalSecret } from "../internal-secret.js";
 import { internalUiUrl } from "../tools/origins.js";
+import { RepairBlocked } from "./blocked.js";
+import { GITHUB_API, githubHeaders, readBounded as readBody } from "./github-http.js";
 
 export interface RepoRef {
   owner: string;
@@ -25,15 +27,7 @@ export interface InstallationToken {
 export type InstallationTokenSource = (repository: RepoRef) => Promise<InstallationToken>;
 
 /** A read that failed; `reason` is the code the start is blocked with. */
-export class GithubReadError extends Error {
-  constructor(
-    readonly reason: string,
-    message: string,
-  ) {
-    super(message);
-    this.name = "GithubReadError";
-  }
-}
+export class GithubReadError extends RepairBlocked {}
 
 export type RepoEntry =
   | { type: "file"; blobSha: string; size: number }
@@ -41,6 +35,8 @@ export type RepoEntry =
   | { type: "missing" };
 
 const MAX_JSON_BYTES = 8 * 1024 * 1024;
+/** GitHub lists at most 100,000 tree entries (about 7 MB) in one answer. */
+const MAX_TREE_BYTES = 32 * 1024 * 1024;
 const OID = /^[0-9a-f]{40}$/;
 
 /**
@@ -117,26 +113,22 @@ export function gitBlobOid(bytes: Uint8Array): string {
   return createHash("sha1").update(`blob ${bytes.byteLength}\0`).update(bytes).digest("hex");
 }
 
+/** A body, at most `maxBytes`; a body that breaks off or stalls is GitHub being unavailable. */
 async function readBounded(res: Response, maxBytes: number, what: string): Promise<Buffer> {
+  const tooLarge = () =>
+    new GithubReadError("file_too_large", `${what} is larger than ${maxBytes} bytes`);
   const declared = Number(res.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > maxBytes) {
-    throw new GithubReadError("file_too_large", `${what} is larger than ${maxBytes} bytes`);
-  }
+  if (Number.isFinite(declared) && declared > maxBytes) throw tooLarge();
   if (!res.body) return Buffer.alloc(0);
-  const reader = res.body.getReader();
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.length;
-    if (size > maxBytes) {
-      await reader.cancel().catch(() => undefined);
-      throw new GithubReadError("file_too_large", `${what} is larger than ${maxBytes} bytes`);
-    }
-    chunks.push(Buffer.from(value));
+  try {
+    return await readBody(res.body, maxBytes, tooLarge);
+  } catch (error) {
+    if (error instanceof GithubReadError) throw error;
+    throw new GithubReadError(
+      "github_unavailable",
+      `GitHub's answer for ${what} broke off: ${(error as Error).message}`,
+    );
   }
-  return Buffer.concat(chunks);
 }
 
 /** Reads of one repository, as one installation token allows them. */
@@ -148,7 +140,9 @@ export class RepoReader {
     readonly repository: RepoRef,
     private readonly token: string,
     private readonly fetchImpl: typeof fetch,
-    apiBaseUrl = "https://api.github.com",
+    apiBaseUrl = GITHUB_API,
+    /** Ends every read at once, as the attempt's deadline or a cancel does. */
+    private readonly signal?: AbortSignal,
   ) {
     this.api = apiBaseUrl.replace(/\/+$/, "");
     this.repoPath = `${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}`;
@@ -157,14 +151,11 @@ export class RepoReader {
   private async get(path: string, accept = "application/vnd.github+json"): Promise<Response> {
     try {
       return await this.fetchImpl(`${this.api}/repos/${this.repoPath}${path}`, {
-        headers: {
-          Authorization: `Bearer ${this.token}`,
-          Accept: accept,
-          "X-GitHub-Api-Version": "2022-11-28",
-          "User-Agent": "traceroot-repair",
-        },
+        headers: githubHeaders(this.token, accept),
         redirect: "follow",
-        signal: AbortSignal.timeout(60_000),
+        signal: this.signal
+          ? AbortSignal.any([this.signal, AbortSignal.timeout(60_000)])
+          : AbortSignal.timeout(60_000),
       });
     } catch (error) {
       throw new GithubReadError(
@@ -174,7 +165,11 @@ export class RepoReader {
     }
   }
 
-  private async json(path: string, what: string): Promise<unknown | null> {
+  private async json(
+    path: string,
+    what: string,
+    maxBytes = MAX_JSON_BYTES,
+  ): Promise<unknown | null> {
     const res = await this.get(path);
     if (res.status === 404) return null;
     if (!res.ok) {
@@ -183,7 +178,7 @@ export class RepoReader {
         `GitHub answered HTTP ${res.status} for ${what}`,
       );
     }
-    const bytes = await readBounded(res, MAX_JSON_BYTES, what);
+    const bytes = await readBounded(res, maxBytes, what);
     try {
       return JSON.parse(bytes.toString("utf8"));
     } catch {
@@ -304,6 +299,43 @@ export class RepoReader {
     return { bytes: await this.blob(entry.blobSha, maxBytes, path), blobSha: entry.blobSha };
   }
 
+  /**
+   * Every path in the commit's tree, read once: GitHub's recursive tree of the
+   * commit, which shows what the commit holds whatever `.gitattributes` says.
+   */
+  async tree(
+    commit: string,
+  ): Promise<Array<{ path: string; type: "file" | "other"; blobSha: string }>> {
+    const body = (await this.json(
+      `/git/trees/${commit}?recursive=1`,
+      `the tree at ${commit.slice(0, 7)}`,
+      MAX_TREE_BYTES,
+    )) as { tree?: unknown; truncated?: unknown } | null;
+    if (!body || !Array.isArray(body.tree)) {
+      throw new GithubReadError("github_unavailable", "GitHub's tree answer is not understood");
+    }
+    if (body.truncated !== false) {
+      throw new GithubReadError(
+        "repository_too_large",
+        "The repository's tree is larger than GitHub lists in one answer",
+      );
+    }
+    return body.tree.flatMap(
+      (item: { path?: unknown; type?: unknown; mode?: unknown; sha?: unknown }) => {
+        if (typeof item.path !== "string" || item.type === "tree") return [];
+        const regular = item.type === "blob" && (item.mode === "100644" || item.mode === "100755");
+        const blobSha = typeof item.sha === "string" && OID.test(item.sha) ? item.sha : "";
+        return [
+          {
+            path: item.path,
+            type: regular && blobSha ? ("file" as const) : ("other" as const),
+            blobSha,
+          },
+        ];
+      },
+    );
+  }
+
   /** The newest commit at or before `commit` that changed `path`, or null. */
   async lastCommit(path: string, commit: string): Promise<string | null> {
     const query = new URLSearchParams({ sha: commit, path, per_page: "1" });
@@ -329,14 +361,19 @@ export class RepoReader {
           : `GitHub answered HTTP ${res.status} for workflow ${file}`,
       );
     }
-    const body = JSON.parse(
-      (await readBounded(res, MAX_JSON_BYTES, "the workflow")).toString("utf8"),
-    ) as {
-      id?: unknown;
-      path?: unknown;
-      state?: unknown;
-    };
+    let body: { id?: unknown; path?: unknown; state?: unknown } | null;
+    try {
+      body = JSON.parse((await readBounded(res, MAX_JSON_BYTES, "the workflow")).toString("utf8"));
+    } catch (error) {
+      if (error instanceof GithubReadError) throw error;
+      throw new GithubReadError(
+        "workflow_id_unavailable",
+        `GitHub's answer for workflow ${file} is not JSON`,
+      );
+    }
     if (
+      typeof body !== "object" ||
+      body === null ||
       typeof body.id !== "number" ||
       typeof body.path !== "string" ||
       typeof body.state !== "string"

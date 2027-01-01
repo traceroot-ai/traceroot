@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from botocore.exceptions import ClientError
 from fastapi.testclient import TestClient
 
 from rest.main import app
@@ -23,10 +24,10 @@ from rest.services.repair_evidence import (
     SWEEP_EXPIRES_STATES,
     ReceiptRecord,
     RepairEvidenceError,
+    evidence_expires_at,
     evidence_key,
     parse_evidence_key,
     read_evidence,
-    retention_days,
     write_evidence,
 )
 from shared.config import settings
@@ -107,10 +108,26 @@ class TestKeys:
         assert list(SWEEP_EXPIRES_STATES) == PARITY["sweepExpiresStates"]
 
 
-class TestRetention:
-    @pytest.mark.parametrize(("ttl", "days"), PARITY["retentionDays"])
-    def test_matches_the_web_app(self, ttl, days):
-        assert retention_days(ttl) == days
+def _utc(value: str) -> datetime:
+    return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(UTC).replace(tzinfo=None)
+
+
+class TestExpiry:
+    @pytest.mark.parametrize("vector", PARITY["expiryVectors"])
+    def test_matches_the_web_app(self, vector):
+        expires = evidence_expires_at(
+            _utc(vector["lastStateChangeAt"]),
+            _utc(vector["sourceTraceStartTime"]),
+            vector["traceTtlDays"],
+        )
+        assert expires == _utc(vector["expiresAt"])
+
+    def test_a_case_copied_late_in_its_traces_life_expires_with_the_trace(self, store, s3):
+        # TTL 7, trace started 29 days ago: the trace's copy is already past its expiry.
+        store.add_attempt(source_trace_start_time=NOW - timedelta(days=29), trace_ttl_days=7)
+        with pytest.raises(RepairEvidenceError) as raised:
+            _write(store, s3)
+        assert raised.value.status == 410
 
 
 class TestWrite:
@@ -149,6 +166,45 @@ class TestWrite:
         # The same bytes complete the interrupted write.
         assert _write(store, s3, body=b"first").created is True
 
+    def test_a_contended_put_that_lands_the_same_bytes_completes_the_write(self, store, s3):
+        # S3 answers 409 while another conditional write to the key is in flight.
+        s3.conflicts = [b"same"]
+        result = _write(store, s3, body=b"same")
+        assert result.created is True
+        assert (ATTEMPT, "reproduction_run") in store.receipts
+
+    def test_a_contended_put_that_lands_other_bytes_is_refused(self, store, s3):
+        s3.conflicts = [b"other"]
+        with pytest.raises(RepairEvidenceError) as raised:
+            _write(store, s3, body=b"mine")
+        assert raised.value.status == 409
+        assert (ATTEMPT, "reproduction_run") not in store.receipts
+
+    def test_a_contended_put_with_nothing_stored_yet_is_tried_again(self, store, s3):
+        s3.conflicts = [None]
+        result = _write(store, s3, body=b"mine")
+        assert result.created is True
+        assert s3.objects["repair-evidence/proj-1/att_1/reproduction_run"][0] == b"mine"
+        assert len(s3.puts) == 2
+
+    def test_a_key_that_stays_contended_gives_up(self, store, s3):
+        s3.conflicts = [None, None, None]
+        with pytest.raises(RepairEvidenceError) as raised:
+            _write(store, s3, body=b"mine")
+        assert raised.value.status == 503
+        assert (ATTEMPT, "reproduction_run") not in store.receipts
+
+    def test_other_store_errors_still_raise(self, store, s3, monkeypatch):
+        def denied(key, body, content_type):
+            raise ClientError(
+                {"Error": {"Code": "AccessDenied"}, "ResponseMetadata": {"HTTPStatusCode": 403}},
+                "PutObject",
+            )
+
+        monkeypatch.setattr(s3, "put_object_if_absent", denied)
+        with pytest.raises(ClientError):
+            _write(store, s3)
+
     def test_exit_code_is_part_of_the_receipt(self, store, s3):
         result = _write(store, s3, kind="reproduction_output", body=b"raw out", exit_code=17)
         assert result.exit_code == 17
@@ -176,7 +232,7 @@ class TestWrite:
         [
             {"evidence_expired_at": NOW},
             {"last_state_change_at": NOW - timedelta(days=90)},
-            {"last_state_change_at": NOW - timedelta(days=8), "trace_ttl_days": 7},
+            {"source_trace_start_time": NOW - timedelta(days=8), "trace_ttl_days": 7},
         ],
     )
     def test_expired_attempts_take_no_new_evidence(self, store, s3, attempt):

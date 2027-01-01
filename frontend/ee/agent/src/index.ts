@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { prisma, syncStandardPrices, ModelSource } from "@traceroot/core";
 import { publicErrorMessage } from "@traceroot/core/public-error";
+import { repairAttemptsSwitchedOn } from "@traceroot/core/repair-attempts";
 import {
   createSession,
   getSession,
@@ -41,7 +42,7 @@ import { getSystemPrompt } from "./prompts/system.js";
 import { createExecutor, sandboxProvider } from "./executors/index.js";
 import { reclaimOrphanedSandboxes } from "./executors/docker.js";
 import { attemptLeaseView } from "./repair/attempt-leases.js";
-import { repairAttemptsSwitchedOn, startRepairReclaimer } from "./repair/reclaimer.js";
+import { startRepairReclaimer } from "./repair/reclaimer.js";
 import {
   SandboxRegistry,
   idleTtlMsFromEnv,
@@ -483,7 +484,8 @@ async function main(): Promise<void> {
         reclaim: () => reclaimOrphanedSandboxes(INSTANCE_ID),
       });
       // Repair sandboxes follow their attempt's lease, not this process: any
-      // instance destroys those whose lease expired, and none touches a live one.
+      // instance of this deployment destroys those whose lease expired, and none
+      // touches a live one or another deployment's.
       startRepairReclaimer({
         provider: sandboxProvider(),
         enabled: repairAttemptsSwitchedOn(),

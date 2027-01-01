@@ -16,16 +16,21 @@ import {
   holdsRepairLease,
   isRepairLeaseLive,
   repairApprovalReadiness,
+  projectTraceTtlDays,
   repairEvidenceExpiresAt,
-  repairEvidenceRetentionDays,
 } from "../rules.ts";
-import { repairAttemptsEnabledFor } from "../flag.ts";
+import { repairAttemptsEnabledFor, repairAttemptsSwitchedOn } from "../flag.ts";
 import { canonicalJson, repairInputSha256 } from "../digest.ts";
 
 const parity = JSON.parse(
   readFileSync(join(import.meta.dirname, "retention-parity.json"), "utf8"),
 ) as {
-  retentionDays: [number | null, number][];
+  expiryVectors: {
+    lastStateChangeAt: string;
+    sourceTraceStartTime: string;
+    traceTtlDays: number | null;
+    expiresAt: string;
+  }[];
   sweepExpiresStates: string[];
   evidenceKinds: string[];
   outputKinds: string[];
@@ -102,15 +107,53 @@ describe("leases", () => {
   });
 });
 
-describe("retention", () => {
-  it.each(parity.retentionDays)("trace TTL %s keeps evidence %s days", (ttl, days) => {
-    expect(repairEvidenceRetentionDays(ttl)).toBe(days);
+describe("evidence expiry", () => {
+  it.each(parity.expiryVectors)(
+    "change $lastStateChangeAt, trace $sourceTraceStartTime, TTL $traceTtlDays → $expiresAt",
+    (vector) => {
+      const expiresAt = repairEvidenceExpiresAt({
+        lastStateChangeAt: new Date(vector.lastStateChangeAt),
+        sourceTraceStartTime: new Date(vector.sourceTraceStartTime),
+        traceTtlDays: vector.traceTtlDays,
+      });
+      expect(expiresAt.toISOString()).toBe(vector.expiresAt);
+    },
+  );
+
+  it("never outlives the trace a case was copied from late in its life", () => {
+    // TTL 7: a trace started 29 days before the attempt's last change has already
+    // expired, so the evidence copied from it has too.
+    const changed = new Date("2026-12-01T00:00:00Z");
+    const expiresAt = repairEvidenceExpiresAt({
+      lastStateChangeAt: changed,
+      sourceTraceStartTime: new Date(changed.getTime() - 29 * DAY),
+      traceTtlDays: 7,
+    });
+    expect(expiresAt.getTime()).toBe(changed.getTime() - 22 * DAY);
   });
 
-  it("counts from the last state change", () => {
+  it("keeps evidence 90 days from the last change when the project sets no TTL", () => {
     const changed = new Date("2026-12-01T00:00:00Z");
-    expect(repairEvidenceExpiresAt(changed, 7).toISOString()).toBe("2026-12-08T00:00:00.000Z");
-    expect(repairEvidenceExpiresAt(changed, null).getTime()).toBe(changed.getTime() + 90 * DAY);
+    for (const traceTtlDays of [null, undefined, 0, -1, 1.5]) {
+      expect(
+        repairEvidenceExpiresAt({
+          lastStateChangeAt: changed,
+          sourceTraceStartTime: new Date("2020-01-01T00:00:00Z"),
+          traceTtlDays,
+        }).getTime(),
+      ).toBe(changed.getTime() + 90 * DAY);
+    }
+  });
+
+  it("reads a TTL only as a positive whole number of days", () => {
+    expect(projectTraceTtlDays(7)).toBe(7);
+    expect([null, undefined, 0, -3, 2.5].map(projectTraceTtlDays)).toEqual([
+      null,
+      null,
+      null,
+      null,
+      null,
+    ]);
   });
 });
 
@@ -169,6 +212,17 @@ describe("approval readiness", () => {
 });
 
 describe("rollout switch", () => {
+  it("reads the deployment switch's spellings in one place", () => {
+    for (const value of ["true", "1", "yes", "on", " ON "]) {
+      expect(repairAttemptsSwitchedOn({ REPAIR_ATTEMPTS_ENABLED: value }), value).toBe(true);
+    }
+    for (const value of [undefined, "", "false", "0", "off", "enabled"]) {
+      expect(repairAttemptsSwitchedOn({ REPAIR_ATTEMPTS_ENABLED: value }), String(value)).toBe(
+        false,
+      );
+    }
+  });
+
   it("needs the deployment switch and the project on the allowlist", () => {
     const on = { REPAIR_ATTEMPTS_ENABLED: "true", REPAIR_ATTEMPTS_PROJECT_IDS: " p1 ,p2," };
     expect(repairAttemptsEnabledFor("p1", on)).toBe(true);

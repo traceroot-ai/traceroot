@@ -11,10 +11,15 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import {
+  ExactVersionSchema,
+  GitShaSchema,
+  IdSchema,
   jsonBytes,
   RepairAttemptInputV1Schema,
   RepairIdempotencyKeySchema,
   RepairReasonCodeSchema,
+  RowVersionSchema,
+  Sha256Schema,
   type RepairAttemptInputV1,
 } from "./contracts.ts";
 import { canonicalJson } from "./digest.ts";
@@ -29,8 +34,6 @@ export const REPAIR_AGENT_PROTOCOL = 1;
 export const REPAIR_CAPABILITIES_PATH = "/api/v1/repair/capabilities";
 export const REPAIR_REPRODUCE_OPERATION = "reproduce";
 export const REPAIR_CHECK_OPERATION = "check";
-
-const ExactVersionSchema = z.string().regex(/^\d+\.\d+\.\d+$/, "must be an exact version");
 
 /**
  * What an agent service says it can do. An agent built before repairs has no such
@@ -71,12 +74,6 @@ export const REPAIR_ORIGINAL_CASE_MAX_BYTES = 1024 * 1024;
 /** The harness refuses an expected value nested deeper than this. */
 export const REPAIR_CASE_MAX_DEPTH = 32;
 
-const CaseIdSchema = z
-  .string()
-  .min(1)
-  .max(128)
-  .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/, "must be an identifier");
-
 /** True for a value JSON can carry exactly: finite numbers, plain objects and arrays. */
 export function isJsonValue(value: unknown, depth = 0): boolean {
   if (depth > REPAIR_CASE_MAX_DEPTH + 1) return false;
@@ -116,7 +113,7 @@ const JsonValueSchema = z.unknown().refine((v) => v !== undefined && isJsonValue
  */
 export const RepairOriginalCaseSchema = z
   .object({
-    id: CaseIdSchema,
+    id: IdSchema,
     input: JsonValueSchema,
     expected: JsonValueSchema.refine((v) => !isEmptyContainer(v), {
       message: "must not be an empty object or array",
@@ -178,8 +175,6 @@ export function parseOriginalCaseJsonl(bytes: Uint8Array): RepairOriginalCase | 
 // ---------------------------------------------------------------------------
 
 const InputShape = RepairAttemptInputV1Schema.shape;
-const GitShaSchema = z.string().regex(/^[0-9a-f]{40}$/, "must be a full lowercase commit SHA");
-const Sha256Schema = z.string().regex(/^[0-9a-f]{64}$/, "must be a lowercase hex SHA-256");
 
 /** The repository a member names: the GitHub App installation and ids are resolved on the host. */
 export const RepairRepositoryRequestSchema = InputShape.repository.pick({
@@ -340,12 +335,6 @@ export function checkMatchesInput(
 export const REPAIR_REPRODUCE_MAX_DEADLINE_MS = 30 * 60 * 1000;
 
 const LeaseOwnerSchema = z.string().min(1).max(128);
-const RowVersionSchema = z.number().int().min(0).max(2_147_483_647);
-const AttemptIdSchema = z
-  .string()
-  .min(1)
-  .max(128)
-  .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
 
 /**
  * The worker's request: it holds the attempt's lease as `leaseOwner`, claimed at
@@ -378,8 +367,8 @@ export type RepairEvidenceRef = z.infer<typeof EvidenceRefSchema>;
 export const RepairReproduceAnswerSchema = z
   .object({
     protocol: z.literal(REPAIR_AGENT_PROTOCOL),
-    attemptId: AttemptIdSchema,
-    projectId: AttemptIdSchema,
+    attemptId: IdSchema,
+    projectId: IdSchema,
     leaseOwner: LeaseOwnerSchema,
     rowVersion: RowVersionSchema,
     outcome: z.enum(REPRODUCTION_OUTCOMES),
