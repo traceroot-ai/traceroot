@@ -16,12 +16,16 @@ import argparse
 import sys
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 # Run directly, `rest` and `worker` resolve only with `backend` on sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
+# Load .env before importing settings-backed modules so S3 and Redis config apply.
+load_dotenv()
 
-from rest.services.s3 import get_s3_service
-from worker.ingest_quarantine import FAILED_PREFIX, project_id_for_failed_key
-from worker.ingest_tasks import process_s3_traces
+from rest.services.s3 import get_s3_service  # noqa: E402
+from worker.ingest_quarantine import FAILED_PREFIX, project_id_for_failed_key  # noqa: E402
+from worker.ingest_tasks import process_s3_traces  # noqa: E402
 
 
 def _positive_int(value: str) -> int:

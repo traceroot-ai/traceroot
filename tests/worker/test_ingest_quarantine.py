@@ -345,12 +345,18 @@ class TestProcessS3TracesQuarantinedReplay:
         mock_s3.download_bytes.assert_called_once_with(RAW_FAILED_KEY)
         mock_s3.delete_object.assert_called_once_with(RAW_FAILED_KEY)
 
-    def test_missing_quarantine_copy_is_treated_as_already_processed(self, mock_s3):
+    @pytest.mark.parametrize(
+        "error_response",
+        [
+            {"Error": {"Code": "NoSuchKey", "Message": "not found"}},
+            {"Error": {"Code": "Unknown"}, "ResponseMetadata": {"HTTPStatusCode": 404}},
+        ],
+        ids=["no-such-key", "http-404"],
+    )
+    def test_missing_quarantine_copy_is_treated_as_already_processed(self, mock_s3, error_response):
         from botocore.exceptions import ClientError
 
-        mock_s3.download_json.side_effect = ClientError(
-            {"Error": {"Code": "NoSuchKey", "Message": "not found"}}, "GetObject"
-        )
+        mock_s3.download_json.side_effect = ClientError(error_response, "GetObject")
 
         result = process_s3_traces.apply(
             kwargs={"s3_key": FAILED_KEY, "project_id": "proj-1"}, throw=False

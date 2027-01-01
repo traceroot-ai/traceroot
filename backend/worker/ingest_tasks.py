@@ -873,13 +873,12 @@ def process_s3_traces(self, s3_key: str, project_id: str, received_at: str | Non
             # A duplicate replay sees NoSuchKey once the first run deletes events/failed/.
             from botocore.exceptions import ClientError
 
-            if (
-                s3_key.startswith(FAILED_PREFIX)
-                and isinstance(e, ClientError)
-                and e.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NotFound")
-            ):
-                logger.info("Quarantined batch %s already processed; skipping", s3_key)
-                return {"s3_key": s3_key, "project_id": project_id, "traces": 0, "spans": 0}
+            if s3_key.startswith(FAILED_PREFIX) and isinstance(e, ClientError):
+                status = e.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+                code = e.response.get("Error", {}).get("Code")
+                if status == 404 or code in ("404", "NoSuchKey", "NotFound"):
+                    logger.info("Quarantined batch %s already processed; skipping", s3_key)
+                    return {"s3_key": s3_key, "project_id": project_id, "traces": 0, "spans": 0}
             raise
         logger.debug(f"Downloaded OTEL data from {s3_key}")
 
