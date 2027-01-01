@@ -16,7 +16,11 @@ from opentelemetry.proto.common.v1.common_pb2 import AnyValue, KeyValue
 
 from shared.config import IngestSettings
 from worker import batch_budget
-from worker.batch_budget import BudgetExceededError, check_batch_budget
+from worker.batch_budget import (
+    BudgetExceededError,
+    check_batch_budget,
+    without_embedding_vectors,
+)
 from worker.staged_batch import decode_otlp_protobuf
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -225,6 +229,35 @@ class TestMalformed:
                 check_batch_budget(body, NO_LIMIT, NO_LIMIT)
 
 
+def _vector(numbers: int) -> KeyValue:
+    """An embedding vector the way OpenInference records it."""
+    vector = KeyValue(key="embedding.embeddings.0.embedding.vector")
+    vector.value.array_value.SetInParent()
+    vector.value.array_value.values.extend([AnyValue(double_value=0.25)] * numbers)
+    return vector
+
+
+class TestWithoutEmbeddingVectors:
+    """Encodings protobuf allows but no exporter writes. The usual ones are in test_staged_batch."""
+
+    def test_a_second_array_in_the_attribute_still_counts(self):
+        """Decoding joins a field that occurs twice, so it would build these numbers."""
+        attribute = _vector(10).SerializeToString()
+        attribute += KeyValue(value=_vector(10).value).SerializeToString()
+        body = b"\x0a" + _len(b"\x12" + _len(b"\x12" + _len(b"\x4a" + _len(attribute))))
+
+        assert decode_otlp_protobuf(without_embedding_vectors(body, NO_LIMIT, 14))
+        with pytest.raises(BudgetExceededError, match="more than 13 objects"):
+            without_embedding_vectors(body, NO_LIMIT, 13)
+
+    def test_nothing_past_the_attribute_changes(self):
+        attribute = KeyValue(key=_vector(0).key).SerializeToString()
+        span_id = b"\x12\x08*2345678"  # Span.span_id, which here looks like the value
+        body = b"\x0a" + _len(b"\x12" + _len(b"\x12" + _len(b"\x4a" + _len(attribute) + span_id)))
+
+        assert without_embedding_vectors(body, NO_LIMIT, NO_LIMIT) == body
+
+
 def test_a_repeated_numeric_field_is_refused_when_the_tables_are_built():
     """No trace field is a repeated number; if one appears, counting must be extended."""
     with pytest.raises(TypeError, match="public_dependency"):
@@ -297,6 +330,12 @@ _FLOODS = {
     "spans": ("1200", 2),  # ScopeSpans.spans: Span{}, inside one scope and resource group
     "attributes": ("4a00", 3),  # Span.attributes: KeyValue{}, inside one span
 }
+# Span.attributes: as many embedding vectors as fit inside one span. The batch is checked
+# again without them: 2,000 of 1,536 numbers then decode, 700,000 empty ones are too many.
+_FLOODS |= {
+    name: ((b"\x4a" + _len(_vector(numbers).SerializeToString())).hex(), 3)
+    for name, numbers in {"vectors": 1536, "empty vectors": 0}.items()
+}
 _DECODE_BOUND = 256 * 1024 * 1024
 
 
@@ -317,5 +356,5 @@ def test_decoding_a_flood_under_the_caps_stays_within_the_memory_bound(flood):
 
     assert result.returncode == 0, result.stderr
     measured = json.loads(result.stdout.strip().splitlines()[-1])
-    assert measured["refused"]
+    assert measured["refused"] == (flood != "vectors")
     assert measured["peak"] - measured["before"] < _DECODE_BOUND, measured
