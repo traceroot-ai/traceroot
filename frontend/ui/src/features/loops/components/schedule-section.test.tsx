@@ -125,6 +125,37 @@ describe("ScheduleSection", () => {
     expect(screen.queryByLabelText("Interval hours")).toBeNull();
   });
 
+  it("lists a stored interval the presets lack, so a schedule set through the API still shows", () => {
+    const { rerender } = render(
+      <ScheduleSection
+        value={draft({ kind: "interval", intervalHours: 5 })}
+        onChange={() => {}}
+        now={NOW}
+      />,
+    );
+    const hours = screen.getByLabelText("Interval hours") as HTMLSelectElement;
+    expect(hours.value).toBe("5");
+    expect(Array.from(hours.options, (option) => option.textContent)).toEqual([
+      "1 hour",
+      "2 hours",
+      "3 hours",
+      "4 hours",
+      "5 hours",
+      "6 hours",
+      "8 hours",
+      "12 hours",
+      "24 hours",
+    ]);
+    rerender(
+      <ScheduleSection
+        value={draft({ kind: "interval", intervalHours: 6 })}
+        onChange={() => {}}
+        now={NOW}
+      />,
+    );
+    expect(hours.options).toHaveLength(8);
+  });
+
   it("changes one field at a time and keeps the others", () => {
     const onChange = vi.fn();
     render(

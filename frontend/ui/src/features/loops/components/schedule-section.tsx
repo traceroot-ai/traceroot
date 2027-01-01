@@ -83,6 +83,13 @@ const INTERVAL_CHOICES = [1, 2, 3, 4, 6, 8, 12, MAX_INTERVAL_HOURS];
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
 const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7];
 
+/** The usual intervals; a stored interval the list lacks is added so it still shows. */
+function intervalChoices(current: number): number[] {
+  return INTERVAL_CHOICES.includes(current)
+    ? INTERVAL_CHOICES
+    : [...INTERVAL_CHOICES, current].sort((a, b) => a - b);
+}
+
 /** Every zone the runtime knows, UTC first; a stored zone the list lacks is added so it still shows. */
 function timezoneChoices(current: string): string[] {
   const all =
@@ -112,6 +119,7 @@ export function ScheduleSection({ value, onChange, now, paused }: ScheduleSectio
     if (v !== "") set(apply(v));
   };
   const zones = useMemo(() => timezoneChoices(value.timezone), [value.timezone]);
+  const intervals = intervalChoices(value.intervalHours);
   const { schedule, problem } = checkSchedule(value);
   // The clock is read after mount: a server render and the browser's hydration
   // would otherwise print different times and trip a hydration mismatch.
@@ -158,7 +166,7 @@ export function ScheduleSection({ value, onChange, now, paused }: ScheduleSectio
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {INTERVAL_CHOICES.map((h) => (
+                  {intervals.map((h) => (
                     <SelectItem key={h} value={String(h)}>
                       {h === 1 ? "1 hour" : `${h} hours`}
                     </SelectItem>
