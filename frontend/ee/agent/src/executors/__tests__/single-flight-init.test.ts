@@ -165,7 +165,7 @@ describe("teardown while the provider is still creating", () => {
     },
   );
 
-  it("refuses a sandbox that finishes after shutdown, and any later start", async () => {
+  it("refuses a sandbox that finishes after the executor is released, and any later start", async () => {
     const create = deferred();
     const raw = stubExecutor(() => create.promise);
     const executor = fenceExecutorToSession(raw, sessionId);
@@ -182,6 +182,14 @@ describe("teardown while the provider is still creating", () => {
     expect(raw.exec).not.toHaveBeenCalled();
     await expect(executor.init()).rejects.toThrow(DESTROYED_SANDBOX_ERROR);
     expect(raw.init).toHaveBeenCalledTimes(1);
+  });
+
+  it("is not ready once released, even if the provider kept its handle", async () => {
+    const raw = stubExecutor(async () => {});
+    raw.isReady = () => true;
+    const executor = fenceExecutorToSession(raw, sessionId);
+    await executor.destroy();
+    expect(executor.isReady()).toBe(false);
   });
 });
 

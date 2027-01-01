@@ -23,7 +23,7 @@ export function isSessionDeleted(sessionId: string): boolean {
 export const DELETED_SESSION_SANDBOX_ERROR =
   "This chat session has been deleted; its sandbox is no longer available.";
 
-export const DESTROYED_SANDBOX_ERROR = "This session's sandbox was shut down before it was ready.";
+export const DESTROYED_SANDBOX_ERROR = "This session's sandbox has been shut down.";
 
 /**
  * Wrap an executor so a deleted session cannot bring a sandbox back.
@@ -69,7 +69,7 @@ export function fenceExecutorToSession(executor: Executor, sessionId: string): E
     readFile: (path: string) => executor.readFile(path),
     // Providers publish their handles before workspace setup finishes. A later
     // tool must join init rather than use that partially initialized sandbox.
-    isReady: () => initializing === null && executor.isReady(),
+    isReady: () => initializing === null && !destroyed && executor.isReady(),
     destroy: () => {
       destroyed = true;
       return executor.destroy();
