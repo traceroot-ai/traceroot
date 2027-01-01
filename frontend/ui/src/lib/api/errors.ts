@@ -19,6 +19,13 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * The error `validate-project-access` gives for a project that doesn't exist or was
+ * deleted. The trace API passes it on as the detail of its 404, and the traces page
+ * matches it to tell a missing project from any other 404.
+ */
+export const PROJECT_NOT_FOUND = "Project not found";
+
 /** Only policy-tagged responses qualify; ordinary 403s retain their existing UX. */
 export class ImpersonationError extends ApiError {
   constructor(message: string) {

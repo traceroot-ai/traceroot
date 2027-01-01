@@ -3,6 +3,7 @@ vi.mock("@/lib/auth", () => ({ auth: { api: { getSession: vi.fn() } } }));
 vi.mock("@/lib/support/session", () => ({ impersonationContext: vi.fn() }));
 import { auth } from "@/lib/auth";
 import { impersonationContext } from "@/lib/support/session";
+import { PROJECT_NOT_FOUND } from "@/lib/api/errors";
 
 vi.mock("next/server", () => ({
   NextRequest: class {},
@@ -135,7 +136,9 @@ describe("POST /api/internal/validate-project-access", () => {
     const body = await res.json();
 
     expect(body.hasAccess).toBe(false);
+    // The trace API maps "not found" to a 404, and the traces page matches the exact text.
     expect(body.error).toMatch(/not found/i);
+    expect(body.error).toBe(PROJECT_NOT_FOUND);
   });
 
   it("returns hasAccess:false when the user is not a workspace member", async () => {
