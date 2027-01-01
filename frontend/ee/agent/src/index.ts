@@ -60,6 +60,7 @@ import {
   registerSignalHandlers,
   rememberExecutors,
   rememberListener,
+  rememberRepairReclaimer,
 } from "./hot-reload.js";
 import { parseQueryWindow } from "./tools/query-window.js";
 import type { Agent } from "@earendil-works/pi-agent-core";
@@ -486,11 +487,13 @@ async function main(): Promise<void> {
       // Repair sandboxes follow their attempt's lease, not this process: any
       // instance of this deployment destroys those whose lease expired, and none
       // touches a live one or another deployment's.
-      startRepairReclaimer({
-        provider: sandboxProvider(),
-        enabled: repairAttemptsSwitchedOn(),
-        leases: attemptLeaseView(),
-      });
+      rememberRepairReclaimer(
+        startRepairReclaimer({
+          provider: sandboxProvider(),
+          enabled: repairAttemptsSwitchedOn(),
+          leases: attemptLeaseView(),
+        }),
+      );
     }),
   );
 }

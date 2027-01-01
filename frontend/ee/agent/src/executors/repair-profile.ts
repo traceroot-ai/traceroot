@@ -8,7 +8,6 @@
  * customer's CI. Nothing here comes from a client: the profile is built on the
  * host from the attempt's pinned inputs and the deployment's configuration.
  */
-import { createHash } from "node:crypto";
 
 /** The image every repair sandbox runs, pinned by digest. Changing it is a recipe-version change. */
 export const REPAIR_NODE_IMAGE =
@@ -34,35 +33,20 @@ export const REPAIR_DEPLOYMENT_LABEL = "traceroot.repair.deployment";
 const DEPLOYMENT_ID = /^[A-Za-z0-9_.-]{1,63}$/;
 
 /**
- * This deployment's id for repair sandbox labels: `REPAIR_DEPLOYMENT_ID` when
- * set, otherwise derived from the database the attempt leases live in (its
- * host, port and name, never its credentials), so two deployments with their
- * own databases never share one. Throws {@link RepairUnsupportedError} when
- * neither is usable: then no repair sandbox is created or reclaimed.
+ * This deployment's id for repair sandbox labels, from `REPAIR_DEPLOYMENT_ID`.
+ * It is never derived: a deployment's database address, for one, can be the
+ * same as another's, and deployments sharing an id destroy each other's
+ * sandboxes. Throws {@link RepairUnsupportedError} when it is unset or
+ * malformed: then no repair sandbox is created or reclaimed.
  */
 export function repairDeploymentId(env: NodeJS.ProcessEnv = process.env): string {
-  const explicit = env.REPAIR_DEPLOYMENT_ID?.trim();
-  if (explicit) {
-    if (!DEPLOYMENT_ID.test(explicit)) {
-      throw new RepairUnsupportedError(
-        "REPAIR_DEPLOYMENT_ID must be 1-63 letters, digits, '.', '_' or '-'",
-      );
-    }
-    return explicit;
-  }
-  let database: URL | null = null;
-  try {
-    database = env.DATABASE_URL ? new URL(env.DATABASE_URL) : null;
-  } catch {
-    database = null;
-  }
-  if (!database?.hostname) {
+  const id = env.REPAIR_DEPLOYMENT_ID?.trim() ?? "";
+  if (!DEPLOYMENT_ID.test(id)) {
     throw new RepairUnsupportedError(
-      "Repair sandboxes need REPAIR_DEPLOYMENT_ID or a DATABASE_URL to tell this deployment's sandboxes apart",
+      "Repair attempts need REPAIR_DEPLOYMENT_ID: 1-63 letters, digits, '.', '_' or '-', different for each deployment",
     );
   }
-  const identity = `${database.hostname.toLowerCase()}:${database.port}${database.pathname}`;
-  return `db-${createHash("sha256").update(identity).digest("hex").slice(0, 16)}`;
+  return id;
 }
 
 /**
@@ -159,7 +143,7 @@ export function repairProvider(provider: string): RepairProvider {
     return provider as RepairProvider;
   }
   throw new RepairUnsupportedError(
-    `Sandbox provider "${provider}" is not supported for repair attempts (supported: ${REPAIR_PROVIDERS.join(", ")})`,
+    `Repair attempts need the Daytona sandbox provider; "${provider}" is not supported`,
   );
 }
 

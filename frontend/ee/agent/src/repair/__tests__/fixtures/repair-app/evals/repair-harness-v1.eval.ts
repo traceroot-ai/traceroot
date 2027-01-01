@@ -10,9 +10,13 @@
  * adapter writes exactly one JSON document to stdout. A fixed, deterministic
  * boolean subset match scores that output against the case's `expected`.
  *
- * Numbers JSON cannot carry exactly through a parse (integers beyond ±2^53,
- * and values outside the double range) are refused in the cases and in the
- * output, so two different numbers can never compare equal.
+ * Integers beyond ±(2^53 − 1) and numbers outside the double range (which parse
+ * to infinity or to zero) are refused in the cases and in the output, so two
+ * different integers never compare equal. Fractions compare as the nearest
+ * double: two that agree to 15 digits or more can compare equal.
+ *
+ * The cases form a dataset, so a run records a revision computed from their
+ * ids, inputs and expected values, whatever their order.
  *
  * There is no default transport. TRACEROOT_REPAIR_MODE must be one of:
  *   local   run the adapter as a child process (customer CI);
@@ -25,6 +29,7 @@ import { spawn } from "node:child_process";
 import {
   closeSync,
   existsSync,
+  fstatSync,
   mkdtempSync,
   openSync,
   readFileSync,
@@ -35,10 +40,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Evaluation, scorer } from "@traceroot-ai/traceroot";
+import { Dataset, Evaluation, scorer } from "@traceroot-ai/traceroot";
 
 export const HARNESS_VERSION = "1";
 export const SCORER_NAME = "repair_subset_match";
+export const DATASET_NAME = "traceroot-repair-cases";
 const MAX_DEPTH = 32;
 const MAX_OUTPUT_BYTES = 1024 * 1024;
 const MAX_CASES_BYTES = 64 * 1024 * 1024;
@@ -89,10 +95,11 @@ function matches(expected: unknown, actual: unknown, depth: number): boolean {
 }
 
 /**
- * Parse JSON text, refusing any number it cannot hold exactly: an integer
- * beyond ±2^53 rounds to a neighbour, and a value outside the double range
- * becomes Infinity (written back as null). Strings are skipped. A plain scan,
- * so a long string cannot exhaust the stack.
+ * Parse JSON text, refusing a number that would become another one: anything
+ * beyond ±(2^53 − 1), where integers round to a neighbour; a value too large
+ * for a double, which becomes Infinity (written back as null); and one too
+ * small, which becomes zero. Strings are skipped. A plain scan, so a long
+ * string cannot exhaust the stack.
  */
 export function parseExactJson(text: string, what: string): Json {
   const value = JSON.parse(text) as Json;
@@ -110,9 +117,11 @@ export function parseExactJson(text: string, what: string): Json {
       while (i < text.length && "-+.eE0123456789".includes(text[i])) i += 1;
       const token = text.slice(start, i);
       const number = Number(token);
-      if (!Number.isFinite(number) || Math.abs(number) > Number.MAX_SAFE_INTEGER) {
+      // Zero only when the digits before any exponent are all zero.
+      const underflows = number === 0 && /[1-9]/.test(token.split(/[eE]/)[0]);
+      if (underflows || !(Math.abs(number) <= Number.MAX_SAFE_INTEGER)) {
         throw new Error(
-          `${what} has the number ${token.slice(0, 40)}, which JSON cannot carry exactly (beyond ±2^53 or not finite)`,
+          `${what} has the number ${token.slice(0, 40)}, which JSON cannot carry exactly (beyond ±(2^53 − 1), or too small for a double)`,
         );
       }
     } else {
@@ -186,23 +195,33 @@ function localTransport(entry: string): (input: Json) => Promise<Json> {
             stdio: ["ignore", out, "ignore"],
             env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? folder, TMPDIR: folder },
           });
-          const timer = setTimeout(() => child.kill("SIGKILL"), caseTimeoutMs());
-          child.on("error", (error) => {
+          const stop = () => child.kill("SIGKILL");
+          const timer = setTimeout(stop, caseTimeoutMs());
+          // Endless output would fill the disk before the time limit. Checked on the
+          // open file: the adapter may have removed its path.
+          const watch = setInterval(() => {
+            if (fstatSync(out).size > MAX_OUTPUT_BYTES) stop();
+          }, 100);
+          const ended = () => {
             clearTimeout(timer);
+            clearInterval(watch);
+          };
+          child.on("error", (error) => {
+            ended();
             reject(error);
           });
           child.on("close", (code) => {
-            clearTimeout(timer);
+            ended();
             resolve(code);
           });
         });
       } finally {
         closeSync(out);
       }
-      if (status !== 0) throw new Error(`The adapter exited with ${String(status)}`);
       if (statSync(outputPath).size > MAX_OUTPUT_BYTES) {
         throw new Error(`The adapter wrote more than ${MAX_OUTPUT_BYTES} bytes`);
       }
+      if (status !== 0) throw new Error(`The adapter exited with ${String(status)}`);
       return parseAdapterOutput(readFileSync(outputPath));
     } finally {
       rmSync(folder, { recursive: true, force: true });
@@ -259,14 +278,23 @@ function casesPath(): string {
   return path;
 }
 
+/**
+ * The cases as the SDK's local dataset. Only the id, input and expected value
+ * are set: anything else on a case would enter the revision.
+ */
+export function caseDataset(cases: readonly HarnessCase[]): Dataset {
+  const dataset = new Dataset(DATASET_NAME);
+  for (const c of cases) dataset.add(c.input, { expected: c.expected, id: c.id });
+  return dataset;
+}
+
 const send = transport();
 const cases = readCases(casesPath());
-const expectedById = new Map(cases.map((c) => [c.id, c.expected]));
 
 export const repairHarness = new Evaluation({
   name: "traceroot-repair-harness",
   evaluationKey: `traceroot-repair-harness-v${HARNESS_VERSION}`,
-  dataset: cases.map((c) => ({ id: c.id, input: c.input, expected: c.expected })),
+  dataset: caseDataset(cases),
   task: (input: unknown) => send(input as Json),
   scorers: [
     scorer(
@@ -278,5 +306,5 @@ export const repairHarness = new Evaluation({
     ),
   ],
   maxConcurrency: 1,
-  metadata: { harness_version: HARNESS_VERSION, cases: expectedById.size },
+  metadata: { harness_version: HARNESS_VERSION, cases: cases.length },
 });

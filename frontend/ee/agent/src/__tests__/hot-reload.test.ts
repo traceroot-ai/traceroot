@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   rememberExecutors,
+  rememberRepairReclaimer,
   closePreviousListener,
   registerSignalHandlers,
   rememberListener,
@@ -120,6 +121,16 @@ describe("rememberExecutors", () => {
       expect.any(Error),
     );
     error.mockRestore();
+  });
+});
+
+describe("rememberRepairReclaimer", () => {
+  it("stops the previous execution's reclaimer once", async () => {
+    const stop = vi.fn();
+    rememberRepairReclaimer(stop);
+    await closePreviousListener();
+    await closePreviousListener();
+    expect(stop).toHaveBeenCalledTimes(1);
   });
 });
 

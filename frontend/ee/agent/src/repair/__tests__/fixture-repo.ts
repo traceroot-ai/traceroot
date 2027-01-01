@@ -4,7 +4,7 @@
  * one `<owner>-<repo>-<sha7>/` folder).
  */
 import { gzipSync } from "node:zlib";
-import { packTar, type PackEntry } from "../tar.js";
+import { packTar, TarReader, type PackEntry, type ParsedTar, type TarLimits } from "../tar.js";
 
 export const BASE_SHA = "0123456789abcdef0123456789abcdef01234567";
 export const OWNER = "acme";
@@ -79,6 +79,19 @@ export function fixtureFiles(overrides: Record<string, string | Buffer | null> =
     });
   }
   return entries;
+}
+
+/** Read a whole archive, given to the reader `chunkBytes` at a time. */
+export function parseTar(
+  archive: Buffer,
+  limits: Partial<TarLimits> = {},
+  chunkBytes = archive.length,
+): ParsedTar {
+  const reader = new TarReader({ maxEntries: 1000, maxBytes: 1 << 30, ...limits });
+  for (let at = 0; at < archive.length; at += chunkBytes) {
+    reader.push(archive.subarray(at, at + chunkBytes));
+  }
+  return reader.end();
 }
 
 export function githubArchive(

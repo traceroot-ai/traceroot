@@ -80,10 +80,27 @@ describe("isRepairEvidenceSchedulerEnabled", () => {
   });
 });
 
+/** What the backend answers for a sweep in which nothing failed. */
+const CLEAN = {
+  dry_run: false,
+  expired_attempts: 3,
+  deleted_objects: 9,
+  failed_attempts: 0,
+  expiry_incomplete: false,
+  orphan_objects: 1,
+  failed_objects: 0,
+  unrecognized_keys: 0,
+  orphans_incomplete: false,
+  orphan_listing_failed: false,
+  orphan_settle_failed: false,
+};
+
 describe("runRepairEvidenceSweep", () => {
   it("posts a deleting sweep with the internal secret and a timeout", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout");
     await runRepairEvidenceSweep();
 
+    expect(timeout).toHaveBeenCalledWith(REPAIR_EVIDENCE_TIMEOUT_MS);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe("http://rest.test/api/v1/internal/repair-evidence/sweep");
@@ -99,6 +116,28 @@ describe("runRepairEvidenceSweep", () => {
   it("throws on an error answer, so BullMQ retries", async () => {
     fetchMock.mockResolvedValue(new Response("{}", { status: 500 }));
     await expect(runRepairEvidenceSweep()).rejects.toThrow("repair evidence sweep answered 500");
+  });
+
+  it.each([
+    { failed_attempts: 1 },
+    { failed_objects: 2 },
+    { orphan_listing_failed: true },
+    { orphan_settle_failed: true },
+  ])("throws when the sweep reports %j, so it is logged and retried", async (failure) => {
+    fetchMock.mockResolvedValue(Response.json({ ...CLEAN, ...failure }));
+    await expect(runRepairEvidenceSweep()).rejects.toThrow(/left failures behind: .*/);
+    expect(console.log).not.toHaveBeenCalled();
+  });
+
+  it("logs a clean sweep, and one that only ran out of time", async () => {
+    for (const report of [CLEAN, { ...CLEAN, expiry_incomplete: true, orphans_incomplete: true }]) {
+      fetchMock.mockResolvedValue(Response.json(report));
+      await runRepairEvidenceSweep();
+      expect(console.log).toHaveBeenLastCalledWith(
+        "[Repair evidence] sweep:",
+        JSON.stringify(report),
+      );
+    }
   });
 
   it("throws when the backend cannot be reached", async () => {

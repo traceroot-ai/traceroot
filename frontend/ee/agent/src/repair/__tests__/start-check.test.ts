@@ -4,9 +4,13 @@
  */
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { RepairAttemptInputV1Schema, repairInputFromCheck } from "@traceroot/core/repair-attempts";
+import {
+  RepairAttemptInputV1Schema,
+  repairInputFromCheck,
+  RepairStartCheckSchema,
+} from "@traceroot/core/repair-attempts";
 import { HARNESS_ALLOWLIST, TOOLCHAIN_PINS } from "../harness-allowlist.js";
-import { webAppInstallationTokens } from "../github-reader.js";
+import { gitBlobOid, webAppInstallationTokens } from "../github-reader.js";
 import { checkRepairStart, publicStartCheck, type StartCheckDeps } from "../start-check.js";
 import {
   BASE,
@@ -225,6 +229,123 @@ describe("checking a repair start at the base commit", () => {
     });
   });
 
+  it.each([
+    [
+      "a private registry",
+      { resolved: "https://npm.example.test/x/-/x-1.0.0.tgz", integrity: "sha512-AAAA" },
+    ],
+    ["a git repository", { resolved: "git+ssh://git@github.com/acme/x.git#0123456" }],
+    ["no integrity hash", { resolved: "https://registry.npmjs.org/x/-/x-1.0.0.tgz" }],
+  ])("blocks a lockfile entry with %s, as the runtime does", async (_label, meta) => {
+    const lock = JSON.parse(fixtureText("package-lock.json"));
+    lock.packages["node_modules/x"] = { version: "1.0.0", ...meta };
+    const files = fixtureRepo({ "package-lock.json": JSON.stringify(lock) });
+    expect(await run({ files }).result).toMatchObject({
+      status: "blocked",
+      reason: "private_dependency",
+    });
+  });
+
+  /** A tree answer with entries GitHub would list beside the fixture's own. */
+  const withEntries = (extra: unknown[]): FakeGithubOptions => {
+    const files = fixtureRepo();
+    const own = Object.entries(files).map(([path, value]) => ({
+      path,
+      mode: "100644",
+      type: "blob",
+      sha: gitBlobOid(value as Buffer),
+      size: (value as Buffer).length,
+    }));
+    return {
+      files,
+      respond: (rest) =>
+        rest.startsWith("/git/trees/")
+          ? Response.json({ tree: [...own, ...extra], truncated: false })
+          : undefined,
+    };
+  };
+  const blob = (path: string, size: number) => ({
+    path,
+    mode: "100644",
+    type: "blob",
+    sha: "a".repeat(40),
+    size,
+  });
+  const MIB = 1024 * 1024;
+
+  it.each([
+    [
+      "one file over the runtime's unpacked size",
+      [blob("assets/big.bin", 130 * MIB)],
+      "repository_too_large",
+    ],
+    [
+      "many small files over the runtime's unpacked size",
+      Array.from({ length: 90_000 }, (_, i) => blob(`f/${i}`, 1100)),
+      "repository_too_large",
+    ],
+    [
+      "more files and folders than the runtime's limit",
+      Array.from({ length: 100_000 }, (_, i) => ({ path: `d${i}`, mode: "040000", type: "tree" })),
+      "repository_too_large",
+    ],
+    ["a path over the runtime's limit", [blob(`deep/${"d/".repeat(512)}x`, 1)], "unsafe_entry"],
+  ])("blocks a tree with %s", async (_label, extra, reason) => {
+    expect(await run(withEntries(extra)).result).toMatchObject({ status: "blocked", reason });
+  });
+
+  it("blocks a tree answer too large to read as a repository that is too large", async () => {
+    const respond = (rest: string) =>
+      rest.startsWith("/git/trees/")
+        ? new Response("{}", { headers: { "content-length": String(64 * MIB) } })
+        : undefined;
+    expect(await run({ respond }).result).toMatchObject({
+      status: "blocked",
+      reason: "repository_too_large",
+    });
+  });
+
+  it("accepts a tree just inside the runtime's limits, with links and submodules", async () => {
+    const extra = [
+      blob("assets/big.bin", 127 * MIB),
+      blob(`deep/${"d/".repeat(509)}x`, 1),
+      { path: "link", mode: "120000", type: "blob", sha: "b".repeat(40), size: 200 * MIB },
+      { path: "vendor/lib", mode: "160000", type: "commit", sha: "c".repeat(40) },
+    ];
+    expect(await run(withEntries(extra)).result).toMatchObject({ status: "ready" });
+  });
+
+  it("blocks a recipe file that is a link, which GitHub answers with the file it names", async () => {
+    const baseline = "evals/baseline/run.json";
+    const options = withEntries([]);
+    const respond = options.respond!;
+    const check = await run({
+      ...options,
+      respond: (rest) => {
+        const answer = respond(rest);
+        if (!answer) return undefined;
+        const tree = Object.keys(options.files!).map((path) => ({
+          path,
+          mode: path === baseline ? "120000" : "100644",
+          type: "blob",
+          sha: gitBlobOid(options.files![path] as Buffer),
+          size: 1,
+        }));
+        return Response.json({ tree, truncated: false });
+      },
+    }).result;
+    expect(check).toMatchObject({ status: "blocked", reason: "unsafe_entry" });
+  });
+
+  it.each([[["src", ".github"]], [["src", "evals"]], [["src", ".traceroot"]]])(
+    "blocks source roots %j, which cover the gate's own files",
+    async (sourceRoots) => {
+      const recipe = recipeWith((r) => (r.sourceRoots = sourceRoots));
+      const check = await run({ files: fixtureRepo({ ".traceroot/repair.json": recipe }) }).result;
+      expect(check).toMatchObject({ status: "blocked", reason: "recipe_invalid" });
+    },
+  );
+
   it.each(["env", "environment", "secrets"])(
     "blocks a recipe config that declares %s",
     async (key) => {
@@ -246,6 +367,17 @@ describe("checking a repair start at the base commit", () => {
     ).toMatchObject({
       reason: "recipe_invalid",
     });
+  });
+
+  it.each([
+    [".traceroot/repair.json", "version", 30_000, "recipe_invalid"],
+    ["package-lock.json", "lockfileVersion", 200_000, "lockfile_unsupported"],
+  ])("blocks a %s whose %s is nested very deeply, instead of failing", async (...row) => {
+    const [path, field, depth, reason] = row;
+    const value = { ...JSON.parse(fixtureText(path)), [field]: "DEEP" };
+    const deep = `${"[".repeat(depth)}${"]".repeat(depth)}`;
+    const files = fixtureRepo({ [path]: JSON.stringify(value).replace('"DEEP"', deep) });
+    expect(await run({ files }).result).toMatchObject({ status: "blocked", reason });
   });
 
   it("blocks a recipe whose npm major is not the sandbox image's", async () => {
@@ -424,6 +556,17 @@ describe("the baseline pair, read the way the gate loads it", () => {
     change(value);
     return JSON.stringify(value, null, 2);
   }
+  /** The committed pair with one change made to the run and its case lines. */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  function pairWith(change: (run: Record<string, any>, lines: Record<string, any>[]) => void) {
+    const value = JSON.parse(runText);
+    const lines = caseLines();
+    change(value, lines);
+    return {
+      "evals/baseline/run.json": JSON.stringify(value, null, 2),
+      "evals/baseline/run.cases.jsonl": jsonl(lines),
+    };
+  }
   const blockedFor = async (files: Record<string, string | null>) =>
     (await run({ files: fixtureRepo(files) }).result) as { status: string; reason?: string };
 
@@ -468,9 +611,7 @@ describe("the baseline pair, read the way the gate loads it", () => {
       "pairs a run file with another run's case lines",
       {
         "evals/baseline/run.cases.jsonl": jsonl(
-          caseLines().map((l, i) =>
-            i === 0 ? { ...l, scores: [{ ...l.scores[0], value: false, passed: false }] } : l,
-          ),
+          caseLines().map((l, i) => (i === 0 ? { ...l, case_id: "another" } : l)),
         ),
       },
       "baseline_pair_mismatch",
@@ -514,16 +655,178 @@ describe("the baseline pair, read the way the gate loads it", () => {
       { "evals/healthy.jsonl": datasetText + '{"input":{}}\n' },
       "dataset_invalid",
     ],
-    [
-      "comes with a healthy dataset holding a number JSON cannot carry exactly",
-      {
-        "evals/healthy.jsonl":
-          datasetText + '{"id":"big","input":{"n":9007199254740993},"expected":{"tool":"x"}}\n',
-      },
-      "dataset_invalid",
-    ],
   ])("blocks a baseline that %s", async (_label, files, reason) => {
     expect(await blockedFor(files)).toMatchObject({ status: "blocked", reason });
+  });
+
+  it.each([
+    [
+      "has a case whose task raised",
+      pairWith((r, lines) => {
+        for (const c of [r.cases[0], lines[0]]) {
+          Object.assign(c, {
+            status: "errored",
+            task_error: "Error: adapter exited 1",
+            scores: [],
+          });
+        }
+      }),
+      "baseline_not_passing",
+    ],
+    [
+      "has a case whose scorer raised",
+      pairWith((r, lines) => {
+        const error = { scorer_name: "repair_subset_match", scorer_version: null, message: "boom" };
+        for (const c of [r.cases[0], lines[0]]) {
+          Object.assign(c, { status: "errored", scorer_errors: [error], scores: [] });
+        }
+      }),
+      "baseline_not_passing",
+    ],
+    [
+      "has a failing check",
+      pairWith((r, lines) => {
+        for (const c of [r.cases[0], lines[0]]) {
+          Object.assign(c.scores[0], { value: false, passed: false });
+        }
+      }),
+      "baseline_not_passing",
+    ],
+    [
+      "has a failing check in its run file alone",
+      pairWith((r) => Object.assign(r.cases[0].scores[0], { value: false, passed: false })),
+      "baseline_not_passing",
+    ],
+    [
+      "has a score without a version",
+      pairWith((r, lines) => {
+        for (const c of [r.cases[0], lines[0]]) c.scores[0].scorer_version = null;
+      }),
+      "baseline_not_comparable",
+    ],
+    [
+      "has a case without the harness's score",
+      pairWith((r, lines) => {
+        for (const c of [r.cases[0], lines[0]]) c.scores = [];
+      }),
+      "baseline_not_comparable",
+    ],
+    [
+      "stores truncated payloads",
+      pairWith((r) => (r.artifact.payloads = "truncated")),
+      "baseline_not_comparable",
+    ],
+    ["has no local run id", pairWith((r) => delete r.local_run_id), "baseline_not_comparable"],
+    [
+      "has another schema version",
+      pairWith((r) => (r.schema_version = "2")),
+      "baseline_not_comparable",
+    ],
+    ["is another kind of file", pairWith((r) => (r.kind = "trace")), "baseline_not_comparable"],
+    ["has no score summary", pairWith((r) => delete r.scores), "baseline_not_comparable"],
+    [
+      "counts other scores than its case lines",
+      pairWith((r) => (r.scores.repair_subset_match.count = 2)),
+      "baseline_not_comparable",
+    ],
+    [
+      "counts other cases than its case lines",
+      pairWith((r) => (r.counts.cases = 4)),
+      "baseline_not_comparable",
+    ],
+    [
+      "records another case count for its dataset",
+      pairWith((r) => (r.dataset.case_count = 4)),
+      "baseline_not_comparable",
+    ],
+    [
+      "says it ended with errors its case lines lack",
+      pairWith((r) => (r.status = "completed_with_errors")),
+      "baseline_not_comparable",
+    ],
+    [
+      "has a case status the gate does not know",
+      pairWith((r, lines) => (lines[0].status = "weird")),
+      "baseline_unreadable",
+    ],
+    [
+      "has a verdict that is not true or false",
+      pairWith((r, lines) => (lines[0].scores[0].passed = "true")),
+      "baseline_unreadable",
+    ],
+    [
+      "has a duration that is not a number",
+      pairWith((r, lines) => (lines[0].duration_ms = "48")),
+      "baseline_unreadable",
+    ],
+    [
+      "has case lines without a scorer error list",
+      pairWith((r, lines) => delete lines[0].scorer_errors),
+      "baseline_unreadable",
+    ],
+    [
+      "has no scorer list the gate can read",
+      pairWith((r) => (r.scorers = null)),
+      "baseline_unreadable",
+    ],
+    [
+      "starts with a byte order mark",
+      { "evals/baseline/run.json": `\ufeff${runText}` },
+      "baseline_unreadable",
+    ],
+    [
+      "comes with a healthy dataset that starts with a byte order mark",
+      { "evals/healthy.jsonl": `\ufeff${datasetText}` },
+      "dataset_invalid",
+    ],
+  ])("blocks a baseline that %s, as the gate refuses it", async (_label, files, reason) => {
+    expect(await blockedFor(files)).toMatchObject({ status: "blocked", reason });
+  });
+
+  it("accepts a baseline without the scorer policy, which the pinned SDK does not record", async () => {
+    expect(JSON.parse(runText)).not.toHaveProperty("scorer_specs");
+    expect(await blockedFor({})).toMatchObject({ status: "ready" });
+  });
+
+  it.each(["evaluation_name", "run_mode", "status", "dataset", "scorers", "counts"])(
+    "blocks a run file whose %s is nested very deeply, instead of failing",
+    async (field) => {
+      const deep = `${"[".repeat(20_000)}${"]".repeat(20_000)}`;
+      const run = withRun((r) => (r[field] = "DEEP")).replace('"DEEP"', deep);
+      expect(await blockedFor({ "evals/baseline/run.json": run })).toMatchObject({
+        status: "blocked",
+        reason: "baseline_not_comparable",
+      });
+    },
+  );
+
+  it.each(["1e-400", "0.0000001e-400", "1e400", "9007199254740993"])(
+    "blocks a healthy dataset holding the number %s, which the harness refuses",
+    async (number) => {
+      const line = `{"id":"n","input":{"n":${number}},"expected":{"tool":"x"}}\n`;
+      expect(await blockedFor({ "evals/healthy.jsonl": datasetText + line })).toMatchObject({
+        status: "blocked",
+        reason: "dataset_invalid",
+      });
+    },
+  );
+
+  it("blocks a value nested too deeply to compare, instead of failing", async () => {
+    const deep = `${"[".repeat(20_000)}1${"]".repeat(20_000)}`;
+    const dataset = datasetText.replace(/"input":\{[^}]*\}/, `"input":${deep}`);
+    const cases = casesText.replace(/"input":\{[^}]*\}/, `"input":${deep}`);
+    expect(
+      await blockedFor({ "evals/healthy.jsonl": dataset, "evals/baseline/run.cases.jsonl": cases }),
+    ).toMatchObject({ status: "blocked", reason: "dataset_invalid" });
+  });
+
+  it("keeps a blocked detail within what the web app reads", async () => {
+    const id = "x".repeat(5000);
+    const check = await blockedFor({
+      "evals/healthy.jsonl": `${datasetText}{"id":"${id}","input":{},"expected":{"tool":"x"}}\n`,
+    });
+    expect(check).toMatchObject({ status: "blocked", reason: "baseline_dataset_mismatch" });
+    expect(RepairStartCheckSchema.safeParse(check).success).toBe(true);
   });
 
   it("reads a healthy dataset holding a very long string without failing", async () => {
@@ -547,19 +850,12 @@ describe("the baseline pair, read the way the gate loads it", () => {
     });
   });
 
-  // The gate-capable CLI refuses local-<n>: remove this test with inlineRevision.
-  it("accepts an inline-case revision only while the harness passes cases inline", async () => {
-    // The committed fixture baseline records local-3 for its three inline cases.
-    expect(JSON.parse(runText).dataset.revision).toBe("local-3");
-    expect(await blockedFor({})).toMatchObject({ status: "ready" });
-    const run = withRun((r) => (r.dataset.revision = "local-4"));
-    expect(await blockedFor({ "evals/baseline/run.json": run })).toMatchObject({
-      status: "blocked",
-      reason: "baseline_dataset_mismatch",
-    });
+  it("records a content revision in the committed fixture baseline", () => {
+    expect(JSON.parse(runText).dataset.revision).toMatch(/^rev_[0-9a-f]{16}$/);
   });
 
-  it.each(["rev_XYZ", "ds_inline", "local-03"])(
+  // `local-<case count>` is what a run over an inline case list records; the gate refuses it.
+  it.each(["local-3", "local-4", "rev_XYZ", "ds_inline"])(
     "blocks a baseline whose dataset revision is %s",
     async (revision) => {
       const run = withRun((r) => (r.dataset.revision = revision));
@@ -573,7 +869,7 @@ describe("the baseline pair, read the way the gate loads it", () => {
   it("accepts the same pair with keys in another order and blank lines", async () => {
     const reordered = jsonl(
       caseLines().map(({ expected, input, ...rest }) => ({ expected, input, ...rest })),
-    ).replace("\n", "\n\n");
+    ).replaceAll("\n", "\n\n");
     expect(await blockedFor({ "evals/baseline/run.cases.jsonl": reordered })).toMatchObject({
       status: "ready",
     });
@@ -608,6 +904,52 @@ describe("GitHub answers that break after their headers", () => {
   ])("blocks when %s answer breaks off", async (_label, which) => {
     const check = await run({ respond: (rest) => (which(rest) ? brokenBody() : undefined) }).result;
     expect(check).toMatchObject({ status: "blocked", reason: "github_unavailable" });
+  });
+
+  it.each([
+    [
+      "a null tree entry",
+      (rest: string) => rest.startsWith("/git/trees/"),
+      { tree: [null], truncated: false },
+    ],
+    [
+      "a tree entry with no path",
+      (rest: string) => rest.startsWith("/git/trees/"),
+      { tree: [{ type: "blob" }], truncated: false },
+    ],
+    [
+      "a null entry of the workflows folder",
+      (rest: string) => rest === "/contents/.github/workflows",
+      [null],
+    ],
+  ])("blocks when %s cannot be understood", async (_label, which, body) => {
+    const check = await run({ respond: (rest) => (which(rest) ? Response.json(body) : undefined) })
+      .result;
+    expect(check).toMatchObject({ status: "blocked", reason: "github_unavailable" });
+  });
+
+  it("stops waiting for the installation token when its signal is aborted", async () => {
+    vi.stubEnv("TRACEROOT_UI_URL", "http://web.test:3000");
+    vi.stubEnv("INTERNAL_API_SECRET", "start-check-test-secret-0123456789");
+    // A web app that never answers: only the request's own signal ends the wait.
+    const stalled = ((_url: string, init?: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal!.reason), { once: true });
+      })) as unknown as typeof fetch;
+    const stop = new AbortController();
+    const started = performance.now();
+    const check = checkRepairStart(
+      { repository, baseSha: null, expect: null },
+      {
+        tokens: webAppInstallationTokens("ws_1", stalled),
+        fetch: fakeGithub().fetch,
+        signal: stop.signal,
+      },
+    );
+    stop.abort("cancelled");
+    expect(await check).toMatchObject({ status: "blocked", reason: "github_unavailable" });
+    expect(performance.now() - started).toBeLessThan(5000);
+    vi.unstubAllEnvs();
   });
 
   it("stops reading GitHub at once when its signal is aborted", async () => {

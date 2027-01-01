@@ -8,8 +8,8 @@
  * cannot reach it.
  *
  * Sandbox side: {@link runAdapterCase} uploads the case input as a file, runs
- * `node <entry> <input-file>` with stdout redirected to a file under a size and
- * time limit, checks the output's size in the sandbox, reads it back byte for
+ * `node <entry> <input-file>` with stdout redirected to a file under a time
+ * limit, checks the output's size in the sandbox, reads it back byte for
  * byte against the in-sandbox SHA-256, and accepts exactly one JSON document
  * whose numbers JSON carries exactly and which nests at most 64 levels.
  * It never uses the adapter's stdin, its stderr or a provider's output stream,
@@ -31,6 +31,12 @@ import {
 
 export const DEFAULT_MAX_OUTPUT_BYTES = 1024 * 1024;
 export const DEFAULT_CASE_TIMEOUT_SEC = 60;
+/**
+ * The largest file the adapter may write in the sandbox, so endless output
+ * cannot fill its disk. Well above the output limit, because the shell can only
+ * limit every file at once and adapters also write caches and small databases.
+ */
+const MAX_FILE_BYTES = 256 * 1024 * 1024;
 /** Deeper output is refused: it could not be passed on to the harness reliably. */
 export const MAX_OUTPUT_DEPTH = 64;
 /** What the case wrapper prints when `timeout` stopped the adapter. */
@@ -63,9 +69,6 @@ export async function runAdapterCase(
   const entry = checkRepoPath(options.entry, "adapter entry");
   const maxBytes = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
   const seconds = Math.max(1, Math.floor(options.timeoutSec ?? DEFAULT_CASE_TIMEOUT_SEC));
-  // `ulimit -f` counts 512-byte blocks; one block of slack lets an oversized
-  // write be seen as oversized below instead of only as a killed process.
-  const blocks = Math.ceil(maxBytes / 512) + 1;
   const folder = `${options.scratchDir ?? SANDBOX_SCRATCH}/cases/${randomUUID()}`;
   const inputPath = `${folder}/input.json`;
   const outputPath = `${folder}/output.json`;
@@ -84,7 +87,8 @@ export async function runAdapterCase(
     // kills the adapter, so a timeout is told apart from an adapter that exits
     // 137 or 124 itself; the adapter's own stderr is dropped.
     const result = await executor.exec(
-      `cd "$TR_WORKDIR" && ulimit -f ${blocks} && ` +
+      // `ulimit -f` counts 512-byte blocks.
+      `cd "$TR_WORKDIR" && ulimit -f ${MAX_FILE_BYTES / 512} && ` +
         `{ timeout -v -s KILL ${seconds} sh -c 'exec node "$0" "$1" 2> /dev/null' "$TR_ENTRY" "$TR_INPUT" ` +
         `< /dev/null > "$TR_OUTPUT" 2> "$TR_TIMER"; rc=$?; ` +
         `if grep -qs "sending signal" "$TR_TIMER"; then echo ${TIMED_OUT}; fi; exit $rc; }`,
@@ -99,29 +103,32 @@ export async function runAdapterCase(
         timeout: seconds + 30,
       },
     );
-    if (result.stdout.split("\n").includes(TIMED_OUT)) {
+    const timedOut = result.stdout.split("\n").includes(TIMED_OUT);
+
+    // The size first: too much output is also why an adapter runs out of time,
+    // or fails at the file limit.
+    let size: number | null = null;
+    let statError: Error | null = null;
+    try {
+      size = (await statInSandbox(executor, outputPath))?.size ?? null;
+    } catch (error) {
+      statError = error as Error;
+    }
+    if (size !== null && size > maxBytes) {
+      return {
+        ok: false,
+        reason: "oversized",
+        error: `The adapter wrote more than ${maxBytes} bytes`,
+      };
+    }
+    if (timedOut) {
       return {
         ok: false,
         reason: "timeout",
         error: `The adapter did not finish within ${seconds}s`,
       };
     }
-
-    // The size first: `ulimit -f` stops an oversized write with a signal, so a
-    // non-zero exit is the adapter's own only when the output is within bounds.
-    let size: number | null;
-    try {
-      size = (await statInSandbox(executor, outputPath))?.size ?? null;
-    } catch (error) {
-      return { ok: false, reason: "transfer", error: (error as Error).message };
-    }
-    if (size !== null && size > maxBytes) {
-      return {
-        ok: false,
-        reason: "oversized",
-        error: `The adapter wrote ${size} bytes, over ${maxBytes}`,
-      };
-    }
+    if (statError) return { ok: false, reason: "transfer", error: statError.message };
     if (result.code !== 0) {
       return { ok: false, reason: "exit", error: `The adapter exited with ${result.code}` };
     }
@@ -164,10 +171,11 @@ export async function runAdapterCase(
 
 /**
  * Why valid JSON text cannot be passed on unchanged, or null: a number JSON
- * cannot carry exactly (an integer beyond ±2^53 rounds to a neighbour, and a
- * value outside the double range becomes null when written again), or nesting
- * deeper than {@link MAX_OUTPUT_DEPTH}. Strings are skipped. A plain scan, so a
- * long string cannot exhaust the stack.
+ * cannot carry exactly (beyond ±(2^53 − 1) integers round to a neighbour, a
+ * value too large for a double becomes null when written again, and one too
+ * small becomes zero), or nesting deeper than {@link MAX_OUTPUT_DEPTH}. The
+ * number rule is the harness's. Strings are skipped. A plain scan, so a long
+ * string cannot exhaust the stack.
  */
 export function jsonTextProblem(text: string): string | null {
   // The text is valid JSON here: outside strings, a number is a maximal run of
@@ -192,8 +200,9 @@ export function jsonTextProblem(text: string): string | null {
       while (i < text.length && "-+.eE0123456789".includes(text[i])) i += 1;
       const token = text.slice(start, i);
       const number = Number(token);
-      if (!Number.isFinite(number) || Math.abs(number) > Number.MAX_SAFE_INTEGER) {
-        return `has the number ${token.slice(0, 40)}, which JSON cannot carry exactly (beyond ±2^53 or not finite)`;
+      const underflows = number === 0 && /[1-9]/.test(token.split(/[eE]/)[0]);
+      if (underflows || !(Math.abs(number) <= Number.MAX_SAFE_INTEGER)) {
+        return `has the number ${token.slice(0, 40)}, which JSON cannot carry exactly (beyond ±(2^53 − 1), or too small for a double)`;
       }
     } else {
       i += 1;
