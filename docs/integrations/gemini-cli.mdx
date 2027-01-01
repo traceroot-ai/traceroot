@@ -1,0 +1,142 @@
+---
+title: Gemini CLI
+description: Trace Gemini CLI sessions through its native OpenTelemetry export
+---
+
+Trace every [Gemini CLI](https://github.com/google-gemini/gemini-cli) turn — model calls, tool calls and token usage — through its built-in OpenTelemetry export.
+
+Gemini CLI exports traces over OTLP, but the traceroot ingest endpoint accepts only OTLP protobuf, and Gemini CLI's `http` exporter sends JSON. A local OpenTelemetry Collector receives Gemini CLI's data and re-exports it to traceroot as protobuf.
+
+## Install
+
+Install Gemini CLI and the collector. The traceroot SDKs are not needed: Gemini CLI exports OpenTelemetry itself.
+
+```bash
+npm install -g @google/gemini-cli
+npm install -g traceroot-cli
+```
+
+You also need the OpenTelemetry Collector (`otelcol-contrib`), either the [binary](https://github.com/open-telemetry/opentelemetry-collector-releases/releases) or Docker, which the steps below use.
+
+## Set up
+
+Save this collector config as `otel-collector.yaml`, then run the collector with your project API key:
+
+```yaml
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 127.0.0.1:4317
+      http:
+        endpoint: 127.0.0.1:4318
+
+processors:
+  batch: {}
+
+exporters:
+  otlphttp/traceroot:
+    traces_endpoint: https://app.traceroot.ai/api/v1/public/traces
+    encoding: proto
+    headers:
+      Authorization: Bearer ${env:TRACEROOT_API_KEY}
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlphttp/traceroot]
+```
+
+```bash
+export TRACEROOT_API_KEY="tr-..."
+
+docker run --rm \
+  -v "$(pwd)/otel-collector.yaml:/etc/otelcol-contrib/config.yaml" \
+  -e TRACEROOT_API_KEY \
+  -p 127.0.0.1:4317:4317 \
+  -p 127.0.0.1:4318:4318 \
+  otel/opentelemetry-collector-contrib:latest
+```
+
+Then point Gemini CLI at the collector. Merge this block into `~/.gemini/settings.json` for every project, or into `.gemini/settings.json` in one repository:
+
+```json
+{
+  "telemetry": {
+    "enabled": true,
+    "target": "local",
+    "otlpEndpoint": "http://127.0.0.1:4318",
+    "otlpProtocol": "http",
+    "traces": true
+  }
+}
+```
+
+| Setting | Env var | Default | Description |
+|---|---|---|---|
+| Enabled | `GEMINI_TELEMETRY_ENABLED` | `false` | Required. Turns telemetry on. |
+| Target | `GEMINI_TELEMETRY_TARGET` | `local` | Keep `local` to use the OTLP exporter. |
+| Endpoint | `GEMINI_TELEMETRY_OTLP_ENDPOINT` | `http://localhost:4317` | The collector's base URL. |
+| Protocol | `GEMINI_TELEMETRY_OTLP_PROTOCOL` | `grpc` | Set `http` so the collector receives JSON. |
+| Traces | `GEMINI_TELEMETRY_TRACES_ENABLED` | `false` | Required. Sends spans with model, token and tool attributes. |
+
+Restart Gemini CLI after changing the settings, because it reads them at startup.
+
+## Usage
+
+Use Gemini CLI as usual. Each prompt becomes one trace, sent when the turn ends.
+
+```
+user_prompt            # root span — one per turn
+├── llm_call           # LLM span — model, tokens, messages
+├── tool_call          # TOOL span — tool name and result
+└── llm_call           # follow-up model call with the tool result
+```
+
+## Verify
+
+Run one prompt in Gemini CLI and confirm the trace arrives:
+1. **In the traceroot UI**: Navigate to **Tracing > Traces** in [traceroot Cloud](https://app.traceroot.ai). You should see a trace with root span `user_prompt`.
+2. **Via the CLI**: Run `traceroot traces list` to inspect your recent traces from the terminal.
+
+If nothing arrives, check the collector's output for `Exporting failed` and confirm that `otlpProtocol` is `http`.
+
+## What gets captured
+
+| Attribute | Description |
+|---|---|
+| Model | `gen_ai.request.model` and `gen_ai.response.model` |
+| Messages | Input and output messages (`gen_ai.input.messages`, `gen_ai.output.messages`) |
+| Response | The model's text output, including thinking parts when present |
+| Tool calls | Tool name, call ID and result for each `tool_call` span |
+| Tokens | Input and output token counts |
+| Session | `gen_ai.conversation.id`, which groups a session's traces |
+| Latency | Turn and span durations |
+
+Prompts and tool output are sent as they are. Nothing is redacted. See [Data Capture and Privacy](/tracing/data-capture#what-is-captured-by-default).
+
+## Limitations
+
+- A collector is required. Gemini CLI's `http` exporter sends OTLP JSON, and its default `grpc` exporter is not accepted either, so neither can send to `/api/v1/public/traces` directly.
+- Set `traces: true`. Without it, Gemini CLI sends spans with no model and no token counts.
+- The config above exports traces only. Gemini CLI logs and metrics are not sent to traceroot.
+- With `gemini -p`, each model call and tool batch is a separate trace, because Gemini CLI emits no turn span in non-interactive mode.
+
+## Run the example
+
+<Card title="Gemini CLI telemetry" icon="github" href="https://github.com/google-gemini/gemini-cli/blob/main/docs/cli/telemetry.md">
+  Native configuration reference and span attributes
+</Card>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Sessions" icon="route" href="/tracing/sessions">
+    See a whole Gemini CLI session as one timeline.
+  </Card>
+  <Card title="Data Capture and Privacy" icon="shield-halved" href="/tracing/data-capture">
+    Control what leaves your machine.
+  </Card>
+</CardGroup>
