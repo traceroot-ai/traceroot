@@ -117,6 +117,10 @@ ALLOWED_FUNCTIONS: frozenset[str] = frozenset(
         "tostartofminute",
         "tostartofhour",
         "tostartofday",
+        "tostartofweek",
+        "tostartofmonth",
+        "tostartofquarter",
+        "tostartofyear",
         "tostartofinterval",
         "toyyyymm",
         "tohour",
@@ -131,6 +135,7 @@ ALLOWED_FUNCTIONS: frozenset[str] = frozenset(
         "row_number",  # ClickHouse row_number() -> exp.RowNumber
         "rank",
         "dense_rank",
+        "denserank",  # ClickHouse denseRank(), its other name for dense_rank()
         # --- Time functions a caller needs to express a window. The curated
         # views take a time range, and the rewriter reads it out of the caller's
         # WHERE, so a window the allowlist refuses is a window that cannot prune.

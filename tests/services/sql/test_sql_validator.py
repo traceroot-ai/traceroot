@@ -635,6 +635,10 @@ F5_ALLOWED_CASES = [
     "SELECT toStartOfMinute(span_start_time) FROM spans",
     "SELECT toStartOfHour(span_start_time) FROM spans",
     "SELECT toStartOfDay(span_start_time) FROM spans",
+    "SELECT toStartOfWeek(span_start_time) FROM spans",
+    "SELECT toStartOfMonth(span_start_time) FROM spans",
+    "SELECT toStartOfQuarter(span_start_time) FROM spans",
+    "SELECT toStartOfYear(span_start_time) FROM spans",
     "SELECT toStartOfInterval(span_start_time, INTERVAL 1 HOUR) FROM spans",
     "SELECT toYYYYMM(span_start_time) FROM spans",
     "SELECT toHour(span_start_time) FROM spans",
@@ -649,6 +653,7 @@ F5_ALLOWED_CASES = [
     "SELECT row_number() OVER (ORDER BY cost) FROM spans",
     "SELECT rank() OVER (ORDER BY cost) FROM spans",
     "SELECT dense_rank() OVER (ORDER BY cost) FROM spans",
+    "SELECT denseRank() OVER (ORDER BY cost) FROM spans",
     # Conditional aggregates and the two functions whose omission was an artifact
     # of sqlglot naming rather than a decision.
     "SELECT countIf(cost > 1) FROM spans",

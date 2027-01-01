@@ -411,6 +411,21 @@ def test_div_answers_past_the_int32_range(gateway):
     assert _rows(gateway, sql, PROJECT_A) == [(5_000_000_000,)]
 
 
+@pytest.mark.parametrize(
+    ("short", "long"),
+    [
+        ("toStartOfWeek(max(span_start_time), 1)", "dateTrunc('week', max(span_start_time))"),
+        ("toStartOfMonth(max(span_start_time))", "dateTrunc('month', max(span_start_time))"),
+        ("toStartOfQuarter(max(span_start_time))", "dateTrunc('quarter', max(span_start_time))"),
+        ("toStartOfYear(max(span_start_time))", "dateTrunc('year', max(span_start_time))"),
+        ("denseRank() OVER (ORDER BY count())", "dense_rank() OVER (ORDER BY count())"),
+    ],
+)
+def test_both_spellings_of_a_function_answer_the_same(gateway, short, long):
+    [(left, right)] = _rows(gateway, f"SELECT {short}, {long} FROM spans", PROJECT_A)
+    assert left == right
+
+
 # ---------------------------------------------------------------------------
 # 6. View semantics the security story relies on
 # ---------------------------------------------------------------------------
