@@ -2434,8 +2434,8 @@
     "matchPattern": "(?i)^(google\\/|models\\/)?gemini-robotics-er-2-streaming-preview$",
     "provider": "google",
     "prices": {
-      "input": 0.000001,
-      "output": 0.000005,
+      "input": 0.000002,
+      "output": 0.00001,
       "cacheRead": null,
       "cacheWrite": null
     }
