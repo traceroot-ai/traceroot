@@ -90,6 +90,15 @@ describe("createLoopSchema", () => {
     expect(createLoopSchema.safeParse({ ...base, lookbackHours: 721 }).success).toBe(false);
     expect(createLoopSchema.safeParse({ ...base, lookbackHours: 720 }).success).toBe(true);
   });
+
+  it("takes an optional boolean enableRca", () => {
+    const base = { name: "x", schedule, instructions: "a" };
+    expect(createLoopSchema.parse(base).enableRca).toBeUndefined();
+    expect(createLoopSchema.parse({ ...base, enableRca: true }).enableRca).toBe(true);
+    expect(firstIssue(createLoopSchema.safeParse({ ...base, enableRca: "yes" }))).toBe(
+      "enableRca must be a boolean",
+    );
+  });
 });
 
 describe("LOOP_LIMITS.defaultLookbackHours", () => {
@@ -108,6 +117,8 @@ describe("updateLoopSchema", () => {
   it("accepts any subset, including none", () => {
     expect(updateLoopSchema.safeParse({}).success).toBe(true);
     expect(updateLoopSchema.safeParse({ dryRun: true }).success).toBe(true);
+    expect(updateLoopSchema.parse({ enableRca: false })).toEqual({ enableRca: false });
+    expect(updateLoopSchema.safeParse({ enableRca: 1 }).success).toBe(false);
   });
 
   it("does not let a patch blank the instructions, templated or not", () => {

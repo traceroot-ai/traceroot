@@ -2,6 +2,7 @@ import { Type, type Static } from "@earendil-works/pi-ai";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { ApiClient } from "@traceroot-ai/tools";
 import { prisma, type Prisma } from "@traceroot/core";
+import type { Persist } from "../../session.js";
 import { untrusted } from "../../untrusted.js";
 import { LOOP_LIMITS, LOOP_MEMORY, listMemory, upsertMemory } from "@traceroot/core/loops";
 import {
@@ -79,6 +80,8 @@ export interface LoopToolsParams {
   userId: string;
   loopId: string;
   runId: string;
+  /** Where the memory write goes; a durable run guards it with its attempt. */
+  persist: Persist;
   lookbackHours: number;
   /** The run's start: the window ends here. */
   now: Date;
@@ -308,7 +311,7 @@ export function createLoopTools(params: LoopToolsParams): AgentTool<any>[] {
           `Not saved: expiresInDays must be a whole number from 1 to ${MEMORY_MAX_EXPIRY_DAYS}.`,
         );
       }
-      const write = await upsertMemory(db, {
+      const input = {
         // Scope and provenance come from the run, never from the call's arguments.
         projectId: params.projectId,
         loopId: params.loopId,
@@ -316,7 +319,8 @@ export function createLoopTools(params: LoopToolsParams): AgentTool<any>[] {
         key: String(args.key ?? ""),
         content: String(args.content ?? ""),
         expiresAt: days === undefined ? null : new Date(Date.now() + days * 86_400_000),
-      });
+      };
+      const write = await params.persist((tx) => upsertMemory(tx, input));
       return text(
         write.ok ? `Saved note "${String(args.key).trim()}".` : `Not saved: ${write.error}.`,
       );
