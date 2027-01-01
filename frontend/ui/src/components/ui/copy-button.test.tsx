@@ -105,3 +105,9 @@ it("ignores a pending copy after the button unmounts", async () => {
   await act(async () => resolveCopy());
   expect(onCopy).not.toHaveBeenCalled();
 });
+
+it("omits the native title when title is null", () => {
+  render(<CopyButton value="x" aria-label="Copy ID" title={null} />);
+  const btn = screen.getByRole("button", { name: "Copy ID" });
+  expect(btn.getAttribute("title")).toBeNull();
+});
