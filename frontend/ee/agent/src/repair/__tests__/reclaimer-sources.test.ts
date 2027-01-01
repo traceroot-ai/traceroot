@@ -60,17 +60,25 @@ describe("repair sandbox sources", () => {
       },
     };
     const client = {
-      list: vi.fn().mockResolvedValue({ items: [ours, theirs], totalPages: 1 }),
+      list: vi.fn(async function* () {
+        yield ours;
+        yield theirs;
+      }),
       delete: vi.fn().mockResolvedValue(undefined),
     };
     const src = daytonaRepairSandboxes("dep-a", client as never);
     expect(await src.list()).toEqual([{ id: "s1", attemptId: "att_9" }]);
     expect(client.list.mock.calls[0][0]).toEqual({
-      "traceroot.repair": "1",
-      "traceroot.repair.deployment": "dep-a",
+      labels: { "traceroot.repair": "1", "traceroot.repair.deployment": "dep-a" },
+      limit: 100,
     });
     await src.destroy("s1");
     expect(client.delete).toHaveBeenCalledWith(ours);
     await expect(src.destroy("s2")).rejects.toThrow(/not listed/);
+  });
+
+  it("Daytona: builds no client until the first sweep", () => {
+    // No Daytona key in tests: building the client here would throw at the agent's start.
+    expect(() => daytonaRepairSandboxes("dep-a")).not.toThrow();
   });
 });

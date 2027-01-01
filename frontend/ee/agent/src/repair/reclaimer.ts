@@ -11,8 +11,8 @@
  * a Docker host or Daytona organisation shared with another deployment keeps
  * that deployment's sandboxes, whose attempts this store cannot see.
  */
-import type { Daytona } from "@daytonaio/sdk";
-import { daytonaClient, listRepairSandboxes } from "../executors/daytona.js";
+import type { DaytonaV0Client } from "@daytona/sdk";
+import { listRepairSandboxes, repairListingClient } from "../executors/daytona.js";
 import { listRepairContainers, removeRepairContainer } from "../executors/docker.js";
 import { repairDeploymentId } from "../executors/repair-profile.js";
 
@@ -102,9 +102,12 @@ export const REPAIR_RECLAIM_INTERVAL_MS = 5 * 60_000;
  * Run the repair reclaimer now and then on an interval, for the configured
  * provider. Docker is always swept: listing by label is local and cheap, and a
  * deployment that turned repairs off still has its leftovers cleaned. Daytona
- * is swept only while repairs are switched on, so a deployment without them
- * makes no extra API calls; its repair sandboxes stop and delete themselves
- * after the auto-stop interval anyway. Returns a function that stops the timer.
+ * is swept for as long as repairs are switched on. While they are off it is
+ * swept only until a sweep leaves nothing behind, so what an agent stopped
+ * mid-run left is reclaimed once its lease expires, and a deployment with
+ * nothing left makes one API call per start. A deployment that never set
+ * repairs up has no deployment id and makes none. Returns a function that
+ * stops the timer.
  */
 export function startRepairReclaimer(options: {
   provider: string;
@@ -117,9 +120,8 @@ export function startRepairReclaimer(options: {
   env?: NodeJS.ProcessEnv;
 }): () => void {
   let source: RepairSandboxSource | null = options.source ?? null;
-  const sweepsProvider =
-    options.provider === "docker" || (options.provider === "daytona" && options.enabled);
-  if (!source && sweepsProvider) {
+  const untilClear = options.provider === "daytona" && !options.enabled;
+  if (!source && (options.provider === "docker" || options.provider === "daytona")) {
     let deploymentId: string;
     try {
       deploymentId = options.deploymentId ?? repairDeploymentId(options.env);
@@ -137,23 +139,27 @@ export function startRepairReclaimer(options: {
         : daytonaRepairSandboxes(deploymentId);
   }
   if (!source) return () => {};
-  const sweep = (from: RepairSandboxSource) => {
-    void reclaimExpiredRepairSandboxes(from, options.leases)
+  const active = source;
+  const timer = setInterval(sweep, options.intervalMs ?? REPAIR_RECLAIM_INTERVAL_MS);
+  timer.unref?.();
+  sweep();
+  return () => clearInterval(timer);
+
+  function sweep(): void {
+    void reclaimExpiredRepairSandboxes(active, options.leases)
       .then((result) => {
         if (result.reclaimed.length > 0) {
           console.log(`[RepairReclaimer] Reclaimed ${result.reclaimed.length} repair sandbox(es)`);
+        }
+        if (untilClear && result.kept.length === 0 && result.failed.length === 0) {
+          clearInterval(timer);
         }
       })
       .catch((error: unknown) => {
         // No Docker socket or a provider outage: nothing to reclaim this round.
         console.warn(`[RepairReclaimer] Sweep failed: ${String(error)}`);
       });
-  };
-  sweep(source);
-  const active = source;
-  const timer = setInterval(() => sweep(active), options.intervalMs ?? REPAIR_RECLAIM_INTERVAL_MS);
-  timer.unref?.();
-  return () => clearInterval(timer);
+  }
 }
 
 /** This deployment's repair containers on this Docker host. */
@@ -166,24 +172,29 @@ export function dockerRepairSandboxes(deploymentId: string): RepairSandboxSource
   };
 }
 
-/** This deployment's repair sandboxes in the Daytona organisation, found and deleted by label. */
+/**
+ * This deployment's repair sandboxes in the Daytona organisation, found and
+ * deleted by label. The client is built at the first sweep, so a deployment
+ * without a Daytona key fails that sweep instead of the agent's start.
+ */
 export function daytonaRepairSandboxes(
   deploymentId: string,
-  client: Daytona = daytonaClient(),
+  client?: DaytonaV0Client,
 ): RepairSandboxSource {
+  const api = () => (client ??= repairListingClient());
   const byId = new Map<string, Awaited<ReturnType<typeof listRepairSandboxes>>[number]>();
   return {
     provider: "daytona",
     list: async () => {
       byId.clear();
-      const found = await listRepairSandboxes(client, deploymentId);
+      const found = await listRepairSandboxes(api(), deploymentId);
       for (const ref of found) byId.set(ref.id, ref);
       return found.map((ref) => ({ id: ref.id, attemptId: ref.attemptId }));
     },
     destroy: async (id) => {
       const ref = byId.get(id);
       if (!ref) throw new Error(`Sandbox ${id} was not listed as a repair sandbox`);
-      await client.delete(ref.sandbox);
+      await api().delete(ref.sandbox);
     },
   };
 }
