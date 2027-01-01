@@ -99,6 +99,8 @@ _SPANS = PublicTable(
         # Appended, not placed beside status_message: SELECT * expands in this order,
         # and a mid-list insert would shift every later column for positional readers.
         PublicColumn("error_type", "LowCardinality(String)"),
+        PublicColumn("cache_read_tokens", "Nullable(Int64)"),
+        PublicColumn("cache_write_tokens", "Nullable(Int64)"),
     ),
 )
 

@@ -217,13 +217,13 @@ def test_error_type_groups_errors_and_reports_the_contract_type(service):
 
 
 def test_select_star_returns_error_type_in_its_contract_position(service):
-    """Last, after every column that existed before it. `SELECT *` expands in contract
+    """After every column that existed before it. `SELECT *` expands in contract
     order, so a caller reading by position sees nothing it already read move."""
     result = service.run("SELECT * FROM spans ORDER BY span_start_time", PROJECT_ERR)
     names = [c.name for c in result.columns]
     position = [c.name for c in PUBLIC_TABLES["spans"].columns].index("error_type")
-    assert position == len(names) - 1
-    assert names[position] == "error_type"
+    assert names[position - 1] == "git_source_function"
+    assert names[position:] == ["error_type", "cache_read_tokens", "cache_write_tokens"]
     assert [row[position] for row in result.rows] == [
         "",
         "TimeoutError",
