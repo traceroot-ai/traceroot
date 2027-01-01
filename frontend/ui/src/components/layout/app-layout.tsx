@@ -52,6 +52,12 @@ export function AppLayout({
   // The path a session was opened on by openAiSession, until the next navigation reset.
   const sessionOpenedOn = useRef<string | null>(null);
 
+  const closeAiPanel = useCallback(() => {
+    setAiPanelOpen(false);
+    setAiContext(null);
+    setAiInitialSessionId(undefined);
+  }, []);
+
   const openAiSession = useCallback(
     (sessionId: string) => {
       sessionOpenedOn.current = pathname;
@@ -70,10 +76,8 @@ export function AppLayout({
     const openedHere = sessionOpenedOn.current === pathname;
     sessionOpenedOn.current = null;
     if (openedHere) return;
-    setAiPanelOpen(false);
-    setAiContext(null);
-    setAiInitialSessionId(undefined);
-  }, [pathname]);
+    closeAiPanel();
+  }, [pathname, closeAiPanel]);
 
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return;
@@ -95,8 +99,11 @@ export function AppLayout({
 
   const registerAiHost = useCallback(() => {
     setAiHostRefCount((c) => c + 1);
-    return () => setAiHostRefCount((c) => Math.max(0, c - 1));
-  }, []);
+    return () => {
+      setAiHostRefCount((c) => Math.max(0, c - 1));
+      closeAiPanel();
+    };
+  }, [closeAiPanel]);
 
   const viewerOwnsAiSlot = aiHostRefCount > 0;
 
@@ -241,14 +248,7 @@ export function AppLayout({
                     groupResizeBehavior="preserve-pixel-size"
                     className="min-w-0 border-border"
                   >
-                    <AiAssistantPanel
-                      projectId={projectId}
-                      onClose={() => {
-                        setAiPanelOpen(false);
-                        setAiContext(null);
-                        setAiInitialSessionId(undefined);
-                      }}
-                    />
+                    <AiAssistantPanel projectId={projectId} onClose={closeAiPanel} />
                   </ResizablePanel>
                 </>
               )}
