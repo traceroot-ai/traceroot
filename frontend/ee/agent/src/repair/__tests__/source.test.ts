@@ -5,15 +5,25 @@ import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 import { packTar, type PackEntry } from "../tar.js";
+import { RepairBlocked } from "../blocked.js";
+import { readBounded } from "../github-http.js";
+import { InstallBlockedError } from "../install.js";
 import {
   acquireBaseSource,
   buildSourceTree,
   DEFAULT_SOURCE_LIMITS,
+  exportAttributeProblem,
   SourceBlockedError,
   type SourceDeps,
   type SourceRequest,
 } from "../source.js";
-import { npmCiArgs, parseRecipeConfig, RecipeConfigError } from "../recipe.js";
+import {
+  baselineCasesPath,
+  isRecipePath,
+  npmCiArgs,
+  parseRecipeConfig,
+  RecipeConfigError,
+} from "../recipe.js";
 import {
   BASE_SHA,
   fixtureFiles,
@@ -179,6 +189,29 @@ describe("building the sandbox tree from a base archive", () => {
     blocked(() => tree([...fixtureFiles(), dup]), "unsafe_entry");
   });
 
+  it.each([
+    ["export-ignore on a path", "tests/** export-ignore\n"],
+    ["export-subst on a path", "src/version.js export-subst\n"],
+    ["export-subst with a value", "*.js text export-subst=1\n"],
+    ["export-ignore inside a macro", "[attr]noexport export-ignore\n"],
+  ])("blocks a base whose .gitattributes sets %s", (_label, text) => {
+    const error = blocked(
+      () => tree(fixtureFiles({ "packages/a/.gitattributes": text })),
+      "export_attributes",
+    );
+    expect(error.message).toMatch(/packages\/a\/\.gitattributes/);
+  });
+
+  it.each([
+    ["ordinary attributes", "*.sh text eol=lf\n*.png binary\n"],
+    ["an unset export-ignore", "docs/** -export-ignore\n"],
+    ["an unspecified export-subst", "src/** !export-subst\n"],
+    ["a comment", "# tests/** export-ignore\n"],
+  ])("accepts a .gitattributes with %s", (_label, text) => {
+    expect(exportAttributeProblem(text)).toBeNull();
+    expect(tree(fixtureFiles({ ".gitattributes": text })).baseSha).toBe(BASE_SHA);
+  });
+
   it("drops .git anywhere in the tree", () => {
     const result = tree([
       ...fixtureFiles(),
@@ -342,6 +375,48 @@ describe("downloading the base from GitHub", () => {
     ).rejects.toMatchObject({ reason: "too_large" });
   });
 
+  it("passes the attempt's signal to the download and ends when it aborts", async () => {
+    const controller = new AbortController();
+    const d = deps({});
+    d.fetch = (async (url: string, init: RequestInit) => {
+      d.calls.push([url, init]);
+      // A body that never ends until the signal aborts it.
+      return new Response(
+        new ReadableStream({
+          start(stream) {
+            stream.enqueue(new Uint8Array(16));
+            init.signal?.addEventListener("abort", () => stream.error(init.signal?.reason));
+          },
+        }),
+      );
+    }) as unknown as typeof fetch;
+    const pending = acquireBaseSource(request, d, DEFAULT_SOURCE_LIMITS, controller.signal);
+    await vi.waitFor(() => expect(d.calls).toHaveLength(1));
+    controller.abort(new Error("attempt deadline"));
+    await expect(pending).rejects.toThrow(/attempt deadline/);
+    expect(d.calls[0][1].signal).toBe(controller.signal);
+  });
+
+  it("bounds the repository lookup with its own timeout as well as the attempt's signal", async () => {
+    const repoUrl = `https://api.github.com/repos/${OWNER}/${REPO}`;
+    const controller = new AbortController();
+    const d = deps({
+      [repoUrl]: () => Response.json({ id: 42 }),
+      [tarballUrl]: () => new Response(new Uint8Array(githubArchive())),
+    });
+    await acquireBaseSource(
+      { ...request, repository: { owner: OWNER, name: REPO, id: 42 } },
+      d,
+      DEFAULT_SOURCE_LIMITS,
+      controller.signal,
+    );
+    const lookupSignal = d.calls[0][1].signal!;
+    expect(lookupSignal).not.toBe(controller.signal);
+    expect(lookupSignal.aborted).toBe(false);
+    controller.abort();
+    expect(lookupSignal.aborted).toBe(true);
+  });
+
   it("refuses a malformed base SHA or repository name before any request", async () => {
     const d = deps({});
     await expect(acquireBaseSource({ ...request, baseSha: "main" }, d)).rejects.toMatchObject({
@@ -392,8 +467,95 @@ describe("recipe config", () => {
     expect(() => parseRecipeConfig(bytes(value))).toThrow(RecipeConfigError);
   });
 
+  it.each([
+    [
+      "a harness path with shell syntax",
+      { ...RECIPE, harness: "evals/repair-harness-v1.eval.ts||true" },
+    ],
+    [
+      "a baseline run with a pipe",
+      { ...RECIPE, baseline: { run: "evals/run.json|true", cases: "evals/run.cases.jsonl|true" } },
+    ],
+    ["a dataset with a space", { ...RECIPE, healthyDataset: "evals/healthy set.jsonl" }],
+    ["an entry with a dollar sign", { ...RECIPE, entry: "repair/$X.mjs" }],
+    ["a path that reads as a flag", { ...RECIPE, healthyDataset: "--gate" }],
+    ["a backslash", { ...RECIPE, entry: "repair\\adapter.mjs" }],
+    ["a path over 512 characters", { ...RECIPE, entry: `${"a/".repeat(256)}x.mjs` }],
+    [
+      "a baseline cases file the gate does not read",
+      {
+        ...RECIPE,
+        baseline: { run: "evals/baseline/run.json", cases: "evals/reviewed/cases.jsonl" },
+      },
+    ],
+    [
+      "a baseline run that is not a .json file",
+      {
+        ...RECIPE,
+        baseline: { run: "evals/baseline/run.jsonc", cases: "evals/baseline/run.cases.jsonl" },
+      },
+    ],
+    [
+      "a baseline run that is a cases file",
+      {
+        ...RECIPE,
+        baseline: { run: "evals/run.cases.json", cases: "evals/run.cases.cases.jsonl" },
+      },
+    ],
+  ])("refuses %s", (_label, value) => {
+    expect(() => parseRecipeConfig(bytes(value))).toThrow(RecipeConfigError);
+  });
+
+  it("names the cases file the gate reads beside a run", () => {
+    expect(baselineCasesPath("evals/baseline/run.json")).toBe("evals/baseline/run.cases.jsonl");
+    expect(baselineCasesPath("run.jsonc")).toBeNull();
+    expect(baselineCasesPath("run.cases.json")).toBeNull();
+    expect(isRecipePath("packages/@acme/lib/src")).toBe(true);
+    expect(isRecipePath("evals/c++/run.json")).toBe(true);
+    expect(isRecipePath("evals/run;rm.json")).toBe(false);
+  });
+
   it("refuses non-JSON and oversized configs", () => {
     expect(() => parseRecipeConfig(Buffer.from("{"))).toThrow(RecipeConfigError);
     expect(() => parseRecipeConfig(Buffer.alloc(70 * 1024, 0x20))).toThrow(/larger than/);
+  });
+});
+
+describe("shared error and HTTP basics", () => {
+  it("source and install blocks are both repair blocks with a reason", () => {
+    const source = new SourceBlockedError("too_large", "x");
+    const install = new InstallBlockedError("install_failed", "y");
+    expect(source).toBeInstanceOf(RepairBlocked);
+    expect(install).toBeInstanceOf(RepairBlocked);
+    expect([source.name, source.reason, install.name, install.reason]).toEqual([
+      "SourceBlockedError",
+      "too_large",
+      "InstallBlockedError",
+      "install_failed",
+    ]);
+  });
+
+  it("readBounded cancels the stream past the limit and throws the caller's error", async () => {
+    let cancelled = false;
+    let pulls = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(stream) {
+        pulls += 1;
+        stream.enqueue(new Uint8Array(400));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    await expect(readBounded(body, 1000, () => new Error("too big"))).rejects.toThrow("too big");
+    expect(cancelled).toBe(true);
+    expect(pulls).toBeLessThanOrEqual(4);
+    const small = new Response(Buffer.from("abc")).body!;
+    expect((await readBounded(small, 3, () => new Error("x"))).toString()).toBe("abc");
+  });
+
+  it("keeps the default caps within the agent's memory", () => {
+    expect(DEFAULT_SOURCE_LIMITS.maxArchiveBytes).toBe(64 * 1024 * 1024);
+    expect(DEFAULT_SOURCE_LIMITS.maxExpandedBytes).toBe(128 * 1024 * 1024);
   });
 });
