@@ -10,7 +10,8 @@
  * Sandbox side: {@link runAdapterCase} uploads the case input as a file, runs
  * `node <entry> <input-file>` with stdout redirected to a file under a size and
  * time limit, checks the output's size in the sandbox, reads it back byte for
- * byte against the in-sandbox SHA-256, and accepts exactly one JSON document.
+ * byte against the in-sandbox SHA-256, and accepts exactly one JSON document
+ * whose numbers JSON carries exactly and which nests at most 64 levels.
  * It never uses the adapter's stdin, its stderr or a provider's output stream,
  * so a merged, capped or re-encoded stream cannot turn into a result.
  */
@@ -30,6 +31,10 @@ import {
 
 export const DEFAULT_MAX_OUTPUT_BYTES = 1024 * 1024;
 export const DEFAULT_CASE_TIMEOUT_SEC = 60;
+/** Deeper output is refused: it could not be passed on to the harness reliably. */
+export const MAX_OUTPUT_DEPTH = 64;
+/** What the case wrapper prints when `timeout` stopped the adapter. */
+const TIMED_OUT = "TR_CASE_TIMED_OUT";
 
 export type BridgeAnswer =
   | { ok: true; output: unknown; outputSha256?: string }
@@ -75,55 +80,55 @@ export async function runAdapterCase(
     } catch (error) {
       return { ok: false, reason: "transfer", error: (error as Error).message };
     }
+    // `timeout -v` says "sending signal" on its own stderr (a file here) when it
+    // kills the adapter, so a timeout is told apart from an adapter that exits
+    // 137 or 124 itself; the adapter's own stderr is dropped.
     const result = await executor.exec(
       `cd "$TR_WORKDIR" && ulimit -f ${blocks} && ` +
-        `timeout -s KILL ${seconds} node "$TR_ENTRY" "$TR_INPUT" < /dev/null > "$TR_OUTPUT" 2> /dev/null`,
+        `{ timeout -v -s KILL ${seconds} sh -c 'exec node "$0" "$1" 2> /dev/null' "$TR_ENTRY" "$TR_INPUT" ` +
+        `< /dev/null > "$TR_OUTPUT" 2> "$TR_TIMER"; rc=$?; ` +
+        `if grep -qs "sending signal" "$TR_TIMER"; then echo ${TIMED_OUT}; fi; exit $rc; }`,
       {
         env: {
           TR_WORKDIR: options.workdir,
           TR_ENTRY: entry,
           TR_INPUT: inputPath,
           TR_OUTPUT: outputPath,
+          TR_TIMER: `${folder}/timer.log`,
         },
         timeout: seconds + 30,
       },
     );
-    if (result.code === 137 || result.code === 124) {
+    if (result.stdout.split("\n").includes(TIMED_OUT)) {
       return {
         ok: false,
         reason: "timeout",
         error: `The adapter did not finish within ${seconds}s`,
       };
     }
-    if (result.code === 153) {
-      return {
-        ok: false,
-        reason: "oversized",
-        error: `The adapter wrote more than ${maxBytes} bytes`,
-      };
-    }
-    if (result.code !== 0) {
-      return { ok: false, reason: "exit", error: `The adapter exited with ${result.code}` };
-    }
 
-    let size: number;
+    // The size first: `ulimit -f` stops an oversized write with a signal, so a
+    // non-zero exit is the adapter's own only when the output is within bounds.
+    let size: number | null;
     try {
-      const stat = await statInSandbox(executor, outputPath);
-      if (!stat)
-        return { ok: false, reason: "empty", error: "The adapter's output file is missing" };
-      size = stat.size;
+      size = (await statInSandbox(executor, outputPath))?.size ?? null;
     } catch (error) {
       return { ok: false, reason: "transfer", error: (error as Error).message };
     }
-    if (size === 0)
-      return { ok: false, reason: "empty", error: "The adapter wrote nothing to stdout" };
-    if (size > maxBytes) {
+    if (size !== null && size > maxBytes) {
       return {
         ok: false,
         reason: "oversized",
         error: `The adapter wrote ${size} bytes, over ${maxBytes}`,
       };
     }
+    if (result.code !== 0) {
+      return { ok: false, reason: "exit", error: `The adapter exited with ${result.code}` };
+    }
+    if (size === null)
+      return { ok: false, reason: "empty", error: "The adapter's output file is missing" };
+    if (size === 0)
+      return { ok: false, reason: "empty", error: "The adapter wrote nothing to stdout" };
 
     let bytes: Buffer;
     try {
@@ -133,10 +138,12 @@ export async function runAdapterCase(
         error instanceof TransferError && error.reason === "too_large" ? "oversized" : "transfer";
       return { ok: false, reason, error: (error as Error).message };
     }
+    let text: string;
+    let output: unknown;
     try {
-      const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
       // Exactly one document: JSON.parse refuses anything after it but whitespace.
-      return { ok: true, output: JSON.parse(text), outputSha256: sha256Hex(bytes) };
+      output = JSON.parse(text);
     } catch {
       return {
         ok: false,
@@ -144,11 +151,55 @@ export async function runAdapterCase(
         error: "The adapter's stdout is not one JSON document",
       };
     }
+    const problem = jsonTextProblem(text);
+    if (problem)
+      return { ok: false, reason: "invalid_json", error: `The adapter's stdout ${problem}` };
+    return { ok: true, output, outputSha256: sha256Hex(bytes) };
   } finally {
     await executor
       .exec('rm -rf -- "$TR_FOLDER"', { env: { TR_FOLDER: folder }, timeout: 30 })
       .catch(() => undefined);
   }
+}
+
+/**
+ * Why valid JSON text cannot be passed on unchanged, or null: a number JSON
+ * cannot carry exactly (an integer beyond ±2^53 rounds to a neighbour, and a
+ * value outside the double range becomes null when written again), or nesting
+ * deeper than {@link MAX_OUTPUT_DEPTH}. Strings are skipped. A plain scan, so a
+ * long string cannot exhaust the stack.
+ */
+export function jsonTextProblem(text: string): string | null {
+  // The text is valid JSON here: outside strings, a number is a maximal run of
+  // "-", digits, ".", "e", "E" and "+" that starts with "-" or a digit.
+  let depth = 0;
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    if (c === '"') {
+      i += 1;
+      while (i < text.length && text[i] !== '"') i += text[i] === "\\" ? 2 : 1;
+      i += 1;
+    } else if (c === "[" || c === "{") {
+      depth += 1;
+      if (depth > MAX_OUTPUT_DEPTH) return `nests deeper than ${MAX_OUTPUT_DEPTH} levels`;
+      i += 1;
+    } else if (c === "]" || c === "}") {
+      depth -= 1;
+      i += 1;
+    } else if (c === "-" || (c >= "0" && c <= "9")) {
+      const start = i;
+      while (i < text.length && "-+.eE0123456789".includes(text[i])) i += 1;
+      const token = text.slice(start, i);
+      const number = Number(token);
+      if (!Number.isFinite(number) || Math.abs(number) > Number.MAX_SAFE_INTEGER) {
+        return `has the number ${token.slice(0, 40)}, which JSON cannot carry exactly (beyond ±2^53 or not finite)`;
+      }
+    } else {
+      i += 1;
+    }
+  }
+  return null;
 }
 
 export interface FileBridge {
@@ -180,7 +231,7 @@ export function serveFileBridge(
   let inFlight: Promise<void> = Promise.resolve();
 
   const answer = async (name: string, id: string): Promise<void> => {
-    let reply: BridgeAnswer;
+    let text: string;
     try {
       const path = join(requests, name);
       if ((await stat(path)).size > MAX_REQUEST_BYTES) throw new Error("Request is too large");
@@ -190,15 +241,18 @@ export function serveFileBridge(
         input?: unknown;
       };
       if (request.version !== 1 || request.id !== id) throw new Error("Malformed bridge request");
-      reply = await handle(request.input);
+      const reply = await handle(request.input);
+      // Serialised here, inside the try: an answer that cannot be written is an error answer.
+      text = JSON.stringify(
+        reply.ok
+          ? { id, ok: true, output: reply.output }
+          : { id, ok: false, error: reply.error, reason: reply.reason },
+      );
     } catch (error) {
-      reply = { ok: false, reason: "transfer", error: (error as Error).message };
+      text = JSON.stringify({ id, ok: false, error: (error as Error).message, reason: "transfer" });
     }
-    const body = reply.ok
-      ? { id, ok: true, output: reply.output }
-      : { id, ok: false, error: reply.error, reason: reply.reason };
     const tmp = join(responses, `${id}.json.tmp`);
-    await writeFile(tmp, JSON.stringify(body));
+    await writeFile(tmp, text);
     await rename(tmp, join(responses, `${id}.json`));
     answered += 1;
   };

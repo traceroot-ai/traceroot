@@ -3,13 +3,12 @@
  *
  * The simulated sandbox runs commands with the host shell and keeps files on
  * the host, and can misbehave the ways a provider can: output merged with
- * stderr or with its own notices, downloads cut short, bytes re-encoded as
- * text. The bridge must reject each of these instead of returning altered or
- * partial data. Real Daytona behaviour is checked in the authorized staging
- * preflight, not here.
+ * stderr or with its own notices, reads cut short, bytes re-encoded as text.
+ * The bridge must reject each of these instead of returning altered or
+ * partial data. These tests do not cover real Daytona behaviour.
  */
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -17,10 +16,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const sim = vi.hoisted(() => ({
   pathPrefix: "",
   noise: "",
-  truncateDownloadsTo: null as number | null,
-  reencodeDownloads: false,
+  truncateReadsTo: null as number | null,
+  reencodeReads: false,
   uploads: [] as string[],
-  downloads: [] as string[],
+  reads: [] as string[],
+  bytesRead: 0,
   createParams: [] as Array<Record<string, unknown>>,
 }));
 
@@ -39,6 +39,18 @@ vi.mock("@daytonaio/sdk", () => {
           let err = "";
           child.stdout.on("data", (d: Buffer) => (out += d.toString("utf8")));
           child.stderr.on("data", (d: Buffer) => (err += d.toString("utf8")));
+          // A file read: base64 chunks of the file through the sandbox's shell.
+          if (env?.TR_FROM !== undefined && env.TR_PATH) {
+            sim.reads.push(env.TR_PATH);
+            child.on("close", (code) => {
+              let data = Buffer.from(out.trim(), "base64");
+              if (sim.reencodeReads) data = Buffer.from(data.toString("utf8"), "utf8");
+              if (sim.truncateReadsTo !== null) data = data.subarray(0, sim.truncateReadsTo);
+              sim.bytesRead += data.length;
+              resolve({ exitCode: code ?? 1, result: data.toString("base64") + err + sim.noise });
+            });
+            return;
+          }
           // Daytona returns one `result` string; this one merges stderr and adds its own notice.
           child.on("close", (code) =>
             resolve({ exitCode: code ?? 1, result: out + err + sim.noise }),
@@ -50,12 +62,8 @@ vi.mock("@daytonaio/sdk", () => {
         sim.uploads.push(path);
         writeFileSync(path, data);
       },
-      downloadFile: async (path: string) => {
-        sim.downloads.push(path);
-        let data = readFileSync(path);
-        if (sim.reencodeDownloads) data = Buffer.from(data.toString("utf8"), "utf8");
-        if (sim.truncateDownloadsTo !== null) data = data.subarray(0, sim.truncateDownloadsTo);
-        return data;
+      downloadFile: async () => {
+        throw new Error("the repair driver never downloads whole files");
       },
     },
     refreshActivity: async () => undefined,
@@ -88,10 +96,11 @@ beforeEach(() => {
   mkdirSync(workdir);
   sim.pathPrefix = timeoutShim(root);
   sim.noise = "";
-  sim.truncateDownloadsTo = null;
-  sim.reencodeDownloads = false;
+  sim.truncateReadsTo = null;
+  sim.reencodeReads = false;
   sim.uploads.length = 0;
-  sim.downloads.length = 0;
+  sim.reads.length = 0;
+  sim.bytesRead = 0;
   sim.createParams.length = 0;
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
@@ -107,6 +116,7 @@ async function daytona() {
       deadlineMs: 60_000,
       network: "open",
       networkTier: "unknown",
+      deploymentId: "dep-test",
     },
   });
   await executor.init();
@@ -161,25 +171,49 @@ describe("the adapter bridge on the Daytona driver (simulated SDK)", () => {
     });
   });
 
-  it("rejects a download cut short, even when the cut is valid JSON", async () => {
+  it("rejects a read cut short, even when the cut is valid JSON", async () => {
     // "12345678" cut to "1234" is still a JSON number; the digest check catches it.
-    sim.truncateDownloadsTo = 4;
+    sim.truncateReadsTo = 4;
     expect(await run('process.stdout.write("12345678");')).toMatchObject({
       ok: false,
       reason: "transfer",
     });
   });
 
-  it("rejects a download re-encoded as text", async () => {
-    sim.reencodeDownloads = true;
+  it("rejects a read re-encoded as text", async () => {
+    sim.reencodeReads = true;
     const answer = await run("process.stdout.write(Buffer.from([0x22, 0x61, 0xff, 0x22]));");
     expect(answer).toMatchObject({ ok: false });
   });
 
-  it("refuses an oversized output without downloading it", async () => {
+  it("refuses an oversized output without reading it", async () => {
     const answer = await run('process.stdout.write("1".repeat(5000));', { maxOutputBytes: 1000 });
     expect(answer).toMatchObject({ ok: false });
-    expect(sim.downloads.some((p) => p.endsWith("output.json"))).toBe(false);
+    expect(sim.reads.some((p) => p.endsWith("output.json"))).toBe(false);
+  });
+
+  it("reads no more than the measured size plus one byte of an output that grows after it", async () => {
+    const executor = await daytona();
+    let stats = 0;
+    // Grow the output file right after the read's own size check, as a leftover process could.
+    const exec = executor.exec.bind(executor);
+    executor.exec = async (command, options) => {
+      const result = await exec(command, options);
+      const path = options?.env?.TR_PATH;
+      if (/sha256sum/.test(command) && path?.endsWith("output.json") && ++stats === 2) {
+        writeFileSync(path, Buffer.alloc(4 * 1024 * 1024, 0x31), { flag: "a" });
+      }
+      return result;
+    };
+    const answer = await runAdapterCase(
+      executor,
+      { q: 1 },
+      { workdir, entry: adapter('process.stdout.write("12");'), scratchDir: join(root, "scratch") },
+    );
+    expect(stats).toBe(2);
+    expect(answer).toMatchObject({ ok: false, reason: "transfer" });
+    expect((answer as { error: string }).error).toMatch(/larger than 2 bytes/);
+    expect(sim.bytesRead).toBe(3);
   });
 
   it("stops an adapter that never finishes", async () => {

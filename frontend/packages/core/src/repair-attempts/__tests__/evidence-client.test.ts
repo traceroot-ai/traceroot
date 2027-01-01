@@ -117,6 +117,31 @@ describe("writeRepairEvidence", () => {
     expect((error as RepairEvidenceError).status).toBe(409);
   });
 
+  it("falls back to the default backend when BACKEND_INTERNAL_URL is set but empty", async () => {
+    const previous = process.env.BACKEND_INTERNAL_URL;
+    process.env.BACKEND_INTERNAL_URL = "";
+    try {
+      const fetchMock = vi.fn(async () =>
+        answer({
+          kind: "reproduction_run",
+          sha256: SHA,
+          size_bytes: BYTES.length,
+          exit_code: null,
+          created: true,
+        }),
+      );
+      await writeRepairEvidence(
+        { projectId: "proj-1", attemptId: "att_1", kind: "reproduction_run", body: BYTES },
+        { secret: "test-secret", fetch: fetchMock as unknown as typeof fetch },
+      );
+      const [url] = fetchMock.mock.calls[0] as unknown as [URL];
+      expect(url.origin).toBe("http://localhost:8000");
+    } finally {
+      if (previous === undefined) delete process.env.BACKEND_INTERNAL_URL;
+      else process.env.BACKEND_INTERNAL_URL = previous;
+    }
+  });
+
   it("does not call without a secret", async () => {
     const fetchMock = vi.fn();
     await expect(

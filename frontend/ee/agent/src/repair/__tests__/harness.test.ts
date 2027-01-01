@@ -16,6 +16,7 @@ import {
   HARNESS_ALLOWLIST,
   harnessVersionForDigest,
   toolchainPreflight,
+  TOOLCHAIN_LOCKFILE_SHA256,
   TOOLCHAIN_PINS,
   verifyHarnessFile,
 } from "../harness-allowlist.js";
@@ -186,6 +187,11 @@ describe("one evaluation with one fixed scorer", () => {
       JSON.stringify({ id: "999999", ok: true, output: 1 }),
     );
     await expect(task({})).rejects.toThrow(/not for case 000002/);
+    writeFileSync(
+      join(bridge, "responses", "000003.json"),
+      '{"id":"000003","ok":true,"output":{"id":9007199254740993}}',
+    );
+    await expect(task({})).rejects.toThrow(/cannot carry exactly/);
   });
 
   it("runs the adapter as `node <entry> <input-file>` in local mode, stdout to a file", async () => {
@@ -278,6 +284,38 @@ describe("adapter output and cases", () => {
     expect(() => mod.parseAdapterOutput(Buffer.alloc(1024 * 1024 + 1, 0x20))).toThrow(/more than/);
   });
 
+  it.each([
+    ["an integer beyond 2^53", '{"id":9007199254740993}'],
+    ["2^53 itself", '{"id":9007199254740992}'],
+    ["a negative integer beyond 2^53", "[-9007199254740993]"],
+    ["a number that parses to Infinity", '{"v":1e400}'],
+    ["one that parses to -Infinity", '{"v":-1e400}'],
+    ["a large exponent form", "[1e16]"],
+  ])("refuses output with %s, which would compare equal to another number", (_label, text) => {
+    expect(() => mod.parseAdapterOutput(Buffer.from(text))).toThrow(/cannot carry exactly/);
+  });
+
+  it("keeps numbers JSON carries exactly, and digits inside strings", () => {
+    const text =
+      '{"max":9007199254740991,"min":-9007199254740991,"f":1.5,"e":1e3,"s":"9007199254740993 \\" 1e400"}';
+    expect(mod.parseAdapterOutput(Buffer.from(text))).toEqual(JSON.parse(text));
+  });
+
+  it("scans a long string without running out of stack", () => {
+    const text = JSON.stringify({ s: 'x\\"'.repeat(6 * 1024 * 1024), n: 1 });
+    writeFileSync(casesPath, `{"id":"a","input":${text},"expected":{"ok":true}}\n`);
+    expect(mod.readCases(casesPath)).toHaveLength(1);
+    writeFileSync(casesPath, `{"id":"a","input":${text},"expected":{"id":9007199254740993}}\n`);
+    expect(() => mod.readCases(casesPath)).toThrow(/cannot carry exactly/);
+  });
+
+  it("refuses a case whose expected or input holds a number JSON cannot carry exactly", () => {
+    writeFileSync(casesPath, '{"id":"a","input":1,"expected":{"id":9007199254740993}}\n');
+    expect(() => mod.readCases(casesPath)).toThrow(/Line 1 .* cannot carry exactly/);
+    writeFileSync(casesPath, '{"id":"a","input":{"v":1e400},"expected":{"ok":true}}\n');
+    expect(() => mod.readCases(casesPath)).toThrow(/cannot carry exactly/);
+  });
+
   it("refuses duplicate ids and cases without input or expected", () => {
     const write = (text: string) => {
       writeFileSync(casesPath, text);
@@ -337,18 +375,33 @@ describe("harness allowlist and toolchain", () => {
         JSON.stringify({ name, version }),
       );
     }
-    const receipt = await toolchainPreflight(fake);
+    const fakeLock = createHash("sha256").update("{}").digest("hex");
+    const receipt = await toolchainPreflight(fake, fakeLock);
     expect(receipt.versions).toEqual(TOOLCHAIN_PINS);
-    expect(receipt.lockfileSha256).toBe(createHash("sha256").update("{}").digest("hex"));
+    expect(receipt.lockfileSha256).toBe(fakeLock);
+    // The pinned digest is the committed toolchain lockfile's, not this one.
+    await expect(toolchainPreflight(fake)).rejects.toThrow(/lockfile .* is not the pinned one/);
+    writeFileSync(join(fake, "package-lock.json"), "{ }");
+    await expect(toolchainPreflight(fake, fakeLock)).rejects.toThrow(/not the pinned one/);
+    writeFileSync(join(fake, "package-lock.json"), "{}");
     writeFileSync(
       join(fake, "node_modules/tsx/package.json"),
       JSON.stringify({ name: "tsx", version: "4.22.0" }),
     );
-    await expect(toolchainPreflight(fake)).rejects.toThrow(/tsx 4.22.0 is installed/);
+    await expect(toolchainPreflight(fake, fakeLock)).rejects.toThrow(/tsx 4.22.0 is installed/);
     await expect(toolchainPreflight(join(root, "missing"))).rejects.toThrow(
       /No toolchain lockfile/,
     );
     rmSync(join(fake, "node_modules", "traceroot-cli"), { recursive: true, force: true });
-    await expect(toolchainPreflight(fake)).rejects.toThrow(/traceroot-cli is not installed/);
+    await expect(toolchainPreflight(fake, fakeLock)).rejects.toThrow(
+      /traceroot-cli is not installed/,
+    );
+  });
+
+  it("pins the committed toolchain lockfile's digest", () => {
+    const digest = createHash("sha256")
+      .update(readFileSync(join(TOOLCHAIN, "package-lock.json")))
+      .digest("hex");
+    expect(digest).toBe(TOOLCHAIN_LOCKFILE_SHA256);
   });
 });
