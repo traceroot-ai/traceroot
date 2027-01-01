@@ -3,13 +3,15 @@ import { SimpleSpanProcessor, InMemorySpanExporter } from "@opentelemetry/sdk-tr
 import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node";
 import { SpanStatusCode, trace } from "@opentelemetry/api";
 
-const { mockComplete, mockInitialize, mockFlush, mockShutdown } = vi.hoisted(() => ({
+const { mockComplete, mockInitialize, mockFlush, mockShutdown, mockLookup } = vi.hoisted(() => ({
   mockComplete: vi.fn(),
+  mockLookup: vi.fn(),
   mockInitialize: vi.fn(),
   mockFlush: vi.fn(),
   mockShutdown: vi.fn(),
 }));
 vi.mock("@earendil-works/pi-ai/compat", () => ({ complete: mockComplete }));
+vi.mock("node:dns", () => ({ lookup: mockLookup }));
 // SDK stand-in: initialize is a no-op (a real provider is registered below);
 // observe opens a REAL active span so the shim's child parents into it, the
 // way the SDK's startActiveSpan does. isTracingActive reports true because this
@@ -75,10 +77,39 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
+  mockLookup.mockReset();
   mockComplete.mockReset();
   mockComplete.mockResolvedValue(RESPONSE);
   vi.stubEnv("INTERNAL_API_SECRET", "test-secret");
   exporter.reset();
+});
+
+describe("tracedComplete provider transport", () => {
+  it.each([false, true])(
+    "blocks a private DNS answer with self-tracing=%s",
+    async (selfTracing) => {
+      mockLookup.mockImplementation((_host, _options, callback) =>
+        callback(null, [{ address: "127.0.0.1", family: 4 }]),
+      );
+      mockComplete.mockImplementation(() => fetch("https://worker-provider.example/v1/models"));
+      const request = () => tracedComplete(MODEL as never, CTX as never, {} as never);
+      if (selfTracing) {
+        expect(await withSelfTrace(META, request)).toMatchObject({
+          ok: false,
+          error: { cause: { name: "InvalidProviderUrlError" } },
+        });
+      } else {
+        await expect(request()).rejects.toMatchObject({
+          cause: { name: "InvalidProviderUrlError" },
+        });
+      }
+      expect(mockLookup).toHaveBeenCalledWith(
+        "worker-provider.example",
+        { all: true },
+        expect.any(Function),
+      );
+    },
+  );
 });
 
 describe("tracedComplete outside a self-trace scope", () => {

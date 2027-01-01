@@ -32,7 +32,7 @@ from rest.rate_limit import (
 from rest.routers.public.auth_core import post_internal_auth
 from rest.routers.public.deps import DualStampedAuth, KeyStampedAuth, parse_scope
 from rest.schemas.public import WhoamiResponse
-from rest.url_utils import build_project_url
+from rest.url_utils import build_project_url, build_workspace_integrations_url
 from shared.config import settings
 
 router = APIRouter(prefix="/public/whoami", tags=["Whoami"])
@@ -44,6 +44,7 @@ router = APIRouter(prefix="/public/whoami", tags=["Whoami"])
 )
 async def whoami(request: Request, response: Response, auth: KeyStampedAuth) -> WhoamiResponse:
     """Return the identity the authenticated API key maps to."""
+    ui_base_url = settings.traceroot_public_ui_url.rstrip("/")
     # `host` reflects the request's Host header (the API host the client
     # reached). It is only echoed back, never used server-side — but it is
     # client-controllable unless a trusted proxy validates Host, so consumers
@@ -65,7 +66,8 @@ async def whoami(request: Request, response: Response, auth: KeyStampedAuth) -> 
         # accept one, it would need an answer of its own rather than this.)
         key_scope=parse_scope(auth.scope),
         host=str(request.base_url).rstrip("/"),
-        ui_base_url=settings.traceroot_public_ui_url.rstrip("/"),
+        ui_base_url=ui_base_url,
+        integrations_url=build_workspace_integrations_url(ui_base_url, auth.workspace_id),
     )
 
 
