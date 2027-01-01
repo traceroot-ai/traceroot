@@ -30,6 +30,7 @@ import {
   githubArchive,
   HEALTHY_MARKER,
   OWNER,
+  parseTar,
   RECIPE,
   REPO,
   TOP,
@@ -39,7 +40,7 @@ const request: SourceRequest = { repository: { owner: OWNER, name: REPO }, baseS
 const TOKEN = "ghs_hostonlytoken0000000000000000000000";
 
 function tree(entries: PackEntry[] = fixtureFiles(), comment = BASE_SHA) {
-  return buildSourceTree(packTar(entries, { comment }), request);
+  return buildSourceTree(parseTar(packTar(entries, { comment })), request);
 }
 
 function blocked(fn: () => unknown, reason: string) {
@@ -130,7 +131,8 @@ describe("building the sandbox tree from a base archive", () => {
     ["a FIFO", "6"],
   ])("refuses %s", (_label, typeflag) => {
     const error = blocked(
-      () => buildSourceTree(withRawEntries([{ path: `${TOP}/src/dev`, typeflag }]), request),
+      () =>
+        buildSourceTree(parseTar(withRawEntries([{ path: `${TOP}/src/dev`, typeflag }])), request),
       "unsafe_entry",
     );
     expect(error.message).toMatch(new RegExp(`type ${typeflag}\\)`));
@@ -146,24 +148,6 @@ describe("building the sandbox tree from a base archive", () => {
       "unsafe_entry",
     );
     expect(error.message).toMatch(/too long/);
-  });
-
-  it("refuses an archive with more entries than the limit, which defaults to 100,000", () => {
-    expect(DEFAULT_SOURCE_LIMITS.maxEntries).toBe(100_000);
-    expect(DEFAULT_SOURCE_LIMITS.maxPathBytes).toBe(1024);
-    const entries = fixtureFiles();
-    const limits = { ...DEFAULT_SOURCE_LIMITS, maxEntries: entries.length - 1 };
-    const error = blocked(
-      () => buildSourceTree(packTar(entries, { comment: BASE_SHA }), request, limits),
-      "unsafe_entry",
-    );
-    expect(error.message).toMatch(/more than \d+ entries/);
-    expect(() =>
-      buildSourceTree(packTar(entries, { comment: BASE_SHA }), request, {
-        ...limits,
-        maxEntries: entries.length,
-      }),
-    ).not.toThrow();
   });
 
   it("refuses a hard link", () => {
@@ -223,7 +207,7 @@ describe("building the sandbox tree from a base archive", () => {
 
   it("blocks a base whose commit is not the pinned one", () => {
     blocked(() => tree(fixtureFiles(), "f".repeat(40)), "wrong_base");
-    blocked(() => buildSourceTree(packTar(fixtureFiles()), request), "wrong_base");
+    blocked(() => buildSourceTree(parseTar(packTar(fixtureFiles())), request), "wrong_base");
   });
 
   it("blocks an archive of another repository", () => {
@@ -294,7 +278,7 @@ describe("building the sandbox tree from a base archive", () => {
         cwd: repo,
         env,
       });
-      const result = buildSourceTree(archive, { ...request, baseSha: sha });
+      const result = buildSourceTree(parseTar(archive), { ...request, baseSha: sha });
       expect(result.entries.find((e) => e.path === "src/env")).toEqual({
         path: "src/env",
         type: "symlink",
@@ -375,16 +359,65 @@ describe("downloading the base from GitHub", () => {
     ).rejects.toMatchObject({ reason: "too_large" });
   });
 
+  it("refuses an archive with more entries than the limit, which defaults to 100,000", async () => {
+    expect(DEFAULT_SOURCE_LIMITS.maxEntries).toBe(100_000);
+    expect(DEFAULT_SOURCE_LIMITS.maxPathBytes).toBe(1024);
+    const count = fixtureFiles().length;
+    const d = deps({ [tarballUrl]: () => new Response(new Uint8Array(githubArchive())) });
+    const within = (maxEntries: number) =>
+      acquireBaseSource(request, d, { ...DEFAULT_SOURCE_LIMITS, maxEntries });
+    await expect(within(count - 1)).rejects.toMatchObject({
+      reason: "unsafe_entry",
+      message: expect.stringMatching(/more than \d+ entries/),
+    });
+    await expect(within(count)).resolves.toMatchObject({ baseSha: BASE_SHA });
+  });
+
+  it.each([
+    ["is not gzip", Buffer.from("<html>rate limited</html>"), "fetch_failed"],
+    ["is cut short", githubArchive().subarray(0, 600), "fetch_failed"],
+    ["holds something other than a tar", gzipSync(Buffer.alloc(2048, 0x41)), "unsafe_entry"],
+  ])("blocks an archive that %s", async (_label, body, reason) => {
+    const d = deps({ [tarballUrl]: () => new Response(new Uint8Array(body)) });
+    await expect(acquireBaseSource(request, d)).rejects.toMatchObject({ reason });
+  });
+
+  it("blocks as fetch_failed when GitHub cannot be reached or the body breaks off", async () => {
+    const d = deps({
+      [tarballUrl]: () => {
+        throw new TypeError("fetch failed");
+      },
+    });
+    await expect(acquireBaseSource(request, d)).rejects.toMatchObject({
+      reason: "fetch_failed",
+      message: expect.stringContaining("fetch failed"),
+    });
+    const broken = deps({
+      [tarballUrl]: () =>
+        new Response(
+          new ReadableStream({
+            start(stream) {
+              stream.enqueue(new Uint8Array(githubArchive().subarray(0, 64)));
+              stream.error(new TypeError("terminated"));
+            },
+          }),
+        ),
+    });
+    await expect(acquireBaseSource(request, broken)).rejects.toMatchObject({
+      reason: "fetch_failed",
+    });
+  });
+
   it("passes the attempt's signal to the download and ends when it aborts", async () => {
     const controller = new AbortController();
     const d = deps({});
     d.fetch = (async (url: string, init: RequestInit) => {
       d.calls.push([url, init]);
-      // A body that never ends until the signal aborts it.
+      // The start of an archive that never ends until the signal aborts it.
       return new Response(
         new ReadableStream({
           start(stream) {
-            stream.enqueue(new Uint8Array(16));
+            stream.enqueue(new Uint8Array(githubArchive().subarray(0, 64)));
             init.signal?.addEventListener("abort", () => stream.error(init.signal?.reason));
           },
         }),
@@ -446,6 +479,17 @@ describe("recipe config", () => {
     ["another version", { ...RECIPE, version: 2 }],
     ["the repository root as a source root", { ...RECIPE, sourceRoots: ["."] }],
     ["no source roots", { ...RECIPE, sourceRoots: [] }],
+    ["the workflows as a source root", { ...RECIPE, sourceRoots: ["src", ".github"] }],
+    ["a folder of workflows as a source root", { ...RECIPE, sourceRoots: [".github/workflows"] }],
+    ["the recipe's folder as a source root", { ...RECIPE, sourceRoots: [".traceroot"] }],
+    ["a source root holding the harness and dataset", { ...RECIPE, sourceRoots: ["evals"] }],
+    ["a source root holding the baseline pair", { ...RECIPE, sourceRoots: ["evals/baseline"] }],
+    ["the baseline run as a source root", { ...RECIPE, sourceRoots: ["evals/baseline/run.json"] }],
+    ["the harness as a source root", { ...RECIPE, sourceRoots: [RECIPE.harness] }],
+    ["a source root holding the adapter", { ...RECIPE, sourceRoots: ["repair"] }],
+    ["a source root below the adapter's path", { ...RECIPE, sourceRoots: [`${RECIPE.entry}/x`] }],
+    ["package.json as a source root", { ...RECIPE, sourceRoots: ["package.json"] }],
+    ["the lockfile as a source root", { ...RECIPE, sourceRoots: ["package-lock.json"] }],
     ["a traversal entry", { ...RECIPE, entry: "../x.mjs" }],
     ["an absolute dataset", { ...RECIPE, healthyDataset: "/data.jsonl" }],
     ["a workflow outside .github/workflows", { ...RECIPE, workflow: "ci.yml" }],
@@ -465,6 +509,11 @@ describe("recipe config", () => {
     ["an empty check name", { ...RECIPE, requiredCheck: " " }],
   ])("refuses %s", (_label, value) => {
     expect(() => parseRecipeConfig(bytes(value))).toThrow(RecipeConfigError);
+  });
+
+  it("allows source roots whose names only start like a fixed path", () => {
+    const sourceRoots = ["src", "evals-lib", "repair/lib", ".github-tools", "package.json.d"];
+    expect(parseRecipeConfig(bytes({ ...RECIPE, sourceRoots })).sourceRoots).toEqual(sourceRoots);
   });
 
   it.each([
@@ -513,6 +562,12 @@ describe("recipe config", () => {
     expect(isRecipePath("packages/@acme/lib/src")).toBe(true);
     expect(isRecipePath("evals/c++/run.json")).toBe(true);
     expect(isRecipePath("evals/run;rm.json")).toBe(false);
+  });
+
+  it("refuses a deeply nested version without running out of stack", () => {
+    const text = `${"[".repeat(30_000)}${"]".repeat(30_000)}`;
+    const config = JSON.stringify(RECIPE).replace('"version":1', `"version":${text}`);
+    expect(() => parseRecipeConfig(Buffer.from(config))).toThrow(RecipeConfigError);
   });
 
   it("refuses non-JSON and oversized configs", () => {

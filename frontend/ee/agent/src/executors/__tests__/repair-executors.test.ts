@@ -14,6 +14,7 @@ const mockSandbox = {
   fs: { uploadFile: vi.fn(), downloadFile: vi.fn() },
   refreshActivity: vi.fn(),
   delete: vi.fn(),
+  axiosInstance: { defaults: {} as { maxContentLength?: number } },
 };
 const mockDaytona = { create: vi.fn(), list: vi.fn() };
 vi.mock("@daytonaio/sdk", () => ({
@@ -27,7 +28,8 @@ const { DockerExecutor, listRepairContainers, removeRepairContainer } =
   await import("../docker.js");
 const { DaytonaExecutor, listRepairSandboxes } = await import("../daytona.js");
 const { SmolExecutor } = await import("../smol.js");
-const { createExecutor, createRepairExecutor, REPAIR_DOCKER_ALLOWED } = await import("../index.js");
+const { createExecutor, createRepairExecutor, REPAIR_DOCKER_ALLOWED, repairSandboxProvider } =
+  await import("../index.js");
 /** The setting tests need before a repair attempt may use Docker. */
 const DOCKER_IN_TESTS = { SANDBOX_PROVIDER: "docker", [REPAIR_DOCKER_ALLOWED]: "test" };
 const {
@@ -102,6 +104,7 @@ beforeEach(() => {
   mockDaytona.create.mockResolvedValue(mockSandbox);
   mockSandbox.process.executeCommand.mockResolvedValue({ exitCode: 0, result: "" });
   mockSandbox.refreshActivity.mockResolvedValue(undefined);
+  mockSandbox.axiosInstance.defaults = {};
 });
 
 afterEach(() => {
@@ -144,6 +147,7 @@ describe("ordinary session sandboxes keep their defaults", () => {
       },
       { timeout: 60 },
     );
+    expect(mockSandbox.axiosInstance.defaults).toEqual({});
   });
 
   it("Daytona: an ordinary command refreshes no activity", async () => {
@@ -208,9 +212,17 @@ describe("createRepairExecutor", () => {
   ])("refuses Docker when the test-only setting is %s", (_label, value) => {
     const env: NodeJS.ProcessEnv = { SANDBOX_PROVIDER: "docker" };
     if (value !== undefined) env[REPAIR_DOCKER_ALLOWED] = value;
-    expect(() => createRepairExecutor({ repair: profile() }, env)).toThrow(
-      /Docker sandboxes only in tests/,
-    );
+    let refusal: unknown;
+    try {
+      createRepairExecutor({ repair: profile() }, env);
+    } catch (error) {
+      refusal = error;
+    }
+    expect(refusal).toBeInstanceOf(RepairUnsupportedError);
+    // An attempt shows this reason, so it names the supported provider, not the test-only setting.
+    expect((refusal as Error).message).toMatch(/need the Daytona sandbox provider/);
+    expect((refusal as Error).message).not.toContain(REPAIR_DOCKER_ALLOWED);
+    expect(() => repairSandboxProvider(env)).toThrow(RepairUnsupportedError);
     expect(execFileMock).not.toHaveBeenCalled();
   });
 

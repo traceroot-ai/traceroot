@@ -13,3 +13,15 @@ export class RepairBlocked<R extends string = string> extends Error {
     this.name = new.target.name;
   }
 }
+
+/**
+ * An unchecked JSON value, named for an error message: a number or string as
+ * written (shortened), anything else by its type. Writing out a deeply nested
+ * value would overflow the stack.
+ */
+export function describeJson(value: unknown): string {
+  if (typeof value === "number" || typeof value === "string") {
+    return JSON.stringify(value).slice(0, 40);
+  }
+  return value === null ? "null" : typeof value;
+}
