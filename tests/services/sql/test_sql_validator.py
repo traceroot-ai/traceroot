@@ -978,3 +978,33 @@ def test_sample_clause_rejected(sql: str) -> None:
     with pytest.raises(SqlValidationError) as exc_info:
         validate(sql)
     assert str(exc_info.value) == "SAMPLE clause is not allowed"
+
+
+PREWHERE_REJECTED_CASES = [
+    pytest.param("SELECT count() FROM spans PREWHERE name = 'a'", id="top-level"),
+    pytest.param("SELECT count() FROM spans prewhere name = 'a'", id="lowercase"),
+    pytest.param(
+        "SELECT count() FROM spans PREWHERE span_start_time >= now() - INTERVAL 1 HOUR WHERE status = 'OK'",
+        id="with-where",
+    ),
+    pytest.param("SELECT count() FROM traces PREWHERE name = 'a'", id="traces-table"),
+    pytest.param(
+        "WITH c AS (SELECT span_id FROM spans PREWHERE name = 'a') SELECT * FROM c",
+        id="inside-cte",
+    ),
+    pytest.param(
+        "SELECT * FROM (SELECT span_id FROM spans PREWHERE name = 'a') AS s",
+        id="inside-subquery",
+    ),
+    pytest.param(
+        "SELECT span_id FROM spans UNION ALL SELECT span_id FROM spans PREWHERE name = 'a'",
+        id="union-arm",
+    ),
+]
+
+
+@pytest.mark.parametrize("sql", PREWHERE_REJECTED_CASES)
+def test_prewhere_clause_rejected(sql: str) -> None:
+    with pytest.raises(SqlValidationError) as exc_info:
+        validate(sql)
+    assert str(exc_info.value) == "PREWHERE clause is not allowed"

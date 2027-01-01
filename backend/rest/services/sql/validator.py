@@ -26,7 +26,8 @@ Policy summary
 5.  Every ``exp.Table`` node must reference a bare whitelisted public table name
     (``spans`` or ``traces``), or a CTE alias defined in the same query.
     Rejected: table functions, database/catalog-qualified names, internal view
-    names (``spans_public_v1`` / ``traces_public_v1``), FINAL and SAMPLE modifiers.
+    names (``spans_public_v1`` / ``traces_public_v1``), FINAL, SAMPLE, and
+    PREWHERE modifiers.
     Note: ARRAY JOIN right-hand sides do not produce Table nodes in sqlglot
     (they appear as ``Alias(Column(...))`` inside a ``Join``), so no special
     ARRAY JOIN skip logic is required.
@@ -53,6 +54,7 @@ Sqlglot findings / surprises
 * ``FINAL`` is represented as ``exp.Final`` wrapping the ``Table``; it is NOT
   stored as ``table.args["final"]``.
 * ``SAMPLE`` / ``TABLESAMPLE`` both parse to ``exp.TableSample``.
+* ``PREWHERE`` parses to ``exp.PreWhere`` stored on ``Select.args["prewhere"]``.
 """
 
 from __future__ import annotations
@@ -496,6 +498,9 @@ def validate(sql: str) -> exp.Query:
         # SAMPLE: views cannot be sampled, and the rewriter would silently drop it.
         if isinstance(node, exp.TableSample):
             raise SqlValidationError("SAMPLE clause is not allowed")
+
+        if isinstance(node, exp.PreWhere):
+            raise SqlValidationError("PREWHERE clause is not allowed")
 
         # 5b. Table whitelist.
         if isinstance(node, exp.Table):
