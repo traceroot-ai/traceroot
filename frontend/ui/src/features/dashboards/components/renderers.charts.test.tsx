@@ -527,6 +527,24 @@ describe("chart legend", () => {
     expect(screen.queryByRole("list", { name: "Chart legend" })).toBeNull();
   });
 
+  it("keeps both counts and original labels when a series matches an escaped key", () => {
+    const result = makeResult(
+      ["bucket", "name", "value"],
+      [
+        ["2026-06-01T00:00:00", "bucket", 10],
+        ["2026-06-01T00:00:00", "series:bucket", 20],
+        ["2026-06-02T00:00:00", "bucket", 5],
+      ],
+    );
+    render(<QueryWidgetRenderer display="line" result={result} agg="sum" />);
+    const legend = within(screen.getByRole("list", { name: "Chart legend" }));
+    expect(legend.getByText("35")).toBeTruthy();
+    expect(legend.getByText("bucket")).toBeTruthy();
+    expect(legend.getByText("series:bucket")).toBeTruthy();
+    expect(legend.getByText("15")).toBeTruthy();
+    expect(legend.getByText("20")).toBeTruthy();
+  });
+
   it("non-additive series legend shows per-series bucket averages and no Total", () => {
     const multi = makeResult(
       ["bucket", "model_name", "value"],
