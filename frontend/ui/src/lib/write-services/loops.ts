@@ -203,6 +203,7 @@ export async function updateLoop(input: {
         where: { id: existing.id },
         data: {
           ...columns,
+          userTouchTime: now,
           ...(template === undefined ? {} : { template: template ?? null }),
           ...(schedule === undefined
             ? {}
@@ -268,6 +269,7 @@ export async function setLoopStatus(input: {
         where: { id: existing.id },
         data: {
           status: target,
+          userTouchTime: now,
           ...(target === "active"
             ? {
                 failureStreak: 0,

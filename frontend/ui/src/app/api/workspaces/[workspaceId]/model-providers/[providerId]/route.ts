@@ -1,3 +1,4 @@
+import { assertPublicProviderUrl, InvalidProviderUrlError } from "@traceroot/core/provider-url";
 import { agentRequestHeaders } from "@traceroot/core/agent-service";
 import { withImpersonationPolicy } from "@/lib/support/route-guard";
 import { NextRequest } from "next/server";
@@ -15,6 +16,7 @@ import {
   errorResponse,
   successResponse,
 } from "@/lib/auth-helpers";
+import { auditProviderEndpoint } from "../audit";
 import { isPrismaKnownError } from "@/lib/eval/prisma-errors";
 
 const AGENT_SERVICE_URL = process.env.AGENT_SERVICE_URL || "http://localhost:8100";
@@ -97,6 +99,16 @@ async function handlePATCH(request: NextRequest, { params }: RouteParams) {
     useDefaultCredentials,
   } = result.data;
 
+  const endpointChanged = baseUrl !== undefined && baseUrl !== existing.baseUrl;
+  if (endpointChanged && baseUrl) {
+    try {
+      assertPublicProviderUrl(baseUrl);
+    } catch (error) {
+      if (error instanceof InvalidProviderUrlError) return errorResponse(error.message, 400);
+      throw error;
+    }
+  }
+
   const data: Record<string, unknown> = {};
   if (provider !== undefined) {
     if (provider !== existing.provider) {
@@ -143,7 +155,7 @@ async function handlePATCH(request: NextRequest, { params }: RouteParams) {
     data.keyPreview = maskKey(apiKey);
   }
 
-  if (baseUrl !== undefined && baseUrl !== existing.baseUrl && data.keyCipher === undefined) {
+  if (endpointChanged && data.keyCipher === undefined) {
     return errorResponse("Re-enter credentials when changing the Base URL.", 400);
   }
 
@@ -176,6 +188,15 @@ async function handlePATCH(request: NextRequest, { params }: RouteParams) {
     // Invalidate agent cache so the new key takes effect immediately
     await invalidateAgentProviderCache(workspaceId, existing.provider);
 
+    if (endpointChanged) {
+      await auditProviderEndpoint({
+        actorUserId: authResult.user.id,
+        workspaceId,
+        providerId,
+        previousBaseUrl: existing.baseUrl,
+        baseUrl,
+      });
+    }
     return successResponse(updated);
   } catch (error) {
     if (isPrismaKnownError(error, "P2025")) {

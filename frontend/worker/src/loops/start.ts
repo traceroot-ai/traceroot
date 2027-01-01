@@ -14,12 +14,14 @@ import {
   countFreeLoopRunsUsed,
   countProjectLoopRunsSince,
   lockLoop,
+  loopRunPolicy,
   type LoopRunStatus,
 } from "@traceroot/core/loops";
 
 const DAY_MS = 24 * 3_600_000;
 
 export const LOOP_PAUSED_SKIP = "Skipped: the loop was paused before this run started.";
+export const LOOP_USER_TOUCH_SKIP = "Skipped: the loop was changed before this run started.";
 export const LOOP_PROJECT_DELETED_SKIP =
   "Skipped: the project was deleted before this run started.";
 export const LOOP_PLAN_SKIP = "Skipped: the workspace reached its loop run limit.";
@@ -49,6 +51,7 @@ export async function startLoopRun(run: {
       where: { id: run.id },
       select: {
         status: true,
+        trigger: true,
         project: {
           select: {
             deleteTime: true,
@@ -62,26 +65,30 @@ export async function startLoopRun(run: {
 
     const now = new Date();
     const { project } = current;
+    const policy = loopRunPolicy(current.trigger);
+    const runnable =
+      loop?.status === "active" || (policy.runsOnPaused && loop?.status === "paused");
     let skip: Skip | null = null;
-    // A Loop paused (or a project deleted) after its run was queued: the run
-    // never starts. Manual runs too, as "Run now" needs an active Loop.
+    // A Loop paused (or a project deleted) after its run was queued: the run never
+    // starts, "Run now" included, unless its trigger runs on a paused Loop.
     if (project.deleteTime !== null) {
       skip = { status: "skipped_paused", error: LOOP_PROJECT_DELETED_SKIP };
-    } else if (loop?.status !== "active") {
+    } else if (!runnable) {
       skip = { status: "skipped_paused", error: LOOP_PAUSED_SKIP };
-    } else if (
-      await freePlanRunsUsedUp(tx, project.workspaceId, project.workspace.billingPlan as PlanType)
-    ) {
-      skip = { status: "skipped_blocked", error: LOOP_PLAN_SKIP };
-    } else {
-      // Counted from the agent's sessions, not from loop_runs: deleting a Loop
+    } else if (policy.skipsOnUserTouch && loop?.userTouchTime) {
+      // A First look run waiting when the user edited, paused or resumed the Loop is theirs now.
+      skip = { status: "skipped_paused", error: LOOP_USER_TOUCH_SKIP };
+    } else if (policy.metered) {
+      // The daily cap counts the agent's sessions, not loop_runs: deleting a Loop
       // deletes its runs, and must not hand the project a fresh allowance.
-      const runsToday = await countProjectLoopRunsSince(
-        tx,
-        run.projectId,
-        new Date(now.getTime() - DAY_MS),
-      );
-      if (runsToday >= LOOP_LIMITS.runsPerProjectPerDay) {
+      if (
+        await freePlanRunsUsedUp(tx, project.workspaceId, project.workspace.billingPlan as PlanType)
+      ) {
+        skip = { status: "skipped_blocked", error: LOOP_PLAN_SKIP };
+      } else if (
+        (await countProjectLoopRunsSince(tx, run.projectId, new Date(now.getTime() - DAY_MS))) >=
+        LOOP_LIMITS.runsPerProjectPerDay
+      ) {
         skip = { status: "skipped_blocked", error: LOOP_DAILY_CAP_SKIP };
       }
     }
