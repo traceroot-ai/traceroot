@@ -1388,6 +1388,175 @@ class TestGetSpanKindGenAI:
             == "AGENT"
         )
 
+    def test_strands_execute_event_loop_cycle_is_span(self):
+        # Attributes copied from a real strands-agents 1.71.0 span.
+        assert (
+            get_span_kind(
+                {
+                    "gen_ai.operation.name": "execute_event_loop_cycle",
+                    "gen_ai.system": "strands-agents",
+                },
+                None,
+            )
+            == "SPAN"
+        )
+
+    def test_strands_invoke_graph_is_span(self):
+        assert (
+            get_span_kind(
+                {"gen_ai.operation.name": "invoke_graph", "gen_ai.system": "strands-agents"},
+                None,
+            )
+            == "SPAN"
+        )
+
+    def test_strands_invoke_swarm_is_span(self):
+        assert (
+            get_span_kind(
+                {"gen_ai.operation.name": "invoke_swarm", "gen_ai.system": "strands-agents"},
+                None,
+            )
+            == "SPAN"
+        )
+
+    def test_strands_chat_is_llm(self):
+        assert (
+            get_span_kind(
+                {
+                    "gen_ai.operation.name": "chat",
+                    "gen_ai.request.model": "gpt-4o-mini",
+                    "gen_ai.system": "strands-agents",
+                },
+                None,
+            )
+            == "LLM"
+        )
+
+    def test_strands_execute_tool_is_tool(self):
+        assert (
+            get_span_kind(
+                {
+                    "gen_ai.operation.name": "execute_tool",
+                    "gen_ai.system": "strands-agents",
+                    "gen_ai.tool.name": "lookup",
+                },
+                None,
+            )
+            == "TOOL"
+        )
+
+    def test_strands_invoke_agent_is_agent(self):
+        assert (
+            get_span_kind(
+                {
+                    "gen_ai.agent.name": "Strands Agents",
+                    "gen_ai.operation.name": "invoke_agent",
+                    "gen_ai.request.model": "gpt-4o-mini",
+                    "gen_ai.system": "strands-agents",
+                },
+                None,
+            )
+            == "AGENT"
+        )
+
+    def test_strands_unknown_operation_with_model_is_llm(self):
+        assert (
+            get_span_kind(
+                {
+                    "gen_ai.operation.name": "unknown_step",
+                    "gen_ai.request.model": "gpt-4o-mini",
+                    "gen_ai.system": "strands-agents",
+                },
+                None,
+            )
+            == "LLM"
+        )
+
+    def test_non_string_gen_ai_system_does_not_raise(self):
+        assert get_span_kind({"gen_ai.system": ["openai"]}, None) == "LLM"
+
+
+class TestStrandsGraphSpans:
+    """Real strands-agents 1.71.0 graph trace shape: invoke_graph -> invoke_agent
+    -> execute_event_loop_cycle -> chat. Only the chat span is an LLM call."""
+
+    PRICES: ClassVar[dict[str, float]] = {
+        "input": 0.000003,
+        "output": 0.000015,
+        "cacheRead": 0.0,
+        "cacheWrite": 0.0,
+    }
+
+    def test_only_chat_is_llm_with_tokens_and_cost(self):
+        from unittest.mock import patch
+
+        trace = "aa" * 16
+        spans = [
+            make_span(
+                trace,
+                "bb" * 8,
+                name="invoke_graph",
+                attributes=[
+                    make_attr("gen_ai.operation.name", "invoke_graph"),
+                    make_attr("gen_ai.system", "strands-agents"),
+                ],
+            ),
+            make_span(
+                trace,
+                "cc" * 8,
+                name="invoke_agent Strands Agents",
+                parent_span_id_hex="bb" * 8,
+                attributes=[
+                    make_attr("gen_ai.agent.name", "Strands Agents"),
+                    make_attr("gen_ai.operation.name", "invoke_agent"),
+                    make_attr("gen_ai.request.model", "gpt-4o-mini"),
+                    make_attr("gen_ai.system", "strands-agents"),
+                    make_attr("gen_ai.usage.input_tokens", 1000),
+                    make_attr("gen_ai.usage.output_tokens", 100),
+                    make_attr("gen_ai.usage.total_tokens", 1100),
+                ],
+            ),
+            make_span(
+                trace,
+                "dd" * 8,
+                name="execute_event_loop_cycle",
+                parent_span_id_hex="cc" * 8,
+                attributes=[
+                    make_attr("gen_ai.operation.name", "execute_event_loop_cycle"),
+                    make_attr("gen_ai.system", "strands-agents"),
+                ],
+            ),
+            make_span(
+                trace,
+                "ee" * 8,
+                name="chat",
+                parent_span_id_hex="dd" * 8,
+                attributes=[
+                    make_attr("gen_ai.operation.name", "chat"),
+                    make_attr("gen_ai.request.model", "gpt-4o-mini"),
+                    make_attr("gen_ai.system", "strands-agents"),
+                    make_attr("gen_ai.usage.input_tokens", 1000),
+                    make_attr("gen_ai.usage.output_tokens", 100),
+                    make_attr("gen_ai.usage.total_tokens", 1100),
+                ],
+            ),
+        ]
+        payload = make_otel_payload(spans, scope_name="strands.telemetry.tracer")
+        with patch("worker.tokens.pricing.get_model_price", return_value=self.PRICES):
+            _, out = transform_otel_to_clickhouse(payload, "proj-1")
+
+        by_name = {s["name"]: s for s in out}
+        assert by_name["invoke_graph"]["span_kind"] == "SPAN"
+        assert by_name["invoke_agent Strands Agents"]["span_kind"] == "AGENT"
+        assert by_name["execute_event_loop_cycle"]["span_kind"] == "SPAN"
+        chat = by_name["chat"]
+        assert chat["span_kind"] == "LLM"
+        assert chat["input_tokens"] == 1000
+        assert chat["output_tokens"] == 100
+        assert chat["total_tokens"] == 1100
+        assert chat["cost"] == pytest.approx(1000 * 0.000003 + 100 * 0.000015)
+        assert [s["name"] for s in out if s["span_kind"] == "LLM"] == ["chat"]
+
 
 # ── Vercel AI SDK semconv emitter (tracer scope "gen_ai") ──────────────
 
