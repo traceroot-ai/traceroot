@@ -17,6 +17,7 @@ import { agentRequestHeaders } from "@traceroot/core/agent-service";
 import { publicErrorMessage } from "@traceroot/core/public-error";
 import {
   loopAgentResultSchema,
+  loopRunPolicy,
   type LoopAgentResult,
   type LoopFinding,
   type LoopRunModel,
@@ -166,6 +167,7 @@ export async function processLoopRun(job: Pick<Job<LoopRunJob>, "data">): Promis
           sessionId: run.sessionId,
           projectId: project.id,
           workspaceId: project.workspaceId,
+          metered: loopRunPolicy(run.trigger).metered,
           title: `[Loop] ${loop.name} #${run.seq}`,
           resolved,
           timeoutMs,
@@ -232,6 +234,7 @@ async function callAgent(params: {
   sessionId: string | null;
   projectId: string;
   workspaceId: string;
+  metered: boolean;
   title: string;
   resolved: ResolvedModel | null;
   timeoutMs: number;
@@ -276,7 +279,7 @@ async function callAgent(params: {
 }
 
 async function createSession(
-  params: { runId: string; projectId: string; title: string },
+  params: { runId: string; projectId: string; metered: boolean; title: string },
   headers: Record<string, string>,
 ): Promise<string> {
   // Created first, as runRcaSession does, so the run links to its chat even
@@ -298,7 +301,11 @@ async function createSession(
     throw new Error(`Failed to create the loop session: HTTP ${sessionRes.status}`);
   }
   const session = (await sessionRes.json()) as { id: string };
-  await prisma.loopRun.update({ where: { id: params.runId }, data: { sessionId: session.id } });
+  // Metered or not before the agent writes to it.
+  await prisma.$transaction([
+    prisma.loopRun.update({ where: { id: params.runId }, data: { sessionId: session.id } }),
+    prisma.aISession.update({ where: { id: session.id }, data: { metered: params.metered } }),
+  ]);
   return session.id;
 }
 
