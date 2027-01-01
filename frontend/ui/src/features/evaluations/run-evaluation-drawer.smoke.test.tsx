@@ -116,6 +116,7 @@ describe("RunEvaluationDrawer", () => {
     // Both the dataset id and the version id the run will measure are pre-filled.
     expect(panel().textContent).toContain("dsv_12");
     expect(panel().textContent).toContain('name="Billing routing"');
+    expect(panel().textContent).toContain("dataset=dataset,");
     // Nothing runs from the panel — it is a snippet, not a form.
     expect(screen.getByText("Nothing runs from this panel.")).toBeDefined();
   });
@@ -127,6 +128,11 @@ describe("RunEvaluationDrawer", () => {
     fireEvent.click(screen.getByRole("button", { name: "TypeScript" }));
     await waitFor(() => expect(panel().textContent).toContain("await evaluate"));
     expect(panel().textContent).toContain('await pullDataset("ds_billing")');
+    // The published package's name; there is no "traceroot" on npm.
+    expect(panel().textContent).toContain('pullDataset } from "@traceroot-ai/traceroot"');
+    expect(panel().textContent).not.toContain('from "traceroot"');
+    // `evaluate` takes the cases as `dataset`; it has no `data` option.
+    expect(panel().textContent).not.toContain("data: dataset");
     expect(panel().textContent).not.toContain("pull_dataset");
 
     fireEvent.click(screen.getByRole("button", { name: "Python" }));

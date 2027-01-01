@@ -85,7 +85,7 @@ def run_candidate(ticket):
 
 result = evaluate(
     name=${pyName},
-    data=dataset,
+    dataset=dataset,
     task=run_candidate,
     scorers=[routing_accuracy],
     candidate_version="git:REPLACE_ME",  # what changed in this run (e.g. a git sha)
@@ -96,8 +96,8 @@ print(result.to_dict())`;
 
   const tsName = tsStringLiteral(name);
   const tsDatasetId = tsStringLiteral(datasetId);
-  return `import * as traceroot from "traceroot";
-import { evaluate, pullDataset } from "traceroot";
+  return `import * as traceroot from "@traceroot-ai/traceroot";
+import { evaluate, pullDataset } from "@traceroot-ai/traceroot";
 
 // 1. Your application. Point this at your own entry point.
 import { handleTicket } from "./src/support";
@@ -119,7 +119,7 @@ async function runCandidate(ticket) {
 
 const result = await evaluate({
   name: ${tsName},
-  data: dataset,
+  dataset,
   task: runCandidate,
   scorers: [routingAccuracy],
 });

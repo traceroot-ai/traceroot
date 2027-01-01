@@ -20,7 +20,6 @@ import { getTrace } from "@/lib/api/traces";
 import { useSpanIO } from "@/features/traces";
 import { FormCard, EditableValueBlock, Timestamp } from "@/features/offline-eval/components";
 import { tokenizeCode } from "@/features/offline-eval/components/syntax";
-import { useProject } from "@/features/projects/hooks";
 import type { Span } from "@/types/api";
 import { useDatasets, useTraceEvaluationResults, useTraceTestCases } from "../hooks";
 
@@ -474,31 +473,22 @@ export function TraceEvaluationChip({
 type Lang = "python" | "typescript";
 
 /**
- * A 4-line initDataset snippet for one language — identical in shape to the
- * DatasetInfoChip. Indents differ on purpose: 4 spaces for
- * Python (PEP 8), 2 for TypeScript (Prettier). `datasetId` is the dataset's
- * real addressable id (`clientDatasetId ?? id`) the public API resolves — never
- * a slug of the display name, which addresses a wrong or non-existent dataset.
+ * The SDK call that pulls a dataset's current version, in one language. `datasetId` is
+ * the dataset's real addressable id (`clientDatasetId ?? id`) the public API resolves —
+ * never a slug of the display name, which addresses a wrong or non-existent dataset.
  */
-function sdkSnippet(lang: Lang, projectName: string, datasetId: string, version: string): string {
+function sdkSnippet(lang: Lang, datasetId: string): string {
+  const id = JSON.stringify(datasetId);
   if (lang === "python") {
-    return `traceroot.init_dataset("${projectName}", {\n    "dataset": "${datasetId}",\n    "version": "${version}",\n})`;
+    return `from traceroot import pull_dataset\n\ndataset = pull_dataset(${id})`;
   }
-  return `traceroot.initDataset("${projectName}", {\n  dataset: "${datasetId}",\n  version: "${version}",\n});`;
+  return `import { pullDataset } from "@traceroot-ai/traceroot";\n\nconst dataset = await pullDataset(${id});`;
 }
 
-/** SDK init snippet with a Python / TypeScript toggle — one shown at a time. */
-function DatasetSdkSnippet({
-  projectName,
-  datasetId,
-  version,
-}: {
-  projectName: string;
-  datasetId: string;
-  version: string;
-}) {
+/** SDK pull snippet with a Python / TypeScript toggle — one shown at a time. */
+function DatasetSdkSnippet({ datasetId }: { datasetId: string }) {
   const [lang, setLang] = React.useState<Lang>("python");
-  const code = sdkSnippet(lang, projectName, datasetId, version);
+  const code = sdkSnippet(lang, datasetId);
   return (
     <div className="overflow-hidden rounded border border-border">
       <div className="flex items-center justify-between border-b border-border px-1.5 py-1">
@@ -551,8 +541,6 @@ export function SpanDatasetChip({
   spanId: string;
 }) {
   const { data } = useTraceTestCases(projectId, traceId);
-  const { data: project } = useProject(projectId);
-  const projectName = project?.name ?? "your-project";
   const matches = (data?.data ?? []).filter((c) => c.sourceSpanId === spanId);
   if (matches.length === 0) return null;
   return (
@@ -604,12 +592,10 @@ export function SpanDatasetChip({
               </Link>
             </div>
             <DatasetSdkSnippet
-              projectName={projectName}
               // Address the dataset by its real id (the "ds_…" the SDK chose, or
               // the cuid for a UI-authored one) — both resolve server-side; a slug
               // of the display name would target the wrong or a missing dataset.
               datasetId={c.datasetClientId ?? c.datasetId}
-              version={c.datasetVersionLabel}
             />
           </PopoverContent>
         </Popover>
