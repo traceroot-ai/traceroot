@@ -202,7 +202,16 @@ export class ScoreSummarizer {
       // plain numbers, means the instrument changed (the engine calls that type_mismatch),
       // so no single mean is honest.
       const oneKind = a.labels === 0 && (a.booleans === 0 || a.booleans === a.numeric);
-      const averaged = valueType !== "categorical" && oneKind && a.numeric > 0;
+      // `valueType` above prefers the DECLARED kind over what was actually stored, so a
+      // Boolean scorer that stored plain numbers (or a Numeric scorer that stored booleans)
+      // still passes `oneKind` -- the stored rows agree with each OTHER, just not with the
+      // manifest. Averaging them anyway reports a numeric mean as a Boolean's value, or a
+      // boolean pass rate as a Numeric's, which is the type the caller asked for but not the
+      // number it means. Only average when what was declared and what was observed agree.
+      const declaredMatchesObserved =
+        meta?.valueType == null || observed == null || observed === meta.valueType;
+      const averaged =
+        valueType !== "categorical" && oneKind && declaredMatchesObserved && a.numeric > 0;
       return {
         name,
         unit: null,
