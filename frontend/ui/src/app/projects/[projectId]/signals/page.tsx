@@ -124,6 +124,7 @@ export default function SignalsPage() {
     updateCustomRange,
     updateLimit,
     goToPage,
+    clampToTotal,
   } = useListPageState({
     defaultFilters: SIGNALS_DEFAULT_FILTERS,
     defaultDateFilterId: SIGNALS_DEFAULT_DATE_FILTER_ID,
@@ -175,12 +176,15 @@ export default function SignalsPage() {
     );
   }, [detectorNames, loops, loopsEnabled]);
 
-  const { data, isLoading, error } = useSignals(projectId, {
-    page: queryOptions.page,
-    limit: queryOptions.limit,
-    filters: queryOptions.filters,
-    ...range,
-  });
+  const { data, isLoading, isFetching, isFetchedAfterMount, isPlaceholderData, error } = useSignals(
+    projectId,
+    {
+      page: queryOptions.page,
+      limit: queryOptions.limit,
+      filters: queryOptions.filters,
+      ...range,
+    },
+  );
 
   // Every new page of rows, or a new filter/time range, starts at the top of the list.
   const listRef = useRef<HTMLDivElement>(null);
@@ -190,6 +194,18 @@ export default function SignalsPage() {
   );
   const signals = data?.data ?? [];
   const meta = data?.meta;
+
+  // A bookmark or shared link (`?page_index=`) can point past the end of the list; move
+  // to the last page with rows instead of showing an empty list. Runs only on a total this
+  // query fetched successfully since mount: useSignals keeps the previous query's rows while
+  // the next one loads, a revisited page shows its cached response (fresh for staleTime, so
+  // never refetched), and a failed fetch leaves the old data in place.
+  const total = meta?.total;
+  const totalIsFresh = isFetchedAfterMount && !isFetching && !isPlaceholderData && !error;
+  useEffect(() => {
+    if (!totalIsFresh || total === undefined) return;
+    clampToTotal(total);
+  }, [clampToTotal, total, totalIsFresh]);
   const selectedIndex = signals.findIndex((s) => s.id === selectedSignalId);
   // Filtered to a Loop, the count column counts examples.
   const loopFiltered = state.filters.some((f) => f.field === "loop");
