@@ -137,8 +137,15 @@ function RunTableRow({
           whole row is the single click target → the run detail). */}
       <Td className="text-foreground">{r.evaluationName}</Td>
       <Td className="whitespace-nowrap">
-        <span className="font-mono">{r.candidateVersion}</span>{" "}
-        <span className="tabular-nums text-muted-foreground">#{r.runNumber}</span>
+        {/* A long version is cut at a fixed width so one name can't widen the whole
+            table; the run number stays in view and the full name shows on hover. */}
+        <span
+          className="flex max-w-[240px] items-baseline gap-1"
+          title={`${r.candidateVersion} #${r.runNumber}`}
+        >
+          <span className="min-w-0 truncate font-mono">{r.candidateVersion}</span>{" "}
+          <span className="shrink-0 tabular-nums text-muted-foreground">#{r.runNumber}</span>
+        </span>
       </Td>
       <Td className="text-muted-foreground">
         {/* Dataset name links to the dataset; stop the click from also opening the
