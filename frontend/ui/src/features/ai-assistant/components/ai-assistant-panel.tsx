@@ -5,6 +5,7 @@ import { X, Plus, History, Square, AlertTriangle } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { isDecisionAdapter, isDecisionModelId } from "@traceroot/core";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { MessageList } from "./message-list";
 import { MessageInput } from "./message-input";
@@ -166,29 +167,43 @@ export function AiAssistantPanel({
       <div className={headerCls}>
         {/* On the full page the session controls sit at the right edge. */}
         {variant === "page" && <div className="flex-1" />}
-        {canInteract && (
-          <Button
-            variant="ghost"
-            size="icon"
-            className={btnCls}
-            title="New session"
-            onClick={handleNewSession}
-          >
-            <Plus className={iconCls} />
-          </Button>
-        )}
+        <TooltipProvider delayDuration={150}>
+          {canInteract && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className={btnCls}
+                  aria-label="New session"
+                  onClick={handleNewSession}
+                >
+                  <Plus className={iconCls} />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>New session</TooltipContent>
+            </Tooltip>
+          )}
+        </TooltipProvider>
         <Popover open={historyOpen} onOpenChange={setHistoryOpen}>
-          <PopoverTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              className={btnCls}
-              title="History"
-              onClick={handleOpenHistory}
-            >
-              <History className={iconCls} />
-            </Button>
-          </PopoverTrigger>
+          <TooltipProvider delayDuration={150}>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <PopoverTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className={btnCls}
+                    aria-label="History"
+                    onClick={handleOpenHistory}
+                  >
+                    <History className={iconCls} />
+                  </Button>
+                </PopoverTrigger>
+              </TooltipTrigger>
+              <TooltipContent>History</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
           <PopoverContent
             side="bottom"
             align="start"
@@ -207,9 +222,22 @@ export function AiAssistantPanel({
         </Popover>
         {variant !== "page" && <div className="flex-1" />}
         {variant === "rail" && (
-          <Button variant="ghost" size="icon" className={btnCls} onClick={handleCloseClick}>
-            <X className={iconCls} />
-          </Button>
+          <TooltipProvider delayDuration={150}>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className={btnCls}
+                  aria-label="Close AI Assistant"
+                  onClick={handleCloseClick}
+                >
+                  <X className={iconCls} />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Close AI Assistant</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
         )}
       </div>
 

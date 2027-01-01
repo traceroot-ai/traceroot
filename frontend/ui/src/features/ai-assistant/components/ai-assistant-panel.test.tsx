@@ -164,9 +164,10 @@ describe("AiAssistantPanel", () => {
   it("renders the Close button in the default rail variant", () => {
     const { container } = render(<AiAssistantPanel projectId="proj-1" onClose={mocks.onClose} />);
 
-    // The Close button is the only header control rendering an X icon.
-    const closeButton = container.querySelector("svg.lucide-x")?.closest("button");
-    expect(closeButton).not.toBeNull();
+    // The Close button is the only header control rendering an X icon, and it
+    // carries an accessible name for screen readers and its tooltip.
+    const closeButton = screen.getByRole("button", { name: "Close AI Assistant" });
+    expect(closeButton).toBe(container.querySelector("svg.lucide-x")?.closest("button"));
     fireEvent.click(closeButton!);
     expect(mocks.onClose).toHaveBeenCalledTimes(1);
   });
@@ -349,7 +350,7 @@ it.each(["VIEWER", "MEMBER"])("keeps the normal Home greeting and composer for d
     />,
   );
   expect(screen.getByTestId("message-input")).toBeTruthy();
-  expect(screen.queryByTitle("New session")).toBeNull();
+  expect(screen.queryByRole("button", { name: "New session" })).toBeNull();
   expect(screen.getByText("Home greeting")).toBeTruthy();
   expect(screen.getByTestId("message-input").getAttribute("data-blocked-reason")).toContain(
     "demo project",
