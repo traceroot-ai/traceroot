@@ -90,6 +90,7 @@ describe("support policy", () => {
       ["/api/auth/token", "GET"],
       ["/api/cli/token", "POST"],
       ["/api/projects/p/api-keys", "POST"],
+      ["/api/projects/p/api-keys/read-only", "POST"],
       ["/api/github/callback", "GET"],
       ["/api/workspaces/w/slack", "DELETE"],
       ["/api/workspaces/w/slack/channels", "GET"],
@@ -125,6 +126,11 @@ describe("support policy", () => {
         "Webhook settings are unavailable while impersonating",
       );
     }
+  });
+  it.each(["support", "admin"])("lets %s staff read the public star count", (role) => {
+    expect(impersonationDenial("/api/github/stars", "GET", role)).toBeNull();
+    expect(impersonationDenial("/api/github/stars/", "GET", role)).toBeNull();
+    expect(impersonationDenial("/api/github/stars/extra", "GET", role)).toBeTruthy();
   });
   it("leaves other project routes readable while impersonating", () => {
     expect(impersonationDenial("/api/workspaces/w/projects/p", "GET", "support")).toBeNull();

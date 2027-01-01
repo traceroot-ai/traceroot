@@ -96,6 +96,29 @@ function catalogHasLongContext(modelId: string): boolean {
 const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
 /**
+ * The exact catalogue row's flat rates in dollars per million tokens, as pi-ai
+ * expects (the row is per token). Zeros for a row with a long-context tier, so
+ * the price file prices each call. Undefined when no row has this name.
+ */
+function catalogRowCost(modelId: string): typeof ZERO_COST | undefined {
+  const row = (
+    standardModels as Array<{
+      modelName: string;
+      longContext?: unknown;
+      prices: Record<string, number | null | undefined>;
+    }>
+  ).find((entry) => entry.modelName === modelId);
+  if (!row) return undefined;
+  if (row.longContext != null) return { ...ZERO_COST };
+  return {
+    input: (row.prices.input ?? 0) * 1_000_000,
+    output: (row.prices.output ?? 0) * 1_000_000,
+    cacheRead: (row.prices.cacheRead ?? 0) * 1_000_000,
+    cacheWrite: (row.prices.cacheWrite ?? 0) * 1_000_000,
+  };
+}
+
+/**
  * Build a pi-ai Model object with the correct `api` protocol while preserving
  * pi-ai registry data (pricing, context window) when available.
  * Falls back to a manual object for models not in the registry.
@@ -235,6 +258,13 @@ export function resolvePiModel(
         piAIProvider,
         providerConfig.adapter === "openai" ? byokFallbacks[fallbackModelId] : undefined,
       );
+      // A BYOK model with a catalogue row carries that row's rates, not pi-ai's
+      // registry rates, which can differ. Hosted models keep their rates: their
+      // recorded cost is what overage billing charges.
+      const rowCost = catalogRowCost(fallbackModelId);
+      if (rowCost) {
+        (model as { cost: typeof ZERO_COST }).cost = rowCost;
+      }
       const baseUrl = providerConfig.baseUrl || ADAPTER_DEFAULT_BASE_URL[providerConfig.adapter];
       if (baseUrl) {
         (model as { baseUrl: string }).baseUrl = baseUrl;

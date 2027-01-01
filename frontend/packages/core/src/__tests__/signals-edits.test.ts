@@ -1098,11 +1098,14 @@ describe("requestSignalRca", () => {
         findUniqueOrThrow: async () => ({ reopenSeq: 2, mergedIntoId: opts.merged ? "b" : null }),
       },
       detector: {
-        findMany: async () => [
-          opts.loop === undefined
-            ? { id: "d", name: "Det", owner: "user", loop: null }
-            : { id: "d", name: "loop:d", owner: "loop", loop: opts.loop },
-        ],
+        findMany: async () => {
+          log.push("source");
+          return [
+            opts.loop === undefined
+              ? { id: "d", name: "Det", owner: "user", loop: null }
+              : { id: "d", name: "loop:d", owner: "loop", loop: opts.loop },
+          ];
+        },
       },
       signalRca: {
         findUnique: async ({ where }: { where: { signalId_reopenSeq: Opening } }) => {
@@ -1206,15 +1209,19 @@ describe("requestSignalRca", () => {
     expect(empty.rcas.size).toBe(0);
   });
 
-  it("refuses a loop's or a deleted loop's signal before locking", async () => {
+  it("accepts a loop's or a deleted loop's signal as a detector's", async () => {
     for (const loop of [{ id: "l1", name: "Watch" }, null]) {
       const f = rcaDb({ loop, hits: [{ findingId: "f1", seenAt: t(1) }] });
       expect(await requestSignalRca(f.db, { projectId: "p", signalId: "a" })).toEqual({
-        ok: false,
-        status: 409,
-        error: "Root cause analysis is not available for loop signals",
+        ok: true,
+        findingId: "f1",
       });
-      expect(f.log).toEqual([]);
+      expect(f.log).toEqual([
+        "lock",
+        'latest:{"seenAt":"desc"}',
+        "rca:f1:pending",
+        "opening:a:2:f1",
+      ]);
     }
   });
 });
