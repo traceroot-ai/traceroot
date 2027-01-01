@@ -641,3 +641,56 @@ describe("POST messages — page window", () => {
     expect(vi.mocked(createTools).mock.calls[1][0].window).toBeUndefined();
   });
 });
+
+describe("POST routes — malformed and non-object JSON body validation", () => {
+  const endpoints = [
+    {
+      name: "POST /api/v1/cache/invalidate-provider",
+      path: "/api/v1/cache/invalidate-provider",
+      headers: { ...AUTH, "content-type": "application/json" },
+    },
+    {
+      name: "POST /api/v1/projects/:projectId/sessions",
+      path: "/api/v1/projects/p1/sessions",
+      headers: { ...AUTH, "x-user-id": "u1", "content-type": "application/json" },
+    },
+    {
+      name: "POST /api/v1/projects/:projectId/sessions/:sessionId/messages",
+      path: "/api/v1/projects/p1/sessions/s1/messages",
+      headers: { ...AUTH, "x-user-id": "u1", "content-type": "application/json" },
+    },
+  ];
+
+  for (const endpoint of endpoints) {
+    it.each([
+      ["malformed JSON", "{not-json"],
+      ["null", "null"],
+      ["an array", "[]"],
+      ["a string primitive", '"hello"'],
+      ["a number primitive", "42"],
+    ])(`${endpoint.name} returns 400 (not 500) on %s`, async (_label, rawBody) => {
+      const res = await app.request(endpoint.path, {
+        method: "POST",
+        headers: endpoint.headers,
+        body: rawBody,
+      });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: "invalid JSON body" });
+    });
+  }
+
+  it.each([
+    ["workspaceId number", { workspaceId: 123, providerName: "openai" }],
+    ["providerName number", { workspaceId: "w1", providerName: 123 }],
+    ["workspaceId empty", { workspaceId: "", providerName: "openai" }],
+    ["providerName empty", { workspaceId: "w1", providerName: "" }],
+  ])("POST /api/v1/cache/invalidate-provider returns 400 for %s", async (_label, body) => {
+    const res = await app.request("/api/v1/cache/invalidate-provider", {
+      method: "POST",
+      headers: { ...AUTH, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "workspaceId and providerName required" });
+  });
+});
