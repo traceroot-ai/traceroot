@@ -144,6 +144,30 @@ describe("SandboxRegistry.retain", () => {
 });
 
 describe("SandboxRegistry.destroyAll", () => {
+  it.each([false, true])(
+    "waits for an in-flight release across concurrent drains: %s",
+    async (releaseFirst) => {
+      let finish!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const executor = stubExecutor({ destroy: vi.fn(() => pending) });
+      const registry = new SandboxRegistry({ create: () => executor, idleTtlMs: 0 });
+      registry.acquire("session");
+      const release = releaseFirst ? registry.release("session") : undefined;
+      const first = registry.destroyAll();
+      let done = false;
+      const second = registry.destroyAll().then(() => {
+        done = true;
+      });
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(done).toBe(false);
+      finish();
+      await Promise.all([release, first, second]);
+      expect(executor.destroy).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("destroys every sandbox even when one teardown rejects", async () => {
     const failing = stubExecutor({
       destroy: vi.fn(async () => {

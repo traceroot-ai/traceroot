@@ -33,6 +33,27 @@ class TestQueryForwarding:
         # A setting the caps do not cover still passes through.
         assert sent["max_threads"] == 4
 
+    def test_query_id_travels_with_the_settings_the_driver_lifts_it_from(self):
+        """clickhouse-connect has no query_id argument: it takes the key out of
+        ``settings`` and sends it as the HTTP parameter, which readonly = 1 allows."""
+        internal = MagicMock()
+        client = ClickHouseClient(internal)
+        client.query("SELECT 1", query_id="proj:id")
+        internal.query.assert_called_once_with(
+            "SELECT 1", parameters=None, settings={"query_id": "proj:id"}
+        )
+
+    def test_query_id_is_not_kept_with_the_default_caps(self):
+        internal = MagicMock()
+        client = ClickHouseClient(internal, {"max_execution_time": 30})
+        client.query("SELECT 1", query_id="proj:id")
+        assert internal.query.call_args.kwargs["settings"] == {
+            "max_execution_time": 30,
+            "query_id": "proj:id",
+        }
+        client.query("SELECT 1")
+        assert internal.query.call_args.kwargs["settings"] == {"max_execution_time": 30}
+
     def test_query_defaults_pass_none(self):
         internal = MagicMock()
         client = ClickHouseClient(internal)
@@ -165,15 +186,36 @@ class TestReadonlyClient:
         # on the handle or user SQL runs with no limits at all.
         assert client is sentinel.with_default_settings.return_value
         caps = sentinel.with_default_settings.call_args.args[0]
-        assert set(caps) == {
+        limits = {k: v for k, v in caps.items() if k != "use_query_cache"}
+        assert set(limits) == {
             "max_execution_time",
             "max_result_rows",
             "max_result_bytes",
             "max_memory_usage",
         }, f"self-host fallback must carry every resource cap, got {sorted(caps)}"
-        assert all(isinstance(v, int) and v > 0 for v in caps.values())
+        assert all(isinstance(v, int) and v > 0 for v in limits.values())
 
         assert any(
             "CLICKHOUSE_RO_USER" in r.message and r.levelno == logging.WARNING
             for r in caplog.records
         ), "self-host fallback must log a loud warning mentioning CLICKHOUSE_RO_USER"
+
+    def test_the_fallback_turns_the_query_cache_off(self, monkeypatch):
+        """The read-only profile pins use_query_cache = 0 CONST: the cache keys on SQL
+        text and settings, not the query id the views' tenant check reads (migration
+        020), so it could hand one tenant's view answer to another. The fallback has no
+        profile, so it rides on the handle, where the caller cannot override it."""
+        ch = ch_client_mod.settings.clickhouse
+        monkeypatch.setattr(ch, "ro_user", None, raising=False)
+        monkeypatch.setenv("ENABLE_BILLING", "false")
+        internal = MagicMock()
+        monkeypatch.setattr(
+            ch_client_mod, "get_clickhouse_client", lambda: ClickHouseClient(internal)
+        )
+
+        client = ch_client_mod.get_readonly_clickhouse_client()
+        client.query("SELECT 1", settings={"use_query_cache": 1}, query_id="p:id")
+
+        sent = internal.query.call_args.kwargs["settings"]
+        assert sent["use_query_cache"] == 0
+        assert sent["query_id"] == "p:id"

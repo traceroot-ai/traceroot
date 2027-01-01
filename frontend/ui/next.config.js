@@ -52,13 +52,20 @@ const nextConfig = {
     NEXT_PUBLIC_APP_VERSION: resolveAppVersion(),
   },
   transpilePackages: ["@traceroot/core", "@traceroot/github", "@traceroot/slack"],
+  // Keep the native PNG renderer in Node, out of the Next.js bundle.
+  serverExternalPackages: ["@napi-rs/canvas"],
   // Include monorepo root so standalone output traces deps outside ui/
   outputFileTracingRoot: path.join(__dirname, "../"),
   // Force-include Prisma engine binary (pnpm symlinks break automatic tracing).
   // Paths are relative to the Next.js project root (ui/), so ../node_modules
   // reaches the workspace root where pnpm hoists the Prisma client.
   outputFileTracingIncludes: {
-    "/*": ["../node_modules/.prisma/**/*"],
+    "/*": [
+      "../node_modules/.prisma/**/*",
+      "../packages/core/email-assets/**/*",
+      "../node_modules/@napi-rs/canvas*/**/*",
+      "../node_modules/.pnpm/@napi-rs+canvas*/node_modules/@napi-rs/canvas*/**/*",
+    ],
   },
   // Pin Turbopack's project root to the monorepo root (matches
   // outputFileTracingRoot) instead of letting it infer one. Having a

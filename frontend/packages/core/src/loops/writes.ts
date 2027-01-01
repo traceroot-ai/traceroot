@@ -12,6 +12,7 @@ import {
   type LoopRunStatus,
   type LoopRunTrigger,
 } from "./contracts.ts";
+import { LOOP_DETECTOR_INCLUDE } from "./queries.ts";
 import { nextRunAt, scheduleToColumns, type LoopSchedule } from "./schedule.ts";
 
 type Tx = Prisma.TransactionClient;
@@ -24,6 +25,8 @@ export interface NewLoop {
   instructions: string;
   schedule: LoopSchedule;
   dryRun: boolean;
+  /** Automatic RCA on the Loop's signals; off when unset. */
+  enableRca?: boolean;
   lookbackHours: number;
   model: string | null;
   provider: string | null;
@@ -48,8 +51,8 @@ export async function createLoopWithDetector(tx: Tx, input: NewLoop) {
       outputSchema: [],
       sampleRate: 0,
       enabled: false,
-      // A Loop finding is a pattern over many traces; RCA explains one trace.
-      enableRca: false,
+      // The Loop's RCA setting lives on its detector, as the signals round reads it.
+      enableRca: input.enableRca ?? false,
       enableSignals: true,
     },
     select: { id: true },
@@ -71,6 +74,7 @@ export async function createLoopWithDetector(tx: Tx, input: NewLoop) {
       nextRunAt: nextRunAt(input.schedule, input.now),
       createdBy: input.createdBy,
     },
+    include: LOOP_DETECTOR_INCLUDE,
   });
 }
 
@@ -85,10 +89,14 @@ export async function projectAtLoopCap(tx: Tx, projectId: string): Promise<boole
 
 /**
  * Delete the Loop and keep its hidden detector, so the Loop's signals still
- * trace back to a Loop.
+ * trace back to a Loop. Its RCA goes off: hits still being placed start none.
  */
-export async function deleteLoopKeepingDetector(tx: Tx, loop: { id: string }): Promise<void> {
+export async function deleteLoopKeepingDetector(
+  tx: Tx,
+  loop: { id: string; detectorId: string },
+): Promise<void> {
   await tx.loop.delete({ where: { id: loop.id } });
+  await tx.detector.update({ where: { id: loop.detectorId }, data: { enableRca: false } });
 }
 
 interface LockedLoop {

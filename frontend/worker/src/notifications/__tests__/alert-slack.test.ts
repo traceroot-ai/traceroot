@@ -2,7 +2,16 @@ import { matchesAlertWhere } from "../../alerts/__tests__/alert-row.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const sendEmail = vi.fn();
-vi.mock("../email.js", () => ({ sendEmail: (mail: unknown) => sendEmail(mail) }));
+const openingSmtp = vi.fn();
+// Keep the real SMTP adapter and header preparation, stopping at the relay.
+vi.mock("nodemailer", () => ({
+  default: {
+    createTransport() {
+      openingSmtp();
+      return { sendMail: (mail: unknown) => sendEmail(mail) };
+    },
+  },
+}));
 
 const postMessage = vi.fn();
 const createSlackClient = vi.fn((_token: string) => ({ chat: { postMessage } }));
@@ -1097,6 +1106,16 @@ describe("processAlertJob", () => {
 
 describe("per-rule destinations", () => {
   const email = "oncall@example.com";
+  beforeEach(() => {
+    openingSmtp.mockReset();
+    vi.stubEnv("TRACEROOT_SMTP_URL", "smtp://relay.example.invalid:2525");
+    vi.stubEnv("NEXT_PUBLIC_LOGO_URL", "");
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
   const rule = {
     emailRecipient: email,
     slackEnabled: true,
@@ -1219,6 +1238,25 @@ describe("per-rule destinations", () => {
     expect(notifyWrites()[0].data.lastNotifyStatus).toBe("COMPENSATED");
   });
 
+  it.each(["page", "close"])(
+    "drops a %s if the recipient changes during header rendering",
+    async (kind) => {
+      const stored = storedRule();
+      openingSmtp.mockImplementationOnce(() => {
+        queueMicrotask(() => {
+          stored.emailRecipient = "replacement@example.com";
+        });
+      });
+      const { sendAlertNotification, sendAlertClose } = await importModule();
+      if (kind === "page") await sendAlertNotification({ ...compensableJob, targets: { email } });
+      else await sendAlertClose({ ...closeJob, targets: { email } });
+      expect(stored.emailRecipient).toBe("replacement@example.com");
+      expect(sendEmail).not.toHaveBeenCalled();
+      expect(deliveryWrites()).toHaveLength(0);
+      if (kind === "page") expect(notifyWrites()[0].data.lastNotifyStatus).toBe("COMPENSATED");
+    },
+  );
+
   it("keeps the Slack receipt when the rule pauses during SMTP backoff", async () => {
     alertFindUnique.mockResolvedValue(alertRow(rule));
     sendEmail.mockRejectedValueOnce(new Error("temporary outage"));
@@ -1265,7 +1303,9 @@ describe("per-rule destinations", () => {
     await sendAlertNotification({ ...compensableJob, targets: { email }, name: "Slow <span>" });
     expect(postMessage).not.toHaveBeenCalled();
     const mail = sendEmail.mock.calls[0][0];
-    expect(mail.to).toEqual([email]);
+    expect(mail.to).toBe(email);
+    expect(mail.attachments).toHaveLength(1);
+    expect(mail.html).toContain(`src="cid:${mail.attachments[0].cid}"`);
     expect(mail.subject).toBe("[ALERT] Slow <span>");
     expect(mail.text).toContain("1834 ms");
     expect(mail.html).toContain("Slow &lt;span&gt;");
@@ -1276,7 +1316,7 @@ describe("per-rule destinations", () => {
 
   it("reports partial delivery without rolling back the successful Slack page", async () => {
     alertFindUnique.mockResolvedValue(alertRow(rule));
-    sendEmail.mockResolvedValue(false);
+    vi.stubEnv("TRACEROOT_SMTP_URL", "");
     const { sendAlertNotification } = await importModule();
     await sendAlertNotification({ ...compensableJob, targets: { email, slack: "" } });
     expect(notifyWrites()[0].data).toMatchObject({
@@ -1288,7 +1328,8 @@ describe("per-rule destinations", () => {
 
   it("does not schedule an SMTP configuration retry for a recipient changed during the send", async () => {
     const stored = storedRule();
-    sendEmail.mockImplementationOnce(async () => {
+    const smtp = await import("@traceroot/core/smtp");
+    vi.spyOn(smtp, "prepareSmtpEmail").mockResolvedValueOnce(async () => {
       stored.emailRecipient = "replacement@example.com";
       return false;
     });
@@ -1374,6 +1415,36 @@ describe("per-rule destinations", () => {
     expect(buildAlertClosedBlocks).toHaveBeenCalledWith(
       expect.objectContaining({ reason: "deleted" }),
     );
+  });
+
+  it("drops the rebuilt close if the audited email route no longer matches at dispatch", async () => {
+    alertFindUnique.mockResolvedValue(null);
+    const { deletedAlertEmailFingerprint } = await import("@traceroot/core/email");
+    const audit = (target: string) => ({
+      actorUserId: "user_2",
+      summary: { emailRoute: deletedAlertEmailFingerprint(closeJob.alertId, target) },
+    });
+    findDeleteAudit.mockResolvedValueOnce(audit(email)).mockResolvedValue(audit("new@example.com"));
+    const { sendAlertClose } = await importModule();
+    await sendAlertClose({ ...closeJob, targets: { email } });
+    expect(findDeleteAudit).toHaveBeenCalledTimes(2);
+    expect(sendEmail).not.toHaveBeenCalled();
+  });
+
+  it("drops the rebuilt deletion email if the project is gone by dispatch", async () => {
+    alertFindUnique.mockResolvedValue(null);
+    const { deletedAlertEmailFingerprint } = await import("@traceroot/core/email");
+    findDeleteAudit.mockResolvedValue({
+      actorUserId: "user_2",
+      summary: { emailRoute: deletedAlertEmailFingerprint(closeJob.alertId, email) },
+    });
+    findUnique
+      .mockResolvedValueOnce(projectRow())
+      .mockResolvedValue(projectRow({ deleteTime: new Date() }));
+    const { sendAlertClose } = await importModule();
+    await sendAlertClose({ ...closeJob, targets: { email } });
+    expect(findDeleteAudit).toHaveBeenCalledOnce();
+    expect(sendEmail).not.toHaveBeenCalled();
   });
 
   it.each(["email", "slack"] as const)(

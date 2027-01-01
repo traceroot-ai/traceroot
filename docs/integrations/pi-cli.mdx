@@ -71,7 +71,7 @@ Run one prompt in pi and confirm the trace arrives:
 
 pi's own cost estimate for a call is kept as the span attribute `traceroot.pi.cost_total`. The cost traceroot shows comes from its own pricing table. Every span also records its start and end time, so the latency of each step shows in the trace.
 
-With content capture on, prompts and tool I/O are sent as they are. Nothing is redacted; set `TRACEROOT_CAPTURE_CONTENT=false` and `TRACEROOT_CAPTURE_TOOL_IO=false` to send metadata only. See [Data Capture and Privacy](/tracing/data-capture#what-is-captured-by-default).
+With content capture on, the exporter sends prompts and tool I/O as captured. Set `TRACEROOT_CAPTURE_CONTENT=false` and `TRACEROOT_CAPTURE_TOOL_IO=false` to send metadata only. The trace worker masks recognized credentials in selected fields after upload. Self-hosted deployments need a worker release newer than v1.3.17 that includes ingest redaction. See [Credential redaction at ingest](/tracing/data-capture#credential-redaction-at-ingest).
 
 ## Limitations
 
