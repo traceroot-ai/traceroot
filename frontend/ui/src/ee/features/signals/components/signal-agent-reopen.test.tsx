@@ -149,7 +149,9 @@ describe("Signal RCA agent sidebar", () => {
 
       if (closeWith === "close button") {
         const sidebar = screen.getByTestId("agent-transcript").closest(".border-l")!;
-        fireEvent.click(within(sidebar as HTMLElement).getByRole("button", { name: "" }));
+        fireEvent.click(
+          within(sidebar as HTMLElement).getByRole("button", { name: "Close AI Assistant" }),
+        );
       } else {
         fireEvent.click(screen.getByRole("button", { name: "AI Assistant" }));
       }

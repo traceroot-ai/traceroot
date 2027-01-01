@@ -5,6 +5,7 @@ import { X, Plus, History, Square, AlertTriangle } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { isDecisionAdapter, isDecisionModelId } from "@traceroot/core";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { MessageList } from "./message-list";
 import { MessageInput } from "./message-input";
@@ -163,55 +164,78 @@ export function AiAssistantPanel({
   return (
     <div className={rootCls}>
       {/* Header */}
-      <div className={headerCls}>
-        {/* On the full page the session controls sit at the right edge. */}
-        {variant === "page" && <div className="flex-1" />}
-        {canInteract && (
-          <Button
-            variant="ghost"
-            size="icon"
-            className={btnCls}
-            title="New session"
-            onClick={handleNewSession}
-          >
-            <Plus className={iconCls} />
-          </Button>
-        )}
-        <Popover open={historyOpen} onOpenChange={setHistoryOpen}>
-          <PopoverTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              className={btnCls}
-              title="History"
-              onClick={handleOpenHistory}
+      <TooltipProvider>
+        <div className={headerCls}>
+          {/* On the full page the session controls sit at the right edge. */}
+          {variant === "page" && <div className="flex-1" />}
+          {canInteract && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className={btnCls}
+                  aria-label="New session"
+                  onClick={handleNewSession}
+                >
+                  <Plus className={iconCls} />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>New session</TooltipContent>
+            </Tooltip>
+          )}
+          <Popover open={historyOpen} onOpenChange={setHistoryOpen}>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <PopoverTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className={btnCls}
+                    aria-label="History"
+                    onClick={handleOpenHistory}
+                  >
+                    <History className={iconCls} />
+                  </Button>
+                </PopoverTrigger>
+              </TooltipTrigger>
+              <TooltipContent>History</TooltipContent>
+            </Tooltip>
+            <PopoverContent
+              side="bottom"
+              align="start"
+              className="z-[70] w-[300px] p-1"
+              sideOffset={4}
             >
-              <History className={iconCls} />
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent
-            side="bottom"
-            align="start"
-            className="z-[70] w-[300px] p-1"
-            sideOffset={4}
-          >
-            <SessionHistory
-              sessions={sessions}
-              currentSessionId={currentSessionId}
-              projectId={projectId ?? ""}
-              onSelect={handleSelectSession}
-              onDelete={handleDeleteSession}
-              readOnly={!canInteract}
-            />
-          </PopoverContent>
-        </Popover>
-        {variant !== "page" && <div className="flex-1" />}
-        {variant === "rail" && (
-          <Button variant="ghost" size="icon" className={btnCls} onClick={handleCloseClick}>
-            <X className={iconCls} />
-          </Button>
-        )}
-      </div>
+              <SessionHistory
+                sessions={sessions}
+                currentSessionId={currentSessionId}
+                projectId={projectId ?? ""}
+                onSelect={handleSelectSession}
+                onDelete={handleDeleteSession}
+                readOnly={!canInteract}
+              />
+            </PopoverContent>
+          </Popover>
+          {variant !== "page" && <div className="flex-1" />}
+          {variant === "rail" && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className={btnCls}
+                  aria-label="Close AI Assistant"
+                  onClick={handleCloseClick}
+                >
+                  <X className={iconCls} />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Close</TooltipContent>
+            </Tooltip>
+          )}
+        </div>
+      </TooltipProvider>
 
       {/* Everything below the header centers in the page column; in rail
           placement the wrapper spans the panel, so layout is unchanged. */}
