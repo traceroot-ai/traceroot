@@ -5,9 +5,10 @@ frontend tools package — update both together.
 """
 
 import pytest
-from fastapi.routing import APIRoute
+from fastapi.routing import RouteContext
 
 from rest.main import app
+from tests.rest.routes import api_routes
 
 BINDINGS = {
     "/api/v1/public/traces": "/api/v1/projects/{project_id}/traces",
@@ -58,26 +59,26 @@ BINDINGS = {
 }
 
 
-def _get_route(path: str) -> APIRoute:
-    """Find the GET APIRoute at ``path``.
+def _get_route(path: str) -> RouteContext:
+    """Find the GET RouteContext at ``path``.
 
     Args:
         path (str): Exact route path template.
 
     Returns:
-        APIRoute: The matching route.
+        RouteContext: The matching route.
     """
-    for route in app.routes:
-        if isinstance(route, APIRoute) and route.path == path and "GET" in route.methods:
+    for route in api_routes(app):
+        if route.path == path and route.methods and "GET" in route.methods:
             return route
     raise AssertionError(f"no GET route at {path}")
 
 
-def _param_names(route: APIRoute) -> set[str]:
+def _param_names(route: RouteContext) -> set[str]:
     """Collect the route's query and path parameter names.
 
     Args:
-        route (APIRoute): Route to inspect.
+        route (RouteContext): Route to inspect.
 
     Returns:
         set[str]: Names of declared query + path parameters.

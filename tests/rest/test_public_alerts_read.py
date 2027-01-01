@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from httpx import Response
 
 from rest.main import app
+from tests.rest.routes import api_routes
 
 BASE_URL = "http://localhost:3000"
 INTERNAL_URL = f"{BASE_URL}/api/internal/project-alerts"
@@ -541,9 +542,8 @@ def test_alert_mirror_is_off_the_public_project_surface():
     token at all. Only the internal prefix, which the ingress drops, may serve
     it.
     """
-    from fastapi.routing import APIRoute
 
-    paths = {r.path for r in app.routes if isinstance(r, APIRoute)}
+    paths = {r.path for r in api_routes(app)}
     assert "/api/v1/projects/{project_id}/alerts" not in paths
     assert "/api/v1/projects/{project_id}/alerts/{alert_id}" not in paths
     assert "/api/v1/internal/projects/{project_id}/alerts" in paths

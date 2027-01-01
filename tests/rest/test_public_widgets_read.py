@@ -20,6 +20,7 @@ from httpx import Response
 from rest.main import app
 from rest.schemas.dashboards import WidgetSpec
 from rest.services.widget_query import WidgetSpecError
+from tests.rest.routes import api_routes
 
 BASE_URL = "http://localhost:3000"
 USER_HEADER = {"Authorization": "Bearer user-session-token"}
@@ -468,9 +469,8 @@ def test_internal_mirrors_reject_a_caller_without_the_secret(monkeypatch):
 
 
 def test_widget_mirror_is_off_the_public_project_surface():
-    from fastapi.routing import APIRoute
 
-    paths = {r.path for r in app.routes if isinstance(r, APIRoute)}
+    paths = {r.path for r in api_routes(app)}
     assert "/api/v1/projects/{project_id}/widgets/{widget_id}" not in paths
     assert "/api/v1/projects/{project_id}/widgets/{widget_id}/data" not in paths
     assert "/api/v1/internal/projects/{project_id}/widgets/{widget_id}" in paths

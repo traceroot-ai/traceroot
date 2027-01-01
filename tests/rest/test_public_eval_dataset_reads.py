@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from httpx import Response
 
 from rest.main import app
+from tests.rest.routes import api_routes
 
 BASE_URL = "http://localhost:3000"
 INTERNAL_URL = f"{BASE_URL}/api/internal/project-evaluations"
@@ -408,9 +409,8 @@ def test_internal_mirror_rejects_a_caller_without_the_secret(monkeypatch, path, 
 def test_dataset_mirrors_are_off_the_public_project_surface():
     """The dataset reads must not be mounted at `/api/v1/projects/...`, whose access check
     trusts a caller-supplied x-user-id. Only the internal prefix may serve them."""
-    from fastapi.routing import APIRoute
 
-    paths = {r.path for r in app.routes if isinstance(r, APIRoute)}
+    paths = {r.path for r in api_routes(app)}
     for suffix in (
         "datasets",
         "datasets/{dataset_id}",

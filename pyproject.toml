@@ -13,7 +13,7 @@ dependencies = [
     "clickhouse-connect>=0.7",
     "boto3>=1.34",
     # REST API
-    "fastapi>=0.109",
+    "fastapi>=0.163.2",
     "uvicorn[standard]>=0.27",
     "python-multipart>=0.0.36",
     # Upper-bounded: rate_limit.py rides slowapi private internals
