@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { FieldLabel, SectionBox } from "@/features/dashboards/components/SectionBox";
+import { RcaModeField } from "@/features/detectors/components/signals-card";
 import {
   ModelSelector,
   type ModelSelection,
@@ -37,7 +38,7 @@ import { TemplateChips } from "./template-chips";
 export type LoopFormValues = Required<
   Pick<
     CreateLoopInput,
-    "name" | "template" | "instructions" | "schedule" | "dryRun" | "lookbackHours"
+    "name" | "template" | "instructions" | "schedule" | "dryRun" | "lookbackHours" | "enableRca"
   >
 > &
   Pick<CreateLoopInput, "model" | "provider" | "source">;
@@ -94,6 +95,7 @@ export function LoopForm({
     setSchedule((draft) => ({ ...draft, timezone: browserZone }));
   }, [editing, browserZone]);
   const [dryRun, setDryRun] = useState(loop?.dryRun ?? false);
+  const [enableRca, setEnableRca] = useState(loop?.enableRca ?? false);
   // The typed string, so a cleared field stays cleared; templates carry no lookback.
   const [lookbackDraft, setLookbackDraft] = useState(
     String(loop?.lookbackHours ?? LOOP_LIMITS.defaultLookbackHours),
@@ -159,6 +161,7 @@ export function LoopForm({
       instructions: instructions.trim(),
       schedule: draftToSchedule(schedule),
       dryRun,
+      enableRca,
       lookbackHours: Number(lookbackDraft),
       ...model,
     });
@@ -278,6 +281,13 @@ export function LoopForm({
           </label>
           <Switch id="loop-dry-run" checked={dryRun} onCheckedChange={setDryRun} />
         </div>
+        <RcaModeField
+          id="loop-rca"
+          enableRca={enableRca}
+          onEnableRcaChange={setEnableRca}
+          disabled={dryRun}
+          disabledHint="A dry run writes no findings, so no signals to analyse."
+        />
       </SectionBox>
 
       <div className="flex items-center justify-end gap-2 pt-1">

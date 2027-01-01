@@ -178,6 +178,39 @@ describe("validateWidgetSpecVocabulary", () => {
     );
   });
 
+  it("trims only ASCII whitespace from the ends of a numeric filter value", () => {
+    // All six of Python's ASCII whitespace characters, \v and \f included,
+    // are stripped from either end.
+    for (const value of [" \t\n\r\f\v1.5 \t\n\r\f\v", "\v2", "2\f"]) {
+      expect(
+        validateWidgetSpecVocabulary(spec({ filters: [{ field: "duration_ms", op: ">", value }] })),
+      ).toEqual({ ok: true });
+    }
+    // Whitespace inside the number is kept, and a value that is only
+    // whitespace is empty after the trim. float() also strips non-ASCII
+    // whitespace such as U+00A0; leaving it is stricter than the compiler,
+    // never looser.
+    for (const value of ["1 5", "1\t.5", " \t\v\f ", "\u00a0500", "500\u00a0", "500\u3000"]) {
+      expect(error(spec({ filters: [{ field: "duration_ms", op: ">", value }] }))).toBe(
+        `filter value "${value}" for field "duration_ms" on view "spans" must be numeric`,
+      );
+    }
+  });
+
+  it("rejects a numeric filter value with a long inner whitespace run quickly", () => {
+    // The trailing-whitespace regex retried from every character of an inner
+    // run, so this took seconds on the server instead of microseconds.
+    const value = `1${" ".repeat(100_000)}x`;
+    const s = spec({ filters: [{ field: "duration_ms", op: ">", value }] });
+    const started = performance.now();
+    const result = validateWidgetSpecVocabulary(s);
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(result).toEqual({
+      ok: false,
+      error: `filter value "${value}" for field "duration_ms" on view "spans" must be numeric`,
+    });
+  });
+
   it("rejects a breakdown on the displays that cannot express one", () => {
     expect(error(spec({ breakdown: "model_name", display: { type: "number" } }))).toBe(
       `display "number" does not support a breakdown dimension — ${BREAKDOWN_DISPLAYS}`,

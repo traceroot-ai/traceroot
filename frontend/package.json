@@ -24,6 +24,8 @@
     "eslint-plugin-react-hooks": "^7.0.1",
     "jsdom": "^29.1.1",
     "lint-staged": "^16.2.7",
+    "playwright": "1.63.0",
+    "postal-mime": "4.2.1",
     "prettier": "^3.8.1",
     "prettier-plugin-tailwindcss": "^0.7.2",
     "tsx": "^4.21.0",

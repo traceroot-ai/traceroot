@@ -678,6 +678,7 @@ services:
       SANDBOX_IDLE_TTL_MINUTES: ${SANDBOX_IDLE_TTL_MINUTES:-30}
       SANDBOX_RECLAIM_ON_START: ${SANDBOX_RECLAIM_ON_START:-true}
       DAYTONA_API_KEY: ${DAYTONA_API_KEY:-}
+      DAYTONA_API_VERSION: ${DAYTONA_API_VERSION:-v0}
       SMOL_CLOUD_TOKEN: ${SMOL_CLOUD_TOKEN:-}
       # --- Repairs (off unless "true", and then only for the listed projects) ---
       # Self-hosted repairs are not supported yet: this switch alone does not let a
