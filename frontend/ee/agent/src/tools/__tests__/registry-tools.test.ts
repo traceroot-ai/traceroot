@@ -1245,6 +1245,17 @@ describe("formatters", () => {
     });
     expect(text).toContain("p".repeat(1000));
     expect(text).not.toContain("p".repeat(1001));
+    expect(text).toContain("[Truncated. Do not use this preview to replace the full value.]");
+  });
+
+  it("marks truncated editable configuration in detail views", () => {
+    const large = "x".repeat(1200);
+    const notice = "[Truncated. Do not use this preview to replace the full value.]";
+    expect(formatDetectorDetail({ output_schema: { description: large } })).toContain(notice);
+    expect(formatDetectorDetail({ trigger_conditions: { description: large } })).toContain(notice);
+    expect(formatDashboardDetail({ widgets: [{ spec: { text: large } }] })).toContain(notice);
+    expect(formatAlertDetail({ filters: [{ value: large }] })).toContain(notice);
+    expect(formatDetectorDetail({ prompt: "Short prompt" })).not.toContain(notice);
   });
 
   it("formatFindingList renders rows with truncated summaries and the empty state", () => {
