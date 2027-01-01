@@ -404,7 +404,7 @@ export interface ReportedCall {
 }
 
 /**
- * The shipped price file's row for `modelId`, found as getModelPricing finds one: the
+ * The shipped price file's row for `model`, found as getModelPricing finds one: the
  * exact name, else the first row whose match pattern accepts it (a dated snapshot such
  * as gpt-5.4-2026-03-05, or a prefixed id such as openai/gpt-5.4).
  */

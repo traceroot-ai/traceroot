@@ -251,21 +251,14 @@ describe("getModelPricing — Bedrock regional premium", () => {
 
   it("prices an inference profile ARN as the profile ID it ends with", async () => {
     const { getModelPricing: lookup } = await loadWithCatalogue([row]);
-    const arn = "arn:aws:bedrock:us-east-1:123456789012:inference-profile/";
+    // The region, the account, or both can be empty.
+    const scopes = ["us-east-1:123456789012", "us-east-1:", ":123456789012", ":"];
     for (const id of ["us.anthropic.claude-sonnet-4-6", "global.anthropic.claude-sonnet-4-6"]) {
       const byId = await lookup(id);
       expect(byId).not.toBeNull();
-      expect(await lookup(arn + id)).toEqual(byId);
-    }
-  });
-
-  it("prices an inference profile ARN with an empty region or account", async () => {
-    const { getModelPricing: lookup } = await loadWithCatalogue([row]);
-    const id = "us.anthropic.claude-sonnet-4-6";
-    const byId = await lookup(id);
-    expect(byId).not.toBeNull();
-    for (const scope of ["us-east-1:", ":123456789012", ":"]) {
-      expect(await lookup(`arn:aws:bedrock:${scope}:inference-profile/${id}`)).toEqual(byId);
+      for (const scope of scopes) {
+        expect(await lookup(`arn:aws:bedrock:${scope}:inference-profile/${id}`)).toEqual(byId);
+      }
     }
   });
 

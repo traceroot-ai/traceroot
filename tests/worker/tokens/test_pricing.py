@@ -2322,30 +2322,25 @@ class TestBedrockRegionalPremium:
         assert old["input"] == sonnet4["prices"]["input"]
 
     @pytest.mark.parametrize(
-        ("partition", "region", "profile"),
+        ("scope", "profile"),
         [
-            ("aws", "us-east-1", "us.anthropic.claude-opus-5-5"),
-            ("aws", "ap-south-1", "global.anthropic.claude-opus-5-5"),
-            ("aws", "eu-west-1", "eu.anthropic.claude-sonnet-4-5-20250929-v1:0"),
-            ("aws-us-gov", "us-gov-west-1", "us-gov.anthropic.claude-opus-4-8"),
+            ("aws:bedrock:us-east-1:123456789012", "us.anthropic.claude-opus-5-5"),
+            ("aws:bedrock:ap-south-1:123456789012", "global.anthropic.claude-opus-5-5"),
+            (
+                "aws:bedrock:eu-west-1:123456789012",
+                "eu.anthropic.claude-sonnet-4-5-20250929-v1:0",
+            ),
+            ("aws-us-gov:bedrock:us-gov-west-1:123456789012", "us-gov.anthropic.claude-opus-4-8"),
+            # The region, the account, or both can be empty.
+            ("aws:bedrock:us-east-1:", "us.anthropic.claude-opus-5-5"),
+            ("aws:bedrock::123456789012", "us.anthropic.claude-opus-5-5"),
+            ("aws:bedrock::", "us.anthropic.claude-opus-5-5"),
         ],
     )
-    def test_inference_profile_arn_is_priced_as_its_profile_id(
-        self, real_cache, partition, region, profile
-    ):
-        arn = f"arn:{partition}:bedrock:{region}:123456789012:inference-profile/{profile}"
+    def test_inference_profile_arn_is_priced_as_its_profile_id(self, real_cache, scope, profile):
         with patch("worker.tokens.pricing._load_cache", return_value=real_cache):
             by_id = get_model_price(profile)
-            by_arn = get_model_price(arn)
-        assert by_id is not None
-        assert by_arn == by_id
-
-    @pytest.mark.parametrize("scope", ["us-east-1:", ":123456789012", ":"])
-    def test_inference_profile_arn_may_omit_region_or_account(self, real_cache, scope):
-        profile = "us.anthropic.claude-opus-5-5"
-        with patch("worker.tokens.pricing._load_cache", return_value=real_cache):
-            by_id = get_model_price(profile)
-            by_arn = get_model_price(f"arn:aws:bedrock:{scope}:inference-profile/{profile}")
+            by_arn = get_model_price(f"arn:{scope}:inference-profile/{profile}")
         assert by_id is not None
         assert by_arn == by_id
 

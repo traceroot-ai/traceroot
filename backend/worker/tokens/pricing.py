@@ -30,10 +30,8 @@ _REGIONAL_PROFILE = re.compile(
     re.IGNORECASE,
 )
 
-# A Bedrock call can name its inference profile by ARN, which ends with the profile ID the
-# catalogue knows. An application-inference-profile ARN ends with a generated ID that
-# names no model, so it is not matched. AWS lets the region and account be empty.
-# The TypeScript lookup keeps the same pattern.
+# An inference profile ARN ends with the profile ID the catalogue knows. AWS lets its
+# region and account be empty. The TypeScript lookup keeps the same pattern.
 _INFERENCE_PROFILE_ARN = re.compile(
     r"^arn:aws[a-z-]*:bedrock:[a-z0-9-]*:(?:\d{12})?:inference-profile/", re.IGNORECASE
 )
