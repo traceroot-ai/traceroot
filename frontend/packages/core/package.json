@@ -58,6 +58,14 @@
       "types": "./src/loops/pure.ts",
       "default": "./src/loops/pure.ts"
     },
+    "./repair-attempts": {
+      "types": "./src/repair-attempts/index.ts",
+      "default": "./src/repair-attempts/index.ts"
+    },
+    "./repair-attempts/pure": {
+      "types": "./src/repair-attempts/pure.ts",
+      "default": "./src/repair-attempts/pure.ts"
+    },
     "./signals": {
       "types": "./src/ee/signals/index.ts",
       "default": "./src/ee/signals/index.ts"
