@@ -157,6 +157,11 @@ export interface AgentEventHandler {
   onDone: () => void;
 }
 
+/** The turn's BYOK provider is missing or disabled. Its message is safe to show the user. */
+export class ProviderUnavailableError extends Error {
+  override name = "ProviderUnavailableError";
+}
+
 /**
  * Get or create an Agent + SessionManager for a conversation session.
  */
@@ -190,7 +195,7 @@ export async function getOrCreateAgent(config: AgentRunnerConfig): Promise<{
     if (needsConfig) providerCheckedAt = now;
     if (!providerConfig) {
       removeAgent(config.sessionId);
-      throw new Error(
+      throw new ProviderUnavailableError(
         `BYOK provider "${config.providerName}" not found or disabled. ` +
           `Check workspace settings.`,
       );

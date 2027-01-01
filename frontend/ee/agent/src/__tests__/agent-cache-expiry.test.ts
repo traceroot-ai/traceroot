@@ -7,6 +7,7 @@ import {
   removeAgent,
   abortSessionRun,
   invalidateProviderCache,
+  ProviderUnavailableError,
   type AgentRunnerConfig,
 } from "../agent.js";
 
@@ -164,7 +165,10 @@ describe("session agent cache expiry", () => {
     await getOrCreateAgent(c);
     mocks.provider = null;
     vi.advanceTimersByTime(60_000);
-    await expect(getOrCreateAgent(c)).rejects.toThrow("not found or disabled");
+    const refusal = getOrCreateAgent(c);
+    await expect(refusal).rejects.toThrow("not found or disabled");
+    // The messages route shows this one error's text to the user.
+    await expect(refusal).rejects.toBeInstanceOf(ProviderUnavailableError);
   });
 
   it("releases idle agents and managers, then rebuilds persisted history", async () => {
