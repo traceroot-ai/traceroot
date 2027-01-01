@@ -3,8 +3,9 @@
 On Claude Code 2.1.301 and older, a session started with a model such as
 claude-sonnet-5[1m] reports that ID as its model and as the key of its per-model usage,
 and the OpenInference Claude Agent SDK instrumentor names its query span's model with
-it. The span runs through the real ingest transform with the worker's price cache built
-from the real standard-model-prices.json (see tests/fixtures/price_catalog.py). No price
+it. GovCloud IDs such as us-gov.anthropic.claude-opus-5-5[1m] are reported the same way.
+The span runs through the real ingest transform with the worker's price cache built from
+the real standard-model-prices.json (see tests/fixtures/price_catalog.py). No price
 lookup is mocked.
 """
 
@@ -44,9 +45,11 @@ def _ingest(model):
     return record
 
 
-@pytest.mark.parametrize(
-    "model", ["claude-opus-5-5", "claude-sonnet-5-5", "claude-sonnet-5", "claude-haiku-5-5"]
-)
+MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-sonnet-5", "claude-haiku-5-5"]
+
+
+# The GovCloud IDs are priced by their own rows, at the GovCloud card.
+@pytest.mark.parametrize("model", MODELS + [f"us-gov.anthropic.{model}" for model in MODELS])
 def test_a_1m_session_costs_what_the_same_session_without_it_costs(model):
     plain = _ingest(model)
     one_m = _ingest(f"{model}[1m]")

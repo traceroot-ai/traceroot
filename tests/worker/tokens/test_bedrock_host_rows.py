@@ -59,6 +59,15 @@ GOVCLOUD_LONG = {
     "us-gov.openai.gpt-5.6-terra": (272_000, (5.40, 24.30, 0.54, 6.75, None)),
 }
 
+# GovCloud rows that also take a trailing [1m], the suffix that asks Claude Code for the
+# 1M context window, as their models' first-party rows do. It changes no rate.
+ONE_M_GOVCLOUD = {
+    "us-gov.anthropic.claude-haiku-5-5",
+    "us-gov.anthropic.claude-opus-5-5",
+    "us-gov.anthropic.claude-sonnet-5",
+    "us-gov.anthropic.claude-sonnet-5-5",
+}
+
 # The model row each GovCloud ID belongs to: its other IDs must price as before.
 BASE_ROWS = {
     model_id: re.sub(r"^us-gov\.[a-z]+\.", "", model_id).removesuffix("-20250929-v1:0")
@@ -263,4 +272,5 @@ class TestNewRowPatterns:
         assert pattern.startswith("(?i)^")
         assert pattern.endswith("$")
         assert re.fullmatch(r"[a-z0-9.:-]+", model_id)
-        assert pattern == "(?i)^" + model_id.replace(".", r"\.") + "$"
+        tail = r"(\[1m\])?$" if model_id in ONE_M_GOVCLOUD else "$"
+        assert pattern == "(?i)^" + model_id.replace(".", r"\.") + tail

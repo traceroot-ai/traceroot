@@ -54,7 +54,7 @@
   {
     "id": "tr-us-gov-anthropic-claude-opus-5-5",
     "modelName": "us-gov.anthropic.claude-opus-5-5",
-    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-opus-5-5$",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-opus-5-5(\\[1m\\])?$",
     "provider": "anthropic",
     "prices": {
       "input": 0.0000048,
@@ -106,7 +106,7 @@
   {
     "id": "tr-us-gov-anthropic-claude-sonnet-5-5",
     "modelName": "us-gov.anthropic.claude-sonnet-5-5",
-    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-sonnet-5-5$",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-sonnet-5-5(\\[1m\\])?$",
     "provider": "anthropic",
     "prices": {
       "input": 0.0000024,
@@ -119,7 +119,7 @@
   {
     "id": "tr-us-gov-anthropic-claude-sonnet-5",
     "modelName": "us-gov.anthropic.claude-sonnet-5",
-    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-sonnet-5$",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-sonnet-5(\\[1m\\])?$",
     "provider": "anthropic",
     "prices": {
       "input": 0.0000024,
@@ -145,7 +145,7 @@
   {
     "id": "tr-us-gov-anthropic-claude-haiku-5-5",
     "modelName": "us-gov.anthropic.claude-haiku-5-5",
-    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-haiku-5-5$",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-haiku-5-5(\\[1m\\])?$",
     "provider": "anthropic",
     "longContext": {
       "thresholdTokens": 100000,

@@ -3331,9 +3331,11 @@ class TestGrokAndGemini31ProLongContext:
 # per-model usage under that ID, and the OpenInference Claude Agent SDK instrumentor
 # names the span's model with it. Anthropic bills these models' 1M window at their own
 # rates (Haiku 5.5 by prompt length, as its long card does), so the [1m] ID must price
-# exactly as the ID without it: same row, same long card, same regional premium.
+# exactly as the ID without it: same row, same long card, same regional premium. The
+# GovCloud rows of these models have their own card and take [1m] the same way.
 ONE_M = r"(\[1m\])?"
 ONE_M_MODELS = ("claude-opus-5-5", "claude-sonnet-5-5", "claude-sonnet-5", "claude-haiku-5-5")
+ONE_M_GOV_ROWS = tuple(f"us-gov.anthropic.{model}" for model in ONE_M_MODELS)
 ONE_M_BASE_IDS = [
     "claude-opus-5-5",
     "anthropic/claude-opus-5-5",
@@ -3351,7 +3353,19 @@ ONE_M_BASE_IDS = [
     "claude-haiku-5-5",
     "anthropic/claude-haiku-5-5",
     "us.anthropic.claude-haiku-5-5",
+    "us-gov.anthropic.claude-opus-5-5",
+    "us-gov.anthropic.claude-sonnet-5-5",
+    "us-gov.anthropic.claude-sonnet-5",
+    "us-gov.anthropic.claude-haiku-5-5",
 ]
+ONE_M_PREFIXES = (
+    "",
+    "anthropic/",
+    "anthropic.",
+    "global.anthropic.",
+    "us.anthropic.",
+    "us-gov.anthropic.",
+)
 
 
 def _known_ids() -> set[str]:
@@ -3364,7 +3378,7 @@ def _known_ids() -> set[str]:
                 if isinstance(item, tuple):
                     ids.update(part for part in item if isinstance(part, str))
     for entry in _standard_price_entries():
-        for prefix in ("", "anthropic/", "anthropic.", "global.anthropic.", "us.anthropic."):
+        for prefix in ONE_M_PREFIXES:
             ids.add(prefix + entry["modelName"])
     return ids
 
@@ -3384,6 +3398,17 @@ class TestOneMillionContextIds:
         assert regional["input"] == pytest.approx(card["input"] * 1.1)
         assert regional["output"] == pytest.approx(card["output"] * 1.1)
 
+    @pytest.mark.parametrize("row", ONE_M_GOV_ROWS)
+    def test_a_govcloud_1m_id_prices_at_the_govcloud_card(self, real_cache, row):
+        with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
+            price = get_model_price(f"{row}[1m]")
+            govcloud = get_model_price(row)
+            commercial = get_model_price(row.removeprefix("us-gov.anthropic."))
+        assert price is not None, f"{row}[1m] matched no row"
+        assert price[MATCHED_MODEL_NAME] == row
+        assert price == govcloud
+        assert price["input"] != pytest.approx(commercial["input"])
+
     def test_a_long_haiku_1m_prompt_is_billed_on_the_long_card(self, real_cache):
         with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
             assert _priced(
@@ -3396,7 +3421,7 @@ class TestOneMillionContextIds:
         ids = _known_ids()
         ids |= {f"{model_id}[1m]" for model_id in ids}
         rows = [entry for entry in real_cache if ONE_M in entry["match_pattern"]]
-        assert set(ONE_M_MODELS) <= {entry["model_name"] for entry in rows}
+        assert {*ONE_M_MODELS, *ONE_M_GOV_ROWS} <= {entry["model_name"] for entry in rows}
         with patch("worker.tokens.pricing._load_cache", lambda: real_cache):
             for entry in rows:
                 pattern = entry["match_pattern"]
