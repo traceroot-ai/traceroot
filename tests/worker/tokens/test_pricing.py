@@ -1297,18 +1297,22 @@ class TestGemini3xPublishedPrices:
     """Assert the absolute, provider-published rate directly
     (https://ai.google.dev/gemini-api/docs/pricing).
 
-    The 3.6-3.8 Flash rates double on 2027-01-01; the table has no effective dates,
-    so update the rows then.
+    The 3.6 Flash rates double on 2027-01-01; the table has no effective dates,
+    so update the row then. The page no longer lists 3.7 Flash.
     """
 
-    @pytest.mark.parametrize(
-        "model_name", ["gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash"]
-    )
+    @pytest.mark.parametrize("model_name", ["gemini-3.6-flash", "gemini-3.7-flash"])
     def test_flash_published_rates(self, real_cache, model_name):
         entry = next(e for e in real_cache if e["model_name"] == model_name)
         assert entry["prices"]["input"] == pytest.approx(7.5e-07)  # $0.75 / 1M tokens
         assert entry["prices"]["output"] == pytest.approx(3.75e-06)  # $3.75 / 1M tokens
         assert entry["prices"]["cacheRead"] == pytest.approx(7.5e-08)  # $0.075 / 1M tokens
+
+    def test_gemini_3_8_flash_published_rates(self, real_cache):
+        entry = next(e for e in real_cache if e["model_name"] == "gemini-3.8-flash")
+        assert entry["prices"]["input"] == pytest.approx(1.5e-06)  # $1.50 / 1M tokens
+        assert entry["prices"]["output"] == pytest.approx(7.5e-06)  # $7.50 / 1M tokens
+        assert entry["prices"]["cacheRead"] == pytest.approx(1.5e-07)  # $0.15 / 1M tokens
 
     def test_flash_lite_published_rates(self, real_cache):
         entry = next(e for e in real_cache if e["model_name"] == "gemini-3.5-flash-lite")

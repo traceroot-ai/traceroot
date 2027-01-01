@@ -2174,9 +2174,9 @@
     "matchPattern": "(?i)^(google\\/|models\\/)?gemini-3\\.8-flash(-[\\d-]+)?$",
     "provider": "google",
     "prices": {
-      "input": 0.00000075,
-      "output": 0.00000375,
-      "cacheRead": 0.000000075,
+      "input": 0.0000015,
+      "output": 0.0000075,
+      "cacheRead": 0.00000015,
       "cacheWrite": null
     }
   },
