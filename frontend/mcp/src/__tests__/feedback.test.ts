@@ -265,6 +265,56 @@ describe("the submit_feedback tool", () => {
     expect(tool.checkArguments({ summary: "x", feedback_type: "mcp" }).ok).toBe(false);
   });
 
+  it("fits the identity check error to the server's result budget", async () => {
+    const { client } = backendAnswering(503, { detail: "down" });
+    const tool = feedbackTool(new FeedbackDesk({}), () => ({}));
+    const result = await tool.execute({ ...FEEDBACK }, { client, maxResultChars: 48 });
+    expect(result.content[0]!.text).toContain("not sent");
+    expect(result.content[0]!.text).toHaveLength(48);
+    expect(result.report).toMatchObject({ isError: true, truncated: true, resultChars: 48 });
+  });
+
+  it("keeps delivery status without returning a partial issue URL or repeating a post", async () => {
+    const { client } = backendAnswering(200, CHECKED);
+    const posts = fakeSlack(() => new Response("ok"));
+    const tool = feedbackTool(new FeedbackDesk({ slackWebhookUrl: SLACK_URL }), () => ({}));
+    const result = await tool.execute(
+      { ...FEEDBACK, github_issue_link: true, details: "x".repeat(2000) },
+      { client, maxResultChars: 256 },
+    );
+    const text = result.content[0]!.text;
+    expect(text.length).toBeLessThanOrEqual(256);
+    expect(JSON.parse(text)).toEqual(result.structuredContent);
+    expect(result.structuredContent).toMatchObject({ delivered: true });
+    expect(result.structuredContent).not.toHaveProperty("github_issue_link");
+    expect(result.structuredContent?.message).toContain("omitted");
+    expect(result.report).toMatchObject({
+      truncated: true,
+      resultChars: text.length,
+      isError: false,
+    });
+    expect(posts).toHaveLength(1);
+  });
+
+  it("keeps an undelivered receipt and the redaction count when only the status fits", async () => {
+    const { client } = backendAnswering(200, CHECKED);
+    const tool = feedbackTool(new FeedbackDesk({}), () => ({}));
+    const result = await tool.execute({ ...FEEDBACK }, { client, maxResultChars: 19 });
+    expect(result.content[0]!.text).toBe('{"delivered":false}');
+    expect(result.structuredContent).toEqual({ delivered: false });
+    expect(result.report).toMatchObject({ truncated: true, redactions: 1, resultChars: 19 });
+  });
+
+  it("avoids a delivery it cannot acknowledge", async () => {
+    const { client } = backendAnswering(200, CHECKED);
+    const posts = fakeSlack(() => new Response("ok"));
+    const tool = feedbackTool(new FeedbackDesk({ slackWebhookUrl: SLACK_URL }), () => ({}));
+    const result = await tool.execute({ ...FEEDBACK }, { client, maxResultChars: 18 });
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text.length).toBeLessThanOrEqual(18);
+    expect(posts).toHaveLength(0);
+  });
+
   it("sends with the caller the credential check names", async () => {
     const { client, calls } = backendAnswering(200, CHECKED);
     const desk = new FeedbackDesk({});
