@@ -697,7 +697,17 @@ def _compose_service(name: str) -> dict:
 
 
 def test_nothing_with_data_or_credentials_starts_before_the_preflight():
-    for service in ["postgres", "clickhouse", "minio", "web", "rest", "worker", "billing", "detector", "agent"]:
+    for service in [
+        "postgres",
+        "clickhouse",
+        "minio",
+        "web",
+        "rest",
+        "worker",
+        "billing",
+        "detector",
+        "agent",
+    ]:
         depends = _compose_service(service)["depends_on"]
         assert depends["preflight"]["condition"] == "service_completed_successfully", service
 
