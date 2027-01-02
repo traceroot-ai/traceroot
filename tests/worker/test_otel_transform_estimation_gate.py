@@ -174,6 +174,58 @@ def test_llamaindex_predict_does_not_duplicate_provider_usage(wrapper_name, call
     _assert_estimated_tokens(estimated)
 
 
+@pytest.mark.parametrize(
+    ("wrapper_name", "call_name"),
+    [
+        ("OpenAI.stream", "OpenAI.stream_chat"),
+        ("OpenAI.astream", "OpenAI.astream_chat"),
+        ("OpenAI.structured_predict", "OpenAI.chat"),
+        ("OpenAI.astructured_predict", "OpenAI.achat"),
+        ("AzureOpenAI.structured_predict", "AzureOpenAI.chat"),
+        # FunctionAgent prepares the tool chat on its own LLM-kind span, next to
+        # the instrumented call that reports the usage.
+        ("OpenAI._prepare_chat_with_tools", "OpenAI.astream_chat"),
+    ],
+)
+def test_llamaindex_wrapper_does_not_duplicate_provider_usage(wrapper_name, call_name):
+    attrs = _model_and_text([make_attr("openinference.span.kind", "LLM")])
+    wrapper = _span_with(attrs, span_id="11" * 8, name=wrapper_name)
+    call = make_span(
+        TRACE_ID,
+        "22" * 8,
+        name=call_name,
+        parent_span_id_hex="11" * 8,
+        attributes=[
+            *attrs,
+            make_attr("llm.token_count.prompt", 17),
+            make_attr("llm.token_count.completion", 7),
+        ],
+    )
+    prices = {"input": 0.000003, "output": 0.000015}
+    with patch("worker.tokens.pricing.get_model_price", return_value=prices):
+        scope = "openinference.instrumentation.llama_index"
+        (counted,) = _transform([call], scope_name=scope)
+        (parent,) = _transform([wrapper], scope_name=scope)
+
+    _assert_no_fabricated_tokens(parent)
+    assert parent["span_kind"] == "LLM"
+    assert counted["total_tokens"] == 24
+
+
+def test_llamaindex_wrapper_keeps_usage_it_reports_itself():
+    attrs = [
+        make_attr("openinference.span.kind", "LLM"),
+        make_attr("llm.model_name", MODEL),
+        make_attr("llm.token_count.prompt", 17),
+        make_attr("llm.token_count.completion", 7),
+    ]
+    (span,) = _transform(
+        [_span_with(attrs, name="OpenAI.stream")],
+        scope_name="openinference.instrumentation.llama_index",
+    )
+    assert span["total_tokens"] == 24
+
+
 def test_predict_span_from_another_instrumentor_keeps_estimation():
     attrs = _model_and_text([make_attr("openinference.span.kind", "LLM")])
     (span,) = _transform([_span_with(attrs, name="OpenAI.predict")])
