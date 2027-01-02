@@ -5,7 +5,9 @@ travels in the request body (or the query, on a delete) and the write service
 resolves the actor's membership/role from it, so these run on the same
 account-scope credential (:data:`AccountStampedAuth`) and share the
 account-write module's proxy helper, body builders, error mapping, and
-passthrough semantics.
+passthrough semantics. ``create_detector`` and ``create_widget`` run on
+:data:`ProjectWriteAuth` instead, which also admits an MCP connection's OAuth
+token when the user allowed it to make changes in its project.
 """
 
 from typing import Any
@@ -32,7 +34,7 @@ from rest.routers.public.account_write import (
     _send_internal_write,
     _write_service_error,
 )
-from rest.routers.public.deps import AccountStampedAuth
+from rest.routers.public.deps import AccountStampedAuth, ProjectWriteAuth
 from rest.routers.public.request_body import CappedBodyRoute
 from rest.schemas.eval import ErrorResponse
 from rest.schemas.public_write import (
@@ -138,7 +140,10 @@ def _widget_fields(widget: Any) -> dict[str, Any]:
 async def create_detector(
     request: Request,
     response: Response,
-    auth: AccountStampedAuth,
+    # ProjectWriteAuth also admits an OAuth token allowed to write in its own
+    # project. The docstring below is published as the operation's description,
+    # so it is left as the public API documents it.
+    auth: ProjectWriteAuth,
     payload: CreateDetectorRequest,
 ) -> CreateDetectorResponse:
     """Create a detector in a project the authenticated user can write to.
@@ -240,7 +245,10 @@ async def create_dashboard(
 async def create_widget(
     request: Request,
     response: Response,
-    auth: AccountStampedAuth,
+    # ProjectWriteAuth also admits an OAuth token allowed to write in its own
+    # project. The docstring below is published as the operation's description,
+    # so it is left as the public API documents it.
+    auth: ProjectWriteAuth,
     payload: CreateWidgetRequest,
 ) -> CreateWidgetResponse:
     """Create a widget on a dashboard the authenticated user can write to.
