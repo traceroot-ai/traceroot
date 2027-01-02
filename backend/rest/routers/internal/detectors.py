@@ -416,8 +416,11 @@ async def get_time_since_last_span(trace_id: str, project_id: str):
 
     The detector worker waits until this reaches EVALUATOR_DELAY before
     evaluating (a quiescence debounce). The age is computed inside ClickHouse
-    (now64() vs max(ch_create_time)) to avoid clock skew between services. An
-    empty trace reports age 0, i.e. "not quiet yet".
+    (now64() vs maxOrNull(ch_create_time)) to avoid clock skew between services.
+    Because ch_create_time is non-nullable DateTime64(3), bare max() over zero
+    matching rows returns 1970-01-01 instead of NULL (reporting decades of quiet
+    age); maxOrNull() returns NULL so an empty trace reports age 0, i.e. "not
+    quiet yet".
 
     Args:
         trace_id (str): Trace whose quiet duration to report.
@@ -432,7 +435,7 @@ async def get_time_since_last_span(trace_id: str, project_id: str):
 
     agg = ch.query(
         """SELECT
-               greatest(0, date_diff('millisecond', max(ch_create_time), now64(3)))
+               greatest(0, date_diff('millisecond', maxOrNull(ch_create_time), now64(3)))
                    AS time_since_last_span_ms
            FROM spans
            WHERE trace_id = {trace_id:String} AND project_id = {project_id:String}""",

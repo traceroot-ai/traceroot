@@ -55,11 +55,36 @@ class TestTraceTimeSinceLastSpan:
         assert mock_ch.query.call_count == 1
         sql = mock_ch.query.call_args.args[0]
         assert "date_diff" in sql
-        assert "max(ch_create_time)" in sql
+        assert "maxOrNull(ch_create_time)" in sql
+        assert "max(ch_create_time)" not in sql
 
     def test_empty_trace_reports_zero(self, client, mock_ch, secret):
-        # max(ch_create_time) over no rows -> NULL -> age 0 ("not quiet yet").
+        # ch_create_time is non-nullable DateTime64(3): maxOrNull returns NULL
+        # over zero matching rows (bare max() would return 1970-01-01 and a
+        # multi-decade age), which propagates through date_diff/greatest as None.
         mock_ch.query.return_value = _age_result(None)
+        resp = client.get(
+            self.URL, params={"project_id": "p1"}, headers={"X-Internal-Secret": secret}
+        )
+        assert resp.status_code == 200
+        assert resp.json() == {"time_since_last_span_ms": 0}
+        sql = mock_ch.query.call_args.args[0]
+        assert "maxOrNull(ch_create_time)" in sql
+        assert "max(ch_create_time)" not in sql
+
+    def test_empty_result_rows_reports_zero(self, client, mock_ch, secret):
+        r = MagicMock()
+        r.result_rows = []
+        r.column_names = ["time_since_last_span_ms"]
+        mock_ch.query.return_value = r
+        resp = client.get(
+            self.URL, params={"project_id": "p1"}, headers={"X-Internal-Secret": secret}
+        )
+        assert resp.status_code == 200
+        assert resp.json() == {"time_since_last_span_ms": 0}
+
+    def test_zero_age_reports_zero(self, client, mock_ch, secret):
+        mock_ch.query.return_value = _age_result(0)
         resp = client.get(
             self.URL, params={"project_id": "p1"}, headers={"X-Internal-Secret": secret}
         )
