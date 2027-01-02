@@ -20,9 +20,21 @@ import {
   LLMAdapter,
   decisionModelAlias,
 } from "@traceroot/core/llm-providers";
-import { fencedTextNotice, fenceUntrustedText } from "./untrusted-text.js";
-import { buildSubmitResultTool, type SubmitResultInput } from "./submit-result-tool.js";
-import { buildJudgeInput, JUDGE_INPUT_FORMAT_NOTE, type JudgeInput } from "./judge-input.js";
+import { fenceUntrustedText } from "./untrusted-text.js";
+import {
+  buildDetectorJudgmentRequest,
+  DETECTOR_CONTEXT_MAX,
+  DETECTOR_JUDGMENT_MAX_ATTEMPTS,
+  DETECTOR_TOOL_CHOICE,
+} from "@traceroot/core/detector-judgment";
+import {
+  assertReplayConfigurationSupported,
+  captureDetectorReplayConfiguration,
+  hashReplayConfiguration,
+  type DetectorReplayConfiguration,
+} from "@traceroot/core/detector-replay";
+import type { SubmitResultInput } from "./submit-result-tool.js";
+import { buildJudgeInput, type JudgeInput } from "./judge-input.js";
 import { runJevDetection, JEV_DEFAULT_MODEL_ID } from "./jev-eval.js";
 import { usageFromError } from "./typesafe-client.js";
 import { decisionsCostFromError, runOpenAIDecisionDetection } from "./openai-decision-eval.js";
@@ -69,14 +81,14 @@ export interface EvalResult {
   skipCostFallback?: boolean;
 }
 
-const MAX_ATTEMPTS = 2;
+const MAX_ATTEMPTS = DETECTOR_JUDGMENT_MAX_ATTEMPTS;
 /**
  * Hard character cap on per-trace context sent to the judge, kept as a last
  * guard behind buildJudgeInput's own budget of the same size.
  * ~37k tokens at 4 chars/token: under 20% of a 200k-token window, the smallest
  * among the system models a detector can run on, leaving generous headroom for the system prompt + tool definitions + response budget.
  */
-export const SAFETY_TRUNCATE_CHARS = 150_000;
+export const SAFETY_TRUNCATE_CHARS = DETECTOR_CONTEXT_MAX;
 /** Fallback per-attempt timeout when DETECTOR_EVAL_TIMEOUT_MS is unset or invalid. */
 export const DEFAULT_DETECTOR_EVAL_TIMEOUT_MS = 60_000;
 /** Node's setTimeout max delay; larger values clamp to 1ms (an instant abort). */
@@ -108,7 +120,7 @@ export function parseDetectorEvalTimeoutMs(raw: string | undefined): number {
  * Reliability comes from the strict system prompt + retry-once-on-plain-text loop,
  * not from a protocol-level force flag.
  */
-const TOOL_CHOICE = "auto";
+const TOOL_CHOICE = DETECTOR_TOOL_CHOICE;
 
 function errorResult(
   message: string,
@@ -168,6 +180,10 @@ export async function runDetectionForTrace(params: {
   getJudgeInput?: () => JudgeInput;
   detector: DetectorConfig;
   workspaceId: string;
+  /** Optional pinned native replay identity. Ordinary production callers omit it. */
+  replayConfiguration?: unknown;
+  /** Observes a request starting; replay accounting must not infer zero usage from a timeout. */
+  onInferenceStart?: () => void;
 }): Promise<EvalResult> {
   const { traceId, spansJsonl, detector, workspaceId } = params;
   // A null source means "never set" — legacy rows, and API clients that
@@ -175,6 +191,23 @@ export async function runDetectionForTrace(params: {
   // "system", so treat it as system here too. Unpinned detectors screen on the
   // fixed default, or on the fixed fallback when no OpenAI key resolves.
   const source = detector.detectionSource ?? "system";
+  let replayConfiguration: DetectorReplayConfiguration | null = null;
+  if (params.replayConfiguration !== undefined) {
+    try {
+      replayConfiguration = assertReplayConfigurationSupported(params.replayConfiguration);
+      const actual = captureDetectorReplayConfiguration(detector, {
+        timeoutMs: replayConfiguration.execution.options.timeoutMs,
+      });
+      if (hashReplayConfiguration(actual) !== hashReplayConfiguration(replayConfiguration)) {
+        throw new Error("changed configuration");
+      }
+    } catch {
+      return errorResult(
+        "Captured detector replay configuration is unsupported or changed",
+        source,
+      );
+    }
+  }
 
   // 1. BYOK config
   let providerConfig: ProviderModelConfig | null = null;
@@ -277,6 +310,27 @@ export async function runDetectionForTrace(params: {
 
   let model = resolvePiModel(modelId, providerConfig);
 
+  // The native resolver can leave its standard endpoint implicit. A replay
+  // supplies the captured endpoint explicitly so provider/environment defaults
+  // cannot redirect it. Clone the model rather than mutate the resolver cache.
+  if (replayConfiguration && model.baseUrl === "") {
+    model = { ...model, baseUrl: replayConfiguration.execution.endpoint };
+  }
+
+  // A replay must never silently substitute a protocol, endpoint or model.
+  const replayModelMatches = () =>
+    !replayConfiguration ||
+    (model.id === replayConfiguration.execution.model &&
+      model.provider === replayConfiguration.execution.adapter &&
+      model.api === replayConfiguration.execution.protocol &&
+      model.baseUrl.replace(/\/+$/, "") === replayConfiguration.execution.endpoint);
+  if (!replayModelMatches()) {
+    return errorResult(
+      "Captured detector replay model or endpoint is unsupported by this consumer",
+      source,
+    );
+  }
+
   // 3. Resolve API key (BYOK row → env var → workspace BYOK scan)
   let apiKey = await resolveDetectorApiKey(workspaceId, providerConfig, model.provider);
   // Only an unpinned detector falls back; a pinned one fails visibly instead
@@ -285,42 +339,27 @@ export async function runDetectionForTrace(params: {
     model = resolvePiModel(DETECTOR_SYSTEM_FALLBACK_MODEL_ID, null);
     apiKey = await resolveDetectorApiKey(workspaceId, null, model.provider);
   }
+  if (!replayModelMatches()) {
+    return errorResult("Captured detector replay cannot use a fallback model", source);
+  }
   if (!apiKey) {
     return errorResult(`No API key configured for provider "${model.provider}"`, source);
   }
 
   // 4. Build prompt + tool
-  const submitTool = buildSubmitResultTool(detector.outputSchema);
   const judgeInput =
     params.getJudgeInput?.() ??
     buildJudgeInput(traceId, spansJsonl, { budgetChars: SAFETY_TRUNCATE_CHARS });
   const fencedTrace = fenceUntrustedText(judgeInput.text.slice(0, SAFETY_TRUNCATE_CHARS));
-  const systemPrompt = `You are a production monitoring assistant analyzing AI agent traces.
-You are evaluating one trace to determine if it exhibits the problem described below.
-
-RULES:
-- Read the spans carefully.
-- You MUST call the submit_result tool to complete your analysis. Plain text responses are rejected.
-- identified=true means you found the problem. identified=false means the trace is clean.
-- summary must be one sentence. If identified=true, describe what you found. If false, state why it is clean.
-- data fields are only required when identified=true.
-- ${fencedTextNotice(fencedTrace.marker)}
-
-${JUDGE_INPUT_FORMAT_NOTE}`;
+  const { systemPrompt, userText, submitTool } = buildDetectorJudgmentRequest({
+    detector,
+    traceId,
+    fencedTrace,
+  });
 
   console.log(
     `[sandbox-eval] judge input for trace ${traceId}: ${JSON.stringify(judgeInput.stats)}`,
   );
-
-  const userText = `DETECTOR: ${detector.name}
-
-WHAT TO DETECT:
-${detector.prompt}
-
-TRACE ID: ${traceId}
-
-TRACE:
-${fencedTrace.block}`;
 
   // 5. Single-shot complete() with retry-once-on-text-response
   const messages: Message[] = [{ role: "user", content: userText, timestamp: Date.now() }];
@@ -333,7 +372,9 @@ ${fencedTrace.block}`;
   const inferenceCalls: ReportedCall[] = [];
 
   // Per-attempt cap, read at call time so the deployed value is honored.
-  const timeoutMs = parseDetectorEvalTimeoutMs(process.env.DETECTOR_EVAL_TIMEOUT_MS);
+  const timeoutMs =
+    replayConfiguration?.execution.options.timeoutMs ??
+    parseDetectorEvalTimeoutMs(process.env.DETECTOR_EVAL_TIMEOUT_MS);
   const timeoutMessage = `detector eval timed out after ${timeoutMs}ms (model=${model.id}, api=${model.api})`;
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
@@ -350,6 +391,7 @@ ${fencedTrace.block}`;
         toolChoice: TOOL_CHOICE,
         signal: controller.signal,
       };
+      params.onInferenceStart?.();
       const response = await complete(
         model,
         { systemPrompt, messages, tools: [submitTool] },
@@ -394,6 +436,25 @@ ${fencedTrace.block}`;
       );
       if (toolCall) {
         const args = toolCall.arguments as Partial<SubmitResultInput>;
+        if (
+          replayConfiguration &&
+          (args === null ||
+            typeof args !== "object" ||
+            typeof args.identified !== "boolean" ||
+            typeof args.summary !== "string" ||
+            (args.data != null && (typeof args.data !== "object" || Array.isArray(args.data))))
+        ) {
+          return errorResult(
+            "Detector replay returned an invalid structured decision",
+            source,
+            inferenceCost,
+            inferenceInputTokens,
+            inferenceOutputTokens,
+            inferenceModel,
+            inferenceProvider,
+            inferenceCalls,
+          );
+        }
         return {
           identified: Boolean(args.identified),
           summary: typeof args.summary === "string" ? args.summary : "",

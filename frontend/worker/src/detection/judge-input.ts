@@ -50,12 +50,7 @@ const PROMPT_KEYS = ["system", "prompt", "messages"];
 /** A parent's text and its child's count as the same when the shorter is this share of the longer. */
 const SAME_TEXT_MIN_RATIO = 0.9;
 
-/** Explains the text format and its markers; appended to the judge's system prompt. */
-export const JUDGE_INPUT_FORMAT_NOTE = `TRACE FORMAT:
-- Each span starts with "[n]", its number in start order; "parent [m]" names the span that contains it.
-- "(same as input of [n])" (or output) means this span's input is the same text as span [n]'s, shown there once; any text after "plus:" is what this span has that [n] lacks.
-- To fit the trace into your context, the monitoring system may shorten long texts. "... (N chars truncated) ..." marks text the monitoring system removed, not the agent. A "[SAMPLED VIEW ...]" line means only some lines are shown; gaps in the line numbers are omitted lines.
-- Never report removed or omitted text as a problem in the trace. Judge only what is shown.`;
+export { JUDGE_INPUT_FORMAT_NOTE } from "@traceroot/core/detector-judgment";
 
 /** One piece of text that a pass may shorten. */
 interface Field {

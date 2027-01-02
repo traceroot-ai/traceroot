@@ -87,6 +87,14 @@
     "./oauth-scopes": {
       "types": "./src/lib/oauth-scopes.ts",
       "default": "./src/lib/oauth-scopes.ts"
+    },
+    "./detector-replay": {
+      "types": "./src/detector-replay.ts",
+      "default": "./src/detector-replay.ts"
+    },
+    "./detector-judgment": {
+      "types": "./src/detector-judgment.ts",
+      "default": "./src/detector-judgment.ts"
     }
   },
   "scripts": {

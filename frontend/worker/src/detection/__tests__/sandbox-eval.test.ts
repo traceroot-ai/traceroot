@@ -1158,3 +1158,145 @@ describe("runDetectionForTrace", () => {
     });
   });
 });
+
+describe("pinned native detector replay guard", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockIsSystemModelId.mockReturnValue(true);
+    mockFindByokKey.mockResolvedValue("test-native-key");
+    mockResolvePiModel.mockReturnValue({
+      ...ANTHROPIC_MODEL,
+      id: DETECTOR_SYSTEM_DEFAULT_MODEL_ID,
+      api: "openai-responses",
+      provider: "openai",
+      baseUrl: "https://api.openai.com/v1",
+    });
+  });
+
+  it("rejects a changed detector recipe before resolving credentials or calling the provider", async () => {
+    const { captureDetectorReplayConfiguration } = await import("@traceroot/core/detector-replay");
+    const config = captureDetectorReplayConfiguration(DETECTOR);
+    const result = await runDetectionForTrace({
+      traceId: "t1",
+      spansJsonl: '{"span_id":"s1"}',
+      detector: { ...DETECTOR, prompt: "changed" },
+      workspaceId: "w1",
+      replayConfiguration: config,
+    });
+    expect(result.error).toContain("unsupported or changed");
+    expect(mockResolvePiModel).not.toHaveBeenCalled();
+    expect(mockComplete).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("pins the implicit native endpoint only for replay=%s", async (replay) => {
+    const { captureDetectorReplayConfiguration } = await import("@traceroot/core/detector-replay");
+    const config = captureDetectorReplayConfiguration(DETECTOR);
+    const resolved = {
+      ...ANTHROPIC_MODEL,
+      id: DETECTOR_SYSTEM_DEFAULT_MODEL_ID,
+      api: "openai-responses",
+      provider: "openai",
+      baseUrl: "",
+    };
+    mockResolvePiModel.mockReturnValue(resolved);
+    mockComplete.mockResolvedValueOnce({
+      content: [
+        {
+          type: "toolCall",
+          name: "submit_result",
+          arguments: { identified: false, summary: "Clean" },
+        },
+      ],
+      usage: ZERO_USAGE,
+      stopReason: "toolUse",
+    });
+    const result = await runDetectionForTrace({
+      traceId: "t1",
+      spansJsonl: '{"span_id":"s1"}',
+      detector: config.detector,
+      workspaceId: "w1",
+      ...(replay ? { replayConfiguration: config } : {}),
+    });
+    expect(result.error).toBeUndefined();
+    expect(mockComplete).toHaveBeenCalledTimes(1);
+    expect(mockComplete.mock.calls[0][0].baseUrl).toBe(replay ? config.execution.endpoint : "");
+    expect(resolved.baseUrl).toBe("");
+  });
+
+  it("rejects a resolved endpoint change before inference", async () => {
+    const { captureDetectorReplayConfiguration } = await import("@traceroot/core/detector-replay");
+    const config = captureDetectorReplayConfiguration(DETECTOR);
+    mockResolvePiModel.mockReturnValue({
+      id: DETECTOR_SYSTEM_DEFAULT_MODEL_ID,
+      api: "openai-responses",
+      provider: "openai",
+      baseUrl: "https://different.test",
+    });
+    const result = await runDetectionForTrace({
+      traceId: "t1",
+      spansJsonl: '{"span_id":"s1"}',
+      detector: DETECTOR,
+      workspaceId: "w1",
+      replayConfiguration: config,
+    });
+    expect(result.error).toContain("model or endpoint");
+    expect(mockComplete).not.toHaveBeenCalled();
+  });
+
+  it("executes the same production request when the captured native configuration matches", async () => {
+    const { captureDetectorReplayConfiguration } = await import("@traceroot/core/detector-replay");
+    const config = captureDetectorReplayConfiguration(DETECTOR);
+    mockComplete.mockResolvedValueOnce({
+      content: [
+        {
+          type: "toolCall",
+          name: "submit_result",
+          arguments: { identified: false, summary: "Clean" },
+        },
+      ],
+      usage: ZERO_USAGE,
+      stopReason: "toolUse",
+    });
+    const result = await runDetectionForTrace({
+      traceId: "t1",
+      spansJsonl: '{"span_id":"s1"}',
+      detector: config.detector,
+      workspaceId: "w1",
+      replayConfiguration: config,
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.identified).toBe(false);
+    expect(mockComplete).toHaveBeenCalledTimes(1);
+    expect(mockComplete.mock.calls[0][1].systemPrompt).toContain(
+      "identified=true means you found the problem",
+    );
+  });
+  it("observes provider start and preserves usage for malformed replay decisions", async () => {
+    const { captureDetectorReplayConfiguration } = await import("@traceroot/core/detector-replay");
+    const config = captureDetectorReplayConfiguration(DETECTOR);
+    const onInferenceStart = vi.fn();
+    mockComplete.mockResolvedValueOnce({
+      content: [
+        { type: "toolCall", name: "submit_result", arguments: { summary: "missing verdict" } },
+      ],
+      usage: { ...ZERO_USAGE, input: 10 },
+      model: DETECTOR_SYSTEM_DEFAULT_MODEL_ID,
+      provider: "openai",
+      stopReason: "toolUse",
+    });
+    const result = await runDetectionForTrace({
+      traceId: "t1",
+      spansJsonl: '{"span_id":"s1"}',
+      detector: config.detector,
+      workspaceId: "w1",
+      replayConfiguration: config,
+      onInferenceStart,
+    });
+    expect(onInferenceStart).toHaveBeenCalledTimes(1);
+    expect(mockComplete.mock.invocationCallOrder[0]).toBeGreaterThan(
+      onInferenceStart.mock.invocationCallOrder[0],
+    );
+    expect(result.error).toContain("invalid structured decision");
+    expect(result.inferenceInputTokens).toBe(10);
+  });
+});
