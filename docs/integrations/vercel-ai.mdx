@@ -168,7 +168,7 @@ The TypeScript SDK flushes on its own only on Node's `beforeExit` event, which d
 
 ### Embedding usage counted twice or missing
 
-Use `@ai-sdk/otel` 1.0.76 or newer with AI SDK 7. Older versions report embedding usage on both the wrapper span and its provider calls. If you use a custom span processor, keep the `ai.operationId` or `operation.name` attributes, which traceroot uses to find the provider calls.
+Use `@ai-sdk/otel` 1.0.76 or newer with AI SDK 7. Older versions report embedding usage on both the wrapper span and its provider calls, so the tokens, and the cost for a priced model, are counted twice. If you use a custom span processor, keep the `ai.operationId` or `operation.name` attributes, which traceroot uses to find the provider calls.
 
 ## Run the example
 
