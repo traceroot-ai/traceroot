@@ -35,7 +35,7 @@ async function runSearch(query: string): Promise<string> {
   return `[Mock search results for: "${query}"]
 
 1. LangGraph 0.4 (LangChain, 2025) — Stateful multi-agent orchestration with persistent checkpoints and streaming. Supports human-in-the-loop workflows.
-   Source: https://blog.langchain.dev/langgraph-0-4/
+   Source: https://www.langchain.com/langgraph
 
 2. Claude Agent SDK (Anthropic, 2025) — High-level SDK for building Claude-powered agents with tool use, memory, and computer use capabilities.
    Source: https://docs.anthropic.com/agent-sdk
