@@ -286,7 +286,7 @@ traceroot는 `ee` 디렉터리 외부의 코드에 [Apache 2.0](LICENSE) 라이�
 [docs-image]: https://img.shields.io/badge/docs-traceroot.ai-0dbf43
 [docs-url]: https://traceroot.ai/docs
 [pypi-sdk-downloads-image]: https://static.pepy.tech/badge/traceroot
-[pypi-sdk-downloads-url]: https://pypi.python.org/pypi/traceroot
+[pypi-sdk-downloads-url]: https://pypi.org/project/traceroot
 [y-combinator-image]: https://img.shields.io/badge/Combinator-S25-orange?logo=ycombinator&labelColor=white
 [y-combinator-url]: https://www.ycombinator.com/companies/traceroot-ai
 [twitter-image]: https://img.shields.io/twitter/follow/TraceRootAI
