@@ -121,6 +121,26 @@ describe("SDK snippets", () => {
     expect(datasetInitCodeTs("Billing routing")).toContain('dataset("Billing routing")');
   });
 
+  it("preserves quotes, backslashes and newlines in snippet arguments", () => {
+    const value = 'Sales "EU" \\ reports\nsecond line \u2615';
+    const literal = JSON.stringify(value);
+    expect(datasetInitCode(value)).toContain(`Dataset(${literal})`);
+    expect(datasetInitCodeTs(value)).toContain(`dataset(${literal})`);
+    expect(datasetPullCode(value)).toContain(`pull_dataset(${literal})`);
+    expect(datasetPullCodeTs(value)).toContain(`pullDataset(${literal})`);
+    expect(datasetPullVersionCode(value)).toContain(`pull_dataset_version(${literal})`);
+    expect(datasetPullVersionCodeTs(value)).toContain(`pullDatasetVersion(${literal})`);
+    const pyReproduce = reproduceRunCode(value, value, value);
+    expect(pyReproduce).toContain(`pull_dataset_version(${literal})`);
+    expect(pyReproduce).toContain(`name=${literal}`);
+    expect(pyReproduce).toContain(`baseline=${literal}`);
+
+    const tsReproduce = reproduceRunCodeTs(value, value, value);
+    expect(tsReproduce).toContain(`pullDatasetVersion(${literal})`);
+    expect(tsReproduce).toContain(`name: ${literal}`);
+    expect(tsReproduce).toContain(`baseline: ${literal}`);
+  });
+
   it("embeds the dataset id in the pull snippets", () => {
     expect(datasetPullCode("ds1")).toContain('pull_dataset("ds1")');
     expect(datasetPullCodeTs("ds1")).toContain('pullDataset("ds1")');
