@@ -21,7 +21,8 @@ function generateId(): string {
  * and release any parked tool step as skipped. A parked call cannot outlive
  * its run — the server releases it as a skip the moment the stream drops or
  * the run fails — so a card left pending here would keep offering a decision
- * nothing can deliver (and keep the input in "reply to revise" mode).
+ * nothing can deliver (and keep the input in "reply to revise" mode). A step
+ * still running is marked interrupted: its result can no longer arrive.
  */
 function frozen(messages: AIMessage[]): AIMessage[] {
   return messages.map((m) => {
@@ -36,6 +37,9 @@ function frozen(messages: AIMessage[]): AIMessage[] {
           status: "done" as const,
         },
       };
+    }
+    if (m.toolStep?.status === "running") {
+      return { ...m, toolStep: { ...m.toolStep, status: "interrupted" as const } };
     }
     return m.isStreaming ? { ...m, isStreaming: false } : m;
   });

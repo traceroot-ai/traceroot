@@ -377,8 +377,9 @@ function ToolStepItem({
         onClick={() => setIsOpen((v) => !v)}
         className="flex w-full cursor-pointer select-none items-center gap-1.5 rounded px-1 py-0.5 hover:bg-muted"
       >
-        {/* A declined call (skipped or revised) was not broken — its line stays muted. */}
-        {step.skipped || step.revisedText !== undefined ? (
+        {/* A declined call (skipped or revised) was not broken, and an interrupted
+            one has no known outcome — their lines stay muted. */}
+        {step.skipped || step.revisedText !== undefined || step.status === "interrupted" ? (
           <XCircle className="h-3 w-3 shrink-0 text-muted-foreground/50" />
         ) : (
           <>
@@ -401,11 +402,13 @@ function ToolStepItem({
         </span>
         {step.skipped ? (
           <span className="text-muted-foreground/60">skipped</span>
+        ) : step.revisedText !== undefined ? (
+          <span className="min-w-0 flex-1 truncate text-left text-muted-foreground/60">
+            {revisedNote(step.revisedText)}
+          </span>
         ) : (
-          step.revisedText !== undefined && (
-            <span className="min-w-0 flex-1 truncate text-left text-muted-foreground/60">
-              {revisedNote(step.revisedText)}
-            </span>
+          step.status === "interrupted" && (
+            <span className="text-muted-foreground/60">interrupted</span>
           )
         )}
         <ChevronRight

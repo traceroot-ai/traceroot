@@ -22,7 +22,10 @@ export interface ToolCallStep {
   args: Record<string, unknown>;
   result?: unknown;
   isError?: boolean;
-  status: "running" | "done" | "error";
+  /** "interrupted" exists on the live stream only: the stream ended before the
+   *  call's result arrived. The call may still have finished on the server, so
+   *  a reload shows its stored result, or no step when none was stored. */
+  status: "running" | "done" | "error" | "interrupted";
   /** ClickHouse span id for this tool call, when the run was traced. */
   spanId?: string;
   /**
