@@ -450,3 +450,72 @@ it("associates provider credentials with their visible labels", async () => {
   expect(dialog.getByLabelText("Secret access key")).toBeTruthy();
   expect(dialog.getByLabelText("Region")).toBeTruthy();
 });
+
+describe("ModelProvidersTab - turning a provider off and on", () => {
+  const provider = (enabled: boolean) => ({
+    id: "provider-1",
+    adapter: "openai",
+    provider: "OpenAI",
+    keyPreview: "sk-...",
+    baseUrl: "https://example.com/v1",
+    customModels: ["gpt-5"],
+    withDefaultModels: true,
+    config: null,
+    enabled,
+    createdBy: "user-1",
+    createTime: "2026-06-17T00:00:00.000Z",
+    updateTime: "2026-06-17T00:00:00.000Z",
+  });
+
+  it("turns a disabled provider back on from its row, sending only enabled", async () => {
+    mocks.getModelProviders
+      .mockResolvedValueOnce({ byokEnabled: true, providers: [provider(false)] })
+      .mockResolvedValue({ byokEnabled: true, providers: [provider(true)] });
+    mocks.updateModelProvider.mockResolvedValue(provider(true));
+    renderTab();
+
+    expect(await screen.findByText("Disabled")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Enable provider OpenAI" }));
+
+    await waitFor(() => expect(mocks.updateModelProvider).toHaveBeenCalledTimes(1));
+    // Only `enabled`: none of the edit form's fields, such as the Base URL or a key, ride along.
+    expect(mocks.updateModelProvider).toHaveBeenCalledWith("ws-1", "provider-1", {
+      enabled: true,
+    });
+    expect(await screen.findByRole("button", { name: "Disable provider OpenAI" })).toBeTruthy();
+    expect(screen.getByText("Enabled")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("turns an enabled provider off from its row", async () => {
+    mocks.getModelProviders
+      .mockResolvedValueOnce({ byokEnabled: true, providers: [provider(true)] })
+      .mockResolvedValue({ byokEnabled: true, providers: [provider(false)] });
+    mocks.updateModelProvider.mockResolvedValue(provider(false));
+    renderTab();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Disable provider OpenAI" }));
+
+    await waitFor(() => expect(mocks.updateModelProvider).toHaveBeenCalledTimes(1));
+    expect(mocks.updateModelProvider).toHaveBeenCalledWith("ws-1", "provider-1", {
+      enabled: false,
+    });
+    expect(await screen.findByRole("button", { name: "Enable provider OpenAI" })).toBeTruthy();
+    expect(screen.getByText("Disabled")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("says why the change failed and leaves the row as it was", async () => {
+    mocks.getModelProviders.mockResolvedValue({ byokEnabled: true, providers: [provider(false)] });
+    mocks.updateModelProvider.mockRejectedValue(
+      new ImpersonationError("Providers cannot be changed while impersonating."),
+    );
+    renderTab();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Enable provider OpenAI" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain("while impersonating");
+    expect(screen.getByText("Disabled")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Enable provider OpenAI" })).toBeTruthy();
+  });
+});
