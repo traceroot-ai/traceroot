@@ -369,6 +369,24 @@ describe("MessageList tool entries", () => {
     expect(screen.getByText("Tokens by model")).toBeTruthy();
   });
 
+  it("draws no empty box for a reply with only a footer", () => {
+    const reply = { role: "assistant", timestamp: "2026-01-02T03:04:05Z" } as const;
+    const { container } = render(
+      <MessageList
+        messages={[
+          { ...reply, id: "a1", content: "", inputTokens: 4, outputTokens: 213 },
+          { ...reply, id: "a2", content: "", thinking: "weighing it up" },
+          { ...reply, id: "a3", content: "All done" },
+          { ...reply, id: "a4", content: "", thinking: " \n" },
+        ]}
+      />,
+    );
+    expect(screen.getByText("213 out")).toBeTruthy();
+    expect(screen.getByText("weighing it up")).toBeTruthy();
+    expect(screen.getByText("All done")).toBeTruthy();
+    expect(container.querySelectorAll(".prose")).toHaveLength(2);
+  });
+
   it.each([
     { name: "done", patch: {}, iconClass: "text-success" },
     { name: "error", patch: { status: "error", isError: true }, iconClass: "text-destructive" },

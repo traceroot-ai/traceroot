@@ -873,7 +873,10 @@ export function MessageList({
                   {msg.role === "user" ? (
                     <UserBubble msg={msg} />
                   ) : (
-                    <AssistantBubble msg={msg} panelWidth={panelWidth} />
+                    // A turn that ended during a tool call has only a footer.
+                    (msg.content.trim() || msg.thinking?.trim() || msg.isStreaming) && (
+                      <AssistantBubble msg={msg} panelWidth={panelWidth} />
+                    )
                   )}
                   {msg.role === "assistant" && !msg.isStreaming && (
                     <ReplyFooter msg={msg} onOpenTrace={onOpenTrace} />
