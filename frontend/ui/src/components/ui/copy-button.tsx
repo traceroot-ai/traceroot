@@ -8,6 +8,8 @@ import { cn } from "@/lib/utils";
 
 export interface CopyButtonProps extends Omit<ButtonProps, "onClick"> {
   value: string;
+  label?: string;
+  failureMessage?: string;
   onCopy?: () => void;
   iconClassName?: string;
 }
@@ -16,7 +18,20 @@ export interface CopyButtonProps extends Omit<ButtonProps, "onClick"> {
  * Copy button that shows a check icon after copying
  */
 const CopyButton = React.forwardRef<HTMLButtonElement, CopyButtonProps>(
-  ({ value, onCopy, className, iconClassName, variant = "ghost", size = "sm", ...props }, ref) => {
+  (
+    {
+      value,
+      label,
+      failureMessage,
+      onCopy,
+      className,
+      iconClassName,
+      variant = "ghost",
+      size = "sm",
+      ...props
+    },
+    ref,
+  ) => {
     const [copied, setCopied] = React.useState(false);
     const [copyError, setCopyError] = React.useState(false);
     const errorId = React.useId();
@@ -58,8 +73,8 @@ const CopyButton = React.forwardRef<HTMLButtonElement, CopyButtonProps>(
             className={cn("h-7 w-7 p-0", className)}
             onClick={handleCopy}
             {...props}
-            aria-label={props["aria-label"] ?? props.title ?? "Copy"}
-            title={props.title ?? props["aria-label"] ?? "Copy"}
+            aria-label={props["aria-label"] ?? props.title ?? label ?? "Copy"}
+            title={props.title ?? props["aria-label"] ?? label ?? "Copy"}
             aria-describedby={
               copyError
                 ? [props["aria-describedby"], errorId].filter(Boolean).join(" ")
@@ -71,16 +86,20 @@ const CopyButton = React.forwardRef<HTMLButtonElement, CopyButtonProps>(
             ) : (
               <Copy className={cn("h-3.5 w-3.5", iconClassName)} />
             )}
+            {label && <span role="status">{copied ? "Copied" : label}</span>}
           </Button>
         </PopoverAnchor>
         <PopoverContent
           id={errorId}
           role="alert"
-          className="w-auto max-w-[calc(100vw-2rem)] px-3 py-2 text-xs"
+          className={cn(
+            "w-auto max-w-[calc(100vw-2rem)] px-3 py-2 text-xs",
+            failureMessage && "w-64",
+          )}
           onOpenAutoFocus={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => event.preventDefault()}
         >
-          Could not copy to clipboard. Try again.
+          {failureMessage ?? "Could not copy to clipboard. Try again."}
         </PopoverContent>
       </Popover>
     );

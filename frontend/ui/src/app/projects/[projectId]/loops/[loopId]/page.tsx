@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { PageBackHeader } from "@/features/dashboards/components/PageBackHeader";
 import { LoadingState } from "@/components/ui/loading-state";
@@ -10,6 +10,7 @@ import { ProjectBreadcrumb } from "@/features/projects/components";
 import { useProject } from "@/features/projects/hooks";
 import { DeleteLoopDialog } from "@/features/loops/components/delete-loop-dialog";
 import { LoopActionsMenu } from "@/features/loops/components/loop-actions-menu";
+import { RunReport } from "@/features/loops/components/run-report";
 import { LoopRunsTable } from "@/features/loops/components/loop-runs-table";
 import { RunLoop } from "@/features/loops/components/run-loop";
 import { LoopNoticeList } from "@/features/loops/components/loop-notice-list";
@@ -36,7 +37,19 @@ export default function LoopDetailPage() {
   const projectId = params.projectId as string;
   const loopId = params.loopId as string;
   // `?run=<id>`: a signal's "Seen in run #n" link, which opens that run's transcript.
-  const linkedRunId = useSearchParams().get("run");
+  const search = useSearchParams();
+  const reportId = search.get("report");
+  const linkedRunId = reportId ?? search.get("run");
+  const returnLink = useRef<HTMLAnchorElement | null>(null);
+  useEffect(() => {
+    if (reportId === null) {
+      returnLink.current?.focus({ preventScroll: true });
+      returnLink.current = null;
+    }
+  }, [reportId]);
+  const back = new URLSearchParams(search);
+  back.delete("report");
+  back.delete("run");
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   // Page and page size live in the URL.
@@ -65,11 +78,13 @@ export default function LoopDetailPage() {
   const { openAiSession } = useLayout();
 
   // The linked run from the loaded page, or by id when it is on another page.
-  const linkedOnPage = runs.data?.data.find((r) => r.id === linkedRunId);
+  const linkedOnPage = runs.error ? undefined : runs.data?.data.find((r) => r.id === linkedRunId);
   const linkedById = useLoopRun(
     projectId,
     loopId,
-    linkedRunId && !runs.isLoading && !linkedOnPage ? linkedRunId : null,
+    linkedRunId && /^[a-zA-Z0-9_-]+$/.test(linkedRunId) && !runs.isLoading && !linkedOnPage
+      ? linkedRunId
+      : null,
   );
   const linkedRun = linkedRunId ? (linkedOnPage ?? linkedById.data) : undefined;
 
@@ -81,7 +96,7 @@ export default function LoopDetailPage() {
     [openAiSession],
   );
   // Open the linked run's transcript once it has one; a refetch of the same run does not reopen it.
-  const linkedSessionId = linkedRun?.sessionId;
+  const linkedSessionId = reportId === null ? linkedRun?.sessionId : null;
   useEffect(() => {
     if (linkedSessionId) openAiSession(linkedSessionId);
   }, [linkedSessionId, openAiSession]);
@@ -125,7 +140,26 @@ export default function LoopDetailPage() {
   return (
     <div className="relative flex h-full text-[13px]">
       <ProjectBreadcrumb projectId={projectId} />
-      <div className="flex flex-1 flex-col overflow-hidden">
+      {reportId !== null && (
+        <RunReport
+          key={reportId}
+          projectId={projectId}
+          name={loop?.name}
+          back={listPath + "/" + loopId + (back.size ? "?" + back : "")}
+          loading={isLoading || runs.isLoading || linkedById.isLoading}
+          run={
+            loop &&
+            !error &&
+            !linkedById.error &&
+            linkedRun?.loopId === loopId &&
+            linkedRun.id === reportId
+              ? linkedRun
+              : undefined
+          }
+          onOpen={openTranscript}
+        />
+      )}
+      <div className={reportId !== null ? "hidden" : "flex flex-1 flex-col overflow-hidden"}>
         <PageBackHeader
           backHref={listHref}
           backLabel="Loops"
@@ -171,6 +205,10 @@ export default function LoopDetailPage() {
               ) : (
                 <LoopRunsTable
                   runs={runRows}
+                  search={search.toString()}
+                  onViewReport={(link) => {
+                    returnLink.current = link;
+                  }}
                   onOpenTranscript={openTranscript}
                   highlightRunId={linkedRunId}
                 />

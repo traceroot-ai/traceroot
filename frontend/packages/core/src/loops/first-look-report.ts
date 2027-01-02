@@ -63,9 +63,9 @@ const REPORT_FOOTER = /^(?:also recorded|main limit|limitations?):/i;
 const PROMPT_MARKER = /\bfix[\s_-]*prompts?\s*[:：–—-]|^fix[\s_-]*prompts?$/im;
 // An unlabelled scope note may follow a prompt without the usual healthy section.
 const SCOPE_NOTE =
-  /^(?:only (?:\d+|one|a few|a single)\b|(?:this|the) (?:review|sample|scope|window|coverage|evidence)\b)/i;
-const ambiguousPromptLine = (line: string, index: number) =>
-  PROMPT_MARKER.test(line) || ITEM_START.test(line) || (index > 0 && SCOPE_NOTE.test(line));
+  /(?:^|[.!?]\s+)(?:only (?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|a few|a single)\b|(?:this|the) (?:review|sample|scope|window|coverage|evidence)\b)/i;
+const ambiguousPromptLine = (line: string) =>
+  PROMPT_MARKER.test(line) || ITEM_START.test(line) || SCOPE_NOTE.test(line.trim());
 
 /** Split the cleaned report into the blocks the email lays out. */
 export function parseReport(summary: string): ReportBlock[] {
@@ -162,7 +162,7 @@ export function parseReport(summary: string): ReportBlock[] {
   }
   close();
   // On a malformed marker keep only the safe prefix. Never fall back to the raw summary.
-  const unbound = blocks.findIndex((block) => PROMPT_MARKER.test(displayText(block)));
+  const unbound = blocks.findIndex((block) => PROMPT_MARKER.test(reportDisplayText(block)));
   if (unbound !== -1) blocks.length = unbound;
   return blocks;
 }
@@ -178,7 +178,7 @@ export function reportItemText(item: ReportItem): string {
 }
 
 /** Keep the numbered plain-text format for existing summary readers, without prompt lines. */
-function displayText(block: ReportBlock): string {
+export function reportDisplayText(block: ReportBlock): string {
   switch (block.kind) {
     case "headline":
       return block.text;
@@ -203,7 +203,7 @@ export function buildFirstLookReport(summary: string): {
   const blocks = parseReport(plainReportText(summary));
   if (!blocks.length) blocks.push({ kind: "headline", text: "First look finished." });
   return {
-    summary: blocks.map(displayText).join("\n"),
+    summary: blocks.map(reportDisplayText).join("\n"),
     reportV1: { version: 1, blocks },
   };
 }
@@ -211,6 +211,20 @@ export function buildFirstLookReport(summary: string): {
 /** Older runs have only the agent's original summary. Never rewrite them on read. */
 export function readFirstLookReport(run: Pick<LoopRunDto, "metadata" | "summary">): ReportBlock[] {
   const saved = savedReport.safeParse(run.metadata?.reportV1);
-  if (saved.success) return saved.data.blocks;
+  if (saved.success) {
+    // Zod parsed a fresh copy. Older v1 reports predate some boundary checks.
+    for (const block of saved.data.blocks) {
+      if (block.kind !== "item") continue;
+      const { item } = block;
+      const lines = item.fix
+        .join("\n")
+        .split(/\r?\n/)
+        .map((line) => line.trim());
+      if (!reportItemText(item) || !lines.some(Boolean) || lines.some(ambiguousPromptLine)) {
+        item.fix = [];
+      }
+    }
+    return saved.data.blocks;
+  }
   return run.summary?.trim() ? buildFirstLookReport(run.summary).reportV1.blocks : [];
 }
