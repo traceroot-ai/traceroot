@@ -286,7 +286,8 @@
               "evals/llm-as-a-judge",
               "evals/running-evals",
               "evals/reading-results",
-              "evals/cli"
+              "evals/cli",
+              "evals/ci"
             ]
           },
           {

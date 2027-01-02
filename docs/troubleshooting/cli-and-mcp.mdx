@@ -55,7 +55,7 @@ device login expired before approval — run `traceroot login` again
 
 **Cause:** the run was compared with a baseline (`--baseline <run-id>`), and at least one case that passed in the baseline now fails or errors.
 
-**Fix:** read the summary the command prints. It names each case that passed in the baseline and doesn't now. Fix the regression and run the command again. Exit code `0` means nothing newly fails or errors.
+**Fix:** read the summary the command prints. It names each case that passed in the baseline and doesn't now. Fix the regression and run the command again. Exit code `0` means nothing newly fails or errors. With `--gate`, `18` means that a required check fails, errors or is missing, and `0` that every one passes: see [Exit codes](/evals/cli#exit-codes).
 
 ## Projects
 
