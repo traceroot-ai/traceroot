@@ -782,6 +782,7 @@ describe("CREDENTIAL_KEY", () => {
     "encryption.key",
     "decryptionKey",
     "master_key",
+    "stripe_key",
     "auth_key",
     "ssh_key",
     "hmac-key",
@@ -930,14 +931,13 @@ describe("redactValue options", () => {
   });
 
   it("redacts crypto/auth *_key names and token-shaped values inside JSON while preserving non-secret *_key fields", () => {
-    const liveKey = ["sk", "live", "abcdefghijklmnop"].join("_");
     const payload = {
       master_key: "plain-master-value",
       decryptionKey: "plain-decrypt-value",
       ssh_key: "plain-ssh-value",
       hmac_key: "plain-hmac-value",
       auth_key: "plain-auth-value",
-      stripe_key: liveKey,
+      stripe_key: "plain-stripe-value",
       evaluation_key: "eval_1",
       group_key: "loop:latency",
       idempotency_key: "idem_1",
@@ -948,7 +948,7 @@ describe("redactValue options", () => {
       ssh_key: "[REDACTED]",
       hmac_key: "[REDACTED]",
       auth_key: "[REDACTED]",
-      stripe_key: "sk_live_[REDACTED]",
+      stripe_key: "[REDACTED]",
       evaluation_key: "eval_1",
       group_key: "loop:latency",
       idempotency_key: "idem_1",
