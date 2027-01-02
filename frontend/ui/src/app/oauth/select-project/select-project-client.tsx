@@ -42,7 +42,7 @@ function toGroups(workspaces: WorkspaceWithProjectNames[]): WorkspaceGroup[] {
     }));
 }
 
-// Step one of connecting an assistant: which project may it read? The choice is
+// Step one of connecting an assistant: which project may it use? The choice is
 // recorded for this sign-in, then the authorization carries on to the consent
 // page. It is asked every time, so a user never grants a project they did not just
 // pick.
@@ -106,8 +106,8 @@ export function SelectProjectClient({ client }: { client: OAuthClientDisplay | n
           <UnverifiedClientNotice client={client} />
 
           <p className="text-center text-[13px] text-muted-foreground">
-            {assistant} will be able to read this project&apos;s data, and no other project.
-            You&apos;ll review what it can see next.
+            {assistant} will get access to this project and no other. You&apos;ll review what it can
+            do next.
           </p>
 
           {groups === null && !loadFailed && (

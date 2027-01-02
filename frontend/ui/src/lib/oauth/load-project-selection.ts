@@ -9,8 +9,8 @@ type SignedInSession = {
 };
 
 // The project chosen for this session's authorization, with the names the
-// consent page shows, or null when none is on record or the user no longer
-// belongs to it. An impersonated session gets null: connecting an assistant is
+// consent page shows and the user's role there, or null when none is on record
+// or the user no longer belongs to it. An impersonated session gets null: connecting an assistant is
 // refused while impersonating, as withImpersonationPolicy refuses /api/oauth.
 export async function loadProjectSelection(
   session: SignedInSession | null,
@@ -29,5 +29,6 @@ export async function loadProjectSelection(
     projectId: access.project.id,
     projectName: access.project.name,
     workspaceName: workspace?.name ?? null,
+    role: access.membership.role,
   };
 }
