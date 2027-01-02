@@ -837,6 +837,38 @@ def test_non_finite_floats_are_a_422_not_a_500(path, body):
 
 # ── payload size bounds ─────────────────────────────────────────────────
 
+
+@respx.mock
+@pytest.mark.parametrize(("extra", "status"), [(0, 200), (1, 422)])
+def test_widget_display_config_limit_uses_httpx_utf8_bytes(extra, status):
+    """Accept exactly 32 KiB on the wire and reject one byte more before forwarding."""
+    _mock_account_auth()
+    write = _mock_write(WIDGET_WRITE_URL, {"created": True, "widget": WIDGET_ROW})
+    config = {"title": "é東京🚀" * 1000, "padding": ""}
+    size = len(httpx.Request("POST", WIDGET_WRITE_URL, json=config).content)
+    config["padding"] = "x" * (32 * 1024 - size + extra)
+
+    resp = _client().post(
+        "/api/v1/public/widgets",
+        json={
+            "project_id": "proj-1",
+            "dashboard_id": "dash-1",
+            "title": "Cost",
+            "type": "query",
+            "spec": QUERY_SPEC,
+            "display_config": config,
+        },
+        headers=USER_HEADER,
+    )
+
+    assert resp.status_code == status
+    if status == 200:
+        assert json.loads(write.calls.last.request.content)["displayConfig"] == config
+    else:
+        assert not write.called
+        assert "must serialize to at most 32768 bytes" in resp.text
+
+
 # Just over the 32 KiB per-field cap once serialized.
 _OVERSIZED_BLOB = "x" * (32 * 1024 + 1)
 
