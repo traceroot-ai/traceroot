@@ -296,6 +296,17 @@ OPENAI_MODEL_CASES = [
     ("gpt-3.5-turbo-16k-0613", "gpt-3.5-turbo-16k-0613"),
     ("davinci-002", "davinci-002"),
     ("babbage-002", "babbage-002"),
+    ("text-embedding-3-small", "text-embedding-3-small"),
+    ("openai/text-embedding-3-small", "text-embedding-3-small"),
+    ("azure/text-embedding-3-small", "text-embedding-3-small"),
+    ("text-embedding-3-large", "text-embedding-3-large"),
+    ("openai/text-embedding-3-large", "text-embedding-3-large"),
+    ("azure/text-embedding-3-large", "text-embedding-3-large"),
+    ("text-embedding-ada-002", "text-embedding-ada-002"),
+    ("openai/text-embedding-ada-002", "text-embedding-ada-002"),
+    ("azure/text-embedding-ada-002", "text-embedding-ada-002"),
+    # The ID some embeddings responses give for text-embedding-ada-002.
+    ("text-embedding-ada-002-v2", "text-embedding-ada-002"),
 ]
 
 # (pattern owner, id it must not absorb): gpt-4.1 spelled with a dash is its own model.
@@ -677,6 +688,45 @@ class TestOpenAIModelIds:
         assert result["output_tokens"] > 0
         assert result["cost"] is not None
         assert result["cost"] > 0
+
+
+# OpenAI bills an embeddings call for its input tokens only.
+OPENAI_EMBEDDING_INPUT_RATES = [
+    ("text-embedding-3-small", 2e-8),  # $0.02 / 1M tokens
+    ("text-embedding-3-large", 1.3e-7),  # $0.13 / 1M tokens
+    ("text-embedding-ada-002", 1e-7),  # $0.10 / 1M tokens
+]
+
+# (pattern owner, id it must not absorb): Google's model, and an ada-002 version without a price.
+OPENAI_EMBEDDING_NON_MATCHES = [
+    ("text-embedding-3-small", "text-embedding-004"),
+    ("text-embedding-3-large", "text-embedding-004"),
+    ("text-embedding-ada-002", "text-embedding-004"),
+    ("text-embedding-ada-002", "text-embedding-ada-002-v3"),
+]
+
+
+class TestOpenAIEmbeddingModels:
+    """Assert the absolute, provider-published rates directly, from each model's page
+    (such as https://developers.openai.com/api/docs/models/text-embedding-3-small)."""
+
+    @pytest.mark.parametrize("model_id,input_rate", OPENAI_EMBEDDING_INPUT_RATES)
+    def test_published_rates(self, real_cache, model_id, input_rate):
+        entry = next((e for e in real_cache if e["model_name"] == model_id), None)
+
+        assert entry is not None, f"{model_id} has no pricing entry"
+        assert entry["prices"]["input"] == pytest.approx(input_rate)
+        assert entry["prices"]["output"] == 0
+        assert entry["prices"]["cacheRead"] is None
+        assert entry["prices"]["cacheWrite"] is None
+
+    @pytest.mark.parametrize("owner,model_id", OPENAI_EMBEDDING_NON_MATCHES)
+    def test_pattern_does_not_absorb_neighbouring_ids(self, real_cache, owner, model_id):
+        # Checks the owner's regex, not get_model_price, so it holds once these ids are priced.
+        entry = next(e for e in real_cache if e["model_name"] == owner)
+        assert not re.search(entry["match_pattern"], model_id, re.IGNORECASE), (
+            f"the {owner} pattern must not absorb {model_id}"
+        )
 
 
 # (pattern owner, id it must not absorb): dash spellings of later gpt-5 point releases.
