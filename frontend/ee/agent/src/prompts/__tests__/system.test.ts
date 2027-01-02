@@ -230,6 +230,30 @@ describe("getSystemPrompt", () => {
     expect(prompt).toContain("use get_dataset for its current version");
   });
 
+  it("saves a trace as a test case only on the user's ask, and never with the observed output as expected", () => {
+    const prompt = getSystemPrompt({ projectId: "p1" });
+    expect(prompt).toContain("### Saving a Trace as a Test Case: create_test_case_from_trace");
+    expect(prompt).toContain(
+      "Use create_test_case_from_trace only when the user asks to keep a trace or a failure as a\nregression test case",
+    );
+    expect(prompt).toContain(
+      "Leave expected out unless the user gives you the correct answer; then pass it as they gave it.",
+    );
+    // "Empty" invited a blank string, which the server stores as no answer.
+    expect(prompt).not.toContain("Leave expected empty");
+    expect(prompt).toContain("Never use the trace's observed output as expected");
+    // A repeat save with a new expected answer is always a 409, even over a stored null.
+    expect(prompt).toContain(
+      "This tool cannot change a saved case's expected answer, so never offer to add one later with it:\nthe user sets it by editing the case on the dataset's page in the app.",
+    );
+    // The context names only the trace open now, so an earlier save of another trace looked wrong.
+    expect(prompt).toContain(
+      "The trace the user has open can change between messages. An earlier save used the trace named in\nits call and result, which was the one open then: never call it a mistake, or suggest deleting\nit, only because a different trace is open now.",
+    );
+    // The save is a create, so the confirmation paragraph's "create_" covers its skip and revise.
+    expect(prompt).toContain("Write tools (the create_, update_ and delete_ tools");
+  });
+
   it("forbids assembling links from ids", () => {
     const prompt = getSystemPrompt({ projectId: "p1" });
     expect(prompt).toContain("Link only to a URL a tool result contained");

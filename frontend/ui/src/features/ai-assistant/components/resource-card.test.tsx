@@ -3,7 +3,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { DATE_FILTER_OPTIONS, DEFAULT_DATE_FILTER } from "@/lib/date-filter";
 import { ResourceCard } from "./resource-card";
-import type { AlertChart, PreviewTile, ResourceCardModel, WidgetChart } from "../lib/resource-card";
+import {
+  resourceCardModel,
+  type AlertChart,
+  type PreviewTile,
+  type ResourceCardModel,
+  type WidgetChart,
+} from "../lib/resource-card";
+import type { ToolCallStep } from "../types";
 
 // The preview is exercised for real in widget-chart-preview.test.tsx; here it
 // stands in for itself so these tests can assert what the card hands it.
@@ -755,6 +762,82 @@ describe("ResourceCard edits and deletes", () => {
     expect(screen.getByText("Deleted")).toBeTruthy();
     expect(screen.getByText("“duplicate”")).toBeTruthy();
     expect(screen.queryByText("Reused")).toBeNull();
+  });
+
+  it("labels a test case receipt Saved or Already saved, never Reused, and names its link for the dataset", () => {
+    const testCase = (overrides: Partial<ResourceCardModel>) =>
+      model({
+        resourceType: "test_case",
+        resourceId: "tc_9",
+        title: "Support",
+        meta: ["Test case", "v3"],
+        href: "/projects/p1/datasets/ds_row1",
+        body: { kind: "receipt", rows: [{ label: "case", value: "tc_9" }] },
+        ...overrides,
+      });
+    const { unmount } = render(<ResourceCard model={testCase({ outcome: "saved" })} />);
+    expect(screen.getByText("Saved")).toBeTruthy();
+    expect(screen.getByText("Test case · v3")).toBeTruthy();
+    // The link opens the dataset page, so a screen reader hears that, not "Open test case".
+    expect(screen.getByRole("link", { name: "Open dataset" }).getAttribute("href")).toBe(
+      "/projects/p1/datasets/ds_row1",
+    );
+    expect(screen.queryByRole("link", { name: "Open test case" })).toBeNull();
+    unmount();
+
+    render(<ResourceCard model={testCase({ created: false, outcome: "already_saved" })} />);
+    expect(screen.getByText("Already saved")).toBeTruthy();
+    expect(screen.queryByText("Reused")).toBeNull();
+    expect(screen.queryByText("Saved")).toBeNull();
+  });
+
+  it("draws a saved test case's review state on a body row that wraps, not in the footer meta that truncates", () => {
+    // The real receipt for a save, as the agent's tool result carries it.
+    const step: ToolCallStep = {
+      toolCallId: "tc1",
+      toolName: "create_test_case_from_trace",
+      args: { label: "x", dataset_id: "support-golden", trace_id: "t1", span_id: "s1" },
+      result: {
+        content: [{ type: "text", text: "Saved test case tc_9" }],
+        details: {
+          kind: "resource_created",
+          resourceType: "test_case",
+          resourceId: "tc_9",
+          created: true,
+          projectId: "p1",
+          datasetId: "ds_row1",
+          testCase: {
+            datasetName: "Support",
+            versionNumber: 3,
+            review: "needs_review",
+            expectedSet: false,
+          },
+        },
+      },
+      isError: false,
+      status: "done",
+    };
+    render(
+      // The side panel's narrowest width. jsdom draws no layout, so this
+      // checks the classes that let the row wrap; the pixels are the E2E's.
+      <div style={{ width: 280 }}>
+        <ResourceCard model={resourceCardModel(step)!} />
+      </div>,
+    );
+
+    // The one-line footer meta holds only the type and the version.
+    const meta = screen.getByText("Test case · v3");
+    expect(meta.className).toContain("truncate");
+
+    const review = screen.getByText("Needs review");
+    expect(review.tagName).toBe("DD");
+    expect(review.previousElementSibling?.textContent).toBe("review");
+    expect(review.closest(".truncate")).toBeNull();
+    for (const wraps of ["min-w-0", "break-words", "[overflow-wrap:anywhere]"]) {
+      expect(review.className).toContain(wraps);
+    }
+    // The value column may shrink below its content, so the row wraps in place.
+    expect(review.closest("dl")?.className).toContain("grid-cols-[auto_minmax(0,1fr)]");
   });
 
   it("keeps an edit with no chips and no preview on its footer alone", () => {

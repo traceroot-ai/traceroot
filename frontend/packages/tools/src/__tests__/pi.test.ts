@@ -285,6 +285,7 @@ describe("INTERNAL_WRITE_BINDINGS", () => {
       create_dashboard: "/api/internal/write/dashboards",
       create_widget: "/api/internal/write/widgets",
       create_alert: "/api/internal/write/alerts",
+      create_test_case_from_trace: "/api/internal/write/test-cases",
       update_detector: "/api/internal/write/detectors/{id}",
       update_dashboard: "/api/internal/write/dashboards/{id}",
       update_widget: "/api/internal/write/widgets/{id}",

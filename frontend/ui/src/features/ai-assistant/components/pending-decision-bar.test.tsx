@@ -67,6 +67,27 @@ describe("PendingDecisionBar", () => {
     expect(button("Create detector")).toBeTruthy();
   });
 
+  it("words a test case save in plain words, with create, skip and a revise hint", () => {
+    const onDecide = vi.fn().mockResolvedValue(true);
+    render(
+      <PendingDecisionBar
+        decision={{ ...decision, resourceType: "test_case", title: null }}
+        onDecide={onDecide}
+      />,
+    );
+    expect(screen.getByText(/Create test case/, { selector: "p" }).textContent).toBe(
+      "Create test case?",
+    );
+    expect(button("Skip")).toBeTruthy();
+    expect(screen.getByText("or reply below to revise")).toBeTruthy();
+    fireEvent.click(button("Create test case"));
+    expect(onDecide).toHaveBeenCalledExactlyOnceWith({
+      toolCallId: "tc1",
+      decisionId: "d1",
+      action: "create",
+    });
+  });
+
   it("posts skip and re-enables the buttons when the decision does not settle", async () => {
     const onDecide = vi.fn().mockResolvedValue(false);
     render(<PendingDecisionBar decision={decision} onDecide={onDecide} />);
