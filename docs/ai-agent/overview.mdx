@@ -1,12 +1,12 @@
 ---
 title: "traceroot Agent: Trace Investigation & RCA"
 sidebarTitle: Introduction
-description: "Ask the built-in traceroot Agent why a run failed: it reads the trace, your code and git commits to find the root cause, and can open an optional fix PR."
+description: "Ask the built-in traceroot Agent why a run failed: it reads the trace, your code and git commits to find the root cause, and proposes a fix as a diff."
 ---
 
 The traceroot Agent is built into traceroot and serves as both an **investigative trace debugger** and an **interactive project assistant**.
 
-The agent can analyze execution traces, clone production code into sandboxes to locate root causes, and open fix pull requests on GitHub. Beyond investigation, the agent can also modify your project by creating, updating, and deleting monitoring resources—in an attended chat session every change is proposed for your approval before it runs, and a delete never runs without one.
+The agent can analyze execution traces, clone production code into sandboxes to locate root causes, and propose a fix as a diff for you to apply. Beyond investigation, the agent can also modify your project by creating, updating, and deleting monitoring resources—in an attended chat session every change is proposed for your approval before it runs, and a delete never runs without one.
 
 <Frame caption="Agent: starter prompts and the chat input">
   <img src="/images/agent_home_v1.png" alt="traceroot Agent page with three starter prompts and the chat input" />
@@ -34,7 +34,7 @@ When debugging issues in your AI applications, the agent provides four core inve
 
 - **Trace analysis** — Ask natural language questions about your traces, error trends, latencies, and token costs without writing manual ClickHouse queries.
 - **Root cause analysis (RCA)** — The agent clones your production repository into an isolated sandbox, reads the exact source file and line where an error occurred, and correlates git commit history with trace failures.
-- **Automated fix PRs** — After diagnosing a failure, the agent can implement a code fix on a new branch and open a GitHub pull request for human review.
+- **Proposed fix diffs** — After diagnosing a failure, the agent can edit its sandbox clone and return a proposed diff for you to review and apply.
 - **Parallel runs** — Launch multiple debugging sessions concurrently to investigate separate traces and failure patterns simultaneously.
 
 ---
@@ -98,7 +98,7 @@ The audit row is written after the resource change itself commits, and a failed 
 
 <CardGroup cols={2}>
   <Card title="GitHub Integration" icon="github" href="/ai-agent/github-integration">
-    Connect your repositories to enable source code access and PR creation.
+    Connect your repositories to enable source code access and proposed fix diffs.
   </Card>
   <Card title="BYOK" icon="key" href="/ai-agent/byok">
     Use your own API keys to choose which model powers the agent.

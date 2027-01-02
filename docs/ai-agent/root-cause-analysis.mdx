@@ -6,7 +6,7 @@ description: "How traceroot combines production trace spans, source code, and re
 
 When a trace shows a failure, the traceroot Agent finds the root cause by reading the trace data, the production source code that ran, and the recent activity in your GitHub repository. Reading code and GitHub activity requires the [GitHub Integration](/ai-agent/github-integration). Without it, the agent explains what it can from the trace alone.
 
-Root cause analysis is one step in the workflow traceroot is built around: trace your agent, let [detectors](/detectors/introduction) and [Loops](https://traceroot.ai/blog/agentic-observability-loops-background-agent) find problems, review them as [signals](/signals/introduction), then fix the cause and verify the fix. The analysis tells you what to change. Making the change is up to you and your coding agent. The traceroot Agent can also [open a pull request](/ai-agent/pr-creation) with a fix.
+Root cause analysis is one step in the workflow traceroot is built around: trace your agent, let [detectors](/detectors/introduction) and [Loops](https://traceroot.ai/blog/agentic-observability-loops-background-agent) find problems, review them as [signals](/signals/introduction), then fix the cause and verify the fix. The analysis tells you what to change. Making the change is up to you and your coding agent. The traceroot Agent can also [propose a fix as a diff](/ai-agent/pr-creation) for you to apply.
 
 ## Two ways to start an analysis
 
@@ -74,7 +74,7 @@ After the fix ships, resolve the signal. If a trace that started after you resol
     No, but it is much more useful with it. Without the GitHub Integration, the agent explains the failure from the trace data alone: the failing spans, their inputs and outputs, and timing. With the GitHub App installed on the repository and git context on your traces, it also reads the exact file and line that failed and checks recent commits and pull requests.
   </Accordion>
   <Accordion title="Can the agent change my production systems while it investigates?">
-    The agent works in a sandbox, a separate container with your trace data and a clone of your repository. It gets a GitHub token for your installation, but no credentials for your production databases, APIs, or infrastructure. The change it is built to make outside the sandbox is pushing a new branch and opening a pull request through the GitHub App, which you review before anything merges.
+    The agent works in a sandbox, a separate container with your trace data and a clone of your repository. The conversation sandbox receives no GitHub credential and no credentials for your production databases, APIs, or infrastructure; read-only repository cloning and history reads use a short-lived installation token in a private worker and host-side GitHub tools. The agent cannot push a branch or open a pull request; it returns a proposed diff for you to review and apply.
   </Accordion>
   <Accordion title="When does an automatic analysis run, and what does it cost?">
     With **Automatic** set on the detector or loop, the agent analyzes each new signal, and a reopened signal when its last analysis is more than 24 hours old. A run starts within about two minutes. Free includes 30 analyses, Starter and Pro include 100 per billing period with extra analyses billed, and Enterprise and self-hosted deployments are unlimited.
