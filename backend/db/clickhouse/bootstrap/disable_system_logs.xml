@@ -1,0 +1,23 @@
+<!--
+  Stops ClickHouse's own debug log tables, which can outgrow the trace data.
+  Mounted into /etc/clickhouse-server/config.d/ by both Compose files.
+  query_log and error_log stay on for debugging.
+
+  This only stops new writes. To reclaim space on an existing volume, drop each
+  table removed below, for example: DROP TABLE IF EXISTS system.text_log
+
+  XML forbids a double hyphen inside a comment.
+-->
+<clickhouse>
+    <logger>
+        <level>warning</level>
+    </logger>
+    <text_log remove="1"/>
+    <trace_log remove="1"/>
+    <metric_log remove="1"/>
+    <asynchronous_metric_log remove="1"/>
+    <processors_profile_log remove="1"/>
+    <part_log remove="1"/>
+    <latency_log remove="1"/>
+    <query_views_log remove="1"/>
+</clickhouse>

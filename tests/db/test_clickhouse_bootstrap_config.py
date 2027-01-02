@@ -26,19 +26,47 @@ from shared.config import ClickHouseSettings
 _ROOT = Path(__file__).resolve().parents[2]
 _BOOTSTRAP = _ROOT / "backend" / "db" / "clickhouse" / "bootstrap"
 _XML = _BOOTSTRAP / "sql_gateway_bootstrap_user.xml"
+_SYSTEM_LOGS_XML = _BOOTSTRAP / "disable_system_logs.xml"
 _COMPOSE = [_ROOT / "docker-compose.yml", _ROOT / "docker-compose.prod.yml"]
 
 
-def test_bootstrap_xml_is_well_formed():
+@pytest.mark.parametrize("path", [_XML, _SYSTEM_LOGS_XML], ids=lambda p: p.name)
+def test_bootstrap_xml_is_well_formed(path):
     """A SAXParseException here is an exit-232 server, not a failing test."""
-    parse_xml(_XML)
+    parse_xml(path)
 
 
-def test_bootstrap_xml_comments_have_no_double_hyphen():
+@pytest.mark.parametrize("path", [_XML, _SYSTEM_LOGS_XML], ids=lambda p: p.name)
+def test_bootstrap_xml_comments_have_no_double_hyphen(path):
     """XML forbids `--` inside a comment. An em dash or an underline rule is the
     easy way to write one by accident, and it takes the server down."""
-    for comment in re.findall(r"<!--(.*?)-->", _XML.read_text(), re.DOTALL):
+    for comment in re.findall(r"<!--(.*?)-->", path.read_text(), re.DOTALL):
         assert "--" not in comment, "double hyphen inside an XML comment"
+
+
+def test_only_the_debug_system_logs_are_disabled():
+    """query_log and error_log must stay: they are the ones used for debugging."""
+    root = parse_xml(_SYSTEM_LOGS_XML).getroot()
+    assert {child.tag for child in root if child.get("remove") == "1"} == {
+        "text_log",
+        "trace_log",
+        "metric_log",
+        "asynchronous_metric_log",
+        "processors_profile_log",
+        "part_log",
+        "latency_log",
+        "query_views_log",
+    }
+    assert root.findtext("logger/level") == "warning"
+
+
+@pytest.mark.parametrize("path", _COMPOSE, ids=lambda p: p.name)
+def test_both_compose_stacks_mount_the_system_logs_config(path):
+    volumes = yaml.safe_load(path.read_text())["services"]["clickhouse"]["volumes"]
+    assert (
+        "./backend/db/clickhouse/bootstrap/disable_system_logs.xml"
+        ":/etc/clickhouse-server/config.d/zz-disable-system-logs.xml:ro"
+    ) in volumes
 
 
 def test_only_the_bootstrap_account_holds_access_management():
