@@ -21,6 +21,7 @@ Later, a worker will process these files and insert into ClickHouse.
 """
 
 import logging
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -114,6 +115,14 @@ class S3Service:
         client = self._get_client()
         client.delete_object(Bucket=self._bucket_name, Key=s3_key)
         logger.debug(f"Deleted s3://{self._bucket_name}/{s3_key}")
+
+    def iter_keys(self, prefix: str) -> Iterator[str]:
+        """Yield object keys under a prefix page by page."""
+        client = self._get_client()
+        paginator = client.get_paginator("list_objects_v2")
+        for page in paginator.paginate(Bucket=self._bucket_name, Prefix=prefix):
+            for obj in page.get("Contents", ()):
+                yield obj["Key"]
 
     def _get_client(self):
         """Get or create the S3 client."""

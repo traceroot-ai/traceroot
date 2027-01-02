@@ -14,6 +14,7 @@ from functools import partial
 from rest.sql_utils import to_utc_naive
 from shared.enums import SpanKind
 from worker.celery_app import app
+from worker.ingest_quarantine import FAILED_PREFIX
 from worker.staged_batch import UndecodableBatchError, load_staged_batch
 from worker.trace_activity import schedule_trace_activity_report
 
@@ -830,9 +831,10 @@ def _quarantine_on_failure(self, exc, task_id, args, kwargs, einfo) -> None:
     autoretry_for=(Exception,),
     # Stored bytes that don't decode fail the same way on every attempt.
     dont_autoretry_for=(UndecodableBatchError,),
-    retry_backoff=True,
+    # Celery treats retry_backoff=True as 1s; 30s over 8 retries spans up to ~45 min (jittered).
+    retry_backoff=30,
     retry_backoff_max=600,  # Max 10 minutes between retries
-    max_retries=5,
+    max_retries=8,
     on_failure=_quarantine_on_failure,
 )
 def process_s3_traces(self, s3_key: str, project_id: str, received_at: str | None = None) -> dict:
@@ -865,7 +867,19 @@ def process_s3_traces(self, s3_key: str, project_id: str, received_at: str | Non
     try:
         # 1. Download from S3
         s3_service = get_s3_service()
-        otel_data = load_staged_batch(s3_service, s3_key)
+        try:
+            otel_data = load_staged_batch(s3_service, s3_key)
+        except Exception as e:
+            # A duplicate replay sees NoSuchKey once the first run deletes events/failed/.
+            from botocore.exceptions import ClientError
+
+            if s3_key.startswith(FAILED_PREFIX) and isinstance(e, ClientError):
+                status = e.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+                code = e.response.get("Error", {}).get("Code")
+                if status == 404 or code in ("404", "NoSuchKey", "NotFound"):
+                    logger.info("Quarantined batch %s already processed; skipping", s3_key)
+                    return {"s3_key": s3_key, "project_id": project_id, "traces": 0, "spans": 0}
+            raise
         logger.debug(f"Downloaded OTEL data from {s3_key}")
 
         # 2. Transform to ClickHouse format
@@ -984,6 +998,15 @@ def process_s3_traces(self, s3_key: str, project_id: str, received_at: str | Non
         # own task, retried on its own, and queuing it never raises.
         if spans:
             schedule_trace_activity_report(project_id, version)
+
+        # Replayed batches run directly from events/failed/; remove once stored.
+        if s3_key.startswith(FAILED_PREFIX):
+            try:
+                s3_service.delete_object(s3_key)
+            except Exception:
+                logger.warning(
+                    "Processed %s but could not delete quarantine copy", s3_key, exc_info=True
+                )
 
         return {
             "s3_key": s3_key,

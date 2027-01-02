@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 
 INGEST_PREFIXES = ("events/ingest/", "events/otel/")
 FAILED_PREFIX = "events/failed/"
+BATCH_SUFFIXES = (".pb.gz", ".pb", ".json")
 
 
 # --- OpenTelemetry counters (no-op until a MeterProvider is configured) ------
@@ -71,6 +72,16 @@ def failed_key_for(s3_key: str) -> str | None:
         if s3_key.startswith(prefix):
             return FAILED_PREFIX + s3_key[len(prefix) :]
     return None
+
+
+def project_id_for_failed_key(s3_key: str) -> str | None:
+    """Return the project_id from an ``events/failed/{project_id}/{batch}`` key."""
+    if not s3_key.startswith(FAILED_PREFIX) or not s3_key.endswith(BATCH_SUFFIXES):
+        return None
+    parts = s3_key[len(FAILED_PREFIX) :].split("/")
+    if len(parts) < 2 or any(not p for p in parts):
+        return None
+    return parts[0]
 
 
 def quarantine_batch(s3_service, s3_key: str) -> None:

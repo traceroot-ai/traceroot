@@ -7,7 +7,7 @@ import pytest
 
 from worker import ingest_quarantine
 from worker.celery_app import app
-from worker.ingest_quarantine import failed_key_for, quarantine_batch
+from worker.ingest_quarantine import failed_key_for, project_id_for_failed_key, quarantine_batch
 from worker.ingest_tasks import _quarantine_on_failure, process_s3_traces
 
 # A batch staged as the raw request body, and one stored as decoded JSON.
@@ -281,3 +281,120 @@ class TestProcessS3TracesFinalAttempt:
         failed.add.assert_called_once_with(1, {"stage": "copy"})
         assert result.state == "FAILURE"
         assert str(result.result) == "corrupt batch"
+
+
+class TestProjectIdForFailedKey:
+    @pytest.mark.parametrize(
+        ("staging_key", "expected_project"),
+        [
+            (RAW_BATCH_KEY, "proj-1"),
+            ("events/ingest/proj-1/2026/10/29/12/batch.pb", "proj-1"),
+            (BATCH_KEY, "proj-1"),
+        ],
+        ids=["pb.gz", "pb", "json"],
+    )
+    def test_round_trips_with_failed_key_for(self, staging_key, expected_project):
+        failed_key = failed_key_for(staging_key)
+        assert failed_key is not None
+        assert project_id_for_failed_key(failed_key) == expected_project
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            RAW_BATCH_KEY,
+            BATCH_KEY,
+            "events/failed/",
+            "events/failed/proj-1/",
+            "events/failed//2026/batch.pb.gz",
+            "events/failed/proj-1//batch.pb.gz",
+            "events/failed/batch.pb.gz",
+            "events/failed/proj-1/notes.txt",
+        ],
+    )
+    def test_rejects_invalid_or_unrecognized_keys(self, key):
+        assert project_id_for_failed_key(key) is None
+
+
+class TestProcessS3TracesQuarantinedReplay:
+    def test_successful_replay_deletes_quarantine_copy(self, mock_s3):
+        mock_s3.download_json.return_value = {"resourceSpans": []}
+
+        result = process_s3_traces.apply(
+            kwargs={"s3_key": FAILED_KEY, "project_id": "proj-1"}, throw=False
+        )
+
+        assert result.state == "SUCCESS"
+        mock_s3.delete_object.assert_called_once_with(FAILED_KEY)
+
+    def test_successful_pb_gz_replay_decodes_by_suffix_and_deletes_quarantine_copy(self, mock_s3):
+        import gzip
+
+        from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
+            ExportTraceServiceRequest,
+        )
+
+        mock_s3.download_bytes.return_value = gzip.compress(
+            ExportTraceServiceRequest().SerializeToString()
+        )
+
+        result = process_s3_traces.apply(
+            kwargs={"s3_key": RAW_FAILED_KEY, "project_id": "proj-1"}, throw=False
+        )
+
+        assert result.state == "SUCCESS"
+        mock_s3.download_bytes.assert_called_once_with(RAW_FAILED_KEY)
+        mock_s3.delete_object.assert_called_once_with(RAW_FAILED_KEY)
+
+    @pytest.mark.parametrize(
+        "error_response",
+        [
+            {"Error": {"Code": "NoSuchKey", "Message": "not found"}},
+            {"Error": {"Code": "Unknown"}, "ResponseMetadata": {"HTTPStatusCode": 404}},
+        ],
+        ids=["no-such-key", "http-404"],
+    )
+    def test_missing_quarantine_copy_is_treated_as_already_processed(self, mock_s3, error_response):
+        from botocore.exceptions import ClientError
+
+        mock_s3.download_json.side_effect = ClientError(error_response, "GetObject")
+
+        result = process_s3_traces.apply(
+            kwargs={"s3_key": FAILED_KEY, "project_id": "proj-1"}, throw=False
+        )
+
+        assert result.state == "SUCCESS"
+        assert mock_s3.download_json.call_count == 1
+        mock_s3.delete_object.assert_not_called()
+
+    def test_delete_failure_after_replay_logs_and_still_succeeds(self, mock_s3, caplog):
+        mock_s3.download_json.return_value = {"resourceSpans": []}
+        mock_s3.delete_object.side_effect = RuntimeError("delete refused")
+
+        with caplog.at_level(logging.WARNING, logger="worker.ingest_tasks"):
+            result = process_s3_traces.apply(
+                kwargs={"s3_key": FAILED_KEY, "project_id": "proj-1"}, throw=False
+            )
+
+        assert result.state == "SUCCESS"
+        assert "could not delete quarantine copy" in caplog.text
+
+    def test_normal_staging_key_is_not_deleted_on_success(self, mock_s3):
+        mock_s3.download_json.return_value = {"resourceSpans": []}
+
+        result = process_s3_traces.apply(kwargs=TASK_KWARGS, throw=False)
+
+        assert result.state == "SUCCESS"
+        mock_s3.delete_object.assert_not_called()
+
+    def test_failed_replay_leaves_quarantine_copy_in_place(self, mock_s3):
+        mock_s3.download_json.side_effect = RuntimeError("still failing")
+
+        result = process_s3_traces.apply(
+            kwargs={"s3_key": FAILED_KEY, "project_id": "proj-1"},
+            retries=process_s3_traces.max_retries,
+            throw=False,
+        )
+
+        assert result.state == "FAILURE"
+        mock_s3.copy_object.assert_not_called()
+        mock_s3.delete_object.assert_not_called()

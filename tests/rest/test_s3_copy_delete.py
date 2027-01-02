@@ -64,3 +64,66 @@ class TestDeleteObject:
 
         with pytest.raises(ClientError, match="AccessDenied"):
             service.delete_object("events/otel/p/a.json")
+
+
+class TestIterKeys:
+    def test_paginates_across_multiple_pages(self, service_and_stub):
+        service, stub = service_and_stub
+        stub.add_response(
+            "list_objects_v2",
+            {
+                "Contents": [{"Key": "events/failed/p/a.pb.gz"}],
+                "IsTruncated": True,
+                "NextContinuationToken": "page-2",
+            },
+            expected_params={"Bucket": BUCKET, "Prefix": "events/failed/"},
+        )
+        stub.add_response(
+            "list_objects_v2",
+            {
+                "Contents": [{"Key": "events/failed/p/b.pb.gz"}],
+                "IsTruncated": False,
+            },
+            expected_params={
+                "Bucket": BUCKET,
+                "Prefix": "events/failed/",
+                "ContinuationToken": "page-2",
+            },
+        )
+
+        assert list(service.iter_keys("events/failed/")) == [
+            "events/failed/p/a.pb.gz",
+            "events/failed/p/b.pb.gz",
+        ]
+
+    def test_stops_before_fetching_next_page_when_caller_breaks(self, service_and_stub):
+        service, stub = service_and_stub
+        stub.add_response(
+            "list_objects_v2",
+            {
+                "Contents": [
+                    {"Key": "events/failed/p/1.pb.gz"},
+                    {"Key": "events/failed/p/2.pb.gz"},
+                ],
+                "IsTruncated": True,
+                "NextContinuationToken": "unused",
+            },
+            expected_params={"Bucket": BUCKET, "Prefix": "events/failed/p/"},
+        )
+
+        # Consuming all keys on page 1 must not trigger a second ListObjectsV2 request.
+        it = service.iter_keys("events/failed/p/")
+        assert [next(it), next(it)] == [
+            "events/failed/p/1.pb.gz",
+            "events/failed/p/2.pb.gz",
+        ]
+
+    def test_empty_prefix_yields_nothing(self, service_and_stub):
+        service, stub = service_and_stub
+        stub.add_response(
+            "list_objects_v2",
+            {"IsTruncated": False},
+            expected_params={"Bucket": BUCKET, "Prefix": "events/failed/empty/"},
+        )
+
+        assert list(service.iter_keys("events/failed/empty/")) == []
