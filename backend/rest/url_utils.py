@@ -38,6 +38,25 @@ def build_project_url(ui_base_url: str, project_id: str) -> str:
     return f"{base}/projects/{quote(project_id, safe='')}/home"
 
 
+def build_dataset_url(ui_base_url: str, project_id: str, dataset_row_id: str) -> str:
+    """Build the UI link to one evaluation dataset's page.
+
+    The page loads a dataset by its row id, not by the client dataset id the
+    public datasets API reports, so callers pass the row id.
+
+    Args:
+        ui_base_url (str): The public UI base URL, including any path prefix.
+        project_id (str): The project ID to encode as a single path segment.
+        dataset_row_id (str): The dataset's row ID to encode as a single path segment.
+
+    Returns:
+        str: The absolute URL of ``/projects/{project_id}/datasets/{dataset_row_id}``.
+    """
+    base = ui_base_url.rstrip("/")
+    project_segment = quote(project_id, safe="")
+    return f"{base}/projects/{project_segment}/datasets/{quote(dataset_row_id, safe='')}"
+
+
 def build_workspace_integrations_url(ui_base_url: str, workspace_id: str) -> str:
     """Build the UI link to a workspace's Integrations settings.
 

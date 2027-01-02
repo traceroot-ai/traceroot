@@ -37,7 +37,9 @@ describe("createRegistryWriteTools", () => {
     ]);
   });
 
-  it("keeps all seven create tools in the registry — the agent trim must not leak into codegen", () => {
+  it("keeps all eight create tools in the registry — the agent trim must not leak into codegen", () => {
+    // create_test_case_from_trace is in the registry but not yet bound for the chat
+    // agent: binding it (and its receipt) is a separate change.
     const registryWrites = REGISTRY.filter((e) => e.name.startsWith("create_")).map((e) => e.name);
     expect(registryWrites.sort()).toEqual([
       "create_alert",
@@ -45,6 +47,7 @@ describe("createRegistryWriteTools", () => {
       "create_detector",
       "create_loop",
       "create_project",
+      "create_test_case_from_trace",
       "create_widget",
       "create_workspace",
     ]);

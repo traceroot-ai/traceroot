@@ -728,9 +728,9 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
         "enabled": True,
     },
     # Evaluation reporting endpoints are SDK-facing writes, not agent tools (like ingest_traces).
-    # Dataset READS are tool-exposed; the dataset writes stay off the registry entirely.
-    # Not because the registry cannot carry a write (it can, behind an x-tool policy
-    # block), but because no policy decision has been made for dataset writes.
+    # Dataset READS are tool-exposed, and so is one dataset write with its own policy:
+    # create_test_case_from_trace, below. The SDK's dataset writes (upsert, edit, publish
+    # a whole version on an API key) have no policy and stay off the registry entirely.
     "list_datasets": {
         "name": "list_datasets",
         "description": (
@@ -768,6 +768,24 @@ _TOOL_CURATION: dict[str, dict[str, Any]] = {
             "limit the whole version comes back in one response, which can be very large."
         ),
         "enabled": True,
+    },
+    # Copies a span's input on the server into a new needs_review case. "confirm" like the
+    # other creates; MEMBER is what the write service's project gate enforces.
+    "create_test_case_from_trace": {
+        "name": "create_test_case_from_trace",
+        "description": (
+            "Save a trace you investigated as a regression test case in an existing "
+            "dataset; this publishes a new dataset version. The server copies the input of "
+            "span_id, or of the trace's root span when span_id is omitted, so pass ids "
+            "only. Leave expected out unless the user gives you the correct answer: the "
+            "trace's observed output is what went wrong, so it is never the expected "
+            "answer. Saving the same trace and span again returns the existing case with "
+            "created false; a different expected for it is a conflict. The case starts as "
+            "needs_review. A trace outside the plan's retention window is refused. Resolve "
+            "the dataset id with list_datasets and match its name; never guess an id."
+        ),
+        "enabled": True,
+        "policy": {"approvalClass": "confirm", "minRole": "MEMBER", "tenancy": "project"},
     },
     "register_run": {"enabled": False},
     "upsert_result": {"enabled": False},
@@ -1664,6 +1682,10 @@ _DOCS_DESCRIPTIONS: dict[str, str] = {
         "Read one immutable evaluation dataset version and its test cases, whole or "
         "one page at a time, with inputs and expected values as JSON."
     ),
+    "create_test_case_from_trace": (
+        "Save a trace's span input as a new test case in a dataset and publish a new version. "
+        "Requires the MEMBER role; expected stays empty unless you send it."
+    ),
     "list_evaluations": (
         "List the evaluations in a traceroot project, newest first, each with its "
         "run count and latest run, using cursor-based paging."
@@ -1775,6 +1797,15 @@ _DOCS_USAGE_NOTES = {
         "and follow `next_cursor` until it is null."
     ),
     "list_evaluation_runs": "Use the run detail endpoint to read result counts and scores.",
+    "create_test_case_from_trace": (
+        "The server copies the input of `span_id`, or of the trace's root span, and never "
+        "copies the trace's output into `expected`. Saving the same trace and span again "
+        "returns the existing case with `created: false`. Returns 403 for a trace outside "
+        "your plan's retention window, 404 when the dataset, trace or span is not found or "
+        "the trace has no root span (send `span_id`), and 409 when the span is already saved "
+        "with a different `expected` (the message names that case) or the dataset kept "
+        "changing during the save."
+    ),
     "list_workspaces": "Use a user credential. This request does not take a project ID.",
     "list_projects": "Use a user credential. Each project includes its owning workspace.",
     "get_trace": "Use `fields=full` or `fields=io,metadata` to include span inputs and outputs.",

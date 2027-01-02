@@ -33,9 +33,15 @@ from typing import Annotated, Any, Literal
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, WithJsonSchema, model_validator
 from pydantic.experimental.missing_sentinel import MISSING
 from pydantic.json_schema import SkipJsonSchema
+from pydantic_core import PydanticCustomError
 
 from rest.schemas.dashboards import WidgetSpec
-from rest.schemas.eval import JsonBool, JsonInt
+from rest.schemas.eval import (
+    EVAL_METADATA_MAX,
+    EVAL_PAYLOAD_TEXT_MAX,
+    JsonBool,
+    JsonInt,
+)
 from rest.schemas.public import (
     AlertChannels,
     AlertDetail,
@@ -78,12 +84,49 @@ def _require_encodable_json(value: Any) -> Any:
         ValueError: When the payload contains NaN or Infinity, or serializes
             past the per-field byte cap.
     """
+    if len(_strict_json(value).encode("utf-8")) > MAX_JSON_PAYLOAD_BYTES:
+        raise ValueError(f"must serialize to at most {MAX_JSON_PAYLOAD_BYTES} bytes of JSON")
+    return value
+
+
+def _strict_json(value: Any) -> str:
+    """Encode ``value`` the way the proxy's httpx client will, refusing NaN and Infinity.
+
+    Args:
+        value (Any): The parsed JSON payload to encode.
+
+    Returns:
+        str: The strict JSON encoding of ``value``.
+
+    Raises:
+        ValueError: When the payload contains NaN or Infinity.
+    """
     try:
-        encoded = json.dumps(value, allow_nan=False)
+        return json.dumps(value, allow_nan=False)
     except ValueError as e:
         raise ValueError("must not contain NaN or Infinity") from e
-    if len(encoded.encode("utf-8")) > MAX_JSON_PAYLOAD_BYTES:
-        raise ValueError(f"must serialize to at most {MAX_JSON_PAYLOAD_BYTES} bytes of JSON")
+
+
+def _require_finite_json(value: Any) -> Any:
+    """Reject a payload the proxy's strict JSON encoder would refuse, with no size bound.
+
+    For a field bounded by another contract's cap rather than
+    :data:`MAX_JSON_PAYLOAD_BYTES`; the field adds that bound itself.
+
+    Args:
+        value (Any): The parsed JSON payload to check.
+
+    Returns:
+        Any: ``value`` unchanged when it is strictly JSON-encodable.
+
+    Raises:
+        PydanticCustomError: When the payload contains NaN or Infinity, with the
+            plain message (no "Value error, " prefix).
+    """
+    try:
+        _strict_json(value)
+    except ValueError as e:
+        raise PydanticCustomError("value_error", str(e)) from None
     return value
 
 
@@ -910,3 +953,122 @@ class SignalStatusResponse(BaseModel):
     updated: bool
     changed: list[str]
     signal: SignalStatusRow
+
+
+# ── test case from a trace ──────────────────────────────────────────────
+
+# Mirror REVIEW_STATUSES and CAPTURE_REASONS in
+# frontend/packages/core/src/eval-contract.ts (a parity test reads it). A case
+# this route creates is always needs_review and manual; a repeat save answers
+# the existing case, which the web app may have saved with another reason.
+CaseReview = Literal["needs_review", "ready"]
+CaseCaptureReason = Literal["manual", "error", "failed_tool", "negative_feedback"]
+
+
+def _within_service_metadata_cap(value: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Bound case metadata as the write service does, with the service's message.
+
+    The service measures ``JSON.stringify(value).length``: compact, non-ASCII
+    written as is, and counted in UTF-16 code units. That is the encoding below.
+    Some numbers still measure differently, as the two languages write them
+    differently. Python's ``1.0`` and ``1e-07`` are JavaScript's ``1`` and
+    ``1e-7``, so an object can be refused a few characters early. Python's
+    ``1e+16`` is JavaScript's ``10000000000000000``, so an object forwarded
+    here can still get the service's own 400.
+
+    Args:
+        value (dict[str, Any] | None): The finite metadata object, or None when the
+            caller sent none.
+
+    Returns:
+        dict[str, Any] | None: ``value`` unchanged when it is None or within the cap.
+
+    Raises:
+        PydanticCustomError: When it measures over ``EVAL_METADATA_MAX``, or when it
+            holds a lone surrogate. JSON lets a body escape one (``"\\ud800"``), but no
+            Unicode encoding can write it, and the case's ``jsonb`` column refuses it.
+            The message is plain (no "Value error, " prefix).
+    """
+    if value is None:
+        return None
+    encoded = json.dumps(value, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    try:
+        units = len(encoded.encode("utf-16-le")) // 2
+    except UnicodeEncodeError:
+        raise PydanticCustomError("value_error", "metadata must be valid Unicode text") from None
+    if units > EVAL_METADATA_MAX:
+        raise PydanticCustomError(
+            "value_error", f"metadata must serialize to at most {EVAL_METADATA_MAX} characters"
+        )
+    return value
+
+
+# Free-form like the other JSON payload fields, but bounded by the eval
+# contract's EVAL_METADATA_MAX, the write service's own cap on case metadata,
+# rather than MAX_JSON_PAYLOAD_BYTES. The validators wrap the whole union, not
+# its dict member: inside the union a refusal's location named the member's
+# validator chain, and the None member added a second error, so the 422 read
+# "metadata.function-after[…]: … (and 1 more error(s))". Here it is one error
+# at ``metadata``, and None passes through.
+CaseMetadata = Annotated[
+    dict[str, Any] | SkipJsonSchema[None],
+    AfterValidator(_require_finite_json),
+    AfterValidator(_within_service_metadata_cap),
+]
+
+
+class CreateTestCaseFromTraceRequest(BaseModel):
+    """Body for saving a trace's span as a new test case in a dataset.
+
+    The write service copies the span's input into the case, so the caller
+    never sends it. It also sets the capture reason and leaves the case to be
+    reviewed, so neither is a field here: unknown keys are refused.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: str
+    trace_id: str = Field(min_length=1, description="The trace to save as a test case")
+    span_id: Annotated[str, Field(min_length=1)] | SkipJsonSchema[None] = Field(
+        None,
+        description=(
+            "The span whose input becomes the case's input; omit it for the trace's root span"
+        ),
+    )
+    expected: Annotated[str, Field(max_length=EVAL_PAYLOAD_TEXT_MAX)] | None = Field(
+        None,
+        description=(
+            "The correct answer, if you know it; omit it otherwise. The trace's observed "
+            "output is never the expected answer."
+        ),
+    )
+    metadata: CaseMetadata = Field(None, description="Free-form key/value pairs stored on the case")
+
+
+class SavedTestCase(BaseModel):
+    """The test case a save created, or the existing case for the same trace and span."""
+
+    test_case_id: str
+    dataset_id: str = Field(description="The dataset's id, as list_datasets reports it")
+    review: CaseReview
+    expected_set: JsonBool = Field(description="Whether the case has an expected answer")
+    capture_reason: CaseCaptureReason
+    source_trace_id: str
+    source_span_id: str
+    source_span_name: str | None
+    source_span_kind: str | None
+    input_preview: str = Field(description="The first 200 characters of the case's input")
+
+
+class CreateTestCaseFromTraceResponse(BaseModel):
+    """The saved case and the dataset version that holds it.
+
+    ``created`` is false when the same trace and span were already saved: the
+    answer then names the existing case and the dataset's current version.
+    """
+
+    created: JsonBool
+    test_case: SavedTestCase
+    dataset_version_id: str
+    version_number: JsonInt
+    url: str = Field(description="The dataset's page in the web app")
