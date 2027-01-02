@@ -26,6 +26,7 @@ import {
 const ATTRIBUTION = { turnKind: "chat" as const };
 
 vi.mock("../agent.js", () => ({
+  markAgentIdle: vi.fn(),
   runAgent: vi.fn(),
 }));
 

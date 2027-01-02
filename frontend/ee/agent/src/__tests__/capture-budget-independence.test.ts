@@ -38,6 +38,7 @@ vi.mock("@traceroot/core/model-resolver", () => ({
   fetchProviderConfig: vi.fn(),
   findByokKeyForPiProvider: vi.fn(),
   invalidateProviderConfigCache: vi.fn(),
+  providerConfigGeneration: vi.fn(() => 0),
 }));
 vi.mock("../session.js", () => ({ SessionManager: class {} }));
 

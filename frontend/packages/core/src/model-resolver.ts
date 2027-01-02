@@ -9,7 +9,8 @@
  *      protocol, `baseUrl`, etc., based on `ADAPTER_API_PROTOCOL` /
  *      `ADAPTER_DEFAULT_BASE_URL` + per-model and BYOK `modelProtocols` overrides.
  *   2. Look up workspace BYOK config from Postgres — `fetchProviderConfig`,
- *      `findByokKeyForPiProvider`, `invalidateProviderConfigCache`. The two halves
+ *      `findByokKeyForPiProvider`, `invalidateProviderConfigCache`,
+ *      `providerConfigGeneration`. The two halves
  *      live together because resolvePiModel takes the BYOK config that
  *      fetchProviderConfig produces; splitting them would just create churn.
  */
@@ -343,16 +344,23 @@ export function byokProviderMissingMessage(providerName: string): string {
 
 const configCache = new Map<string, { config: ProviderModelConfig; expiresAt: number }>();
 const CONFIG_CACHE_TTL_MS = 60_000;
+// Bumped by each invalidation. A read that started before one must not refill
+// the cache with what it saw, or the update waits out the full TTL.
+const configGenerations = new Map<string, number>();
 
 /**
  * Resolve full BYOK provider config (decrypted key + adapter + baseUrl + config).
  * Cached for 60s. Unsafe URLs throw. Missing, disabled or invalid credentials and DB errors return null.
+ * With `strict`, a failed read (the database or the key's decryption) throws instead, so a
+ * caller can tell it from a provider that is missing or disabled.
  */
 export async function fetchProviderConfig(
   workspaceId: string,
   providerName: string,
+  options: { strict?: boolean } = {},
 ): Promise<ProviderModelConfig | null> {
   const cacheKey = `${workspaceId}:${providerName}`;
+  const generation = configGenerations.get(cacheKey) ?? 0;
   const cached = configCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     if (cached.config.baseUrl) assertPublicProviderUrl(cached.config.baseUrl);
@@ -387,14 +395,16 @@ export async function fetchProviderConfig(
         baseUrl: row.baseUrl,
         config: row.config as Record<string, unknown> | null,
       };
-      configCache.set(cacheKey, {
-        config: providerConfig,
-        expiresAt: Date.now() + CONFIG_CACHE_TTL_MS,
-      });
+      if ((configGenerations.get(cacheKey) ?? 0) === generation) {
+        configCache.set(cacheKey, {
+          config: providerConfig,
+          expiresAt: Date.now() + CONFIG_CACHE_TTL_MS,
+        });
+      }
       return providerConfig;
     }
   } catch (err) {
-    if (err instanceof InvalidProviderUrlError) throw err;
+    if (err instanceof InvalidProviderUrlError || options.strict) throw err;
     console.error(`[model-resolver] Failed to fetch BYOK config for ${providerName}:`, err);
   }
 
@@ -403,7 +413,17 @@ export async function fetchProviderConfig(
 
 /** Invalidate cached BYOK config (call from provider create/update/delete handlers). */
 export function invalidateProviderConfigCache(workspaceId: string, providerName: string): void {
-  configCache.delete(`${workspaceId}:${providerName}`);
+  const cacheKey = `${workspaceId}:${providerName}`;
+  configCache.delete(cacheKey);
+  configGenerations.set(cacheKey, (configGenerations.get(cacheKey) ?? 0) + 1);
+}
+
+/**
+ * How many times a provider's config has been invalidated, so a caller can
+ * tell that a read it started may be stale.
+ */
+export function providerConfigGeneration(workspaceId: string, providerName: string): number {
+  return configGenerations.get(`${workspaceId}:${providerName}`) ?? 0;
 }
 
 /**

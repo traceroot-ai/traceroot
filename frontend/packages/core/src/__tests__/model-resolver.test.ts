@@ -21,6 +21,7 @@ import {
   fetchProviderConfig,
   findByokKeyForPiProvider,
   invalidateProviderConfigCache,
+  providerConfigGeneration,
   type ProviderModelConfig,
 } from "../model-resolver.ts";
 import { SYSTEM_MODELS, DETECTOR_SYSTEM_DEFAULT_MODEL_ID } from "../llm-providers.ts";
@@ -413,6 +414,22 @@ describe("fetchProviderConfig", () => {
     expect(cfg).toBeNull();
   });
 
+  it("tells a strict caller that the read failed, rather than return null", async () => {
+    invalidateProviderConfigCache("ws-1", "deepseek");
+    (prisma.modelProvider.findUnique as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new Error("connection lost"),
+    );
+    await expect(fetchProviderConfig("ws-1", "deepseek", { strict: true })).rejects.toThrow(
+      "connection lost",
+    );
+  });
+
+  it("still returns null to a strict caller for a missing provider", async () => {
+    invalidateProviderConfigCache("ws-1", "missing-provider");
+    (prisma.modelProvider.findUnique as ReturnType<typeof vi.fn>).mockResolvedValueOnce(null);
+    expect(await fetchProviderConfig("ws-1", "missing-provider", { strict: true })).toBeNull();
+  });
+
   it.each(["openai", "anthropic", "deepseek"])(
     "ignores a legacy Bedrock marker on %s without caching the row",
     async (adapter) => {
@@ -454,6 +471,41 @@ describe("fetchProviderConfig", () => {
       expect(await fetchProviderConfig("ws-blank", "collector")).toBeNull();
     },
   );
+});
+
+describe("fetchProviderConfig invalidation order", () => {
+  it("does not cache a read that an invalidation overtook", async () => {
+    const row = (baseUrl: string) => ({
+      adapter: "openai",
+      keyCipher: "cipher",
+      enabled: true,
+      baseUrl,
+      config: null,
+    });
+    let answer!: (value: ReturnType<typeof row>) => void;
+    vi.mocked(prisma.modelProvider.findUnique).mockImplementationOnce(
+      () => new Promise((resolve) => (answer = resolve)) as never,
+    );
+    const pending = fetchProviderConfig("ws-order", "custom-provider");
+    invalidateProviderConfigCache("ws-order", "custom-provider");
+    answer(row("https://before.example"));
+    expect((await pending)?.baseUrl).toBe("https://before.example");
+
+    vi.mocked(prisma.modelProvider.findUnique).mockResolvedValueOnce(
+      row("https://after.example") as never,
+    );
+    expect((await fetchProviderConfig("ws-order", "custom-provider"))?.baseUrl).toBe(
+      "https://after.example",
+    );
+  });
+
+  it("counts invalidations for the exact workspace and provider", () => {
+    const before = providerConfigGeneration("ws-count", "custom-provider");
+    invalidateProviderConfigCache("ws-count", "custom-provider");
+    expect(providerConfigGeneration("ws-count", "custom-provider")).toBe(before + 1);
+    expect(providerConfigGeneration("ws-count", "other-provider")).toBe(0);
+    expect(providerConfigGeneration("ws-other", "custom-provider")).toBe(0);
+  });
 });
 
 describe("findByokKeyForPiProvider", () => {

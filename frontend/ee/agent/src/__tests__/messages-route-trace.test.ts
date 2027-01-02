@@ -66,6 +66,7 @@ vi.mock("../agent.js", () => ({
     handler.onDone();
   }),
   removeAgent: vi.fn(),
+  markAgentIdle: vi.fn(),
   invalidateProviderCache: vi.fn(),
 }));
 

@@ -4,7 +4,6 @@ import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { prisma, syncStandardPrices, ModelSource } from "@traceroot/core";
-import { publicErrorMessage } from "@traceroot/core/public-error";
 import {
   createSession,
   getSession,
@@ -20,6 +19,7 @@ import {
   removeAgent,
   abortSessionRun,
   invalidateProviderCache,
+  ProviderUnavailableError,
 } from "./agent.js";
 import { decisionsRoute } from "./decisions-route.js";
 import {
@@ -358,7 +358,12 @@ app.post("/api/v1/projects/:projectId/sessions/:sessionId/messages", async (c) =
   } catch (error) {
     // The run never started, so nothing else will release the claim.
     releaseRun(sessionId);
-    throw error;
+    // A missing or disabled provider is the user's own setting, so say so
+    // rather than give a bare server error the chat can't explain. Any other
+    // failure stays a plain server error: its text isn't written for the user.
+    if (!(error instanceof ProviderUnavailableError)) throw error;
+    console.warn(`[Agent] Message for session ${sessionId} refused: ${error.message}`);
+    return c.json({ error: error.message }, 500);
   }
 
   // The trace kind is the attribution's turn kind under another name — one
