@@ -21,15 +21,17 @@ beforeEach(() => {
   readProjectSelection.mockResolvedValue("p1");
   requireProjectAccess.mockResolvedValue({
     project: { id: "p1", name: "billing", workspaceId: "w1" },
+    membership: { workspaceId: "w1", userId: "u1", role: "VIEWER" },
   });
 });
 
 describe("loadProjectSelection", () => {
-  it("names the chosen project and its workspace", async () => {
+  it("names the chosen project, its workspace and the user's role there", async () => {
     await expect(loadProjectSelection(session)).resolves.toEqual({
       projectId: "p1",
       projectName: "billing",
       workspaceName: "Acme",
+      role: "VIEWER",
     });
     expect(requireProjectAccess).toHaveBeenCalledWith("u1", "p1");
   });

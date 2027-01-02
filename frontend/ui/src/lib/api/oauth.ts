@@ -1,6 +1,7 @@
 /**
  * Connected assistants (MCP over OAuth) API functions
  */
+import type { Role } from "@traceroot/core";
 import { fetchNextApi } from "./client";
 
 /** One assistant the user connected, as GET /api/oauth/connections lists it. */
@@ -12,6 +13,9 @@ export interface OAuthConnection {
   projectId: string | null;
   projectName: string | null;
   scopes: string[];
+  // Whether it can make changes in the project: its consent includes mcp:write
+  // and the user's role there is MEMBER or higher.
+  canWrite: boolean;
   createdAt: string;
 }
 
@@ -20,6 +24,9 @@ export interface ProjectSelection {
   projectId: string;
   projectName: string;
   workspaceName: string | null;
+  // The user's role in the project's workspace, which decides whether they can
+  // let the assistant make changes.
+  role: Role;
 }
 
 export async function listOAuthConnections(): Promise<OAuthConnection[]> {
