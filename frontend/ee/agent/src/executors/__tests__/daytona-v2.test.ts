@@ -15,6 +15,7 @@ const mockSandbox = {
 const mockV2 = {
   create: vi.fn(),
   delete: vi.fn(),
+  get: vi.fn(),
 };
 const mockClose = vi.fn();
 
@@ -27,6 +28,7 @@ vi.mock("@daytona/sdk", () => ({
 
 import { Daytona } from "@daytona/sdk";
 import {
+  AuthenticationError,
   BadRequestError,
   DaytonaError,
   FileNotFoundError,
@@ -905,6 +907,90 @@ fi
       await expect(executor.writeFile("file", "x")).rejects.toThrow(/expired/);
       await executor.destroy();
       expect(mockV2.delete).not.toHaveBeenCalled();
+    });
+
+    describe("and Daytona has since forgotten, so its proxy answers 401", () => {
+      const unauthorized = (source: "DAYTONA_PROXY" | "DAYTONA_API") =>
+        new AuthenticationError("unauthorized", { statusCode: 401, code: "UNAUTHORIZED", source });
+      const notFound = () =>
+        new NotFoundError("unknown sandbox", {
+          statusCode: 404,
+          code: "NOT_FOUND",
+          source: "DAYTONA_API",
+        });
+
+      it.each([
+        ["no longer finds it", () => mockV2.get.mockRejectedValueOnce(notFound())],
+        ["lists it as destroyed", () => mockV2.get.mockResolvedValueOnce({ state: "destroyed" })],
+        ["lists it as failed", () => mockV2.get.mockResolvedValueOnce({ state: "error" })],
+      ])("says it expired when the API %s", async (_, answer) => {
+        const executor = new DaytonaV2Executor();
+        await executor.init();
+        mockSandbox.process.start.mockRejectedValueOnce(unauthorized("DAYTONA_PROXY"));
+        answer();
+
+        await expect(executor.exec("ls")).rejects.toThrow(/expired after being idle/);
+        expect(mockV2.get).toHaveBeenCalledExactlyOnceWith("sbx_test");
+        expect(executor.isReady()).toBe(false);
+
+        await executor.init();
+        await expect(executor.exec("ls")).resolves.toMatchObject({ code: 0 });
+        expect(mockV2.create).toHaveBeenCalledTimes(2);
+      });
+
+      it.each([
+        ["still runs it", () => mockV2.get.mockResolvedValueOnce({ state: "started" })],
+        ["refuses too", () => mockV2.get.mockRejectedValueOnce(unauthorized("DAYTONA_API"))],
+      ])("keeps the sandbox and the original error when the API %s", async (_, answer) => {
+        const executor = new DaytonaV2Executor();
+        await executor.init();
+        const refused = unauthorized("DAYTONA_PROXY");
+        mockSandbox.process.start.mockRejectedValueOnce(refused);
+        answer();
+
+        await expect(executor.exec("ls")).rejects.toBe(refused);
+        expect(executor.isReady()).toBe(true);
+        expect(mockV2.delete).not.toHaveBeenCalled();
+      });
+
+      it("stops waiting for an API that never answers", async () => {
+        vi.useFakeTimers();
+        const executor = new DaytonaV2Executor();
+        await executor.init();
+        const refused = unauthorized("DAYTONA_PROXY");
+        mockSandbox.fs.readText.mockRejectedValueOnce(refused);
+        mockV2.get.mockReturnValueOnce(new Promise(() => {}));
+
+        const rejected = expect(executor.readFile("/workspace/a")).rejects.toBe(refused);
+        await vi.advanceTimersByTimeAsync(5_000);
+        await rejected;
+        expect(mockV2.get).toHaveBeenCalledOnce();
+        expect(executor.isReady()).toBe(true);
+      });
+    });
+
+    it.each([404, 401])("tells every call that ran side by side on a %i", async (statusCode) => {
+      const executor = new DaytonaV2Executor();
+      await executor.init();
+      const source = "DAYTONA_PROXY";
+      const error =
+        statusCode === 404
+          ? new NotFoundError("unknown sandbox", { statusCode, code: "NOT_FOUND", source })
+          : new AuthenticationError("unauthorized", { statusCode, code: "UNAUTHORIZED", source });
+      const files = ["a", "b", "c"];
+      for (const _ of files) {
+        mockSandbox.fs.readText.mockRejectedValueOnce(error);
+        if (statusCode === 401) mockV2.get.mockResolvedValueOnce({ state: "destroyed" });
+      }
+
+      const reads = await Promise.allSettled(files.map((file) => executor.readFile(file)));
+      for (const read of reads) {
+        expect(read).toMatchObject({
+          status: "rejected",
+          reason: { message: expect.stringMatching(/expired after being idle/) },
+        });
+      }
+      expect(executor.isReady()).toBe(false);
     });
 
     it("leaves a missing file as an ordinary error", async () => {

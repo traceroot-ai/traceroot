@@ -120,7 +120,7 @@ function startWasRefused(error: unknown): boolean {
   return (
     error instanceof DaytonaError &&
     error.source !== "SDK" &&
-    [400, 413, 422, 429].includes(error.statusCode ?? 0)
+    [400, 401, 413, 422, 429].includes(error.statusCode ?? 0)
   );
 }
 
@@ -212,6 +212,21 @@ export class DaytonaV2Executor implements Executor {
   }
 
   /**
+   * Whether a 401 means the sandbox is gone. Daytona's proxy answers 404 at
+   * first, then 401 once the sandbox has been deleted for about an hour. A
+   * rejected API key gets the same 401, so ask the API which one it is.
+   */
+  private async isForgotten(sandbox: Sandbox, error: unknown): Promise<boolean> {
+    if (!(error instanceof DaytonaError) || error.statusCode !== 401) return false;
+    try {
+      const { state } = await within(this.api!.get(sandbox.id), CLEANUP_SECONDS);
+      return state !== "started";
+    } catch (lookupError) {
+      return lookupError instanceof NotFoundError && lookupError.code === "NOT_FOUND";
+    }
+  }
+
+  /**
    * Run one call against the sandbox. When the sandbox is gone, forget it, so
    * the next tool call's isReady() check creates a fresh one, and say why: the
    * files the session had written are gone with it.
@@ -224,19 +239,24 @@ export class DaytonaV2Executor implements Executor {
     try {
       return await fn(sandbox);
     } catch (error) {
-      if (!sandboxIsGone(error) || this.sandbox !== sandbox) throw error;
-      // A stopped sandbox still exists. Retire it through the bounded,
-      // deduplicated deletion path before allowing a replacement to be used.
-      // A confirmed NOT_FOUND needs no deletion request.
-      if (error instanceof NotFoundError && error.code === "NOT_FOUND") {
-        this.sandbox = null;
-        this.ready = false;
-      } else {
-        await this.discardSandbox(sandbox);
+      const gone = sandboxIsGone(error) || (await this.isForgotten(sandbox, error));
+      if (!gone || this.destroyed) throw error;
+      // Calls that ran side by side all report the expiry, but only the first
+      // retires the sandbox: a later one may already find its replacement.
+      if (this.sandbox === sandbox) {
+        // A stopped sandbox still exists. Retire it through the bounded,
+        // deduplicated deletion path before allowing a replacement to be used.
+        // A confirmed NOT_FOUND needs no deletion request.
+        if (error instanceof NotFoundError && error.code === "NOT_FOUND") {
+          this.sandbox = null;
+          this.ready = false;
+        } else {
+          await this.discardSandbox(sandbox);
+        }
+        console.log(
+          `[DaytonaV2Executor] Sandbox ${sandbox.id} is gone; the next call creates a new one`,
+        );
       }
-      console.log(
-        `[DaytonaV2Executor] Sandbox ${sandbox.id} is gone; the next call creates a new one`,
-      );
       throw new Error(
         "The sandbox expired after being idle, stopped, or was deleted. Its files are no longer available to this session. " +
           "A new, empty sandbox is created on the next call; download any traces or repos again.",
