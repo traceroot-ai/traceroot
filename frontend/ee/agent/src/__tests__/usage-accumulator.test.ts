@@ -30,7 +30,7 @@ vi.mock("@traceroot/core", () => ({
   },
 }));
 
-import { UsageAccumulator } from "../usage-accumulator.js";
+import { UsageAccumulator, withEstimatedOutput } from "../usage-accumulator.js";
 
 const messageEnd = (usage: Record<string, unknown>, model = "test-model"): AgentEvent =>
   ({
@@ -195,5 +195,45 @@ describe("UsageAccumulator", () => {
       assistantMessageEvent: { type: "text_delta", delta: "x" } as never,
     } as AgentEvent);
     expect(await acc.toTokenUsage(false)).toBeUndefined();
+  });
+});
+
+describe("withEstimatedOutput", () => {
+  const cut = (content: unknown[], usage: Record<string, unknown>) =>
+    ({
+      content,
+      usage: {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: {},
+        ...usage,
+      },
+    }) as unknown as Parameters<typeof withEstimatedOutput>[0];
+
+  it("counts text, reasoning and tool arguments at four characters a token", () => {
+    const message = cut(
+      [
+        { type: "thinking", thinking: "abcd" },
+        { type: "text", text: "abcdefgh" },
+        { type: "toolCall", arguments: { a: 1 } },
+      ],
+      { input: 5, output: 1, totalTokens: 6 },
+    );
+    expect(withEstimatedOutput(message).usage).toMatchObject({ output: 5, totalTokens: 10 });
+  });
+
+  it("keeps a higher reported count, and a reply that never started", () => {
+    const reported = cut([{ type: "text", text: "abcdefgh" }], { output: 50 });
+    expect(withEstimatedOutput(reported)).toBe(reported);
+    const empty = cut([], {});
+    expect(withEstimatedOutput(empty)).toBe(empty);
+  });
+
+  it("does not invent a total for a provider that reported none", () => {
+    const message = cut([{ type: "text", text: "abcdefgh" }], {});
+    expect(withEstimatedOutput(message).usage).toMatchObject({ output: 2, totalTokens: 0 });
   });
 });

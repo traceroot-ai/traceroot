@@ -1,6 +1,39 @@
 import { priceReportedCall, type ReportedCall } from "@traceroot/core";
 import type { AgentEvent } from "@earendil-works/pi-agent-core";
+import { calculateCost, type AssistantMessage, type Model } from "@earendil-works/pi-ai";
 import type { TokenUsageData } from "./session.js";
+
+/** The ratio trace ingestion uses for Claude text without a reported count. */
+const CHARS_PER_TOKEN = 4;
+
+/**
+ * Providers report a reply's real output count when it ends, so a reply cut
+ * short carries a placeholder or 0. Estimate it from what was received; a
+ * higher reported count wins. Input is left as reported.
+ */
+export function withEstimatedOutput(
+  message: AssistantMessage,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  model?: Model<any>,
+): AssistantMessage {
+  const { usage } = message;
+  const chars = message.content.reduce((sum, part) => {
+    if (part.type === "text") return sum + part.text.length;
+    if (part.type === "thinking") return sum + part.thinking.length;
+    return sum + JSON.stringify(part.arguments ?? {}).length;
+  }, 0);
+  const output = Math.ceil(chars / CHARS_PER_TOKEN);
+  if (output <= usage.output) return message;
+  const estimated = {
+    ...usage,
+    output,
+    // 0 means the provider reported no total at all; the estimate alone is not one.
+    totalTokens: usage.totalTokens && usage.totalTokens + output - usage.output,
+    cost: { ...usage.cost },
+  };
+  if (model) calculateCost(model, estimated);
+  return { ...message, usage: estimated };
+}
 
 /**
  * Accumulates token usage across a run's message_end events (one per

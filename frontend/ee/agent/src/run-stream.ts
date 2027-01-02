@@ -9,7 +9,7 @@ import {
   type PendingDecisions,
 } from "./pending-decisions.js";
 import { StreamPersister } from "./stream-persister.js";
-import { UsageAccumulator } from "./usage-accumulator.js";
+import { UsageAccumulator, withEstimatedOutput } from "./usage-accumulator.js";
 import {
   stampTraceStatus,
   type SessionManager,
@@ -231,6 +231,9 @@ export async function runAgentStream(
               modelError = publicErrorMessage(
                 new Error((outbound as { message: typeof msg }).message.errorMessage),
               );
+            }
+            if (msg?.stopReason === "aborted") {
+              outbound = { ...event, message: withEstimatedOutput(msg, agent.state?.model) };
             }
           }
           // pi-agent-core catches a throw inside its run loop (the model stream
