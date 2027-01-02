@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAuth, requireWorkspaceMembership } from "@/lib/auth-helpers";
 import { prisma } from "@traceroot/core";
 import { getClientForTeam } from "@traceroot/slack";
+import { findSlackChannelByName } from "@/lib/server/slack-channels";
 import { z } from "zod";
 
 const Body = z.object({
@@ -39,15 +40,15 @@ async function handlePOST(
   });
   if (!exists) return NextResponse.json({ error: "not_connected" }, { status: 404 });
 
-  // Manual `#name` entry — resolve to a real channel id via conversations.info.
+  // Manual `#name` entry: resolve it to a real channel id.
   if (channelId.startsWith("#")) {
     const client = await getClientForTeam(exists.teamId);
-    const info = await client.conversations.info({ channel: channelId });
-    if (!info.ok || !info.channel) {
+    const channel = await findSlackChannelByName(client, channelId);
+    if (!channel) {
       return NextResponse.json({ error: "channel_not_found" }, { status: 404 });
     }
-    channelId = info.channel.id!;
-    channelName = info.channel.name ?? channelName;
+    channelId = channel.id;
+    channelName = channel.name;
   }
 
   await prisma.slackIntegration.update({
