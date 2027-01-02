@@ -10,7 +10,7 @@ packages:
 overrides:
   "@babel/core@<7.29.6": "^7.29.6"
   "@babel/generator@<7.29.15": "^7.29.15"
-  "@grpc/grpc-js@>=1.14.0 <1.14.5": "^1.14.5"
+  "@grpc/grpc-js@>=1.14.0 <1.14.6": "^1.14.6"
   "@hono/node-server@<1.19.20": "^1.19.20"
   "@hono/node-server@>=2.0.0 <2.1.13": "^2.1.13"
   "@humanfs/node@<0.16.8": "^0.16.8"
