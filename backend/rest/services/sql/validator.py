@@ -35,6 +35,9 @@ Policy summary
 8.  ``SETTINGS`` clause is blocked at any nesting level.
 9.  ``FORMAT`` clause is blocked (``SELECT ... FORMAT JSON``).
     ``INTO OUTFILE`` raises a ``ParseError`` at step 2 and is already rejected.
+    ``PREWHERE`` clause is blocked at any nesting level (ClickHouse rejects
+    ``PREWHERE`` on parameterised views, and time-window extraction reads
+    ``WHERE`` only).
 10. Function gate — ALLOWLIST-PRIMARY: every function node's lowercased name
     must be in ``ALLOWED_FUNCTIONS``.  The blocklist (``BLOCKED_FUNCTIONS`` and
     ``BLOCKED_PREFIXES``) wins even if a name also appears in the allowlist.
@@ -487,6 +490,12 @@ def validate(sql: str) -> exp.Query:
                 raise SqlValidationError("SETTINGS clause is not allowed")
             if node.args.get("format"):
                 raise SqlValidationError("FORMAT clause is not allowed")
+
+        # PREWHERE is a MergeTree-only clause: ClickHouse rejects it on the
+        # parameterised curated views (Code 182), and the rewriter only
+        # extracts time bounds and checks dedup safety from WHERE.
+        if isinstance(node, exp.PreWhere):
+            raise SqlValidationError("PREWHERE clause is not allowed; use WHERE instead")
 
         # 5a. FINAL modifier — sqlglot represents this as exp.Final wrapping
         #     the Table node; it is NOT stored in table.args["final"].
