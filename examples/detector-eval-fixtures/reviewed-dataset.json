@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "name": "Synthetic detector review",
+  "key": "synthetic-detector-review-v1",
+  "review_note": "Illustrative hand-reviewed labels, not evidence of detector quality or customer demand.",
+  "cases": [
+    {
+      "id": "reviewed_tp",
+      "input": {
+        "trace_id": "00000000000000000000000000000001",
+        "spans_jsonl": "{\"trace_id\":\"00000000000000000000000000000001\",\"span_id\":\"0000000000000001\",\"name\":\"synthetic.agent\",\"input\":{\"request\":\"Review recorded tool outcome\"},\"output\":{\"synthetic_issue\":true}}\n",
+        "completeness": "complete",
+        "redacted": false
+      },
+      "expected": true
+    },
+    {
+      "id": "reviewed_fp",
+      "input": {
+        "trace_id": "00000000000000000000000000000002",
+        "spans_jsonl": "{\"trace_id\":\"00000000000000000000000000000002\",\"span_id\":\"0000000000000002\",\"name\":\"synthetic.agent\",\"input\":{\"request\":\"Review recorded tool outcome\"},\"output\":{\"synthetic_issue\":false}}\n",
+        "completeness": "complete",
+        "redacted": false
+      },
+      "expected": false
+    },
+    {
+      "id": "reviewed_fn",
+      "input": {
+        "trace_id": "00000000000000000000000000000003",
+        "spans_jsonl": "{\"trace_id\":\"00000000000000000000000000000003\",\"span_id\":\"0000000000000003\",\"name\":\"synthetic.agent\",\"input\":{\"request\":\"Review recorded tool outcome\"},\"output\":{\"synthetic_issue\":true}}\n",
+        "completeness": "complete",
+        "redacted": false
+      },
+      "expected": true
+    },
+    {
+      "id": "reviewed_tn",
+      "input": {
+        "trace_id": "00000000000000000000000000000004",
+        "spans_jsonl": "{\"trace_id\":\"00000000000000000000000000000004\",\"span_id\":\"0000000000000004\",\"name\":\"synthetic.agent\",\"input\":{\"request\":\"Review recorded tool outcome\"},\"output\":{\"synthetic_issue\":false}}\n",
+        "completeness": "complete",
+        "redacted": false
+      },
+      "expected": false
+    },
+    {
+      "id": "reviewed_unavailable",
+      "input": {
+        "trace_id": "00000000000000000000000000000005",
+        "spans_jsonl": "{\"trace_id\":\"00000000000000000000000000000005\",\"span_id\":\"0000000000000005\",\"name\":\"synthetic.agent\",\"input\":{\"request\":\"Review recorded tool outcome\"},\"output\":{\"synthetic_issue\":true}}\n",
+        "completeness": "partial",
+        "redacted": false
+      },
+      "expected": true
+    },
+    {
+      "id": "reviewed_errored",
+      "input": {
+        "trace_id": "00000000000000000000000000000006",
+        "spans_jsonl": "{\"trace_id\":\"00000000000000000000000000000006\",\"span_id\":\"0000000000000006\",\"name\":\"synthetic.agent\",\"input\":{\"request\":\"Review recorded tool outcome\"},\"output\":{\"synthetic_issue\":false}}\n",
+        "completeness": "complete",
+        "redacted": false
+      },
+      "expected": false
+    },
+    {
+      "id": "reviewed_unlabeled",
+      "input": {
+        "trace_id": "00000000000000000000000000000007",
+        "spans_jsonl": "{\"trace_id\":\"00000000000000000000000000000007\",\"span_id\":\"0000000000000007\",\"name\":\"synthetic.agent\",\"input\":{\"request\":\"Review recorded tool outcome\"},\"output\":{\"synthetic_issue\":false}}\n",
+        "completeness": "complete",
+        "redacted": false
+      },
+      "expected": null
+    }
+  ]
+}
