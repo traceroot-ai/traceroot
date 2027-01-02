@@ -144,7 +144,15 @@ export async function publishDatasetVersion(opts: {
    * published for it instead of creating a duplicate. Stored on the version.
    */
   idempotencyKey?: string | null;
-  transform: (current: TestCaseSeed[]) => { cases: TestCaseSeed[]; focusTestCaseId: string };
+  /**
+   * `currentVersionId` names the version `current` was read from (null before the
+   * first publish), for a transform that answers about the current version instead
+   * of publishing (it throws to roll the transaction back; see `appendTestCase`).
+   */
+  transform: (
+    current: TestCaseSeed[],
+    context: { currentVersionId: string | null },
+  ) => { cases: TestCaseSeed[]; focusTestCaseId: string };
 }): Promise<{
   datasetId: string;
   versionId: string;
@@ -205,7 +213,9 @@ export async function publishDatasetVersion(opts: {
       : [];
 
     const currentSeeds = current.map(toSeed);
-    const { cases, focusTestCaseId } = opts.transform(currentSeeds);
+    const { cases, focusTestCaseId } = opts.transform(currentSeeds, {
+      currentVersionId: dataset.currentVersionId ?? null,
+    });
 
     // Content-addressed upsert (SDK, base === null): a re-publish with byte-identical content
     // resolves to the SAME version instead of forking one — so repeated runs of a dataset stay
