@@ -14,7 +14,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Role } from "@traceroot/core";
+import { Role, isEndedStatus } from "@traceroot/core";
 import { updateWorkspace, deleteWorkspace } from "@/lib/api";
 import { useWorkspace } from "../hooks";
 
@@ -133,6 +133,9 @@ export function GeneralTab({ workspaceId }: GeneralTabProps) {
               This action cannot be undone. This will permanently delete the workspace &quot;
               <span className="font-semibold">{workspace?.name}</span>&quot; and all associated
               projects and data.
+              {workspace?.billingSubscriptionId &&
+                !isEndedStatus(workspace.billingStatus) &&
+                " Any paid subscription still attached to it will be canceled and will not renew."}
             </DialogDescription>
           </DialogHeader>
           <div>

@@ -45,6 +45,7 @@ export type EditOutcome<R> = Promise<{ result: R; audit?: AuditEntry }>;
  * why; `cascaded` counts what went with the row where a cascade applies
  * (a workspace's projects, a dashboard's widgets); `pageCleared` is alert-only.
  * A 400 is the service refusing the reason itself, so no surface can skip it.
+ * A 503 is a paid workspace whose subscription could not be canceled.
  */
 export type DeleteResult =
   | {
@@ -54,4 +55,4 @@ export type DeleteResult =
       cascaded?: Record<string, number>;
       pageCleared?: boolean;
     }
-  | { ok: false; status: 400 | 403 | 404 | 409; error: string };
+  | { ok: false; status: 400 | 403 | 404 | 409 | 503; error: string };

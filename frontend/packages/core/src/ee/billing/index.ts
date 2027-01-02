@@ -1,5 +1,6 @@
 // Stripe client
 export { stripe, getStripeOrThrow } from "./stripe.ts";
+export { stopSubscriptionRenewal } from "./cancelSubscription.ts";
 
 // Plans and entitlements (single source of truth)
 export {
@@ -29,6 +30,7 @@ export {
   getPlanOrder,
   mapPriceIdToPlan,
   isEntitledStatus,
+  isEndedStatus,
   planForSubscription,
   isUpgrade,
   isDowngrade,
