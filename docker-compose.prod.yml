@@ -17,6 +17,7 @@ services:
     environment:
       CLICKHOUSE_PASSWORD: "${CLICKHOUSE_PASSWORD:?required, generate with openssl rand -hex 32}"
       MINIO_ROOT_PASSWORD: "${MINIO_ROOT_PASSWORD:?required, generate with openssl rand -hex 32}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?required, generate with openssl rand -hex 32}"
       ENCRYPTION_KEY: "${ENCRYPTION_KEY:?required, generate with openssl rand -hex 32}"
     entrypoint:
       - /bin/sh
@@ -31,6 +32,13 @@ services:
         }
         refuse_copied CLICKHOUSE_PASSWORD "$$CLICKHOUSE_PASSWORD"
         refuse_copied MINIO_ROOT_PASSWORD "$$MINIO_ROOT_PASSWORD"
+        # The `:?` check above catches an unset POSTGRES_PASSWORD, but not one
+        # set to the default this file used to fall back to, so refuse it here.
+        case "$$POSTGRES_PASSWORD" in
+          postgres)
+            echo "preflight: POSTGRES_PASSWORD has the default value from docker-compose.prod.yml. Set your own value in .env (openssl rand -hex 32), or run make prod-lite to generate one, then start again." >&2
+            exit 1;;
+        esac
         # Hex digits are case-insensitive, so compare the key in lower case.
         case "$$(printf '%s' "$$ENCRYPTION_KEY" | tr 'A-F' 'a-f')" in
           9cf7ec27e77884f3d76dda6312f55317b2b6fff317e5b09d4a9ad7b20eff5e00)
@@ -42,9 +50,12 @@ services:
   postgres:
     image: docker.io/postgres:${POSTGRES_VERSION:-17}
     restart: always
+    depends_on:
+      preflight:
+        condition: service_completed_successfully
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?required, generate with openssl rand -hex 32}"
       POSTGRES_DB: ${POSTGRES_DB:-postgres}
       TZ: UTC
       PGTZ: UTC
@@ -157,7 +168,7 @@ services:
       dockerfile: docker/Dockerfile.web
       target: migrate
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-postgres}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-postgres}
     depends_on:
       postgres:
         condition: service_healthy
@@ -236,7 +247,7 @@ services:
       dockerfile: docker/Dockerfile.web
       target: rotate
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-postgres}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-postgres}
       OLD_ENCRYPTION_KEY: ${OLD_ENCRYPTION_KEY:-}
       NEW_ENCRYPTION_KEY: ${NEW_ENCRYPTION_KEY:-}
     depends_on:
@@ -299,7 +310,7 @@ services:
       - "3000:3000"
     environment:
       # --- Internal Docker networking (fixed) ---
-      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-postgres}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-postgres}
       # Next.js proxy routes (e.g. /api/projects/.../traces/.../findings, /live)
       # forward to the FastAPI rest service over the docker network. Without
       # this they default to localhost:8000 and 500 inside the container.
@@ -414,7 +425,7 @@ services:
       TRACEROOT_OAUTH_ISSUER: ${TRACEROOT_OAUTH_ISSUER:-}
       TRACEROOT_OAUTH_AUDIENCES: ${MCP_RESOURCE_URL:-}
       # --- Internal Docker networking (fixed) ---
-      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-postgres}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-postgres}
       CLICKHOUSE_HOST: clickhouse
       CLICKHOUSE_PORT: "8123"
       CLICKHOUSE_NATIVE_PORT: "9000"
@@ -482,7 +493,7 @@ services:
       # Celery worker now uses Postgres directly via psycopg2 in
       # detector_tasks._get_active_detectors. Without DATABASE_URL the
       # Python config falls back to localhost which doesn't exist in-container.
-      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-postgres}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-postgres}
       CLICKHOUSE_HOST: clickhouse
       CLICKHOUSE_PORT: "8123"
       CLICKHOUSE_NATIVE_PORT: "9000"
@@ -531,7 +542,7 @@ services:
       dockerfile: docker/Dockerfile.billing
     environment:
       # --- Internal Docker networking (fixed) ---
-      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-postgres}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-postgres}
       CLICKHOUSE_HOST: clickhouse
       CLICKHOUSE_PORT: "8123"
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-clickhouse}
@@ -568,7 +579,7 @@ services:
       dockerfile: docker/Dockerfile.detector
     environment:
       # --- Internal Docker networking (fixed) ---
-      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-postgres}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-postgres}
       CLICKHOUSE_HOST: clickhouse
       CLICKHOUSE_PORT: "8123"
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-clickhouse}
@@ -657,7 +668,7 @@ services:
     environment:
       TZ: UTC
       # --- Internal Docker networking (fixed) ---
-      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-postgres}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-postgres}
       AGENT_SERVICE_URL: http://agent:8100
       BACKEND_INTERNAL_URL: http://rest:8000
       TRACEROOT_UI_URL: http://web:3000

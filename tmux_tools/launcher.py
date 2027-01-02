@@ -86,6 +86,7 @@ PROD_GENERATED_KEYS = (
     "SQL_GATEWAY_BOOTSTRAP_PASSWORD",
     "CLICKHOUSE_PASSWORD",
     "MINIO_ROOT_PASSWORD",
+    "POSTGRES_PASSWORD",
 )
 
 ALL_GENERATED_KEYS = GENERATED_KEYS + PROD_GENERATED_KEYS
@@ -103,6 +104,7 @@ PUBLISHED_PLACEHOLDERS = frozenset(
         "dev-sql-gateway-bootstrap",
         "clickhouse",
         "minio-password",
+        "postgres",
     }
 )
 

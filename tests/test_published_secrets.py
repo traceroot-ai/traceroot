@@ -663,7 +663,7 @@ def test_a_real_secret_is_kept_verbatim():
 
 _DEV_COMPOSE = _ROOT / "docker-compose.yml"
 _ENV_EXAMPLE = _ROOT / ".env.example"
-_COPIED_VALUES = ("clickhouse", "minio-password")
+_COPIED_VALUES = ("clickhouse", "minio-password", "postgres")
 
 
 @pytest.mark.parametrize("key", ["CLICKHOUSE_PASSWORD", "MINIO_ROOT_PASSWORD", "ENCRYPTION_KEY"])
@@ -697,7 +697,17 @@ def _compose_service(name: str) -> dict:
 
 
 def test_nothing_with_data_or_credentials_starts_before_the_preflight():
-    for service in ["clickhouse", "minio", "web", "rest", "worker", "billing", "detector", "agent"]:
+    for service in [
+        "postgres",
+        "clickhouse",
+        "minio",
+        "web",
+        "rest",
+        "worker",
+        "billing",
+        "detector",
+        "agent",
+    ]:
         depends = _compose_service(service)["depends_on"]
         assert depends["preflight"]["condition"] == "service_completed_successfully", service
 
@@ -712,6 +722,7 @@ def _run_preflight(**values: str) -> subprocess.CompletedProcess:
 _GOOD = {
     "CLICKHOUSE_PASSWORD": "a" * 64,
     "MINIO_ROOT_PASSWORD": "b" * 64,
+    "POSTGRES_PASSWORD": "d" * 64,
     "ENCRYPTION_KEY": "c" * 64,
 }
 
@@ -726,6 +737,7 @@ def test_preflight_accepts_values_the_operator_chose():
     [
         ("CLICKHOUSE_PASSWORD", "clickhouse"),
         ("MINIO_ROOT_PASSWORD", "minio-password"),
+        ("POSTGRES_PASSWORD", "postgres"),
     ],
 )
 def test_preflight_refuses_a_copied_password_and_names_it(name, value):
@@ -748,7 +760,7 @@ def test_copied_values_are_in_both_placeholder_lists():
 def test_the_new_passwords_are_generated_on_the_prod_paths_only():
     from tmux_tools.launcher import PROD_GENERATED_KEYS
 
-    for key in ("CLICKHOUSE_PASSWORD", "MINIO_ROOT_PASSWORD"):
+    for key in ("CLICKHOUSE_PASSWORD", "MINIO_ROOT_PASSWORD", "POSTGRES_PASSWORD"):
         assert key in PROD_GENERATED_KEYS
         assert key not in GENERATED_KEYS
 
