@@ -3,10 +3,19 @@ import { serve } from "@hono/node-server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MAX_REQUEST_BYTES, createApp } from "../app.js";
 import { PROBE_PATH } from "../credential-check.js";
-import { EXPOSED_TOOLS, SERVER_LOCAL_TOOLS } from "../exposure.js";
+import { EXPOSED_TOOLS, EXPOSED_WRITE_TOOLS, SERVER_LOCAL_TOOLS } from "../exposure.js";
 import { FeedbackDesk } from "../feedback.js";
-import { SERVER_INSTRUCTIONS } from "../instructions.js";
-import { SQL_DEFAULT_ROWS, SQL_MAX_ROWS, parseMaxResultChars } from "../server.js";
+import {
+  REFUSED_WRITE_GUIDANCE,
+  SERVER_INSTRUCTIONS,
+  WRITE_SERVER_INSTRUCTIONS,
+} from "../instructions.js";
+import {
+  READ_ONLY_WRITE_RESULT,
+  SQL_DEFAULT_ROWS,
+  SQL_MAX_ROWS,
+  parseMaxResultChars,
+} from "../server.js";
 import { LIST_TRACES_DEFAULT_LIMIT } from "../trace-content.js";
 
 const LISTED = [...EXPOSED_TOOLS, ...SERVER_LOCAL_TOOLS];
@@ -548,6 +557,239 @@ describe("MCP app", () => {
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }
+  });
+});
+
+describe("write access", () => {
+  const identity = { user_id: "u1", name: "Ada", email: "a@x.io", api_key_name: null };
+  const oauth = (extra: Record<string, unknown>) => ({
+    kind: "oauth",
+    project_id: "p-granted",
+    project_name: "Granted",
+    project_url: "https://app.test/projects/p-granted",
+    identity,
+    ...extra,
+  });
+  const apiKey = {
+    kind: "api_key",
+    project_id: "p-granted",
+    project_name: "Granted",
+    project_url: "https://app.test/projects/p-granted",
+    identity: { user_id: null, name: null, email: null, api_key_name: "ci" },
+    can_write: false,
+  };
+  const canWrite = { body: oauth({ can_write: true }) };
+  const WITH_WRITES = [...EXPOSED_TOOLS, ...EXPOSED_WRITE_TOOLS, ...SERVER_LOCAL_TOOLS];
+  const SPEC = {
+    view: "spans",
+    filters: [],
+    metric: { measure: "cost", agg: "sum" },
+    breakdown: "model_name",
+    display: { type: "bar" },
+  };
+
+  /** An app whose credential check answers `probe`, and whose tool routes answer `tool`. */
+  const appAnswering = (
+    probe: { status?: number; body: unknown },
+    tool: Backend = () => ({ status: 200, body: {} }),
+  ) =>
+    appWith((url, init) =>
+      url.pathname === PROBE_PATH
+        ? { status: probe.status ?? 200, body: probe.body }
+        : tool(url, init),
+    );
+  const textOf = (result: { content: unknown }) => (result.content as { text: string }[])[0].text;
+
+  it.each([
+    ["an API key", { body: apiKey }],
+    ["a read-only OAuth connection", { body: oauth({ can_write: false }) }],
+    ["an answer without can_write", { body: oauth({}) }],
+    ["a can_write that is not a boolean", { body: oauth({ can_write: "true" }) }],
+    ["a refusal that says can_write", { status: 403, body: oauth({ can_write: true }) }],
+    ["no answer (an outage)", { status: 503, body: {} }],
+  ])("lists only the reads to %s, with the read-only instructions", async (_name, probe) => {
+    for (const modern of [false, true]) {
+      const { app } = appAnswering(probe);
+      const client = await connect(app, "tr-test-key", { modern });
+      expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(LISTED);
+      if (!modern) expect(client.getInstructions()).toBe(SERVER_INSTRUCTIONS);
+    }
+  });
+
+  it("lists the three writes after the reads to a connection that can write", async () => {
+    for (const modern of [false, true]) {
+      const { app } = appAnswering(canWrite);
+      const client = await connect(app, "tr-write", { modern });
+      const { tools } = await client.listTools();
+      expect(tools.map((tool) => tool.name)).toEqual(WITH_WRITES);
+      if (!modern) expect(client.getInstructions()).toBe(WRITE_SERVER_INSTRUCTIONS);
+      const hints = (name: string) => tools.find((tool) => tool.name === name)?.annotations;
+      expect(hints("set_signal_status")).toEqual({
+        title: "Set signal status",
+        readOnlyHint: false,
+        destructiveHint: true,
+        openWorldHint: false,
+      });
+      for (const name of ["create_detector", "create_widget"]) {
+        expect(hints(name)).toMatchObject({
+          readOnlyHint: false,
+          destructiveHint: false,
+          openWorldHint: false,
+        });
+      }
+      for (const tool of tools) {
+        expect(Object.keys(tool.inputSchema.properties ?? {})).not.toContain("project_id");
+      }
+    }
+  });
+
+  it("decides per credential, so one connection's grant never reaches another", async () => {
+    const { app } = appWith((url, init) => {
+      if (url.pathname !== PROBE_PATH) return { status: 200, body: {} };
+      const bearer = new Headers(init.headers).get("authorization");
+      return { status: 200, body: oauth({ can_write: bearer === "Bearer tr-write" }) };
+    });
+    const reader = await connect(app, "tr-read");
+    const writer = await connect(app, "tr-write");
+    const names = async (client: Client) => (await client.listTools()).tools.map((t) => t.name);
+    expect(await names(reader)).toEqual(LISTED);
+    expect(await names(writer)).toEqual(WITH_WRITES);
+    expect(await names(reader)).toEqual(LISTED);
+  });
+
+  it("sends every write to the credential's project, with the model's arguments", async () => {
+    const { app, fetchImpl } = appAnswering(canWrite);
+    const client = await connect(app, "tr-write");
+    const calls = [
+      { name: "create_detector", arguments: { name: "Refund misuse", template: "failure" } },
+      {
+        name: "create_widget",
+        arguments: { dashboard_id: "d1", title: "Cost by model", type: "query", spec: SPEC },
+      },
+      {
+        name: "set_signal_status",
+        arguments: { signal_id: "s1", status: "resolved", reason: "fixed_elsewhere" },
+      },
+    ];
+    for (const call of calls) expect((await client.callTool(call)).isError).toBeFalsy();
+    const sent = toolCalls(fetchImpl).map(([url, init]) => [
+      init.method,
+      new URL(url).pathname,
+      JSON.parse(String(init.body)),
+    ]);
+    expect(sent).toEqual([
+      [
+        "POST",
+        "/api/v1/public/detectors",
+        { name: "Refund misuse", template: "failure", project_id: "p-granted" },
+      ],
+      [
+        "POST",
+        "/api/v1/public/widgets",
+        {
+          dashboard_id: "d1",
+          title: "Cost by model",
+          type: "query",
+          spec: SPEC,
+          project_id: "p-granted",
+        },
+      ],
+      [
+        "PATCH",
+        "/api/v1/public/signals/s1/status",
+        { status: "resolved", reason: "fixed_elsewhere", project_id: "p-granted" },
+      ],
+    ]);
+  });
+
+  it("refuses a project the model names, before anything reaches the backend", async () => {
+    const { app, fetchImpl } = appAnswering(canWrite);
+    const client = await connect(app, "tr-write");
+    const result = await client.callTool({
+      name: "create_detector",
+      arguments: { name: "x", template: "failure", project_id: "p-other" },
+    });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain('argument "project_id" is not accepted here');
+    expect(toolCalls(fetchImpl)).toHaveLength(0);
+  });
+
+  it("keeps the reads as they are on a connection that can write", async () => {
+    const { app, fetchImpl } = appAnswering(canWrite);
+    const client = await connect(app, "tr-write");
+    await client.callTool({ name: "list_traces", arguments: {} });
+    const [url, init] = toolCalls(fetchImpl)[0];
+    expect(new URL(url).searchParams.has("project_id")).toBe(false);
+    expect(init.method).toBe("GET");
+  });
+
+  it("turns a write refused as read-only into a tool error that says how to allow changes", async () => {
+    const detail =
+      'This connection is read-only. Reconnect and turn on "Allow changes" to make changes.';
+    const { app } = appAnswering(canWrite, () => ({ status: 403, body: { detail } }));
+    const client = await connect(app, "tr-stale");
+    const result = await client.callTool({
+      name: "set_signal_status",
+      arguments: { signal_id: "s1", status: "open" },
+    });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toBe(
+      `Error calling set_signal_status: API error 403: ${detail} ${REFUSED_WRITE_GUIDANCE}`,
+    );
+  });
+
+  it("keeps a write's other refusals as the backend worded them", async () => {
+    const { app } = appAnswering(canWrite, () => ({
+      status: 403,
+      body: { detail: "Requires MEMBER role or higher" },
+    }));
+    const client = await connect(app, "tr-viewer");
+    const result = await client.callTool({
+      name: "create_detector",
+      arguments: { name: "x", template: "failure" },
+    });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toBe(
+      "Error calling create_detector: API error 403: Requires MEMBER role or higher",
+    );
+  });
+
+  // Its tool list came from when it could make changes; the backend is not asked.
+  it("answers a write on a sign-in that can't make changes with how to allow them", async () => {
+    for (const modern of [false, true]) {
+      const { app, fetchImpl } = appAnswering({ body: oauth({ can_write: false }) });
+      const client = await connect(app, "tr-read-only", { modern });
+      for (const call of [
+        { name: "set_signal_status", arguments: { signal_id: "s1", status: "resolved" } },
+        { name: "create_widget", arguments: {} },
+      ]) {
+        const result = await client.callTool(call);
+        expect(result.isError).toBe(true);
+        expect(textOf(result)).toBe(READ_ONLY_WRITE_RESULT);
+      }
+      expect(toolCalls(fetchImpl)).toHaveLength(0);
+      expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(LISTED);
+      expect((await client.callTool({ name: "list_traces", arguments: {} })).isError).toBeFalsy();
+    }
+  });
+
+  // A viewer's sign-in is read-only too, and the switch is off for them.
+  it("tells a user who can't turn on Allow changes what they need first", () => {
+    expect(READ_ONLY_WRITE_RESULT).toContain(
+      'signing in with "Allow changes" turned on (a viewer first needs the member role from a workspace admin)',
+    );
+  });
+
+  it.each([
+    ["an API key", { body: apiKey }],
+    ["no answer (an outage)", { status: 503, body: {} }],
+  ])("leaves a write unknown to %s", async (_name, probe) => {
+    const { app, fetchImpl } = appAnswering(probe);
+    const client = await connect(app);
+    await expect(
+      client.callTool({ name: "create_detector", arguments: { name: "x", template: "failure" } }),
+    ).rejects.toThrow(/not found/);
+    expect(toolCalls(fetchImpl)).toHaveLength(0);
   });
 });
 
