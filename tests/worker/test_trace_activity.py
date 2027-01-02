@@ -142,6 +142,14 @@ def attempt(monkeypatch, redis_store):
     return run
 
 
+@pytest.fixture()
+def failing_redis_close(monkeypatch, redis_store):
+    def close():
+        raise OSError("disconnect failed")
+
+    monkeypatch.setattr(redis_store, "close", close)
+
+
 class TestScheduleTraceActivityReport:
     def test_queues_one_report_per_project_per_utc_day(self, redis_store, queued):
         schedule_trace_activity_report("proj-1", received_at=NOON)
@@ -152,6 +160,18 @@ class TestScheduleTraceActivityReport:
         [args] = queued
         assert args == ["proj-1", KEY, redis_store.values[KEY], DAY]
         assert redis_store.ttls[KEY] == CLAIM_TTL_SECONDS
+
+    @pytest.mark.parametrize("already_reported", [False, True])
+    def test_close_failure_does_not_fail_ingestion(
+        self, redis_store, queued, failing_redis_close, already_reported, caplog
+    ):
+        if already_reported:
+            redis_store.values[KEY] = REPORTED
+
+        schedule_trace_activity_report("proj-1", received_at=NOON)
+
+        assert len(queued) == (0 if already_reported else 1)
+        assert "disconnect failed" in caplog.text
 
     def test_queues_again_on_the_next_utc_day(self, redis_store, queued):
         schedule_trace_activity_report(
@@ -261,6 +281,26 @@ class TestReportTraceActivity:
 
         assert redis_store.values[KEY] == REPORTED
         assert redis_store.ttls[KEY] == REPORTED_TTL_SECONDS
+
+    def test_close_failure_does_not_undo_a_successful_report(
+        self, attempt, web, redis_store, failing_redis_close, caplog
+    ):
+        attempt()
+
+        assert redis_store.values[KEY] == REPORTED
+        assert "disconnect failed" in caplog.text
+
+    def test_close_failure_does_not_mask_a_retry(
+        self, attempt, web, redis_store, failing_redis_close, caplog
+    ):
+        web.answer = 503
+
+        with pytest.raises(RetryScheduledError) as retry:
+            attempt()
+
+        assert retry.value.countdown == 60
+        assert redis_store.values[KEY] == TOKEN
+        assert "disconnect failed" in caplog.text
 
     def test_a_retry_after_midnight_still_reports_the_day_the_batch_was_received(
         self, monkeypatch, attempt, web

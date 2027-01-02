@@ -109,6 +109,14 @@ def _redis():
     return redis_lib.from_url(settings.redis.url, decode_responses=True)
 
 
+def _close_redis(redis_client: redis_lib.Redis) -> None:
+    """Close a report connection without overriding its task outcome."""
+    try:
+        redis_client.close()
+    except Exception as e:
+        logger.warning(f"Could not close Redis connection for trace activity: {e}")
+
+
 def schedule_trace_activity_report(project_id: str, received_at: datetime | None = None) -> None:
     """Queue the report for the day the batch arrived, unless it is queued or sent. Never raises.
 
@@ -145,7 +153,7 @@ def schedule_trace_activity_report(project_id: str, received_at: datetime | None
     except Exception as e:
         logger.warning(f"Trace activity report for project {project_id} not queued: {e}")
     finally:
-        redis_client.close()
+        _close_redis(redis_client)
 
 
 @app.task(bind=True, name="worker.trace_activity.report_trace_activity", max_retries=MAX_RETRIES)
@@ -196,7 +204,7 @@ def report_trace_activity(
             f"Trace activity report for project {project_id} refused with {response.status_code}"
         )
     finally:
-        redis_client.close()
+        _close_redis(redis_client)
 
 
 def _post_report(secret: str, body: dict[str, str]) -> httpx.Response:
