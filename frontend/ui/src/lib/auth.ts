@@ -1,4 +1,5 @@
 import { queueAfterTransactionHook } from "@better-auth/core/context";
+import { verificationLimiter } from "@/lib/signup/verification-limit";
 import { betterAuth } from "better-auth";
 import { createAuthMiddleware } from "better-auth/api";
 import { after } from "next/server";
@@ -40,6 +41,7 @@ import {
 
 const ac = createAccessControl(defaultStatements);
 
+const verification = verificationLimiter(env);
 const emailPolicy = signupEmailPolicyHook(isCloud());
 
 // Email/password accounts must prove the address before they can sign in, but
@@ -88,10 +90,13 @@ export const auth = betterAuth({
     // For resends outside a transaction the hook runs immediately.
     sendVerificationEmail: ({ user, url }) =>
       queueAfterTransactionHook(async () => {
-        after(() => sendVerificationEmail({ user, url }));
+        after(async () => {
+          if (verification && !(await verification.allowDelivery(user.email))) return;
+          await sendVerificationEmail({ user, url });
+        });
       }),
-    // An unverified sign-in attempt gets a fresh link, which doubles as resend.
-    sendOnSignIn: true,
+    // With the shared limit enabled, resending is an explicit action.
+    sendOnSignIn: !verification,
     autoSignInAfterVerification: true,
     expiresIn: 60 * 60 * 24,
     // The welcome and Slack notice held back at creation go out now. Not
@@ -114,6 +119,7 @@ export const auth = betterAuth({
         // Revocation is server policy, even when the caller explicitly opts out.
         return { context: { body: { ...ctx.body, revokeOtherSessions: true } } };
       }
+      await verification?.before(ctx);
       await refuseResetWithUnprovenIdentities(ctx);
     }),
   },

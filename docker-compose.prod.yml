@@ -315,6 +315,8 @@ services:
       # CIDRs of the proxies in front of web, comma-separated, so rate limits see
       # the real caller. Blank trusts no proxy.
       AUTH_TRUSTED_PROXY_CIDRS: ${AUTH_TRUSTED_PROXY_CIDRS:-}
+      SIGNUP_GUARD_REDIS_URL: ${SIGNUP_GUARD_REDIS_URL:-}
+      SIGNUP_TRUST_INGRESS: ${SIGNUP_TRUST_INGRESS:-}
       AUTH_AGENTID_CLIENT_ID: ${AUTH_AGENTID_CLIENT_ID:-}
       AUTH_AGENTID_CLIENT_SECRET: ${AUTH_AGENTID_CLIENT_SECRET:-}
       AUTH_GITHUB_CLIENT_ID: ${AUTH_GITHUB_CLIENT_ID:-}
