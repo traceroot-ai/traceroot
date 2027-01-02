@@ -15,6 +15,13 @@ const modelProviderUpdateMock = vi.fn();
 
 vi.mock("@traceroot/core", () => ({
   prisma: {
+    $transaction: (run: (tx: unknown) => unknown) =>
+      run({
+        modelProvider: { update: modelProviderUpdateMock },
+        project: { updateMany: vi.fn() },
+        detector: { updateMany: vi.fn() },
+        loop: { updateMany: vi.fn() },
+      }),
     auditLog: { create: (...args: unknown[]) => auditCreate(...args) },
     modelProvider: {
       findFirst: (args: { where?: { id?: unknown } }) => {
@@ -24,10 +31,10 @@ vi.mock("@traceroot/core", () => ({
         }
         return modelProviderDuplicateMock(args);
       },
-      update: (...args: unknown[]) => modelProviderUpdateMock(...args),
     },
   },
   Role: { ADMIN: "ADMIN" },
+  ModelSource: { BYOK: "byok" },
   encryptKey: (key: string) => `enc(${key})`,
   maskKey: (key: string) => `mask(${key})`,
   BEDROCK_USE_DEFAULT_CREDENTIALS: "__BEDROCK_DEFAULT_CREDENTIALS__",
@@ -192,7 +199,13 @@ describe("PATCH model-providers/[providerId] - credential destination binding", 
     );
     expect(res.status).toBe(200);
     expect(modelProviderUpdateMock).toHaveBeenCalledWith({
-      where: { id: "mp-1", workspaceId: "ws-1", baseUrl: null, keyCipher: "old-cipher" },
+      where: {
+        id: "mp-1",
+        workspaceId: "ws-1",
+        provider: "Claude",
+        baseUrl: null,
+        keyCipher: "old-cipher",
+      },
       data: {
         baseUrl: "https://new.example/v1",
         keyCipher: "enc(new-key)",

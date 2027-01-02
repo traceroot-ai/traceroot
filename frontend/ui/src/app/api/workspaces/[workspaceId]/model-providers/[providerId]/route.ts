@@ -3,12 +3,14 @@ import { agentRequestHeaders } from "@traceroot/core/agent-service";
 import { withImpersonationPolicy } from "@/lib/support/route-guard";
 import { NextRequest } from "next/server";
 import { z } from "zod";
+import type { Prisma } from "@prisma/client";
 import {
   prisma,
   Role,
   encryptKey,
   maskKey,
   BEDROCK_USE_DEFAULT_CREDENTIALS,
+  ModelSource,
 } from "@traceroot/core";
 import {
   requireAuth,
@@ -33,6 +35,28 @@ async function invalidateAgentProviderCache(workspaceId: string, providerName: s
   } catch {
     // Agent service may be down — cache will expire via TTL
   }
+}
+
+// Detectors, Loops and a project's Agent model save a BYOK provider by name.
+async function renameSavedProvider(
+  tx: Prisma.TransactionClient,
+  workspaceId: string,
+  from: string,
+  to: string,
+) {
+  const project = { workspaceId };
+  await tx.project.updateMany({
+    where: { workspaceId, rcaSource: ModelSource.BYOK, rcaProvider: from },
+    data: { rcaProvider: to },
+  });
+  await tx.detector.updateMany({
+    where: { project, detectionSource: ModelSource.BYOK, detectionProvider: from },
+    data: { detectionProvider: to },
+  });
+  await tx.loop.updateMany({
+    where: { project, source: ModelSource.BYOK, provider: from },
+    data: { provider: to },
+  });
 }
 
 const updateSchema = z.object({
@@ -162,29 +186,37 @@ async function handlePATCH(request: NextRequest, { params }: RouteParams) {
   }
 
   try {
-    const updated = await prisma.modelProvider.update({
-      // A concurrent destination change must not receive a key rotation intended for the old URL.
-      where: {
-        id: providerId,
-        workspaceId,
-        baseUrl: existing.baseUrl,
-        keyCipher: existing.keyCipher,
-      },
-      data,
-      select: {
-        id: true,
-        adapter: true,
-        provider: true,
-        keyPreview: true,
-        baseUrl: true,
-        customModels: true,
-        withDefaultModels: true,
-        config: true,
-        enabled: true,
-        createdBy: true,
-        createTime: true,
-        updateTime: true,
-      },
+    const updated = await prisma.$transaction(async (tx) => {
+      const row = await tx.modelProvider.update({
+        // A concurrent destination change must not receive a key rotation intended for the old URL,
+        // and a concurrent rename must not leave settings on a name this one no longer matches.
+        where: {
+          id: providerId,
+          workspaceId,
+          provider: existing.provider,
+          baseUrl: existing.baseUrl,
+          keyCipher: existing.keyCipher,
+        },
+        data,
+        select: {
+          id: true,
+          adapter: true,
+          provider: true,
+          keyPreview: true,
+          baseUrl: true,
+          customModels: true,
+          withDefaultModels: true,
+          config: true,
+          enabled: true,
+          createdBy: true,
+          createTime: true,
+          updateTime: true,
+        },
+      });
+      if (row.provider !== existing.provider) {
+        await renameSavedProvider(tx, workspaceId, existing.provider, row.provider);
+      }
+      return row;
     });
 
     // Invalidate agent cache so the new key takes effect immediately
