@@ -614,6 +614,74 @@ describe("runAlertTick — a page that never reached anyone", () => {
     },
   );
 
+  it("preserves the five-minute Slack reminder across seven ticks with a blocked staging recipient", async () => {
+    const targets = { slack: "", email: "oncall@example.com" };
+    const seq = ruleOverTicks({ targets, renotify: { mode: "EVERY", intervalMinutes: 5 } });
+    vi.stubEnv("TRACEROOT_MAIL_ENV", "staging");
+    vi.stubEnv("TRACEROOT_SMTP_URL", "smtp://localhost");
+    try {
+      const emissions: number[] = [];
+      for (let minute = 0; minute < 7; minute++) {
+        const job = await seq.tick(minute, 250);
+        if (!job) continue;
+        if (job.targets?.slack !== undefined) emissions.push(minute);
+        // Also handle the old outcome already stored before a rolling deployment.
+        seq.deliver({
+          status: "DELIVERED",
+          severity: "ALERT",
+          error: "partial-smtp-not-configured",
+          at: minutesAfter(minute, 5),
+          slackUpdatedAt: null,
+        });
+      }
+      expect(emissions).toEqual([0, 5]);
+      expect(enqueueAlertNotification).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("only retries an SMTP repair once its email-only recipient is eligible", async () => {
+    const email = "qa@traceroot.ai";
+    const seq = ruleOverTicks({ targets: { email }, renotify: { mode: "OFF" } });
+    vi.stubEnv("TRACEROOT_CLOUD_ENV", "staging");
+    vi.stubEnv("TRACEROOT_STAGING_EMAIL_ALLOWLIST", "");
+    vi.stubEnv("TRACEROOT_SMTP_URL", "smtp://localhost");
+    try {
+      await seq.tick(0, 250);
+      seq.deliver({
+        status: "FAILED",
+        severity: "ALERT",
+        error: "smtp-not-configured",
+        at: minutesAfter(0, 5),
+      });
+      for (let minute = 1; minute <= 6; minute++)
+        expect(await seq.tick(minute, 250)).toBeUndefined();
+      vi.stubEnv("TRACEROOT_STAGING_EMAIL_ALLOWLIST", email);
+      expect((await seq.tick(7, 250))?.targets).toEqual({ email });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("retries a repaired Slack connection without retrying the refused email", async () => {
+    const seq = ruleOverTicks({ targets: { email: "outside@example.test", slack: "" } });
+    vi.stubEnv("TRACEROOT_CLOUD_ENV", "staging");
+    try {
+      await seq.tick(0, 250);
+      seq.deliver({
+        status: "FAILED",
+        severity: "ALERT",
+        error: "email-policy-blocked",
+        at: minutesAfter(0, 5),
+        slackUpdatedAt: minutesAfter(1, 5),
+      });
+      expect((await seq.tick(2, 250))?.targets).toEqual({ slack: "" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("re-arms an email-only rule after SMTP is configured and leaves permanent recipient rejections alone", async () => {
     const seq = ruleOverTicks({
       targets: { email: "oncall@example.com" },

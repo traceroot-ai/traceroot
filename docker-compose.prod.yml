@@ -372,12 +372,16 @@ services:
       SLACK_STATE_SECRET: ${SLACK_STATE_SECRET:-}
       SLACK_REDIRECT_URI: ${SLACK_REDIRECT_URI:-http://localhost:3000/api/slack/oauth/callback}
       # --- Email ---
+      # Scope the cloud flag to mail. Passing it through globally also changes API authentication.
+      TRACEROOT_MAIL_ENV: ${TRACEROOT_CLOUD_ENV:-}
+      TRACEROOT_STAGING_EMAIL_ALLOWLIST: ${TRACEROOT_STAGING_EMAIL_ALLOWLIST:-}
       TRACEROOT_SMTP_URL: ${TRACEROOT_SMTP_URL:-}
       TRACEROOT_SMTP_MAIL_FROM: ${TRACEROOT_SMTP_MAIL_FROM:-}
       # Email logo URL, read at runtime. Blank uses traceroot's own logo.
       NEXT_PUBLIC_LOGO_URL: ${NEXT_PUBLIC_LOGO_URL:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       RESEND_PRODUCT_TOPIC_ID: ${RESEND_PRODUCT_TOPIC_ID:-}
+      RESEND_STAGING_PRODUCT_TOPIC_ID: ${RESEND_STAGING_PRODUCT_TOPIC_ID:-}
       FIRST_LOOP_START_AT: ${FIRST_LOOP_START_AT:-}
       TRACEROOT_UPDATES_EMAIL_FROM: ${TRACEROOT_UPDATES_EMAIL_FROM:-}
       TRACEROOT_UPDATES_EMAIL_REPLY_TO: ${TRACEROOT_UPDATES_EMAIL_REPLY_TO:-}
@@ -551,6 +555,8 @@ services:
       STRIPE_PRICE_ID_RCA_USAGE: ${STRIPE_PRICE_ID_RCA_USAGE:-}
       STRIPE_PRICE_ID_DETECTOR_USAGE: ${STRIPE_PRICE_ID_DETECTOR_USAGE:-}
       # --- Worker config ---
+      TRACEROOT_MAIL_ENV: ${TRACEROOT_CLOUD_ENV:-}
+      TRACEROOT_STAGING_EMAIL_ALLOWLIST: ${TRACEROOT_STAGING_EMAIL_ALLOWLIST:-}
       USAGE_METERING_CRON: ${USAGE_METERING_CRON:-"5 * * * *"}
       # Freezes hourly usage and compares it with metering, in shadow. Off unless "true".
       USAGE_LEDGER_ENABLED: ${USAGE_LEDGER_ENABLED:-false}
@@ -587,6 +593,8 @@ services:
       # override the localhost default the worker code falls back to.
       AGENT_SERVICE_URL: http://agent:8100
       # --- Email (combined alert per finding) ---
+      TRACEROOT_MAIL_ENV: ${TRACEROOT_CLOUD_ENV:-}
+      TRACEROOT_STAGING_EMAIL_ALLOWLIST: ${TRACEROOT_STAGING_EMAIL_ALLOWLIST:-}
       TRACEROOT_SMTP_URL: ${TRACEROOT_SMTP_URL:-}
       TRACEROOT_SMTP_MAIL_FROM: ${TRACEROOT_SMTP_MAIL_FROM:-noreply@traceroot.ai}
       # Email logo URL, read at runtime. Blank uses traceroot's own logo.

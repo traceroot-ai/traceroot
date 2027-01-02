@@ -1,7 +1,7 @@
 /**
  * Email service for sending workspace invitations
  */
-import { prepareEmailHeader } from "@traceroot/core/smtp";
+import { emailRecipientsAllowed, prepareEmailHeader } from "@traceroot/core/smtp";
 import nodemailer from "nodemailer";
 import {
   type EmailHeader,
@@ -31,6 +31,7 @@ interface SendInviteEmailParams {
  */
 export async function sendInviteEmail(params: SendInviteEmailParams): Promise<void> {
   const { to, inviterName, inviterEmail, workspaceName, inviteId, role } = params;
+  if (!emailRecipientsAllowed([to])) return;
 
   const smtpUrl = env.TRACEROOT_SMTP_URL;
   const mailFrom = env.TRACEROOT_SMTP_MAIL_FROM;

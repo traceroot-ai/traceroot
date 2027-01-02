@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const sendMail = vi.fn();
 const createTransport = vi.hoisted(() => vi.fn());
@@ -22,12 +22,30 @@ import { isSmtpConfigured, sendPasswordResetEmail } from "../send-password-reset
 const RESET_URL =
   "https://app.example.com/api/auth/reset-password/tok?callbackURL=%2Fauth%2Freset-password";
 
+beforeEach(() => {
+  vi.stubEnv("TRACEROOT_CLOUD_ENV", "production");
+  vi.stubEnv("TRACEROOT_MAIL_ENV", "production");
+});
+afterEach(() => vi.unstubAllEnvs());
+
 describe("sendPasswordResetEmail", () => {
   beforeEach(() => {
     sendMail.mockReset();
     sendMail.mockResolvedValue(undefined);
     env.TRACEROOT_SMTP_URL = "smtp://user:pass@localhost:587";
     env.TRACEROOT_SMTP_MAIL_FROM = "noreply@traceroot.ai";
+  });
+
+  it("keeps SMTP configured but blocks unlisted reset links on staging", async () => {
+    const allowed = "qa+test1@traceroot.ai";
+    vi.stubEnv("TRACEROOT_CLOUD_ENV", "staging");
+    vi.stubEnv("TRACEROOT_STAGING_EMAIL_ALLOWLIST", allowed);
+    expect(isSmtpConfigured()).toBe(true);
+    await sendPasswordResetEmail({ to: "a@example.com", resetUrl: RESET_URL });
+    await sendPasswordResetEmail({ to: `${allowed}, a@example.com`, resetUrl: RESET_URL });
+    expect(sendMail).not.toHaveBeenCalled();
+    await sendPasswordResetEmail({ to: allowed, resetUrl: RESET_URL });
+    expect(sendMail).toHaveBeenCalledWith(expect.objectContaining({ to: allowed }));
   });
 
   it("sends the reset link in both the html and text parts", async () => {

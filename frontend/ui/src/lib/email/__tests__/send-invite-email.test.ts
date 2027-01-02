@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const sendMail = vi.fn();
 
@@ -23,11 +23,29 @@ const baseParams = {
   role: "MEMBER",
 };
 
+beforeEach(() => {
+  vi.stubEnv("TRACEROOT_CLOUD_ENV", "production");
+  vi.stubEnv("TRACEROOT_MAIL_ENV", "production");
+});
+afterEach(() => vi.unstubAllEnvs());
+
 describe("sendInviteEmail", () => {
   beforeEach(() => {
     vi.resetModules();
     sendMail.mockReset();
     sendMail.mockResolvedValue(undefined);
+  });
+
+  it("only invites the exact test alias on staging", async () => {
+    const allowed = "qa+test1@traceroot.ai";
+    vi.stubEnv("TRACEROOT_CLOUD_ENV", "staging");
+    vi.stubEnv("TRACEROOT_STAGING_EMAIL_ALLOWLIST", allowed);
+    const { sendInviteEmail } = await import("../send-invite-email");
+    await sendInviteEmail(baseParams);
+    await sendInviteEmail({ ...baseParams, to: "qa+test2@traceroot.ai" });
+    await sendInviteEmail({ ...baseParams, to: allowed });
+    expect(sendMail).toHaveBeenCalledTimes(1);
+    expect(sendMail).toHaveBeenCalledWith(expect.objectContaining({ to: allowed }));
   });
 
   it("sends the branded invite with inviter, workspace, role, and accept link", async () => {

@@ -1,8 +1,9 @@
 import nodemailer from "nodemailer";
 import type { EmailHeader } from "../email-header.ts";
 import { prepareEmailHeader } from "./prepare-header.ts";
+import { emailRecipientsAllowed } from "./recipient-policy.ts";
 
-export { prepareEmailHeader };
+export { emailRecipientsAllowed, prepareEmailHeader };
 
 export const SMTP_FROM = process.env.TRACEROOT_SMTP_MAIL_FROM || "noreply@traceroot.ai";
 
@@ -18,11 +19,14 @@ interface SmtpEmail {
 export async function prepareSmtpEmail(
   params: SmtpEmail,
   timeoutMs?: number,
-): Promise<() => Promise<boolean>> {
-  const transport = createTransport(timeoutMs);
-  if (!transport || params.to.length === 0) return async () => false;
+): Promise<() => Promise<boolean | "email-policy-blocked">> {
+  const delivery = createTransport(params.to, timeoutMs);
+  if (!delivery) {
+    const reason = emailRecipientsAllowed(params.to) ? false : "email-policy-blocked";
+    return async () => reason;
+  }
+  const { transport, to } = delivery;
   const { subject, text } = params;
-  const to = params.to.join(", ");
   const prepared = await prepareEmailHeader(params, undefined, timeoutMs);
   return async () => {
     await transport.sendMail({ from: SMTP_FROM, to, subject, text, ...prepared });
@@ -30,13 +34,15 @@ export async function prepareSmtpEmail(
   };
 }
 
-/** Returns false if self-hosted without SMTP or there are no recipients. */
+/** Returns false without SMTP or when the recipient list is empty or blocked. */
 export async function sendEmail(params: SmtpEmail, timeoutMs?: number): Promise<boolean> {
   const dispatch = await prepareSmtpEmail(params, timeoutMs);
-  return dispatch();
+  return (await dispatch()) === true;
 }
 
-export function createTransport(timeoutMs?: number) {
+export function createTransport(recipients: readonly string[], timeoutMs?: number) {
+  // Check each address before joining the envelope. Never partially deliver a mixed batch.
+  if (!recipients.length || !emailRecipientsAllowed(recipients)) return null;
   const smtpUrl = process.env.TRACEROOT_SMTP_URL?.trim();
   if (!smtpUrl) return null;
   const url = new URL(smtpUrl);
@@ -46,7 +52,7 @@ export function createTransport(timeoutMs?: number) {
   const secureScheme = url.protocol === "smtps:";
   const port = url.port ? Number(url.port) : secureScheme ? 465 : 587;
   if (port === 0) throw new Error("SMTP port must be between 1 and 65535");
-  return nodemailer.createTransport({
+  const transport = nodemailer.createTransport({
     ...(timeoutMs === undefined
       ? {}
       : { connectionTimeout: timeoutMs, greetingTimeout: timeoutMs, socketTimeout: timeoutMs }),
@@ -57,4 +63,5 @@ export function createTransport(timeoutMs?: number) {
       ? { auth: { user: decodeURIComponent(url.username), pass: decodeURIComponent(url.password) } }
       : {}),
   });
+  return { transport, to: recipients.join(", ") };
 }

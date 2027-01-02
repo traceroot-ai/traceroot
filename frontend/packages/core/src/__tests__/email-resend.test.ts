@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { providerState } from "../lib/email/newsletter.ts";
 import {
   PRODUCT_FOOTER_SLOT,
   ensureContact,
@@ -27,6 +28,119 @@ function mockResend(status: number, body: unknown, overrides: NodeJS.ProcessEnv 
 }
 
 vi.spyOn(console, "warn").mockImplementation(() => {});
+
+describe("cloud mail isolation", () => {
+  const to = "qa+one@traceroot.ai";
+  const staging = {
+    TRACEROOT_CLOUD_ENV: "staging",
+    TRACEROOT_STAGING_EMAIL_ALLOWLIST: " QA+one@traceroot.ai,qa+two@traceroot.ai, a@x.io",
+    RESEND_STAGING_PRODUCT_TOPIC_ID: "topic-test",
+  } as NodeJS.ProcessEnv;
+
+  it.each([
+    "a@x.io",
+    "qa@traceroot.ai",
+    "qa+other@traceroot.ai",
+    "qa+one@traceroot.ai.example",
+    "qa+one@traceroot.ai,other@example.org",
+    "qa+one@traceroot.ai\r\nBcc: other@example.org",
+  ])("blocks all calls for %s, even if an external address is listed", async (address) => {
+    const api = mockResend(200, { id: "unused" }, staging);
+    for (const kind of ["transactional", "product"] as const) {
+      expect(await sendEmail({ ...email, to: address, kind }, api)).toEqual({
+        sent: false,
+        reason: "recipient-blocked",
+      });
+    }
+    expect(await ensureContact({ email: address }, api)).toEqual({ ok: false });
+    expect(await setTopicSubscription(address, "opt_in", api)).toEqual({
+      ok: false,
+      rejected: true,
+    });
+    expect(await setTopicSubscription(address, "opt_out", api)).toEqual({
+      ok: false,
+      rejected: true,
+    });
+    expect(
+      await providerState(address, { ...api, apiKey: "key", productTopicId: "topic-test" }),
+    ).toBe("unknown");
+    expect(api.fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("enforces staging mail rules in Compose without enabling cloud authentication", async () => {
+    const api = mockResend(
+      200,
+      { id: "ok" },
+      {
+        ...staging,
+        TRACEROOT_CLOUD_ENV: undefined,
+        TRACEROOT_MAIL_ENV: "staging",
+      },
+    );
+    expect(await sendEmail({ ...email, kind: "transactional" }, api)).toEqual({
+      sent: false,
+      reason: "recipient-blocked",
+    });
+    expect(api.fetchImpl).not.toHaveBeenCalled();
+    expect((await sendEmail({ ...email, to }, api)).sent).toBe(true);
+    expect(api.sent().body.topic_id).toBe("topic-test");
+  });
+
+  it("uses existing QA contacts without enrolling new ones in default topics", async () => {
+    for (const status of [200, 404]) {
+      const api = mockResend(status, {}, staging);
+      expect(await ensureContact({ email: to }, api)).toEqual({ ok: status === 200 });
+      expect(api.fetchImpl).toHaveBeenCalledOnce();
+      expect(api.fetchImpl).toHaveBeenCalledWith(
+        "https://api.resend.com/contacts/qa%2Bone%40traceroot.ai",
+        expect.objectContaining({ method: "GET" }),
+      );
+    }
+  });
+
+  it("fails closed without a list, or without a distinct staging topic", async () => {
+    const empty = mockResend(200, {}, { ...staging, TRACEROOT_STAGING_EMAIL_ALLOWLIST: undefined });
+    expect((await sendEmail({ ...email, to, kind: "transactional" }, empty)).sent).toBe(false);
+    expect(empty.fetchImpl).not.toHaveBeenCalled();
+    for (const topic of [undefined, "", env.RESEND_PRODUCT_TOPIC_ID]) {
+      const api = mockResend(
+        200,
+        { id: "ok" },
+        { ...staging, RESEND_STAGING_PRODUCT_TOPIC_ID: topic },
+      );
+      expect(isProductMailConfigured(api.env)).toBe(false);
+      expect((await sendEmail({ ...email, to }, api)).sent).toBe(false);
+      expect((await ensureContact({ email: to }, api)).ok).toBe(false);
+      expect((await setTopicSubscription(to, "opt_out", api)).ok).toBe(false);
+      expect(api.fetchImpl).not.toHaveBeenCalled();
+      expect((await sendEmail({ ...email, to, kind: "transactional" }, api)).sent).toBe(true);
+      expect(api.sent().body).not.toHaveProperty("topic_id");
+    }
+  });
+
+  it.each([
+    ["staging", to, "topic-test"],
+    ["staging", "qa+two@traceroot.ai", "topic-test"],
+    ["production", email.to, "topic-123"],
+  ])(
+    "uses only the %s topic for mail and both preference writes to %s",
+    async (cloud, address, topic) => {
+      const config = { ...staging, TRACEROOT_CLOUD_ENV: cloud };
+      const api = mockResend(200, { id: "ok" }, config);
+      expect((await sendEmail({ ...email, to: address }, api)).sent).toBe(true);
+      expect(api.sent().body).toMatchObject({ to: [address], topic_id: topic });
+      for (const subscription of ["opt_in", "opt_out"] as const) {
+        const change = mockResend(200, {}, config);
+        expect(await setTopicSubscription(address, subscription, change)).toEqual({ ok: true });
+        expect(change.sent().init.method).toBe("PATCH");
+        expect(change.sent().url).toBe(
+          "https://api.resend.com/contacts/" + encodeURIComponent(address) + "/topics",
+        );
+        expect(change.sent().body).toEqual([{ id: topic, subscription }]);
+      }
+    },
+  );
+});
 
 describe("sendEmail", () => {
   it.each([

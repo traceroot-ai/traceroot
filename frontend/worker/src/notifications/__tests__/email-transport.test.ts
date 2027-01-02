@@ -28,6 +28,45 @@ async function transportOptsFor(smtpUrl: string): Promise<Record<string, unknown
   return createTransportSpy.mock.calls[0][0] as Record<string, unknown>;
 }
 
+describe("staging SMTP recipients", () => {
+  const allowed = "qa+test1@traceroot.ai";
+
+  beforeEach(() => {
+    vi.stubEnv("TRACEROOT_CLOUD_ENV", "staging");
+    vi.stubEnv("TRACEROOT_STAGING_EMAIL_ALLOWLIST", allowed);
+    vi.stubEnv("TRACEROOT_SMTP_URL", "smtp://localhost:1025");
+    sendMail.mockReset();
+    createTransportSpy.mockClear();
+  });
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("blocks mixed batches before any alert, digest or usage delivery", async () => {
+    const { sendEmail, sendDigestAlertEmail, sendUsageQuotaEmail } = await import("../email.js");
+    const to = [allowed, "customer@example.com"];
+    expect(await sendEmail({ to, subject: "Alert", text: "test", html: "test" })).toBe(false);
+    await sendDigestAlertEmail({
+      to,
+      projectId: "p1",
+      projectName: "demo",
+      windowStart: new Date(0),
+      windowEnd: new Date(3600000),
+      total: 1,
+      entries: [],
+    });
+    expect(await sendUsageQuotaEmail({ ...params, to })).toBe(false);
+    expect(createTransportSpy).not.toHaveBeenCalled();
+    expect(sendMail).not.toHaveBeenCalled();
+  });
+
+  it("dispatches alerts to a listed test alias without redirecting", async () => {
+    const { sendEmail } = await import("../email.js");
+    const sent = await sendEmail({ to: [allowed], subject: "Alert", text: "test", html: "test" });
+    expect(sent).toBe(true);
+    expect(sendMail).toHaveBeenCalledWith(expect.objectContaining({ to: allowed }));
+  });
+});
+
 describe("createTransport URL-scheme handling", () => {
   beforeEach(() => {
     sendMail.mockReset();

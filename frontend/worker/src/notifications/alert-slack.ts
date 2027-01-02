@@ -326,6 +326,7 @@ const PERMANENT_DELIVERY_FAILURES = new Set([
   ...SLACK_CONFIGURATION_FAILURES,
   "permanent-slack-error",
   "smtp-not-configured",
+  "email-policy-blocked",
   "permanent-email-error",
 ]);
 
@@ -362,9 +363,11 @@ function isPermanentEmailError(error: unknown): boolean {
   );
 }
 
-async function sendMetricEmail(dispatch: () => Promise<boolean>) {
+async function sendMetricEmail(dispatch: Awaited<ReturnType<typeof prepareSmtpEmail>>) {
   try {
-    return (await dispatch()) ? null : "smtp-not-configured";
+    const sent = await dispatch();
+    if (sent === "email-policy-blocked") return sent;
+    return sent ? null : "smtp-not-configured";
   } catch (failure) {
     if (isPermanentEmailError(failure)) return "permanent-email-error";
     throw new Error("SMTP alert delivery failed", { cause: failure });

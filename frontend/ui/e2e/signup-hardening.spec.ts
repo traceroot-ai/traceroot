@@ -18,6 +18,7 @@ for (const name of [
   "TRACEROOT_SIGNUP_SLACK_WEBHOOK_URL",
   "TRACEROOT_SIGNUP_WEBHOOK_URL",
   "RESEND_PRODUCT_TOPIC_ID",
+  "RESEND_STAGING_PRODUCT_TOPIC_ID",
 ])
   if (process.env[name]?.trim()) throw new Error(`E2E must run with ${name} unset`);
 
