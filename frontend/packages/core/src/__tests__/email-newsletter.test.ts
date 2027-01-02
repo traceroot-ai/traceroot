@@ -1,18 +1,22 @@
 // The newsletter audience against an in-memory stand-in for the two tables it
 // reads and a fake provider that records every call, so nothing leaves the test.
+import { addressHashes } from "../lib/email/hard-bounce.ts";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   localExclusion,
   NEWSLETTER_DELAY_MS,
   runNewsletterAudience,
+  retryBounceRemovals,
   type AudienceClient,
 } from "../lib/email/newsletter.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
 const START = new Date("2026-12-01T00:00:00Z");
 const ENV = {
+  TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET: "newsletter-test-key",
+  TRACEROOT_CLOUD_ENV: "production",
   RESEND_API_KEY: "re_test",
   RESEND_PRODUCT_TOPIC_ID: "topic_product",
   RESEND_NEWSLETTER_SEGMENT_ID: "seg_news",
@@ -100,17 +104,20 @@ const row = (userId: string) => {
 /** The database clock (SELECT clock_timestamp()); tests may set it apart from the process's. */
 let dbNow: () => Date = () => new Date();
 const db = {
+  productEmailBounce: { findUnique: async () => null, findMany: async () => [] },
   $queryRaw: async () => [{ now: dbNow() }],
   user: {
     findMany: async ({
       where: w,
+      skip = 0,
       take,
       orderBy,
     }: {
       where: Where;
+      skip?: number;
       take?: number;
       orderBy?: Order;
-    }) => ordered(pending(w), orderBy).slice(0, take ?? Infinity),
+    }) => ordered(pending(w), orderBy).slice(skip, skip + (take ?? Infinity)),
     count: async ({ where: w }: { where: Where }) => pending(w).length,
   },
   userOnboarding: {
@@ -266,6 +273,159 @@ describe("who is left out", () => {
   ])("%s", (_who, who, reason) => {
     expect(localExclusion(who, settings)).toBe(reason);
   });
+});
+
+describe("permanent delivery failures", () => {
+  it("excludes bounced addresses before the import limit and preserves preferences", async () => {
+    person("blocked", new Date(+START - 3 * DAY));
+    const preferences = {
+      unsubscribedAt: null,
+      newsletterAddedAt: null,
+      emailPreferenceAt: START,
+      emailProviderSettledAt: START,
+      emailPreferenceVersion: 3,
+    };
+    users[0].onboarding = { ...preferences };
+    person("healthy", new Date(+START - DAY));
+    const store = {
+      ...db,
+      productEmailBounce: {
+        ...db.productEmailBounce,
+        findMany: async (args: { select: { addressHash?: boolean } }) =>
+          args.select.addressHash
+            ? [{ addressHash: addressHashes("BLOCKED@acme.test", ENV)[0] }]
+            : [],
+      },
+    } as unknown as AudienceClient;
+    for (const apply of [false, true]) {
+      const result = await runNewsletterAudience(store, {
+        mode: { kind: "import" },
+        apply,
+        limit: 1,
+        env: ENV,
+        fetchImpl: providerFetch,
+        minIntervalMs: 0,
+        log: () => {},
+      });
+      expect(result).toMatchObject({ added: 1, excluded: { hard_bounce: 1 }, remaining: 0 });
+      expect(users[0].onboarding).toEqual(preferences);
+      expect([...segment]).toEqual(apply ? ["healthy@acme.test"] : []);
+    }
+  });
+
+  it("checks only indexed keys from the pages needed to fill a limited batch", async () => {
+    for (let i = 0; i < 200; i++) person("member" + i, new Date(+START - DAY + i));
+    const blocked = new Set(users.slice(0, 26).map(({ email }) => addressHashes(email, ENV)[0]));
+    const query = vi.fn(async ({ where }: { where: { addressHash: { in: string[] } } }) =>
+      where.addressHash.in
+        .filter((key) => blocked.has(key))
+        .map((addressHash) => ({ addressHash })),
+    );
+    const store = {
+      ...db,
+      productEmailBounce: { ...db.productEmailBounce, findMany: query },
+    } as unknown as AudienceClient;
+    const result = await runNewsletterAudience(store, {
+      mode: { kind: "import" },
+      apply: false,
+      limit: 1,
+      env: ENV,
+      fetchImpl: providerFetch,
+      minIntervalMs: 0,
+      log: () => {},
+    });
+    expect(result).toMatchObject({ added: 1, excluded: { hard_bounce: 26 }, remaining: 173 });
+    expect(query).toHaveBeenCalledTimes(2);
+    for (const [index, args] of query.mock.calls.entries()) {
+      expect(args).toEqual([
+        {
+          where: {
+            addressHash: {
+              in: users
+                .slice(index * 25, index * 25 + 25)
+                .map(({ email }) => addressHashes(email, ENV)[0]),
+            },
+          },
+          select: { addressHash: true },
+        },
+      ]);
+    }
+  });
+
+  it.each([false, true])(
+    "retries a late add after the webhook, already stamped: %s",
+    async (stamped) => {
+      person("late", START);
+      let bounced = false;
+      let attempts = 0;
+      const row = {
+        addressHash: "blocked",
+        pendingRemovalEmail: "late@acme.test" as string | null,
+        pendingSegmentId: "seg_news",
+        nextRemovalAt: new Date(0),
+        removalAttempt: 1,
+      };
+      const pending = vi.fn(async () => [row]);
+      const store = {
+        ...db,
+        productEmailBounce: {
+          findUnique: async () => (bounced ? { addressHash: "blocked" } : null),
+          findUniqueOrThrow: async () => row,
+          findMany: (args: { select?: { addressHash?: boolean } }) =>
+            args.select?.addressHash ? [] : pending(),
+          aggregate: async () => ({ _count: 1, _min: { recordedAt: new Date() } }),
+          updateMany: async ({ data }: { data: { pendingRemovalEmail?: string | null } }) => {
+            if (data.pendingRemovalEmail !== undefined)
+              row.pendingRemovalEmail = data.pendingRemovalEmail;
+            return { count: 1 };
+          },
+        },
+      } as unknown as AudienceClient;
+      const race: typeof fetch = async (input, init) => {
+        if (init?.method === "DELETE") {
+          attempts++;
+          if (attempts === 1) return new Response(null, { status: 503 });
+          segment.delete("late@acme.test");
+          return Response.json({ deleted: true });
+        }
+        if (init?.method === "POST") {
+          // Another enrollment finished and the webhook removed it before this POST landed.
+          if (stamped) {
+            users[0].onboarding = { unsubscribedAt: null, newsletterAddedAt: START };
+            segment.add("late@acme.test");
+          }
+          bounced = true;
+          segment.delete("late@acme.test");
+        }
+        return providerFetch(input, init);
+      };
+      const tick = (apply: boolean) =>
+        runNewsletterAudience(store, {
+          mode: { kind: "scheduled", now: new Date(+START + NEWSLETTER_DELAY_MS) },
+          limit: 3,
+          apply,
+          env: { ...ENV, TRACEROOT_CLOUD_ENV: "production" },
+          fetchImpl: race,
+          minIntervalMs: 0,
+          log: () => {},
+        });
+      expect(await tick(true)).toMatchObject({ added: 0, failed: 1, excluded: { hard_bounce: 1 } });
+      expect(row.pendingRemovalEmail).toBe("late@acme.test");
+      expect(segment.size).toBe(1);
+      const excluded = stamped ? {} : { hard_bounce: 1 };
+      expect(await tick(false)).toMatchObject({ added: 0, excluded });
+      expect(attempts).toBe(1);
+      expect(await tick(true)).toMatchObject({ failed: 0, added: 0, excluded });
+      expect(pending).not.toHaveBeenCalled();
+      await retryBounceRemovals(store, { limit: 3, budgetMs: 5000, fetchImpl: race }, ENV);
+      expect(pending).toHaveBeenCalledOnce();
+      expect(row.pendingRemovalEmail).toBeNull();
+      expect(attempts).toBe(2);
+      expect(segment.size).toBe(0);
+      expect(users[0].onboarding?.newsletterAddedAt ?? null).toEqual(stamped ? START : null);
+      expect(users[0].onboarding?.unsubscribedAt ?? null).toBeNull();
+    },
+  );
 });
 
 describe("the one-time import", () => {
@@ -442,6 +602,62 @@ describe("a batch never fills up with people it will not add", () => {
 });
 
 describe("does nothing without its settings", () => {
+  it.each([
+    {
+      label: "unset environment",
+      values: { TRACEROOT_CLOUD_ENV: undefined },
+      reason: "not_production",
+    },
+    {
+      label: "unknown environment",
+      values: { TRACEROOT_CLOUD_ENV: "dev" },
+      reason: "not_production",
+    },
+    {
+      label: "staging cloud",
+      values: { TRACEROOT_CLOUD_ENV: "staging" },
+      reason: "no_segment",
+    },
+    { label: "staging mail", values: { TRACEROOT_MAIL_ENV: "staging" }, reason: "no_segment" },
+    {
+      label: "missing signing secret",
+      values: { TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET: " , " },
+      reason: "no_signing_secret",
+    },
+    { label: "missing signup cutoff", values: { NEWSLETTER_START_AT: "" }, reason: "no_start" },
+    {
+      label: "invalid signup cutoff",
+      values: { NEWSLETTER_START_AT: "invalid" },
+      reason: "no_start",
+    },
+    { label: "missing product topic", values: { RESEND_PRODUCT_TOPIC_ID: "" }, reason: "no_topic" },
+  ])("keeps pending removals and all contacts untouched on $label", async ({ values, reason }) => {
+    person("old1", new Date(+START - DAY));
+    const pending = vi.fn(async () => [{ pendingRemovalEmail: "late@acme.test" }]);
+    const store = {
+      ...db,
+      productEmailBounce: {
+        ...db.productEmailBounce,
+        findMany: pending,
+        update: vi.fn(async () => ({ removalAttempt: 1 })),
+        updateMany: vi.fn(),
+      },
+    } as unknown as AudienceClient;
+    const fetchImpl = vi.fn(async () => Response.json({ deleted: true }));
+    const result = await runNewsletterAudience(store, {
+      mode: { kind: "import" },
+      apply: true,
+      env: { ...ENV, ...values },
+      fetchImpl,
+      minIntervalMs: 0,
+      log: () => {},
+    });
+    expect(result.notRun).toBe(reason);
+    expect(pending).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(users[0].onboarding).toBeNull();
+  });
+
   it.each([
     ["RESEND_NEWSLETTER_SEGMENT_ID", "no_segment"],
     ["RESEND_API_KEY", "no_api_key"],

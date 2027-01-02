@@ -23,9 +23,18 @@ export {
   type UnsubscribeTokenCheck,
 } from "./unsubscribe.ts";
 export { type EmailSendClient } from "./send-record.ts";
+export {
+  addressHashes,
+  hasHardBounce,
+  isBounceCheckConfigured,
+  recordHardBounce,
+} from "./hard-bounce.ts";
 export { sendOnce, type SendOnceResult } from "./send-once.ts";
 export {
   audienceSettings,
+  isNewsletterBroadcast,
+  removeBouncedMember,
+  retryBounceRemovals,
   localExclusion,
   providerState,
   runNewsletterAudience,

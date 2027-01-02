@@ -18,6 +18,7 @@ vi.mock("@traceroot/core", async (importOriginal) => ({
     gitHubInstallation: { count: async () => 0 },
     slackIntegration: { count: async () => 0 },
     evaluationRun: { count: async () => 0 },
+    productEmailBounce: { findUnique: async () => null },
     emailSend: {
       findMany: async () => [{ campaign: "welcome", sentAt: signedUp }, ...sends],
       create: async ({ data }: { data: Claim }) => {

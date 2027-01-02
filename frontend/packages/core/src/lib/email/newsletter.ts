@@ -17,6 +17,12 @@
 // writes nothing and calls only the provider's read endpoints. Logs carry
 // counts and user ids, never addresses.
 import type { Prisma, PrismaClient } from "@prisma/client";
+import {
+  bounceRecordKey,
+  bouncedUserIds,
+  hasHardBounce,
+  isBounceCheckConfigured,
+} from "./hard-bounce.ts";
 import { ensureContact, resendConfig } from "./resend.ts";
 import { normalizeEmail } from "./unsubscribe.ts";
 
@@ -62,6 +68,7 @@ export type Exclusion =
   | "listed_test_account"
   | "agent_account"
   | "unsubscribed"
+  | "hard_bounce"
   | "provider_unsubscribed";
 
 /** Why someone is left out by what we hold ourselves, or null. */
@@ -94,18 +101,25 @@ export function pacedFetch(fetchImpl: Fetch, minIntervalMs: number): Fetch {
 }
 
 async function call(
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "DELETE",
   path: string,
   apiKey: string,
   fetchImpl: Fetch,
-): Promise<{ status: number | null; body: unknown }> {
+  deadline = Date.now() + REQUEST_TIMEOUT_MS,
+): Promise<{ status: number | null; body: unknown; retryAfter?: string | null }> {
   try {
+    if (deadline <= Date.now()) return { status: null, body: null };
     const response = await fetchImpl(`${RESEND_API_URL}${path}`, {
       method,
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      redirect: "error",
+      signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
     });
-    return { status: response.status, body: await response.json().catch(() => null) };
+    return {
+      status: response.status,
+      retryAfter: response.headers?.get("retry-after"),
+      body: await response.json().catch(() => null),
+    };
   } catch {
     return { status: null, body: null };
   }
@@ -116,6 +130,201 @@ const isSuccess = (result: { status: number | null; body: unknown }, segmentId: 
   result.status >= 200 &&
   result.status < 300 &&
   (result.body as { id?: string } | null)?.id === segmentId;
+
+function segmentPath(email: string, segment: string) {
+  return `/contacts/${encodeURIComponent(normalizeEmail(email))}/segments/${encodeURIComponent(segment)}`;
+}
+
+type RemovalStore = Pick<PrismaClient, "productEmailBounce">;
+type Pending = {
+  addressHash: string;
+  pendingRemovalEmail: string | null;
+  pendingSegmentId: string | null;
+  removalAttempt: number;
+  nextRemovalAt: Date | null;
+};
+
+function removalPolicy(env: NodeJS.ProcessEnv) {
+  const { apiKey, productTopicId } = resendConfig(env);
+  const { segmentId } = audienceSettings(env);
+  if (
+    env.TRACEROOT_CLOUD_ENV !== "production" ||
+    env.TRACEROOT_MAIL_ENV === "staging" ||
+    env.NEWSLETTER_REMOVALS_PAUSED?.trim().toLowerCase() === "true" ||
+    env.NEWSLETTER_SEGMENT_DRY_RUN?.trim().toLowerCase() === "true" ||
+    !isBounceCheckConfigured(env) ||
+    !productTopicId ||
+    !apiKey ||
+    !segmentId
+  )
+    return null;
+  return { apiKey, segmentId };
+}
+
+function retryDelay(attempt: number, header?: string | null) {
+  const seconds = Number(header);
+  const requested =
+    header && (Number.isFinite(seconds) ? seconds * 1000 : Date.parse(header) - Date.now());
+  const backoff =
+    Math.min(3600000, 60000 * 2 ** Math.min(attempt, 6)) * (0.8 + Math.random() * 0.2);
+  return Math.max(
+    backoff,
+    typeof requested === "number" && Number.isFinite(requested) ? Math.min(requested, 86400000) : 0,
+  );
+}
+
+// nextRemovalAt doubles as a crash-recoverable lease. Both paths contend for
+// the same version, and late replies cannot erase a subsequent enrollment race.
+async function attemptRemoval(
+  db: RemovalStore,
+  row: Pending,
+  policy: NonNullable<ReturnType<typeof removalPolicy>>,
+  fetchImpl: Fetch,
+  deadline: number,
+) {
+  const {
+    addressHash,
+    pendingRemovalEmail: email,
+    pendingSegmentId,
+    removalAttempt,
+    nextRemovalAt,
+  } = row;
+  if (!email) return true;
+  if (pendingSegmentId !== policy.segmentId || !nextRemovalAt || +nextRemovalAt > Date.now())
+    return false;
+  const claim = await db.productEmailBounce.updateMany({
+    where: {
+      addressHash,
+      removalAttempt,
+      nextRemovalAt,
+      pendingSegmentId,
+      pendingRemovalEmail: email,
+    },
+    data: { removalAttempt: { increment: 1 }, nextRemovalAt: new Date(Date.now() + 30000) },
+  });
+  if (!claim.count) return false;
+  const result = await call(
+    "DELETE",
+    segmentPath(email, policy.segmentId),
+    policy.apiKey,
+    fetchImpl,
+    deadline,
+  );
+  const removed =
+    result.status === 200 && (result.body as { deleted?: unknown } | null)?.deleted === true;
+  const transient =
+    result.status === null ||
+    result.status === 429 ||
+    result.status === 408 ||
+    result.status >= 500;
+  // A 404 can also mean that the target is wrong. Keep ambiguous results
+  // paused for inspection instead of destroying the only removal record.
+  const next = transient
+    ? new Date(Date.now() + retryDelay(removalAttempt, result.retryAfter))
+    : null;
+  const settled = await db.productEmailBounce.updateMany({
+    where: { addressHash, removalAttempt: removalAttempt + 1 },
+    data: removed
+      ? { pendingRemovalEmail: null, pendingSegmentId: null, nextRemovalAt: null }
+      : { nextRemovalAt: next },
+  });
+  if (!removed && !transient)
+    console.warn("[newsletter] removal needs review", { status: result.status });
+  return removed && settled.count === 1;
+}
+
+export async function removeBouncedMember(
+  db: RemovalStore,
+  email: string,
+  env: NodeJS.ProcessEnv = process.env,
+  fetchImpl: Fetch = fetch,
+  lateAdd = false,
+): Promise<boolean> {
+  if (env.TRACEROOT_CLOUD_ENV !== "production" || env.TRACEROOT_MAIL_ENV === "staging") return true;
+  const where = { addressHash: await bounceRecordKey(db, email, env) };
+  if (lateAdd) {
+    const { segmentId } = audienceSettings(env);
+    if (!segmentId) return false;
+    await db.productEmailBounce.updateMany({
+      where: { ...where, OR: [{ pendingRemovalEmail: null }, { pendingSegmentId: segmentId }] },
+      data: {
+        pendingRemovalEmail: normalizeEmail(email),
+        pendingSegmentId: segmentId,
+        removalAttempt: { increment: 1 },
+        nextRemovalAt: new Date(),
+      },
+    });
+  }
+  const row = await db.productEmailBounce.findUniqueOrThrow({ where });
+  if (!row.pendingRemovalEmail) return true;
+  const policy = removalPolicy(env);
+  return !!policy && attemptRemoval(db, row, policy, fetchImpl, Date.now() + REQUEST_TIMEOUT_MS);
+}
+
+export async function retryBounceRemovals(
+  db: RemovalStore,
+  options: { limit: number; budgetMs: number; fetchImpl?: Fetch },
+  env: NodeJS.ProcessEnv = process.env,
+) {
+  if (env.TRACEROOT_CLOUD_ENV !== "production" || env.TRACEROOT_MAIL_ENV === "staging") return 0;
+  const deadline = Date.now() + options.budgetMs;
+  const where = { pendingRemovalEmail: { not: null } };
+  const backlog = await db.productEmailBounce.aggregate({
+    where,
+    _count: true,
+    _min: { recordedAt: true },
+  });
+  if (!backlog._count) return 0;
+  const policy = removalPolicy(env);
+  const ageMs = Date.now() - Number(backlog._min.recordedAt);
+  if (!policy || ageMs > 3600000)
+    console.warn("[newsletter] check pending removals", {
+      count: backlog._count,
+      ageMs,
+      enabled: !!policy,
+    });
+  if (!policy) return 0;
+  const rows = await db.productEmailBounce.findMany({
+    where: { ...where, pendingSegmentId: policy.segmentId, nextRemovalAt: { lte: new Date() } },
+    orderBy: [{ nextRemovalAt: "asc" }, { recordedAt: "asc" }, { addressHash: "asc" }],
+    take: options.limit,
+  });
+  let attempted = 0,
+    removed = 0;
+  for (const row of rows) {
+    if (attempted && deadline - Date.now() <= 600) break;
+    if (attempted) await new Promise((resolve) => setTimeout(resolve, 600));
+    if (Date.now() >= deadline) break;
+    attempted++;
+    if (await attemptRemoval(db, row, policy, options.fetchImpl ?? fetch, deadline)) removed++;
+  }
+  console.log("[newsletter] removal pass", {
+    attempted,
+    removed,
+    pending: backlog._count - removed,
+    ageMs,
+  });
+  return attempted;
+}
+
+/** Resend sends all broadcasts on the account to the same endpoint. */
+export async function isNewsletterBroadcast(
+  id: string,
+  env: NodeJS.ProcessEnv = process.env,
+  fetchImpl: Fetch = fetch,
+): Promise<boolean> {
+  const { segmentId } = audienceSettings(env);
+  if (env.TRACEROOT_CLOUD_ENV !== "production" || !segmentId) return false;
+  const { apiKey, productTopicId } = resendConfig(env);
+  if (!apiKey) throw new Error("Missing Resend credentials");
+  const result = await call("GET", `/broadcasts/${encodeURIComponent(id)}`, apiKey, fetchImpl);
+  if (result.status === 404) return false;
+  const body = result.body as { id?: unknown; segment_id?: unknown; topic_id?: unknown } | null;
+  if (result.status !== 200 || body?.id !== id) throw new Error("Cannot verify broadcast");
+  return (
+    body.segment_id === segmentId && (body.topic_id == null || body.topic_id === productTopicId)
+  );
+}
 
 /** Most pages read for one contact's segments; a contact is in very few. */
 const MAX_SEGMENT_PAGES = 20;
@@ -215,10 +424,19 @@ export interface AudienceRun {
   /** Left for a later run by the batch limit or the time budget. */
   remaining: number;
   /** Set when nothing could run, and why. */
-  notRun?: "no_segment" | "no_api_key" | "no_topic" | "no_start";
+  notRun?:
+    | "no_segment"
+    | "no_api_key"
+    | "no_topic"
+    | "no_start"
+    | "not_production"
+    | "no_signing_secret";
 }
 
-export type AudienceClient = Pick<PrismaClient, "user" | "userOnboarding" | "$queryRaw">;
+export type AudienceClient = Pick<
+  PrismaClient,
+  "user" | "userOnboarding" | "productEmailBounce" | "$queryRaw"
+>;
 
 export async function runNewsletterAudience(
   db: AudienceClient,
@@ -251,14 +469,22 @@ export async function runNewsletterAudience(
     failed: 0,
     remaining: 0,
   };
-  if (!settings.segmentId) return { ...run, notRun: "no_segment" };
+  const env = options.env ?? process.env;
+  if (
+    !settings.segmentId ||
+    env.TRACEROOT_CLOUD_ENV === "staging" ||
+    env.TRACEROOT_MAIL_ENV === "staging"
+  )
+    return { ...run, notRun: "no_segment" };
   if (!config.apiKey) return { ...run, notRun: "no_api_key" };
-  // The newsletter shares the product email's opt-out topic; without it no
-  // one's preference can be read.
+  // Only enrollment and import require a signup cutoff.
   if (!config.productTopicId) return { ...run, notRun: "no_topic" };
   if (!settings.startAt) return { ...run, notRun: "no_start" };
+  if (apply && env.TRACEROOT_CLOUD_ENV !== "production")
+    return { ...run, notRun: "not_production" };
+  if (!isBounceCheckConfigured(env)) return { ...run, notRun: "no_signing_secret" };
   const fetchImpl = pacedFetch(options.fetchImpl ?? fetch, options.minIntervalMs ?? 600);
-
+  const started = Date.now();
   const signedUp =
     mode.kind === "scheduled"
       ? { gte: settings.startAt, lte: new Date(mode.now.getTime() - NEWSLETTER_DELAY_MS) }
@@ -287,7 +513,7 @@ export async function runNewsletterAudience(
     if (count) run.excluded[reason] = count;
     run.considered += count;
   }
-  const people = await db.user.findMany({
+  const pageQuery = {
     where: candidates,
     select: {
       id: true,
@@ -300,17 +526,50 @@ export async function runNewsletterAudience(
     orderBy: [
       { onboarding: { newsletterTriedAt: { sort: "asc", nulls: "first" } } },
       { createdAt: "asc" },
+      { id: "asc" },
     ],
-    ...(options.limit ? { take: options.limit } : {}),
-  });
-  const total = options.limit ? await db.user.count({ where: candidates }) : people.length;
-  const started = Date.now();
+  } satisfies Prisma.UserFindManyArgs;
+  const readPage = (skip: number, take: number) => db.user.findMany({ ...pageQuery, skip, take });
+  const total = await db.user.count({ where: candidates });
 
   const exclude = (reason: Exclusion) => {
     run.excluded[reason] = (run.excluded[reason] ?? 0) + 1;
   };
-  const segmentPath = (email: string) =>
-    `/contacts/${encodeURIComponent(normalizeEmail(email))}/segments/${encodeURIComponent(settings.segmentId!)}`;
+  // Fill the batch before mutating the rows we page through. A blocked
+  // recipient never takes a slot from an eligible person on the next page.
+  const people: Awaited<ReturnType<typeof readPage>> = [];
+  const pageSize = options.limit ? Math.min(500, Math.max(25, options.limit)) : 500;
+  let processed = 0;
+  for (let skip = 0; skip < total; skip += pageSize) {
+    if (options.budgetMs !== undefined && Date.now() - started > options.budgetMs) break;
+    const page = await readPage(skip, pageSize);
+    if (!page.length) break;
+    const bounced = await bouncedUserIds(db, page, env);
+    for (const person of page) {
+      if (bounced.has(person.id)) {
+        processed++;
+        run.considered++;
+        exclude("hard_bounce");
+      } else if (!options.limit || people.length < options.limit) {
+        people.push(person);
+      }
+    }
+    if (page.length < pageSize || (options.limit && people.length >= options.limit)) break;
+  }
+
+  // Recheck after provider I/O. If an add raced with the webhook's DELETE, undo it
+  // and retain the work for another tick if the provider is unavailable.
+  const blocked = async (person: { id: string; email: string }, afterAdd = false) => {
+    if (!(await hasHardBounce(db, person.email, env))) return false;
+    exclude("hard_bounce");
+    if (
+      apply &&
+      afterAdd &&
+      !(await removeBouncedMember(db, person.email, options.env, fetchImpl, true))
+    )
+      run.failed += 1;
+    return true;
+  };
 
   // Not added this time, to be tried again on a later run. Applied, the try is
   // recorded, which puts the person behind those not tried yet.
@@ -319,7 +578,6 @@ export async function runNewsletterAudience(
     if (apply) await stampTried(db, userId);
   };
 
-  let processed = 0;
   for (const person of people) {
     // A time budget, so a backlog cannot hold up the caller; the rest wait for the next run.
     if (options.budgetMs !== undefined && Date.now() - started > options.budgetMs) break;
@@ -338,6 +596,7 @@ export async function runNewsletterAudience(
       exclude(local);
       continue;
     }
+    if (await blocked(person)) continue;
     const state = await providerState(person.email, {
       apiKey: config.apiKey,
       productTopicId: config.productTopicId,
@@ -357,6 +616,7 @@ export async function runNewsletterAudience(
       run.added += 1;
       continue;
     }
+    if (await blocked(person)) continue;
     if (state === "no_contact") {
       const contact = await ensureContact({ email: person.email }, { env: options.env, fetchImpl });
       if (!contact.ok) {
@@ -364,7 +624,12 @@ export async function runNewsletterAudience(
         continue;
       }
     }
-    const added = await call("POST", segmentPath(person.email), config.apiKey, fetchImpl);
+    const added = await call(
+      "POST",
+      segmentPath(person.email, settings.segmentId),
+      config.apiKey,
+      fetchImpl,
+    );
     // The provider documents the success answer only (the segment's id). A
     // lost answer, an error or anything else may still have added them, or
     // they may have been a member already, so their membership of this exact
@@ -372,6 +637,7 @@ export async function runNewsletterAudience(
     const confirmed =
       isSuccess(added, settings.segmentId) ||
       (await inSegment(person.email, settings.segmentId, config.apiKey, fetchImpl)) === true;
+    if (await blocked(person, true)) continue;
     if (!confirmed) {
       log(`[newsletter] user ${person.id}: not added (${added.status ?? "network error"})`);
       await failed(person.id);
@@ -380,13 +646,13 @@ export async function runNewsletterAudience(
     await stampAdded(db, person.id);
     run.added += 1;
   }
-  run.remaining = total - processed;
+  run.remaining = Math.max(0, total - processed);
   log(`[newsletter] ${apply ? "applied" : "dry run"} (${mode.kind}): ${JSON.stringify(run)}`);
   return run;
 }
 
 /** The query filters for each kind of left-out person, matching `localExclusion`. */
-type LocalExclusion = Exclude<Exclusion, "provider_unsubscribed">;
+type LocalExclusion = Exclude<Exclusion, "provider_unsubscribed" | "hard_bounce">;
 
 function exclusionFilters(
   settings: AudienceSettings,

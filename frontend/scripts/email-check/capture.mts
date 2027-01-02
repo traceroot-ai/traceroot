@@ -71,6 +71,7 @@ Object.assign(globalThis, {
         { id: "search", name: "loop:first", owner: "loop", loop, enableSignals: true },
       ],
     },
+    productEmailBounce: { findUnique: async () => null },
     emailSend: { create: async () => ({ id: "fixture" }), updateMany: async () => ({ count: 1 }) },
     project: {
       findFirst: async ({ where }: { where: { workspaceId?: string } }) => ({
@@ -211,6 +212,7 @@ async function capture(
       assert.deepEqual(body.tags, [
         { name: "category", value: "transactional" },
         { name: "template", value: id },
+        { name: "traceroot_env", value: env.TRACEROOT_CLOUD_ENV },
       ]);
     } else {
       assert.equal(body.from, from);

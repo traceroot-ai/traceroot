@@ -1,9 +1,23 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const m = vi.hoisted(() => ({ cloud: true, findMany: vi.fn() }));
 vi.mock("@traceroot/core", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@traceroot/core")>()),
-  prisma: { user: { findMany: m.findMany } },
+  prisma: {
+    user: {
+      findMany: m.findMany,
+      findUnique: async () => ({ createdAt: new Date("2026-12-01T00:00:00Z") }),
+    },
+    userOnboarding: { findUnique: async () => null },
+    emailSend: {
+      findMany: async () => [{ campaign: "welcome", sentAt: new Date("2026-12-01T00:00:00Z") }],
+    },
+    workspaceMember: { findMany: async () => [] },
+    project: { findMany: async () => [] },
+    gitHubInstallation: { count: async () => 0 },
+    slackIntegration: { count: async () => 0 },
+    evaluationRun: { count: async () => 0 },
+  },
 }));
 vi.mock("@/lib/server/cloud", () => ({ isCloud: () => m.cloud }));
 vi.mock("@/env", () => ({ env: { NEXT_PUBLIC_APP_URL: "https://app.example" } }));
@@ -18,7 +32,11 @@ const MAIL = {
   TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET: "s".repeat(40),
 };
 
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 beforeEach(() => {
+  vi.stubEnv("TRACEROOT_UNSUBSCRIBE_TOKEN_SECRET", undefined);
   m.cloud = true;
   m.findMany.mockReset().mockResolvedValue([]);
 });
@@ -68,11 +86,20 @@ describe("a run that does nothing", () => {
   });
 
   it("a dry run needs no product mail settings, and looks only at sign-ups since the start", async () => {
+    m.findMany.mockResolvedValue([{ id: "due", email: "due@example.test", name: "Test" }]);
+    const fetchImpl = vi.fn<typeof fetch>();
     const run = await runFollowUps({
+      fetchImpl,
       environment: { LIFECYCLE_EMAILS_DRY_RUN: "true", LIFECYCLE_START_AT: "2026-12-01T00:00:00Z" },
       now: new Date("2026-12-05T00:00:00Z"),
     });
-    expect(run.mode).toBe("dry_run");
+    expect(run).toMatchObject({
+      mode: "dry_run",
+      due: { setup_help: 1 },
+      sent: 0,
+      hardBounceCheckSkipped: true,
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
     expect(m.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {

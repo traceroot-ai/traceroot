@@ -47,6 +47,7 @@ export async function sendVerificationEmail(
   options: ResendOptions = {},
 ): Promise<void> {
   try {
+    const deployment = (options.env ?? process.env).TRACEROOT_CLOUD_ENV;
     const result = await sendEmail(
       {
         to: user.email,
@@ -54,7 +55,13 @@ export async function sendVerificationEmail(
         header: VERIFICATION_HEADER,
         ...renderVerificationEmail(url),
         kind: "transactional",
-        tags: { category: "transactional", template: "verify-email" },
+        tags: {
+          category: "transactional",
+          template: "verify-email",
+          ...((deployment === "production" || deployment === "staging") && {
+            traceroot_env: deployment,
+          }),
+        },
       },
       options,
     );

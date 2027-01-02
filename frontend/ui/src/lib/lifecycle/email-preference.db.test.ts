@@ -240,6 +240,9 @@ const tick = async () =>
 
 describe.skipIf(!DATABASE_URL)("product-email choices against a real database", () => {
   beforeAll(async () => {
+    // This isolated provider exercises production choices even on a staging runner.
+    vi.stubEnv("TRACEROOT_CLOUD_ENV", "production");
+    vi.stubEnv("TRACEROOT_MAIL_ENV", "production");
     Object.assign(process.env, {
       DATABASE_URL,
       RESEND_API_KEY: "re_local_stub_only",
@@ -288,6 +291,7 @@ describe.skipIf(!DATABASE_URL)("product-email choices against a real database", 
   });
 
   afterAll(async () => {
+    vi.unstubAllEnvs();
     if (!prisma) return;
     await prisma.user.deleteMany({ where: { id: { startsWith: TAG } } });
     await prisma.$disconnect();
@@ -877,7 +881,8 @@ describe.skipIf(!DATABASE_URL)("product-email choices against a real database", 
       NEWSLETTER_SEGMENT_ENABLED: "true",
       RESEND_NEWSLETTER_SEGMENT_ID: "seg_local",
       NEWSLETTER_START_AT: "2020-01-01T00:00:00Z",
-      TRACEROOT_CLOUD_ENV: "staging",
+      TRACEROOT_CLOUD_ENV: "production",
+      TRACEROOT_MAIL_ENV: "production",
     };
     const old = new Date(Date.now() - 20 * 24 * 60 * 60 * 1000); // due for the newsletter
     const inSegment = (email: string) => provider.segments.get(email)?.has("seg_local") ?? false;
@@ -954,7 +959,8 @@ describe.skipIf(!DATABASE_URL)("product-email choices against a real database", 
       NEWSLETTER_SEGMENT_ENABLED: "true",
       RESEND_NEWSLETTER_SEGMENT_ID: "seg_local",
       NEWSLETTER_START_AT: "2020-01-01T00:00:00Z",
-      TRACEROOT_CLOUD_ENV: "staging",
+      TRACEROOT_CLOUD_ENV: "production",
+      TRACEROOT_MAIL_ENV: "production",
     });
     try {
       for (let i = 0; i < 2; i += 1) await tick();
@@ -964,6 +970,7 @@ describe.skipIf(!DATABASE_URL)("product-email choices against a real database", 
         "RESEND_NEWSLETTER_SEGMENT_ID",
         "NEWSLETTER_START_AT",
         "TRACEROOT_CLOUD_ENV",
+        "TRACEROOT_MAIL_ENV",
       ]) {
         if (saved[key] === undefined) delete process.env[key];
         else process.env[key] = saved[key];
@@ -1054,7 +1061,8 @@ describe.skipIf(!DATABASE_URL)("product-email choices against a real database", 
         NEWSLETTER_SEGMENT_ENABLED: "true",
         RESEND_NEWSLETTER_SEGMENT_ID: "seg_local",
         NEWSLETTER_START_AT: "2020-01-01T00:00:00Z",
-        TRACEROOT_CLOUD_ENV: "staging",
+        TRACEROOT_CLOUD_ENV: "production",
+        TRACEROOT_MAIL_ENV: "production",
       };
       const p = await person(new Date(Date.now() - 20 * 24 * 60 * 60 * 1000));
       await post(p.email, "opt_in");

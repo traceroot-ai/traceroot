@@ -44,8 +44,9 @@ export async function POST(request: NextRequest) {
     console.error(`[email-preferences] sync failed: ${String(error)}`);
     return { error: "failed" as const };
   });
-  const newsletter = await runNewsletterJob().catch((error: unknown) => {
-    console.error(`[newsletter] scheduled run failed: ${String(error)}`);
+  const newsletter = await runNewsletterJob().catch(() => {
+    // Database errors may contain the pending recipient.
+    console.error("[newsletter] scheduled run failed");
     return { error: "failed" as const };
   });
   return NextResponse.json({ traceCounts, welcomes, followUps, emailPreferences, newsletter });
