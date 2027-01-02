@@ -5,7 +5,8 @@ const READ = "mcp:read offline_access";
 const [authorizeHook] = oauthDefaultScope().hooks.before;
 
 // The hook is a middleware endpoint; called directly it runs the handler on the
-// context given. End-to-end coverage is in provider-flow.integration.test.ts.
+// context given. End-to-end coverage is in provider-flow.integration.test.ts and
+// provider-migration.db.test.ts.
 const run = (context: Record<string, unknown>) =>
   (authorizeHook.handler as unknown as (c: unknown) => Promise<unknown>)({
     ...context,

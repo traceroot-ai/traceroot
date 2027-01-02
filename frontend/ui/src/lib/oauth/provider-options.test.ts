@@ -25,12 +25,20 @@ beforeEach(() => {
 });
 
 describe("mcpOAuthProviderOptions", () => {
-  it("grants read access to the MCP server and nothing wider", () => {
-    expect(options.scopes).toEqual(["mcp:read", "offline_access"]);
-    expect(options.resources.map((r) => r.identifier)).toEqual([RESOURCE]);
+  it("grants read access to the MCP server, and write access when the user allows changes", () => {
+    expect(options.scopes).toEqual(["mcp:read", "mcp:write", "offline_access"]);
+    expect(options.resources).toEqual([
+      expect.objectContaining({ identifier: RESOURCE, allowedScopes: options.scopes }),
+    ]);
     expect(options.clientRegistrationDefaultResources).toEqual([RESOURCE]);
-    // A registering client cannot ask for more than the server grants.
+    // A registering client cannot ask for more than the server grants, and
+    // every client may ask for write access without registering again.
     expect(options.clientRegistrationAllowedScopes).toEqual(options.scopes);
+    expect(options.clientRegistrationDefaultScopes).toEqual(options.scopes);
+  });
+
+  it("advertises read access only, so assistants don't ask for write on their own", () => {
+    expect(options.advertisedMetadata.scopes_supported).toEqual(["mcp:read", "offline_access"]);
   });
 
   it("registers public clients dynamically", () => {

@@ -27,6 +27,9 @@ vi.mock("@/lib/oauth/project-selection", () => ({
 const baseURL = "http://localhost:3000";
 const RESOURCE = "https://mcp.example.com/mcp";
 const SCOPE = "mcp:read offline_access";
+// What every registered client may ask for: a client created from a document,
+// like a dynamically registered one, holds the provider's whole registration set.
+const REGISTERED_SCOPES = ["mcp:read", "mcp:write", "offline_access"];
 
 // The documents the assistants publish, as fetched on 2026-11-11.
 const CLAUDE = {
@@ -334,7 +337,7 @@ describe("client ID metadata documents", () => {
       redirectUris: CHATGPT.redirect_uris,
     });
     expect(client?.clientSecret).toBeFalsy();
-    expect(client?.scopes).toEqual(SCOPE.split(" "));
+    expect(client?.scopes).toEqual(REGISTERED_SCOPES);
     const ctx = await auth.$context;
     const resources = await ctx.adapter.findMany<{ resourceId: string }>({
       model: "oauthClientResource",
@@ -495,7 +498,7 @@ describe("unsigned clients (MCP_OAUTH_UNSIGNED_CLIENTS)", () => {
         redirectUris: connector.redirect_uris,
       });
       expect(client?.clientSecret).toBeFalsy();
-      expect(client?.scopes).toEqual(SCOPE.split(" "));
+      expect(client?.scopes).toEqual(REGISTERED_SCOPES);
       // The signing key is never fetched for a public client.
       expect(fetchDocument).not.toHaveBeenCalledWith(connector.jwks_uri, expect.anything());
 

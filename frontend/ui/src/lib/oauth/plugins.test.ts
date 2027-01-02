@@ -32,6 +32,7 @@ describe("mcpOAuthPlugins", () => {
   it("runs our hooks before the provider, and cimd after it", () => {
     expect(mcpOAuthPlugins(RESOURCE).map((plugin) => plugin.id)).toEqual([
       "oauth-impersonation-guard",
+      "oauth-consent-update-guard",
       "oauth-default-resource",
       "oauth-default-scope",
       "oauth-token-request",
