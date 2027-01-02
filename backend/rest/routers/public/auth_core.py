@@ -49,6 +49,11 @@ class AuthResult:
     kind: Literal["api_key", "user", "oauth"] = "api_key"
     user_id: str | None = None
     role: str | None = None
+    # OAuth only: the assistant's client, from the verified token.
+    oauth_client_id: str | None = None
+    # OAuth only: the token's scope and every live consent row include mcp:write.
+    # The role is separate; the write service checks it.
+    write_granted: bool = False
 
 
 def auth_service_error() -> HTTPException:

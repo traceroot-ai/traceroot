@@ -10,7 +10,7 @@ vi.mock("next/server", () => ({
   },
 }));
 
-const consentFindFirstMock = vi.fn();
+const consentFindManyMock = vi.fn();
 const clientFindUniqueMock = vi.fn();
 const refreshFindFirstMock = vi.fn();
 const userFindUniqueMock = vi.fn();
@@ -18,7 +18,7 @@ const projectFindUniqueMock = vi.fn();
 const memberFindUniqueMock = vi.fn();
 vi.mock("@traceroot/core", () => ({
   prisma: {
-    oauthConsent: { findFirst: (...args: unknown[]) => consentFindFirstMock(...args) },
+    oauthConsent: { findMany: (...args: unknown[]) => consentFindManyMock(...args) },
     oauthClient: { findUnique: (...args: unknown[]) => clientFindUniqueMock(...args) },
     oauthRefreshToken: { findFirst: (...args: unknown[]) => refreshFindFirstMock(...args) },
     user: { findUnique: (...args: unknown[]) => userFindUniqueMock(...args) },
@@ -37,6 +37,10 @@ import { POST } from "./route";
 
 const ISSUED_AT = 1_764_000_000;
 const BODY = { userId: "u1", projectId: "p1", clientId: "c1", issuedAt: ISSUED_AT };
+// A consent row given before the token was issued, and one given after it.
+const BEFORE = new Date((ISSUED_AT - 60) * 1000);
+const AFTER = new Date((ISSUED_AT + 60) * 1000);
+const consent = (scopes: string[], createdAt = BEFORE) => ({ scopes, createdAt });
 
 function makeRequest(body: unknown) {
   return { json: async () => body } as unknown as Parameters<typeof POST>[0];
@@ -44,7 +48,7 @@ function makeRequest(body: unknown) {
 
 beforeEach(() => {
   for (const m of [
-    consentFindFirstMock,
+    consentFindManyMock,
     clientFindUniqueMock,
     refreshFindFirstMock,
     userFindUniqueMock,
@@ -55,7 +59,7 @@ beforeEach(() => {
     m.mockReset();
   }
   verifyInternalSecretMock.mockReturnValue(true);
-  consentFindFirstMock.mockResolvedValue({ scopes: ["mcp:read", "offline_access"] });
+  consentFindManyMock.mockResolvedValue([consent(["mcp:read", "offline_access"])]);
   clientFindUniqueMock.mockResolvedValue({ disabled: false });
   refreshFindFirstMock.mockResolvedValue({ id: "refresh-1" });
   userFindUniqueMock.mockResolvedValue({ banned: null, banExpires: null });
@@ -74,7 +78,7 @@ describe("POST /api/internal/oauth-grant-access", () => {
     const res = await POST(makeRequest(BODY));
 
     expect(res.status).toBe(401);
-    expect(consentFindFirstMock).not.toHaveBeenCalled();
+    expect(consentFindManyMock).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -87,10 +91,10 @@ describe("POST /api/internal/oauth-grant-access", () => {
   ])("returns 400 when a field is missing (%j)", async (body) => {
     const res = await POST(makeRequest(body));
     expect(res.status).toBe(400);
-    expect(consentFindFirstMock).not.toHaveBeenCalled();
+    expect(consentFindManyMock).not.toHaveBeenCalled();
   });
 
-  it("resolves role, workspace and plan for a live grant", async () => {
+  it("resolves role, workspace, plan and the consented scopes for a live grant", async () => {
     const res = await POST(makeRequest(BODY));
 
     expect(res.status).toBe(200);
@@ -102,23 +106,65 @@ describe("POST /api/internal/oauth-grant-access", () => {
       workspaceId: "w1",
       billingPlan: "pro",
       projectId: "p1",
+      consentScopes: ["mcp:read", "offline_access"],
     });
   });
 
-  it("looks the consent up by user, client and project, given before the token was issued", async () => {
+  it("answers only the scopes every live consent row grants", async () => {
+    // Two rows for the same user, client and project: write is granted only
+    // when both carry it, so a consent that dropped it cannot be outvoted.
+    consentFindManyMock.mockResolvedValue([
+      consent(["mcp:read", "mcp:write", "offline_access"]),
+      consent(["mcp:read", "offline_access"]),
+    ]);
+
+    const body = await (await POST(makeRequest(BODY))).json();
+
+    expect(body.consentScopes).toEqual(["mcp:read", "offline_access"]);
+  });
+
+  it("narrows an older token by a consent row given after it", async () => {
+    // The token was issued under a write consent; a second row for the same
+    // connection, given later with changes off, still takes write away.
+    consentFindManyMock.mockResolvedValue([
+      consent(["mcp:read", "mcp:write", "offline_access"]),
+      consent(["mcp:read", "offline_access"], AFTER),
+    ]);
+
+    const res = await POST(makeRequest(BODY));
+
+    expect(res.status).toBe(200);
+    expect((await res.json()).consentScopes).toEqual(["mcp:read", "offline_access"]);
+  });
+
+  it("answers the write scope when every live consent row carries it", async () => {
+    consentFindManyMock.mockResolvedValue([
+      consent(["mcp:read", "mcp:write"]),
+      consent(["mcp:write", "mcp:read"]),
+    ]);
+
+    const body = await (await POST(makeRequest(BODY))).json();
+
+    expect(body.consentScopes).toEqual(["mcp:read", "mcp:write"]);
+  });
+
+  it("looks up every consent row of the user, client and project, of any age", async () => {
     await POST(makeRequest(BODY));
 
-    expect(consentFindFirstMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: {
-          userId: "u1",
-          clientId: "c1",
-          referenceId: "p1",
-          // The next whole second: `iat` is rounded down, createdAt is not.
-          createdAt: { lte: new Date((ISSUED_AT + 1) * 1000) },
-        },
-      }),
-    );
+    expect(consentFindManyMock).toHaveBeenCalledWith({
+      where: { userId: "u1", clientId: "c1", referenceId: "p1" },
+      // The scopes are what the answer is built from; the age decides liveness.
+      select: { scopes: true, createdAt: true },
+    });
+  });
+
+  it("counts a consent row given within the token's second as older than it", async () => {
+    // `iat` is rounded down to the second; createdAt is not.
+    consentFindManyMock.mockResolvedValue([
+      consent(["mcp:read", "offline_access"], new Date(ISSUED_AT * 1000 + 999)),
+    ]);
+
+    expect((await POST(makeRequest(BODY))).status).toBe(200);
   });
 
   it("looks the refresh family up by the same user, client, project and age", async () => {
@@ -148,16 +194,26 @@ describe("POST /api/internal/oauth-grant-access", () => {
   });
 
   it("needs no refresh family for a grant without refresh tokens", async () => {
-    consentFindFirstMock.mockResolvedValue({ scopes: ["mcp:read"] });
+    consentFindManyMock.mockResolvedValue([consent(["mcp:read"])]);
     refreshFindFirstMock.mockResolvedValue(null);
 
     expect((await POST(makeRequest(BODY))).status).toBe(200);
   });
 
+  it("needs the refresh family when any live consent row includes refresh tokens", async () => {
+    consentFindManyMock.mockResolvedValue([
+      consent(["mcp:read"]),
+      consent(["mcp:read", "offline_access"]),
+    ]);
+    refreshFindFirstMock.mockResolvedValue(null);
+
+    expect((await POST(makeRequest(BODY))).status).toBe(401);
+  });
+
   it("is a 401 for a token issued before the user connected again", async () => {
-    // A Disconnect deleted the consent the token was issued under; the new one
-    // is younger than the token, so the lookup finds nothing.
-    consentFindFirstMock.mockResolvedValue(null);
+    // A Disconnect deleted the consent the token was issued under; only the
+    // new one, younger than the token, is left.
+    consentFindManyMock.mockResolvedValue([consent(["mcp:read", "offline_access"], AFTER)]);
 
     const res = await POST(makeRequest(BODY));
 
@@ -165,7 +221,7 @@ describe("POST /api/internal/oauth-grant-access", () => {
   });
 
   it("is a 401 once the consent is gone (the connection was revoked)", async () => {
-    consentFindFirstMock.mockResolvedValue(null);
+    consentFindManyMock.mockResolvedValue([]);
 
     const res = await POST(makeRequest(BODY));
 

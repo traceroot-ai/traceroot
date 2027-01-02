@@ -126,6 +126,45 @@ class TestAcceptPath:
         )
         assert result.project_id == "proj-123"
 
+    async def test_carries_the_verified_client_and_no_write_grant_for_a_read_token(self, signer):
+        _grant(signer.respx, consentScopes=["mcp:read", "offline_access"])
+        result = await authenticate_public_caller(
+            authorization=f"Bearer {_mint(signer.priv)}", project_id=None
+        )
+        assert result.oauth_client_id == "client-1"
+        assert result.write_granted is False
+
+    @pytest.mark.parametrize("scope", ["mcp:write", "mcp:write offline_access"])
+    async def test_a_write_token_without_the_read_scope_can_read(self, signer, scope):
+        # Write implies read: the token reads like any other on the read routes.
+        _grant(signer.respx, consentScopes=["mcp:write"])
+        auth = await authenticate_public_caller(
+            authorization=f"Bearer {_mint(signer.priv, scope=scope)}", project_id=None
+        )
+        stamped = await authenticate_and_stamp_public_caller(_request(), auth)
+        assert stamped.project_id == "proj-123"
+        assert stamped.write_granted is True
+
+    @pytest.mark.parametrize(
+        "token_scope,consent_scopes,granted",
+        [
+            ("mcp:read mcp:write", ["mcp:read", "mcp:write"], True),
+            ("mcp:read", ["mcp:read", "mcp:write"], False),
+            ("mcp:read mcp:write", ["mcp:read"], False),
+            ("mcp:read mcp:write", None, False),
+            ("mcp:read mcp:write", "mcp:write", False),
+        ],
+    )
+    async def test_the_write_grant_needs_the_token_and_every_live_consent(
+        self, signer, token_scope, consent_scopes, granted
+    ):
+        grant = {} if consent_scopes is None else {"consentScopes": consent_scopes}
+        _grant(signer.respx, **grant)
+        result = await authenticate_public_caller(
+            authorization=f"Bearer {_mint(signer.priv, scope=token_scope)}", project_id=None
+        )
+        assert result.write_granted is granted
+
 
 class TestRejections:
     async def _status(self, token, project_id=None):
@@ -145,8 +184,8 @@ class TestRejections:
         _grant(signer.respx)
         assert await self._status(_mint(signer.priv, exp=int(time.time()) - 600)) == 401
 
-    @pytest.mark.parametrize("scope", ["", "offline_access", "mcp:write", "mcp:readonly"])
-    async def test_without_the_read_scope(self, signer, scope):
+    @pytest.mark.parametrize("scope", ["", "offline_access", "mcp:readonly", "mcp:writer"])
+    async def test_without_a_data_scope(self, signer, scope):
         _grant(signer.respx)
         assert await self._status(_mint(signer.priv, scope=scope)) == 401
 
@@ -193,8 +232,9 @@ class TestRejections:
         assert await self._status(_mint(signer.priv)) == 503
 
     async def test_account_routes_refuse_it(self, signer):
-        # Account routes (workspace discovery, detector and dashboard writes)
-        # take a user login, so a valid token is forbidden, not unauthenticated.
+        # Account routes (workspace discovery, and every write outside the
+        # OAuth write set) take a user login, so a valid token is forbidden,
+        # not unauthenticated.
         _grant(signer.respx)
         with pytest.raises(HTTPException) as e:
             await authenticate_account_caller(authorization=f"Bearer {_mint(signer.priv)}")
