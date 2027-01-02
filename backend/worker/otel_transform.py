@@ -773,19 +773,25 @@ def _extract_session_id(attrs: dict[str, Any]) -> str | None:
     return str_or_none(attrs.get("traceroot.trace.session_id") or attrs.get("session.id"))
 
 
-def _extract_error_type(otel_span: dict, span_is_error: bool) -> str:
+def _extract_error_type(otel_span: dict, span_attrs: dict[str, Any], span_is_error: bool) -> str:
     """Return the bounded error group key for a span.
 
-    ERROR spans take `exception.type` from their last recorded exception event,
-    truncated to _MAX_ERROR_TYPE_LENGTH, or "unknown" when there is none or it
-    carries no type. OK spans store "" so the error-rate and error-type totals agree.
+    ERROR spans prefer `exception.type` from their last recorded exception event.
+    For instrumentation that reports failures without exception events, fall back
+    to the OpenTelemetry semantic-convention span attribute `error.type`.
+    If neither supplies a non-empty string, use "unknown". OK spans store ""
+    so the error-rate and error-type totals agree.
     """
     if not span_is_error:
         return ""
     exceptions = [e for e in otel_span.get("events") or [] if e.get("name") == "exception"]
-    if not exceptions:
-        return "unknown"
-    error_type = attributes_to_dict(exceptions[-1].get("attributes") or []).get("exception.type")
+    if exceptions:
+        error_type = attributes_to_dict(exceptions[-1].get("attributes") or []).get(
+            "exception.type"
+        )
+        if isinstance(error_type, str) and error_type:
+            return error_type[:_MAX_ERROR_TYPE_LENGTH]
+    error_type = span_attrs.get("error.type")
     if not isinstance(error_type, str) or not error_type:
         return "unknown"
     return error_type[:_MAX_ERROR_TYPE_LENGTH]
@@ -942,7 +948,9 @@ def transform_otel_to_clickhouse(
                 if span_is_error:
                     span_record["status"] = SpanStatus.ERROR
                     span_record["status_message"] = status.get("message")
-                span_record["error_type"] = _extract_error_type(otel_span, span_is_error)
+                span_record["error_type"] = _extract_error_type(
+                    otel_span, span_attrs, span_is_error
+                )
 
                 # Extract git source fields for span
                 git_source_file = str_or_none(span_attrs.get("traceroot.git.source_file"))

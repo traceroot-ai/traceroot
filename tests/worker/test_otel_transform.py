@@ -2712,6 +2712,64 @@ class TestErrorType:
         span = make_span(self.TRACE, self.SPAN, status_code=2)
         assert self._transform(span)["error_type"] == "unknown"
 
+    @pytest.mark.parametrize("error_type", ["429", "rate_limit_exceeded", "timeout"])
+    def test_error_span_uses_semantic_error_type_without_exception(self, error_type):
+        span = make_span(
+            self.TRACE,
+            self.SPAN,
+            status_code=2,
+            attributes=[make_attr("error.type", error_type)],
+        )
+        assert self._transform(span)["error_type"] == error_type
+
+    def test_error_span_uses_semantic_error_type_if_event_has_no_type(self):
+        span = make_span(
+            self.TRACE,
+            self.SPAN,
+            status_code=2,
+            attributes=[make_attr("error.type", "timeout")],
+        )
+        span["events"] = [make_exception_event(exception_type=None)]
+        assert self._transform(span)["error_type"] == "timeout"
+
+    def test_exception_type_keeps_priority_over_semantic_error_type(self):
+        span = make_span(
+            self.TRACE,
+            self.SPAN,
+            status_code=2,
+            attributes=[make_attr("error.type", "timeout")],
+        )
+        span["events"] = [make_exception_event("TimeoutError")]
+        assert self._transform(span)["error_type"] == "TimeoutError"
+
+    @pytest.mark.parametrize("error_type", ["", 429, True])
+    def test_invalid_semantic_error_type_is_unknown(self, error_type):
+        span = make_span(
+            self.TRACE,
+            self.SPAN,
+            status_code=2,
+            attributes=[make_attr("error.type", error_type)],
+        )
+        assert self._transform(span)["error_type"] == "unknown"
+
+    def test_oversized_semantic_error_type_is_truncated(self):
+        span = make_span(
+            self.TRACE,
+            self.SPAN,
+            status_code=2,
+            attributes=[make_attr("error.type", "E" * 1500)],
+        )
+        assert self._transform(span)["error_type"] == "E" * 1024
+
+    def test_ok_span_ignores_semantic_error_type(self):
+        span = make_span(
+            self.TRACE,
+            self.SPAN,
+            status_code=1,
+            attributes=[make_attr("error.type", "timeout")],
+        )
+        assert self._transform(span)["error_type"] == ""
+
     def test_error_span_with_event_lacking_type_is_unknown(self):
         # The last exception event decides; an earlier typed one does not stand in.
         span = make_span(self.TRACE, self.SPAN, status_code=2)
