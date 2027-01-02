@@ -751,3 +751,16 @@ describe("runUsageLedger", () => {
     expect(mocks.cursorCreateMany).toHaveBeenCalledTimes(2);
   });
 });
+
+// Existing-workflow fixtures have no replay usage; the real replay source has dedicated DB/integration coverage.
+vi.mock("../detectorReplayMeter.js", () => ({
+  meterDetectorReplays: vi.fn(async () => ({
+    known: 0,
+    reserved: 0,
+    cost: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    unpriced: 0,
+    byModel: [],
+  })),
+}));

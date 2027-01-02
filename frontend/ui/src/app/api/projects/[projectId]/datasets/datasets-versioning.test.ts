@@ -28,7 +28,10 @@ vi.mock("@/lib/auth-helpers", () => ({
 vi.mock("@traceroot/core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@traceroot/core")>();
   const { fakePrisma } = await import("@/lib/eval/__tests__/fake-prisma");
-  return { ...actual, prisma: fakePrisma };
+  return {
+    ...actual,
+    prisma: Object.assign(fakePrisma, { detectorReplayRun: { count: vi.fn(async () => 0) } }),
+  };
 });
 
 import { fakePrisma } from "@/lib/eval/__tests__/fake-prisma";

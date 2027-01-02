@@ -171,6 +171,12 @@ async function handleDELETE(_req: NextRequest, { params }: RouteParams) {
   if (runCount > 0) {
     return errorResponse("Cannot delete a dataset that has evaluation runs", 409);
   }
+  const replayCount = await prisma.detectorReplayRun.count({
+    where: { projectId, datasetVersion: { datasetId } },
+  });
+  if (replayCount > 0) {
+    return errorResponse("Cannot delete a dataset pinned by detector replays", 409);
+  }
 
   try {
     await prisma.dataset.delete({ where: { id: datasetId } });
@@ -178,7 +184,10 @@ async function handleDELETE(_req: NextRequest, { params }: RouteParams) {
     // A run registered between the count and the delete: the FK still holds the
     // line, and the caller gets the same 409 instead of an unexplained 500.
     if (isPrismaKnownError(err, "P2003") || isPrismaKnownError(err, "P2014")) {
-      return errorResponse("Cannot delete a dataset that has evaluation runs", 409);
+      return errorResponse(
+        "Cannot delete a dataset pinned by evaluation runs or detector replays",
+        409,
+      );
     }
     throw err;
   }

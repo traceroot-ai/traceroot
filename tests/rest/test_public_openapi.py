@@ -472,6 +472,8 @@ def test_alert_read_tools_steer_name_resolution():
 _METHODS = {"get", "post", "put", "patch", "delete"}
 
 EXPECTED_OPERATION_IDS = {
+    "/api/v1/public/detector-replays": {"post": "create_detector_replay"},
+    "/api/v1/public/detector-replays/{replay_id}": {"get": "read_detector_replay"},
     "/api/v1/public/projects": {"get": "list_projects", "post": "create_project"},
     "/api/v1/public/projects/{project_id}": {
         "patch": "update_project",
@@ -595,6 +597,8 @@ def test_x_tool_enabled_set_and_shape():
             else:
                 disabled.add(op["operationId"])
     assert disabled == {
+        "create_detector_replay",
+        "read_detector_replay",
         "ingest_traces",
         "write_label",
         "register_run",
