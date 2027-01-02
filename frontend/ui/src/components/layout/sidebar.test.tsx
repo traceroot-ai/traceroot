@@ -122,7 +122,7 @@ describe("Sidebar", () => {
     ).toEqual([
       ["Observe", ["Tracing", "Dashboard"]],
       ["Detect", ["Detectors", "Loops", "Signals", "Alerts"]],
-      ["Verify", ["Datasets", "Evaluations"]],
+      ["Verify", ["Datasets", "Scorers", "Evaluations"]],
     ]);
     expect(container.querySelector('nav a[aria-current="page"]')?.textContent).toBe("Signals");
     // Each label leads with a decorative brand pixel that stays out of its name.

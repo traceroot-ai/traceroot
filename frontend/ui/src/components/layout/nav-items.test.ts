@@ -6,7 +6,7 @@ describe("project navigation", () => {
     expect(NAV_GROUPS.map((g) => [g.label, g.items.map((i) => i.label)])).toEqual([
       ["Observe", ["Tracing", "Dashboard"]],
       ["Detect", ["Detectors", "Loops", "Signals", "Alerts"]],
-      ["Verify", ["Datasets", "Evaluations"]],
+      ["Verify", ["Datasets", "Scorers", "Evaluations"]],
     ]);
     expect(NAV_HOME.label).toBe("Agent");
   });
@@ -22,7 +22,7 @@ describe("project navigation", () => {
   it("covers every section exactly once", () => {
     const keys = [NAV_HOME, ...NAV_GROUPS.flatMap((g) => g.items)].map((i) => i.key);
     expect(new Set(keys).size).toBe(keys.length);
-    expect(keys).toHaveLength(9);
+    expect(keys).toHaveLength(10);
   });
 
   it("builds project hrefs", () => {
@@ -37,6 +37,7 @@ describe("project navigation", () => {
     expect(isNavItemActive("/projects/p1/loops/l1/edit", "p1", NAV_GROUPS[1].items[1])).toBe(true);
     expect(isNavItemActive("/projects/p1/datasets/d9", "p1", NAV_GROUPS[2].items[0])).toBe(true);
     expect(isNavItemActive("/projects/p1/detectors", "p1", signals)).toBe(false);
+    expect(isNavItemActive("/projects/p1/scorers/sdk/id", "p1", NAV_GROUPS[2].items[1])).toBe(true);
   });
 
   it("keeps Tracing active on its sibling tabs (users, sessions)", () => {

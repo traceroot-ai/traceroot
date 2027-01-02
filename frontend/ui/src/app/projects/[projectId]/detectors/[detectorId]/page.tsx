@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 import { PageBackHeader } from "@/features/dashboards/components/PageBackHeader";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
@@ -206,6 +208,14 @@ export default function DetectorDetailPage() {
           backHref={listHref}
           backLabel="Detectors"
           title={detector?.name ?? detectorId}
+          actions={
+            <Link
+              href={`/projects/${projectId}/scorers?source=detector&search=${encodeURIComponent(detector?.name ?? "")}`}
+              className="text-[12px] text-muted-foreground underline"
+            >
+              View scorer
+            </Link>
+          }
         />
 
         {/* Filter bar — identical instantiation to traces/sessions/users. */}
