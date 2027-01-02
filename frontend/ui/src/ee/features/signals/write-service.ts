@@ -17,7 +17,7 @@ import {
   type SignalStatus,
 } from "@traceroot/core/signals";
 import { z } from "zod";
-import { writeAudit, type AuditEntry } from "@/lib/write-services/audit";
+import { auditProvenance, writeAudit, type AuditEntry } from "@/lib/write-services/audit";
 import { requireProjectMember } from "@/lib/write-services/project-access";
 import type { Provenance, UpdateResult } from "@/lib/write-services/types";
 
@@ -117,8 +117,7 @@ export async function changeSignalStatus(input: {
         status: change.data.status,
         ...("reason" in change.data ? { reason: change.data.reason } : {}),
       },
-      transport: input.provenance.transport,
-      agentSessionId: input.provenance.agentSessionId ?? null,
+      ...auditProvenance(input.provenance),
     };
     await writeAudit(prisma, audit);
   }

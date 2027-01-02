@@ -27,15 +27,45 @@ export const envelopeShape = {
 /** The envelope of a project-scoped write. */
 export const projectEnvelopeShape = { ...envelopeShape, projectId: requiredId("projectId") };
 
+/**
+ * The client field of a route in the MCP write set (set_signal_status,
+ * create_detector, create_widget). Only those routes add `"mcp"` to their
+ * transport enum, because only their services record the client
+ * (`auditProvenance`); every other route refuses `mcp`. Whether the field
+ * may or must be present is `parseInternalWrite`'s rule.
+ */
+export const oauthClientIdField = z.string().min(1).optional();
+
+export const OAUTH_CLIENT_REQUIRED_MESSAGE = "oauthClientId is required with transport mcp";
+export const OAUTH_CLIENT_REFUSED_MESSAGE = "oauthClientId is only accepted with transport mcp";
+
+/**
+ * `oauthClientId` names the assistant behind an `mcp` write and nothing else:
+ * required with `mcp`, refused with every other transport. It reads the body
+ * itself, so a route whose schema leaves the field out (and would strip it)
+ * still refuses it.
+ */
+function oauthClientProblem(body: unknown): string | null {
+  if (typeof body !== "object" || body === null) return null;
+  const { transport, oauthClientId } = body as Record<string, unknown>;
+  if (transport === "mcp") {
+    return typeof oauthClientId === "string" && oauthClientId.length > 0
+      ? null
+      : OAUTH_CLIENT_REQUIRED_MESSAGE;
+  }
+  return oauthClientId === undefined ? null : OAUTH_CLIENT_REFUSED_MESSAGE;
+}
+
 export type ParsedInternalWrite<S extends z.ZodType> =
   | { ok: true; data: z.output<S>; raw: unknown }
   | { ok: false; response: NextResponse };
 
 /**
- * Secret check, JSON parse, then the envelope-plus-fields schema, each
- * answered with the same status and message every internal write uses.
- * `raw` is the parsed body before the schema, for routes that forward it
- * whole (the alert rule rides beside the envelope in one flat body).
+ * Secret check, JSON parse, the OAuth client rule, then the
+ * envelope-plus-fields schema, each answered with the same status and message
+ * every internal write uses. `raw` is the parsed body before the schema, for
+ * routes that forward it whole (the alert rule rides beside the envelope in
+ * one flat body).
  */
 export async function parseInternalWrite<S extends z.ZodType>(
   request: NextRequest,
@@ -50,6 +80,10 @@ export async function parseInternalWrite<S extends z.ZodType>(
   } catch {
     return { ok: false, response: NextResponse.json({ error: "Invalid JSON" }, { status: 400 }) };
   }
+  const clientProblem = oauthClientProblem(raw);
+  if (clientProblem) {
+    return { ok: false, response: NextResponse.json({ error: clientProblem }, { status: 400 }) };
+  }
   const parsed = schema.safeParse(raw);
   if (!parsed.success) {
     return {
@@ -63,8 +97,13 @@ export async function parseInternalWrite<S extends z.ZodType>(
 export function provenanceOf(envelope: {
   transport: Provenance["transport"];
   agentSessionId?: string;
+  oauthClientId?: string;
 }): Provenance {
-  return { transport: envelope.transport, agentSessionId: envelope.agentSessionId ?? null };
+  return {
+    transport: envelope.transport,
+    agentSessionId: envelope.agentSessionId ?? null,
+    ...(envelope.oauthClientId ? { oauthClientId: envelope.oauthClientId } : {}),
+  };
 }
 
 export function serviceErrorResponse(result: { status: number; error: string }): NextResponse {

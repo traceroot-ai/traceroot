@@ -97,6 +97,26 @@ describe("PATCH /api/internal/write/signals/[id]/status", () => {
     );
   });
 
+  it("forwards an mcp write's OAuth client in the provenance", async () => {
+    changeSignalStatusMock.mockResolvedValue({
+      ok: true,
+      changed: ["status"],
+      data: { id: "sig-1", status: "resolved" },
+    });
+    await PATCH(makeRequest({ ...body, transport: "mcp", oauthClientId: "c1" }), params);
+    expect(changeSignalStatusMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provenance: { transport: "mcp", agentSessionId: null, oauthClientId: "c1" },
+      }),
+    );
+  });
+
+  it("refuses an mcp write without an OAuth client", async () => {
+    const res = await PATCH(makeRequest({ ...body, transport: "mcp" }), params);
+    expect(res.status).toBe(400);
+    expect(changeSignalStatusMock).not.toHaveBeenCalled();
+  });
+
   it("returns 400 for invalid JSON", async () => {
     const request = makeRequest({});
     request.json = async () => {

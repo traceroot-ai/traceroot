@@ -17,6 +17,9 @@ vi.mock("@/lib/auth-helpers", () => ({
 }));
 
 import {
+  OAUTH_CLIENT_REFUSED_MESSAGE,
+  OAUTH_CLIENT_REQUIRED_MESSAGE,
+  oauthClientIdField,
   parseInternalWrite,
   projectEnvelopeShape,
   provenanceOf,
@@ -82,6 +85,68 @@ describe("parseInternalWrite", () => {
       expect(r.raw).toBe(body);
     }
   });
+
+  it("accepts an mcp write that names its OAuth client on a route of the MCP write set", async () => {
+    const mcpSchema = z.object({
+      ...projectEnvelopeShape,
+      transport: z.enum(["public-api", "agent", "ui", "mcp"]),
+      oauthClientId: oauthClientIdField,
+    });
+    const body = { actorUserId: "u1", projectId: "p1", transport: "mcp", oauthClientId: "c1" };
+    const r = await parseInternalWrite(makeRequest(body), mcpSchema);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.data).toEqual(body);
+  });
+
+  it("refuses mcp on the shared envelope, whose routes record no client", async () => {
+    const body = { actorUserId: "u1", projectId: "p1", transport: "mcp", oauthClientId: "c1" };
+    const r = await parseInternalWrite(makeRequest(body), schema);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.response.status).toBe(400);
+  });
+
+  it.each([
+    ["missing", {}],
+    ["empty", { oauthClientId: "" }],
+    ["not a string", { oauthClientId: 7 }],
+  ])("refuses an mcp write whose oauthClientId is %s", async (_label, client) => {
+    const r = await parseInternalWrite(
+      makeRequest({ actorUserId: "u1", projectId: "p1", transport: "mcp", ...client }),
+      schema,
+    );
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.response.status).toBe(400);
+    expect(await r.response.json()).toEqual({ error: OAUTH_CLIENT_REQUIRED_MESSAGE });
+  });
+
+  it("refuses an oauthClientId with every other transport", async () => {
+    for (const transport of ["public-api", "agent", "ui"]) {
+      const r = await parseInternalWrite(
+        makeRequest({ actorUserId: "u1", projectId: "p1", transport, oauthClientId: "c1" }),
+        schema,
+      );
+      expect(r.ok).toBe(false);
+      if (r.ok) return;
+      expect(r.response.status).toBe(400);
+      expect(await r.response.json()).toEqual({ error: OAUTH_CLIENT_REFUSED_MESSAGE });
+    }
+  });
+
+  it("refuses an oauthClientId even where the route's schema does not declare it", async () => {
+    // A schema that leaves the field out would strip it; the rule reads the body itself.
+    const bare = z.object({ actorUserId: z.string(), transport: z.enum(["public-api", "agent"]) });
+    const r = await parseInternalWrite(
+      makeRequest({ actorUserId: "u1", transport: "public-api", oauthClientId: "c1" }),
+      bare,
+    );
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.response.status).toBe(400);
+    expect(await r.response.json()).toEqual({ error: OAUTH_CLIENT_REFUSED_MESSAGE });
+  });
 });
 
 describe("provenanceOf", () => {
@@ -94,6 +159,15 @@ describe("provenanceOf", () => {
       transport: "agent",
       agentSessionId: "as1",
     });
+  });
+
+  it("carries the OAuth client of an mcp write and adds no key otherwise", () => {
+    expect(provenanceOf({ transport: "mcp", oauthClientId: "c1" })).toEqual({
+      transport: "mcp",
+      agentSessionId: null,
+      oauthClientId: "c1",
+    });
+    expect(provenanceOf({ transport: "public-api" })).not.toHaveProperty("oauthClientId");
   });
 });
 
