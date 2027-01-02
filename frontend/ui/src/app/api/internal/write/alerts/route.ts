@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { verifyInternalSecret } from "@/lib/auth-helpers";
+import { parseInternalWrite } from "@/lib/internal-write-route";
 import { createAlert } from "@/lib/write-services/alerts";
 
 // Envelope-level checks only: the rule itself is validated by the write
@@ -21,26 +21,15 @@ const bodySchema = z.object({
 // role/validation/cap decision itself lives in the write service. Never log
 // ids.
 export async function POST(request: NextRequest) {
-  if (!verifyInternalSecret(request)) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
-  }
-  const parsed = bodySchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ error: parsed.error.issues[0].message }, { status: 400 });
-  }
+  const parsed = await parseInternalWrite(request, bodySchema);
+  if (!parsed.ok) return parsed.response;
   const { actorUserId, projectId, transport, agentSessionId } = parsed.data;
   // The envelope fields ride alongside the rule in one flat body; the rule
   // schema ignores keys it does not declare, so they never reach storage.
   const result = await createAlert({
     actorUserId,
     projectId,
-    rule: body,
+    rule: parsed.raw,
     provenance: { transport, agentSessionId: agentSessionId ?? null },
   });
   if (!result.ok) {

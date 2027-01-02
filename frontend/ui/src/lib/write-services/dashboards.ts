@@ -30,7 +30,7 @@ import {
   lockDashboardLayout,
 } from "@/lib/dashboard-layout";
 import { isPlainObject } from "@/lib/is-plain-object";
-import { writeAudit, type AuditEntry } from "./audit";
+import { auditProvenance, writeAudit, type AuditEntry } from "./audit";
 import { requireProjectMember } from "./project-access";
 import type { DeleteResult, EditOutcome, Provenance, ServiceResult, UpdateResult } from "./types";
 import { NO_FIELDS_MESSAGE, definedKeys, diffPatch, validateDeleteReason } from "./update-support";
@@ -368,8 +368,7 @@ export async function createWidget(input: {
         workspaceId: access.workspaceId,
         projectId: input.projectId,
         summary: { title, type, dashboardId: input.dashboardId },
-        transport: input.provenance.transport,
-        agentSessionId: input.provenance.agentSessionId ?? null,
+        ...auditProvenance(input.provenance),
       },
     };
   });

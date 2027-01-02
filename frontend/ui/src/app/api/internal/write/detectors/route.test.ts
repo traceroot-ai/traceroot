@@ -20,6 +20,10 @@ vi.mock("@/lib/auth-helpers", () => ({
   verifyInternalSecret: (...args: unknown[]) => verifyInternalSecretMock(...args),
 }));
 
+import {
+  OAUTH_CLIENT_REFUSED_MESSAGE,
+  OAUTH_CLIENT_REQUIRED_MESSAGE,
+} from "@/lib/internal-write-route";
 import { POST } from "./route";
 
 const validBody = {
@@ -236,6 +240,36 @@ describe("POST /api/internal/write/detectors", () => {
     });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ created: true, detector });
+  });
+
+  it("forwards an mcp write's OAuth client to the service", async () => {
+    const detector = { id: "d1", name: "Latency spike", projectId: "p1", enabled: true };
+    createDetectorMock.mockResolvedValue({ ok: true, created: true, data: detector });
+
+    const res = await POST(makeRequest({ ...validBody, transport: "mcp", oauthClientId: "c1" }));
+
+    expect(createDetectorMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provenance: { transport: "mcp", agentSessionId: null, oauthClientId: "c1" },
+      }),
+    );
+    expect(createDetectorMock.mock.calls[0][0]).not.toHaveProperty("oauthClientId");
+    expect(res.status).toBe(200);
+  });
+
+  it.each([
+    ["an mcp write without an OAuth client", { transport: "mcp" }, OAUTH_CLIENT_REQUIRED_MESSAGE],
+    [
+      "an OAuth client on a public-api write",
+      { transport: "public-api", oauthClientId: "c1" },
+      OAUTH_CLIENT_REFUSED_MESSAGE,
+    ],
+  ])("refuses %s", async (_label, envelope, message) => {
+    const res = await POST(makeRequest({ ...validBody, ...envelope }));
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: message });
+    expect(createDetectorMock).not.toHaveBeenCalled();
   });
 
   it("normalizes an omitted agentSessionId to null for the service", async () => {

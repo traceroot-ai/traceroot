@@ -20,6 +20,10 @@ vi.mock("@/lib/auth-helpers", () => ({
   verifyInternalSecret: (...args: unknown[]) => verifyInternalSecretMock(...args),
 }));
 
+import {
+  OAUTH_CLIENT_REFUSED_MESSAGE,
+  OAUTH_CLIENT_REQUIRED_MESSAGE,
+} from "@/lib/internal-write-route";
 import { POST } from "./route";
 
 const validBody = {
@@ -147,5 +151,35 @@ describe("POST /api/internal/write/widgets", () => {
     );
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ created: true, widget });
+  });
+
+  it("forwards an mcp write's OAuth client to the service", async () => {
+    const widget = { id: "wid1", dashboardId: "dash1", title: "Cost by model", type: "query" };
+    createWidgetMock.mockResolvedValue({ ok: true, created: true, data: widget });
+
+    const res = await POST(makeRequest({ ...validBody, transport: "mcp", oauthClientId: "c1" }));
+
+    expect(createWidgetMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provenance: { transport: "mcp", agentSessionId: null, oauthClientId: "c1" },
+      }),
+    );
+    expect(createWidgetMock.mock.calls[0][0]).not.toHaveProperty("oauthClientId");
+    expect(res.status).toBe(200);
+  });
+
+  it.each([
+    ["an mcp write without an OAuth client", { transport: "mcp" }, OAUTH_CLIENT_REQUIRED_MESSAGE],
+    [
+      "an OAuth client on an agent write",
+      { transport: "agent", oauthClientId: "c1" },
+      OAUTH_CLIENT_REFUSED_MESSAGE,
+    ],
+  ])("refuses %s", async (_label, envelope, message) => {
+    const res = await POST(makeRequest({ ...validBody, ...envelope }));
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: message });
+    expect(createWidgetMock).not.toHaveBeenCalled();
   });
 });
