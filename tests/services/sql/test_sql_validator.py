@@ -175,6 +175,11 @@ REJECTED_CASES = [
     pytest.param("SELECT mystery(span_id) FROM spans", id="reject-fn-unknown-mystery"),
     pytest.param("SELECT reverse(name) FROM spans", id="reject-fn-unknown-reverse"),
     pytest.param("SELECT arrayJoin(name) FROM spans", id="reject-fn-unknown-arrayjoin"),
+    # ----- PREWHERE clause --------------------------------------------------
+    pytest.param(
+        "SELECT count() FROM spans PREWHERE name = 'x'",
+        id="reject-prewhere",
+    ),
     # ----- FINAL modifier ---------------------------------------------------
     pytest.param("SELECT * FROM spans FINAL", id="reject-final"),
     # ----- Output escape hatches --------------------------------------------
@@ -978,3 +983,45 @@ def test_sample_clause_rejected(sql: str) -> None:
     with pytest.raises(SqlValidationError) as exc_info:
         validate(sql)
     assert str(exc_info.value) == "SAMPLE clause is not allowed"
+
+
+# ---------------------------------------------------------------------------
+# PREWHERE clause — MergeTree-only; rejected at any nesting level because the
+# curated views are parameterised (Code 182) and time-window scoping reads WHERE.
+# ---------------------------------------------------------------------------
+PREWHERE_CASES = [
+    pytest.param(
+        "SELECT count() FROM spans PREWHERE span_start_time >= '2026-01-01'",
+        id="top-level-time-filter",
+    ),
+    pytest.param(
+        "SELECT count() FROM spans PREWHERE toDate(span_start_time) = '2026-01-01'",
+        id="top-level-wrapped-time-filter",
+    ),
+    pytest.param(
+        "SELECT count() FROM spans PREWHERE name = 'x' WHERE span_start_time >= '2026-01-01'",
+        id="prewhere-with-where",
+    ),
+    pytest.param(
+        "WITH c AS (SELECT span_id FROM spans PREWHERE name = 'x') SELECT * FROM c",
+        id="inside-cte",
+    ),
+    pytest.param(
+        "SELECT count() FROM (SELECT span_id FROM spans PREWHERE name = 'x')",
+        id="inside-subquery",
+    ),
+    pytest.param(
+        "SELECT span_id FROM spans UNION ALL SELECT span_id FROM spans PREWHERE name = 'x'",
+        id="inside-union-arm",
+    ),
+]
+
+
+@pytest.mark.parametrize("sql", PREWHERE_CASES)
+def test_prewhere_clause_is_rejected_at_any_nesting_level(sql: str) -> None:
+    with pytest.raises(
+        SqlValidationError, match="PREWHERE clause is not allowed; use WHERE instead"
+    ) as exc_info:
+        validate(sql)
+    # Message must stay sanitized and never echo caller literals or columns.
+    assert str(exc_info.value) == "PREWHERE clause is not allowed; use WHERE instead"
