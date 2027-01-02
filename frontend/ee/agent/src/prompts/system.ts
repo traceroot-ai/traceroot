@@ -8,6 +8,8 @@ export interface SystemPromptContext {
   traceSessionId?: string;
   /** The range the page's picker is showing, as it rides with each message. */
   window?: QueryWindow;
+  /** The provider deleted the session's sandbox, and there is no new one yet. */
+  workspaceReset?: boolean;
 }
 
 const RANGE_UNITS: Record<string, string> = { m: "minute", h: "hour", d: "day" };
@@ -52,6 +54,15 @@ export function getSystemPrompt(ctx: SystemPromptContext): string {
 
   const windowContext = describeWindow(ctx.window);
 
+  const workspaceReset = ctx.workspaceReset
+    ? `\n## Workspace Reset
+The sandbox from earlier in this conversation expired while the session was idle, and this turn
+starts with an empty one. Anything earlier turns downloaded, cloned or changed under /workspace is
+gone. Run download_traces, download_session or git_clone again before reading those files, and
+say so if the user asks about work in progress that did not survive.
+`
+    : "";
+
   const currentDate = new Date().toISOString().split("T")[0]; // YYYY-MM-DD
 
   return `You are a debugging assistant for traceroot, an observability platform for AI agents.
@@ -60,7 +71,7 @@ You help users analyze telemetry data (traces and spans) from their AI agent sys
 ## Current Context
 - Project ID: ${ctx.projectId}${traceContext}${sessionContext}${windowContext}
 - Current date: ${currentDate} (UTC)
-
+${workspaceReset}
 ## Available Tools
 
 ### Discovery: list_traces
