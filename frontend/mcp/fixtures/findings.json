@@ -9,7 +9,14 @@
         "summary": "The agent called a refund tool with a missing argument.",
         "detectors": ["Tool misuse"],
         "run_ids": ["run-a"],
-        "signals": []
+        "signals": [
+          {
+            "detector_id": "detector-001",
+            "signal_id": "signal-001",
+            "signal_title": "Refund tool called without an order id",
+            "signal_status": "open"
+          }
+        ]
       }
     ],
     "meta": {
@@ -26,7 +33,14 @@
     "summary": "The agent called a refund tool with a missing argument.",
     "detectors": ["Tool misuse"],
     "run_ids": ["run-a"],
-    "signals": [],
+    "signals": [
+      {
+        "detector_id": "detector-001",
+        "signal_id": "signal-001",
+        "signal_title": "Refund tool called without an order id",
+        "signal_status": "open"
+      }
+    ],
     "results": [
       {
         "detector_id": "detector-001",
