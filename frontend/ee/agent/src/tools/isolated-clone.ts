@@ -152,8 +152,10 @@ async function queuedClone(
 
 /**
  * Authentication is confined to a fresh worker which is never session-registered.
- * Transfer the entire repository, including shallow state and commit identity,
- * without the worker's home, askpass helper or global configuration.
+ * Transfer the Git directory, including shallow state and commit identity,
+ * without the worker's home, askpass helper or global configuration. The session
+ * checks the files out of it: sending them too would carry the content twice.
+ * A session without Git can't do that, so it is sent the files as well.
  */
 async function isolatedClone(
   session: Executor,
@@ -201,10 +203,13 @@ async function isolatedClone(
     const bytes = await run(worker, 'du -sk --apparent-size "$ROOT/repository" | cut -f1', env);
     if (!/^\d+$/.test(bytes) || Number(bytes) * 1024 > MAX_EXPANDED)
       throw new Error("Repository exceeds 128 MiB");
+    const hasGit =
+      (await run(session, "if command -v git >/dev/null; then echo yes; else echo no; fi", {})) !==
+      "no";
     await run(
       worker,
-      'tar --format=posix --hard-dereference -czf "$ARCHIVE" -C "$ROOT" repository',
-      env,
+      'tar --format=posix --hard-dereference -czf "$ARCHIVE" -C "$ROOT" "$CONTENT"',
+      { ...env, CONTENT: hasGit ? "repository/.git" : "repository" },
     );
     const sizeText = await run(worker, 'wc -c < "$ARCHIVE"', env);
     const size = Number(sizeText);
@@ -249,9 +254,14 @@ async function isolatedClone(
         SHA: createHash("sha256").update(clean).digest("hex"),
       },
     );
+    // The repository's attributes can name a filter, and a filter is a command.
+    // Ignoring the session's own Git configuration leaves none for them to run.
+    const checkout = hasGit
+      ? 'GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git -c core.hooksPath=/dev/null -C "$STAGING/repository" reset -q --hard && '
+      : "";
     await run(
       session,
-      'test ! -e "$DEST" && test ! -L "$DEST" && tar -xzf "$ARCHIVE" -C "$STAGING" && mv "$STAGING/repository" "$DEST"',
+      `test ! -e "$DEST" && test ! -L "$DEST" && tar -xzf "$ARCHIVE" -C "$STAGING" && ${checkout}mv "$STAGING/repository" "$DEST"`,
       { DEST: destination, ARCHIVE: `${staging}/source.tgz`, STAGING: staging },
     );
   } catch (error) {

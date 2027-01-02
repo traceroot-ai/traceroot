@@ -163,7 +163,7 @@ describe("DaytonaExecutor", () => {
     /** Find the executeCommand call that runs `git ... clone` and return [cmd, cwd, env, timeout]. */
     function cloneCall() {
       const call = mockSandbox.process.executeCommand.mock.calls.find((c: [string]) =>
-        c[0].includes("clone"),
+        c[0].includes('"$GIT_DEST"'),
       );
       expect(call).toBeTruthy();
       return call as [string, undefined, Record<string, string>, number];
@@ -245,7 +245,7 @@ describe("DaytonaExecutor", () => {
       expect(env.GIT_REF).toBe("main");
     });
 
-    it("clones then checks out a full commit SHA (not --branch)", async () => {
+    it("fetches only the commit for a full SHA", async () => {
       await executor.init();
       const sha = "29b242d1b96aab9ac17e37350e6c7dc54033f61b";
       await executor.cloneRepo("https://github.com/foo/bar.git", "/repos/bar", {
@@ -253,8 +253,9 @@ describe("DaytonaExecutor", () => {
         password: "dummy_token",
       });
       const [cmd, , env] = cloneCall();
-      expect(cmd).not.toContain("--branch");
-      expect(cmd).toContain('checkout "$GIT_REF"');
+      expect(cmd).not.toContain(" clone ");
+      expect(cmd).toContain('fetch --depth 1 --no-tags origin "$GIT_REF"');
+      expect(cmd).toContain("checkout --detach FETCH_HEAD");
       expect(env.GIT_REF).toBe(sha);
     });
 

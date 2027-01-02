@@ -144,13 +144,23 @@ export class DaytonaExecutor implements Executor {
     // credential.helper= and core.hooksPath=/dev/null neutralize any inherited
     // credential helper / repo hooks (defense-in-depth, mirrors Daytona's daemon).
     const base = `git -c credential.helper= -c core.hooksPath=/dev/null`;
-    const isCommitSha = ref !== undefined && /^[0-9a-f]{7,40}$/i.test(ref);
+    const isFullCommitSha = ref !== undefined && /^[0-9a-f]{40}$/i.test(ref);
+    const isShortCommitSha = ref !== undefined && /^[0-9a-f]{7,39}$/i.test(ref);
 
     let inner: string;
     if (!ref) {
       inner = `${base} clone --depth 1 -- "$GIT_URL" "$GIT_DEST"`;
-    } else if (isCommitSha) {
-      // A SHA isn't a fetchable ref name — full clone, then checkout.
+    } else if (isFullCommitSha) {
+      // GitHub serves a commit by its full SHA. Shallow like a branch clone:
+      // full history made ordinary repositories too large to transfer.
+      inner = [
+        `${base} init -q -- "$GIT_DEST"`,
+        `${base} -C "$GIT_DEST" remote add origin "$GIT_URL"`,
+        `${base} -C "$GIT_DEST" fetch --depth 1 --no-tags origin "$GIT_REF"`,
+        `${base} -C "$GIT_DEST" checkout --detach FETCH_HEAD`,
+      ].join(" && ");
+    } else if (isShortCommitSha) {
+      // A server can't look up a short SHA — full clone, then checkout.
       inner = `${base} clone -- "$GIT_URL" "$GIT_DEST" && ${base} -C "$GIT_DEST" checkout "$GIT_REF"`;
     } else {
       // Branch or tag.

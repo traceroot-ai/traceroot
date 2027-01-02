@@ -45,9 +45,14 @@ export interface CloneCommand {
  */
 const GIT_BASE = "git -c credential.helper= -c core.hooksPath=/dev/null";
 
-/** A commit SHA is not a fetchable ref name, so it needs clone-then-checkout. */
-function isCommitSha(ref: string): boolean {
-  return /^[0-9a-f]{7,40}$/i.test(ref);
+/** GitHub serves a commit by its full SHA, so that one commit can be fetched alone. */
+function isFullCommitSha(ref: string): boolean {
+  return /^[0-9a-f]{40}$/i.test(ref);
+}
+
+/** A server can't look up a short SHA, so it needs a full clone, then checkout. */
+function isShortCommitSha(ref: string): boolean {
+  return /^[0-9a-f]{7,39}$/i.test(ref);
 }
 
 export function buildCloneCommand(opts: {
@@ -62,7 +67,16 @@ export function buildCloneCommand(opts: {
   let inner: string;
   if (!ref) {
     inner = `${GIT_BASE} clone --depth 1 -- "$GIT_URL" "$GIT_DEST"`;
-  } else if (isCommitSha(ref)) {
+  } else if (isFullCommitSha(ref)) {
+    // Shallow like a branch clone: full history made ordinary repositories too
+    // large to transfer. It also reaches a commit that no branch contains.
+    inner = [
+      `${GIT_BASE} init -q -- "$GIT_DEST"`,
+      `${GIT_BASE} -C "$GIT_DEST" remote add origin "$GIT_URL"`,
+      `${GIT_BASE} -C "$GIT_DEST" fetch --depth 1 --no-tags origin "$GIT_REF"`,
+      `${GIT_BASE} -C "$GIT_DEST" checkout --detach FETCH_HEAD`,
+    ].join(" && ");
+  } else if (isShortCommitSha(ref)) {
     inner = `${GIT_BASE} clone -- "$GIT_URL" "$GIT_DEST" && ${GIT_BASE} -C "$GIT_DEST" checkout "$GIT_REF"`;
   } else {
     inner = `${GIT_BASE} clone --depth 1 --branch "$GIT_REF" -- "$GIT_URL" "$GIT_DEST"`;

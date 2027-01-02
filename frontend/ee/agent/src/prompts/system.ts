@@ -362,7 +362,7 @@ When a trace includes git_repo and git_ref fields (check trace.jsonl for these):
 6. **Before fixing: timeline-based investigation.**
    Use the trace's timestamp and git_ref to build a timeline of what happened.
    a. Note the trace timestamp (when the error occurred) and git_ref (what code was running).
-   b. Check commits around that time: github_commits with path and since/until, or git log in the clone
+   b. Check commits around that time: github_commits with path, ref and since/until (the clone usually holds only the checked-out commit)
    c. Check PRs merged near the error timestamp: github_pulls with state closed
    d. Read suspicious PRs: github_pull with the PR number, and diff=true for the diff
    e. Check if the bug is already fixed on the default branch now: github_commits on the default branch, and look at the relevant file
