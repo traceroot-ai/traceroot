@@ -54,7 +54,7 @@
   {
     "id": "tr-us-gov-anthropic-claude-opus-5-5",
     "modelName": "us-gov.anthropic.claude-opus-5-5",
-    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-opus-5-5$",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-opus-5-5(\\[1m\\])?$",
     "provider": "anthropic",
     "prices": {
       "input": 0.0000048,
@@ -106,7 +106,7 @@
   {
     "id": "tr-us-gov-anthropic-claude-sonnet-5-5",
     "modelName": "us-gov.anthropic.claude-sonnet-5-5",
-    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-sonnet-5-5$",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-sonnet-5-5(\\[1m\\])?$",
     "provider": "anthropic",
     "prices": {
       "input": 0.0000024,
@@ -119,7 +119,7 @@
   {
     "id": "tr-us-gov-anthropic-claude-sonnet-5",
     "modelName": "us-gov.anthropic.claude-sonnet-5",
-    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-sonnet-5$",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-sonnet-5(\\[1m\\])?$",
     "provider": "anthropic",
     "prices": {
       "input": 0.0000024,
@@ -145,7 +145,7 @@
   {
     "id": "tr-us-gov-anthropic-claude-haiku-5-5",
     "modelName": "us-gov.anthropic.claude-haiku-5-5",
-    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-haiku-5-5$",
+    "matchPattern": "(?i)^us-gov\\.anthropic\\.claude-haiku-5-5(\\[1m\\])?$",
     "provider": "anthropic",
     "longContext": {
       "thresholdTokens": 100000,
@@ -406,7 +406,7 @@
   {
     "id": "tr-claude-opus-5-5",
     "modelName": "claude-opus-5-5",
-    "matchPattern": "(?i)^(anthropic[/.]|(global\\.|us\\.|eu\\.|apac\\.|jp\\.|au\\.)anthropic\\.)?claude-opus-5[.-]5$",
+    "matchPattern": "(?i)^(anthropic[/.]|(global\\.|us\\.|eu\\.|apac\\.|jp\\.|au\\.)anthropic\\.)?claude-opus-5[.-]5(\\[1m\\])?$",
     "provider": "anthropic",
     "regionalPremium": 1.1,
     "prices": {
@@ -516,7 +516,7 @@
   {
     "id": "tr-claude-sonnet-5-5",
     "modelName": "claude-sonnet-5-5",
-    "matchPattern": "(?i)^(anthropic[/.]|(global\\.|us\\.|eu\\.|apac\\.|jp\\.|au\\.|ca\\.)anthropic\\.)?claude-sonnet-5[.-]5$",
+    "matchPattern": "(?i)^(anthropic[/.]|(global\\.|us\\.|eu\\.|apac\\.|jp\\.|au\\.|ca\\.)anthropic\\.)?claude-sonnet-5[.-]5(\\[1m\\])?$",
     "provider": "anthropic",
     "regionalPremium": 1.1,
     "prices": {
@@ -544,7 +544,7 @@
   {
     "id": "tr-claude-sonnet-5",
     "modelName": "claude-sonnet-5",
-    "matchPattern": "(?i)^(anthropic\\/)?(claude-sonnet-5(-(?:\\d{8}|\\d{4}-\\d{2}-\\d{2}))?|(eu\\.|us\\.|apac\\.|global\\.|jp\\.|au\\.|in\\.)?anthropic\\.claude-sonnet-5(-(?:\\d{8}|\\d{4}-\\d{2}-\\d{2}))?(-v\\d+:\\d+)?|claude-sonnet-5(@[\\d-]+)?)$",
+    "matchPattern": "(?i)^(anthropic\\/)?(claude-sonnet-5(-(?:\\d{8}|\\d{4}-\\d{2}-\\d{2}))?|(eu\\.|us\\.|apac\\.|global\\.|jp\\.|au\\.|in\\.)?anthropic\\.claude-sonnet-5(-(?:\\d{8}|\\d{4}-\\d{2}-\\d{2}))?(-v\\d+:\\d+)?|claude-sonnet-5(@[\\d-]+)?)(\\[1m\\])?$",
     "provider": "anthropic",
     "regionalPremium": 1.1,
     "prices": {
@@ -600,7 +600,7 @@
   {
     "id": "tr-claude-haiku-5-5",
     "modelName": "claude-haiku-5-5",
-    "matchPattern": "(?i)^(anthropic\\/)?(claude-haiku-5[.-]5(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.|jp\\.|au\\.|in\\.|ca\\.)?anthropic\\.claude-haiku-5-5(-[\\d-]+)?(-v\\d+:\\d+)?)$",
+    "matchPattern": "(?i)^(anthropic\\/)?(claude-haiku-5[.-]5(-[\\d-]+)?|(eu\\.|us\\.|apac\\.|global\\.|jp\\.|au\\.|in\\.|ca\\.)?anthropic\\.claude-haiku-5-5(-[\\d-]+)?(-v\\d+:\\d+)?)(\\[1m\\])?$",
     "provider": "anthropic",
     "regionalPremium": 1.1,
     "longContext": {
