@@ -5,7 +5,8 @@
  * model, so the same essentials live in the tool descriptions too.
  *
  * A connection the user let make changes is told so, with the writes it has;
- * every other connection is told it cannot change anything.
+ * every other connection is told how the user would allow changes, unless the
+ * server has sign-in off.
  */
 const instructions = (scope: string) =>
   [
@@ -20,18 +21,28 @@ const instructions = (scope: string) =>
     "If a call is refused with an authentication error, the user's connection was revoked or their key is wrong; ask them to reconnect rather than retrying.",
   ].join("\n");
 
-/** How the user lets a connection make changes again, after a write is refused as read-only. */
+/** How the user lets a connection make changes; a read-only one is told it. */
 const HOW_TO_ALLOW_CHANGES =
   'reconnect, signing in with "Allow changes" turned on (a viewer first needs the member role from a workspace admin)';
 
+const READ_ONLY_SCOPE =
+  "These tools read one project's data, the project the connection was granted for, and they cannot change anything. There is no project argument.";
+
 /**
- * For a connection that cannot make changes: an API key, or a sign-in without
- * "Allow changes". It is not pointed at that switch: no sign-in shows it until
- * the server asks assistants for write access.
+ * For a connection that cannot make changes, on a server that offers sign-in:
+ * an API key, or a sign-in without "Allow changes". Sign-in shows that switch
+ * now that the server asks assistants for write access, so it is told how to
+ * turn it on.
  */
 export const SERVER_INSTRUCTIONS = instructions(
-  "These tools read one project's data, the project the connection was granted for, and they cannot change anything. There is no project argument.",
+  `${READ_ONLY_SCOPE} To make changes, the user must ${HOW_TO_ALLOW_CHANGES}.`,
 );
+
+/**
+ * For a server with sign-in off, which serves API keys only: a key never makes
+ * changes and there is no sign-in to allow them, so it says nothing about how.
+ */
+export const KEY_ONLY_SERVER_INSTRUCTIONS = instructions(READ_ONLY_SCOPE);
 
 /** For a connection the user let make changes in its project. */
 export const WRITE_SERVER_INSTRUCTIONS = instructions(

@@ -2,7 +2,11 @@ import { REGISTRY } from "@traceroot-ai/tools";
 import { describe, expect, it } from "vitest";
 import { EXPOSED_TOOLS, EXPOSED_WRITE_TOOLS, SERVER_LOCAL_TOOLS } from "../exposure.js";
 import { FEEDBACK_TOOL } from "../feedback.js";
-import { SERVER_INSTRUCTIONS, WRITE_SERVER_INSTRUCTIONS } from "../instructions.js";
+import {
+  KEY_ONLY_SERVER_INSTRUCTIONS,
+  SERVER_INSTRUCTIONS,
+  WRITE_SERVER_INSTRUCTIONS,
+} from "../instructions.js";
 import { PARAM_DESCRIPTIONS, WRITE_PARAM_DESCRIPTIONS } from "../param-docs.js";
 import { TOOLS, WRITE_TOOLS } from "../server.js";
 
@@ -171,17 +175,22 @@ describe("the server instructions", () => {
   it("name only tools the connection is offered", () => {
     const readOnly = new Set<string>([...EXPOSED_TOOLS, ...SERVER_LOCAL_TOOLS]);
     expect(named(SERVER_INSTRUCTIONS).filter((name) => !readOnly.has(name))).toEqual([]);
+    expect(named(KEY_ONLY_SERVER_INSTRUCTIONS).filter((name) => !readOnly.has(name))).toEqual([]);
     const writable = new Set<string>([...readOnly, ...EXPOSED_WRITE_TOOLS]);
     expect(named(WRITE_SERVER_INSTRUCTIONS).filter((name) => !writable.has(name))).toEqual([]);
   });
 
-  it("tell a read-only connection it cannot make changes, and a writing one to ask first", () => {
+  it("tell a read-only connection how to make changes, and a writing one to ask first", () => {
     expect(SERVER_INSTRUCTIONS).toContain("they cannot change anything");
-    // No sign-in shows "Allow changes" until assistants are asked for write access.
-    expect(SERVER_INSTRUCTIONS).not.toContain("Allow changes");
+    expect(SERVER_INSTRUCTIONS).toContain('reconnect, signing in with "Allow changes" turned on');
     for (const name of EXPOSED_WRITE_TOOLS) expect(WRITE_SERVER_INSTRUCTIONS).toContain(name);
     expect(WRITE_SERVER_INSTRUCTIONS).toMatch(/wait for their yes/);
     expect(WRITE_SERVER_INSTRUCTIONS).toMatch(/Nothing can be deleted/);
+  });
+
+  it("point a key-only server's connections to no sign-in", () => {
+    expect(KEY_ONLY_SERVER_INSTRUCTIONS).toContain("they cannot change anything");
+    expect(KEY_ONLY_SERVER_INSTRUCTIONS).not.toMatch(/Allow changes|signing in/);
   });
 
   // The instructions name the lists that page and say to narrow any other one
@@ -197,6 +206,7 @@ describe("the server instructions", () => {
 
   it("are short enough to read on every connection", () => {
     expect(SERVER_INSTRUCTIONS.length).toBeLessThan(2000);
+    expect(KEY_ONLY_SERVER_INSTRUCTIONS.length).toBeLessThan(2000);
     expect(WRITE_SERVER_INSTRUCTIONS.length).toBeLessThan(2000);
   });
 });

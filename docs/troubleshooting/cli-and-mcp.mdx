@@ -1,7 +1,7 @@
 ---
 title: "Troubleshoot the CLI and MCP server"
 sidebarTitle: CLI and MCP
-description: Fix CLI sign-in and credential errors, reads from the wrong project, self-hosted hosts, and MCP connections that fail or read the wrong project.
+description: Fix CLI sign-in and credential errors, reads from the wrong project, self-hosted hosts, and MCP connections that fail, read the wrong project or can't make changes.
 ---
 
 Start with these two commands. `traceroot status` shows who your credential belongs to, where it came from, and the project and host in use. `traceroot doctor` checks credentials, traceroot files, the repository, the environment and installed skills, and exits 1 when a check fails.
@@ -125,9 +125,21 @@ This workspace has 3 projects, so setup cannot pick one for you.
 
 ### The assistant reads the wrong project, or sees no data
 
-**Cause:** each MCP connection can read one project, the one you picked when you connected. An API key connection reads the key's project.
+**Cause:** each MCP connection works with one project, the one you picked when you connected. An API key connection reads the key's project.
 
 **Fix:** open **Account settings → Connected assistants**, choose **Disconnect**, then connect again and pick the project you want. With a key, use the key of that project.
+
+### The assistant can't make changes
+
+**Cause:** the connection is read-only: it was approved with **Allow changes** off, your role in the project's workspace is viewer, or the assistant connects with an API key, which is always read-only. On a connection you signed in to, a change it tries anyway is refused with "This connection is read-only". Over MCP an assistant can only create detectors, add charts to dashboards, and resolve or reopen signals; deletes and other edits aren't available.
+
+**Fix:** check **Account settings → Connected assistants**, which shows **Read-only** or **Can make changes** for each connection. To allow changes, choose **Disconnect**, connect again and turn on **Allow changes** before you approve. Viewers can't turn it on; ask a workspace admin for the member role. See [Allow changes](/mcp/get-started#allow-changes).
+
+### The approval page appears again for an assistant you already connected
+
+**Cause:** the MCP server asks assistants to request permission to make changes, which a read-only connection doesn't have, so a sign-in can show the approval page again.
+
+**Fix:** approve with **Allow changes** off to keep the connection read-only, or turn it on to let the assistant make changes.
 
 ### A self-hosted connection fails with `invalid_client`
 

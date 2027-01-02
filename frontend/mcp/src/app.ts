@@ -80,6 +80,7 @@ export function createApp(config: AppConfig): Hono {
   const backendFetch = config.fetchImpl ?? fetch;
   const serverConfig: ServerConfig = {
     ...config,
+    signIn: config.oauth !== undefined,
     fetchImpl: async (input, init) => {
       const response = await backendFetch(input, init);
       if (response.status === 401) {

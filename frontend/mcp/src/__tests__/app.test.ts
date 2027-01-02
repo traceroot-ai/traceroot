@@ -6,10 +6,12 @@ import { PROBE_PATH } from "../credential-check.js";
 import { EXPOSED_TOOLS, EXPOSED_WRITE_TOOLS, SERVER_LOCAL_TOOLS } from "../exposure.js";
 import { FeedbackDesk } from "../feedback.js";
 import {
+  KEY_ONLY_SERVER_INSTRUCTIONS,
   REFUSED_WRITE_GUIDANCE,
   SERVER_INSTRUCTIONS,
   WRITE_SERVER_INSTRUCTIONS,
 } from "../instructions.js";
+import type { OAuthConfig } from "../oauth.js";
 import {
   READ_ONLY_WRITE_RESULT,
   SQL_DEFAULT_ROWS,
@@ -22,10 +24,16 @@ const LISTED = [...EXPOSED_TOOLS, ...SERVER_LOCAL_TOOLS];
 
 type Backend = (url: URL, init: RequestInit) => { status: number; body: unknown };
 
+// Sign-in on: the endpoint also advertises OAuth.
+const OAUTH: OAuthConfig = {
+  resourceUrl: "https://mcp.example.com/mcp",
+  webUrl: "http://web:3000",
+};
+
 /** The app wired to a fake backend; returns the app and the backend's call log. */
 function appWith(
   backend: Backend,
-  options: { maxResultChars?: number; feedback?: FeedbackDesk } = {},
+  options: { maxResultChars?: number; feedback?: FeedbackDesk; oauth?: OAuthConfig } = {},
 ) {
   const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const { status, body } = backend(new URL(String(input)), init ?? {});
@@ -110,9 +118,16 @@ describe("MCP app", () => {
   });
 
   it("tells a connecting client what the server is and how to use it", async () => {
-    const { app } = appWith(() => ({ status: 200, body: {} }));
+    const { app } = appWith(() => ({ status: 200, body: {} }), { oauth: OAUTH });
     const client = await connect(app);
     expect(client.getInstructions()).toBe(SERVER_INSTRUCTIONS);
+  });
+
+  // With sign-in off there is no "Allow changes" to point to.
+  it("says nothing about allowing changes on a server with sign-in off", async () => {
+    const { app } = appWith(() => ({ status: 200, body: {} }));
+    const client = await connect(app);
+    expect(client.getInstructions()).toBe(KEY_ONLY_SERVER_INSTRUCTIONS);
   });
 
   it("refuses a Host it is not configured for", async () => {
@@ -593,10 +608,12 @@ describe("write access", () => {
     probe: { status?: number; body: unknown },
     tool: Backend = () => ({ status: 200, body: {} }),
   ) =>
-    appWith((url, init) =>
-      url.pathname === PROBE_PATH
-        ? { status: probe.status ?? 200, body: probe.body }
-        : tool(url, init),
+    appWith(
+      (url, init) =>
+        url.pathname === PROBE_PATH
+          ? { status: probe.status ?? 200, body: probe.body }
+          : tool(url, init),
+      { oauth: OAUTH },
     );
   const textOf = (result: { content: unknown }) => (result.content as { text: string }[])[0].text;
 
@@ -607,7 +624,7 @@ describe("write access", () => {
     ["a can_write that is not a boolean", { body: oauth({ can_write: "true" }) }],
     ["a refusal that says can_write", { status: 403, body: oauth({ can_write: true }) }],
     ["no answer (an outage)", { status: 503, body: {} }],
-  ])("lists only the reads to %s, with the read-only instructions", async (_name, probe) => {
+  ])("lists only the reads to %s, and says changes need Allow changes", async (_name, probe) => {
     for (const modern of [false, true]) {
       const { app } = appAnswering(probe);
       const client = await connect(app, "tr-test-key", { modern });

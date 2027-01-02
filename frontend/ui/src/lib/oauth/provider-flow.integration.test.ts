@@ -581,11 +581,12 @@ describe("the scopes a consent grants", () => {
 describe("write access", () => {
   const WRITE_SCOPE = "mcp:read mcp:write offline_access";
 
-  it("is not advertised in the authorization server's metadata", async () => {
+  it("is listed in the authorization server's metadata", async () => {
     const response = await call("/.well-known/oauth-authorization-server", {});
     expect(response.status).toBe(200);
     expect(((await response.json()) as { scopes_supported: string[] }).scopes_supported).toEqual([
       "mcp:read",
+      "mcp:write",
       "offline_access",
     ]);
   });

@@ -72,11 +72,12 @@ describe("protected-resource metadata", () => {
     );
   });
 
-  it("names the resource, the authorization server and the read scope", () => {
+  // Write access is listed too: some assistants ask only for the scopes listed here.
+  it("names the resource, the authorization server and every scope", () => {
     expect(protectedResourceMetadata(OAUTH, ISSUER)).toEqual({
       resource: OAUTH.resourceUrl,
       authorization_servers: [ISSUER],
-      scopes_supported: ["mcp:read", "offline_access"],
+      scopes_supported: ["mcp:read", "mcp:write", "offline_access"],
       bearer_methods_supported: ["header"],
       resource_name: "TraceRoot MCP",
     });
@@ -88,17 +89,18 @@ describe("challenge", () => {
     expect(challenge(undefined)).toBe("Bearer");
   });
 
-  it("points at the metadata and names the scopes when OAuth is on", () => {
+  it("points at the metadata and asks for read and write access when OAuth is on", () => {
     expect(challenge(OAUTH)).toBe(
       'Bearer resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp", ' +
-        'scope="mcp:read offline_access"',
+        'scope="mcp:read mcp:write offline_access"',
     );
   });
 
-  it("says why a token was refused, without asking for scopes", () => {
+  it("says why a token was refused, and names the scopes to sign in again with", () => {
     expect(challenge(OAUTH, { code: "invalid_token", description: "expired" })).toBe(
       'Bearer error="invalid_token", error_description="expired", ' +
-        'resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp"',
+        'resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp", ' +
+        'scope="mcp:read mcp:write offline_access"',
     );
   });
 

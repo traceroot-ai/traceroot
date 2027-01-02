@@ -17,10 +17,10 @@ export const MCP_WRITE_SCOPE = "mcp:write";
 export const OFFLINE_ACCESS_SCOPE = "offline_access";
 
 /**
- * The scopes advertised in metadata, in this order. mcp:write is left out, so an
- * assistant that reads metadata does not ask for it on its own.
+ * Read access, in this order: what a sign-in that names no scope is given, and
+ * what assistants registered with before write access.
  */
 export const MCP_OAUTH_SCOPES = [MCP_READ_SCOPE, OFFLINE_ACCESS_SCOPE];
 
-/** Every scope an assistant may ask for and be granted. */
+/** Every scope an assistant may ask for and be granted, as metadata lists them. */
 export const MCP_GRANTABLE_SCOPES = [MCP_READ_SCOPE, MCP_WRITE_SCOPE, OFFLINE_ACCESS_SCOPE];

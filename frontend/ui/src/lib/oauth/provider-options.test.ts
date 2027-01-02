@@ -37,8 +37,12 @@ describe("mcpOAuthProviderOptions", () => {
     expect(options.clientRegistrationDefaultScopes).toEqual(options.scopes);
   });
 
-  it("advertises read access only, so assistants don't ask for write on their own", () => {
-    expect(options.advertisedMetadata.scopes_supported).toEqual(["mcp:read", "offline_access"]);
+  it("lists write access, so an assistant that reads only metadata can ask for it", () => {
+    expect(options.advertisedMetadata.scopes_supported).toEqual([
+      "mcp:read",
+      "mcp:write",
+      "offline_access",
+    ]);
   });
 
   it("registers public clients dynamically", () => {
