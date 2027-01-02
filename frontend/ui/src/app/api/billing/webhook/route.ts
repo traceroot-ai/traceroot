@@ -58,20 +58,30 @@ export async function POST(req: NextRequest) {
         // phase transition recreates the plan item last, so items.data[0] is not
         // reliably the plan. Reading a metered price there maps to the free plan.
         const priceId = findPlanItem(subscription.items.data)?.price.id ?? null;
-        // A subscription nobody is paying for grants no paid entitlements,
-        // whatever price it still carries: unpaid and incomplete_expired mean
-        // payment never completed, and canceled means it has ended (the
-        // deleted event is not guaranteed to follow). past_due deliberately
-        // keeps the plan: Stripe is still dunning, so access continues for
-        // the grace window and a successful retry restores active.
-        const NON_PAYING_STATUSES: Stripe.Subscription.Status[] = [
-          "unpaid",
-          "incomplete_expired",
-          "canceled",
-        ];
-        const plan = NON_PAYING_STATUSES.includes(subscription.status)
-          ? PlanType.FREE
-          : mapPriceIdToPlan(priceId);
+        // Only a subscription that is actually paying maps its price to a
+        // plan. Every other status grants no paid entitlements, whatever
+        // price it still carries: incomplete and unpaid mean payment never
+        // completed, paused grants nothing while paused, and
+        // incomplete_expired / canceled mean it has ended (the deleted event
+        // is not guaranteed to follow).
+        // past_due is the one exception, and it is a grace window for the
+        // plan the workspace already holds, not for the price Stripe now
+        // carries: a failed change-plan upgrade leaves the subscription
+        // past_due on the NEW price, and mapping that price would grant the
+        // unpaid upgrade. So past_due keeps the stored plan; a successful
+        // dunning retry restores active and the price mapping resumes.
+        let plan: PlanType;
+        if (subscription.status === "active" || subscription.status === "trialing") {
+          plan = mapPriceIdToPlan(priceId);
+        } else if (subscription.status === "past_due") {
+          const current = await prisma.workspace.findUnique({
+            where: { id: workspaceId },
+            select: { billingPlan: true },
+          });
+          plan = (current?.billingPlan as PlanType | undefined) ?? PlanType.FREE;
+        } else {
+          plan = PlanType.FREE;
+        }
 
         // updateMany rather than update: a workspace that no longer exists must not
         // throw. See the `count === 0` branch below.

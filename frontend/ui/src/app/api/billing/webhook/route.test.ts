@@ -21,6 +21,7 @@ vi.hoisted(() => {
 
 const workspaceUpdateMock = vi.fn();
 const workspaceUpdateManyMock = vi.fn();
+const workspaceFindUniqueMock = vi.fn();
 const constructEventMock = vi.fn();
 const subscriptionRetrieveMock = vi.fn();
 
@@ -34,6 +35,7 @@ vi.mock("@traceroot/core", async () => ({
     workspace: {
       update: (...args: unknown[]) => workspaceUpdateMock(...args),
       updateMany: (...args: unknown[]) => workspaceUpdateManyMock(...args),
+      findUnique: (...args: unknown[]) => workspaceFindUniqueMock(...args),
     },
   },
   getStripeOrThrow: () => ({
@@ -85,6 +87,9 @@ function makeRequest() {
 beforeEach(() => {
   workspaceUpdateMock.mockReset();
   workspaceUpdateManyMock.mockReset();
+  workspaceFindUniqueMock.mockReset();
+  // Default: the workspace currently holds the pro plan.
+  workspaceFindUniqueMock.mockResolvedValue({ billingPlan: "pro" });
   constructEventMock.mockReset();
   subscriptionRetrieveMock.mockReset();
   signatureHeader.value = "t=1,v1=sig";
@@ -207,6 +212,41 @@ describe("POST /api/billing/webhook — non-paying subscriptions (#4386)", () =>
       expect(arg.data.billingStatus).toBe(status);
     },
   );
+
+  it.each(["incomplete", "paused"])(
+    "drops the workspace to free when the subscription status is %s",
+    async (status) => {
+      constructEventMock.mockReturnValue(
+        subscriptionEvent("customer.subscription.updated", "ws-live", ["price_pro"], status),
+      );
+
+      const res = await POST(makeRequest());
+
+      expect(res.status).toBe(200);
+      const write = workspaceUpdateManyMock.mock.calls[0];
+      const arg = write[0] as { data: { billingPlan: string; billingStatus: string } };
+      expect(arg.data.billingPlan).toBe("free");
+      expect(arg.data.billingStatus).toBe(status);
+    },
+  );
+
+  it("does not grant a failed upgrade when past_due carries the new price", async () => {
+    // Change-plan left Stripe on the pro price after a failed proration, but
+    // the workspace still holds starter. The past_due grace window protects
+    // the plan already held, not the unpaid target plan.
+    workspaceFindUniqueMock.mockResolvedValue({ billingPlan: "starter" });
+    constructEventMock.mockReturnValue(
+      subscriptionEvent("customer.subscription.updated", "ws-live", ["price_pro"], "past_due"),
+    );
+
+    const res = await POST(makeRequest());
+
+    expect(res.status).toBe(200);
+    const write = workspaceUpdateManyMock.mock.calls[0];
+    const arg = write[0] as { data: { billingPlan: string; billingStatus: string } };
+    expect(arg.data.billingPlan).toBe("starter");
+    expect(arg.data.billingStatus).toBe("past_due");
+  });
 
   it("keeps the paid plan while past_due (dunning grace window)", async () => {
     constructEventMock.mockReturnValue(
